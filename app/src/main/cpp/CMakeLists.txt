@@ -6,7 +6,6 @@ find_package(oboe REQUIRED CONFIG)
 add_library(
         stagereaper_audio
         SHARED
-        AudioEngine.h
         AudioEngine.cpp
         jni_bridge.cpp
 )
