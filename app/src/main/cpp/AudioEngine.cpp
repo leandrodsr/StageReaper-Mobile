@@ -56,22 +56,28 @@ AudioEngine::~AudioEngine() {
     stopEngine();
 }
 
-bool AudioEngine::startEngine(int inputDeviceId, int outputDeviceId, bool isOutputUsb) {
+bool AudioEngine::startEngine(int inputDeviceId, bool inputEnabled, int outputDeviceId, bool outputEnabled, bool isOutputUsb) {
     stopEngine();
 
-    oboe::AudioStreamBuilder inBuilder;
-    inBuilder.setDirection(oboe::Direction::Input)
-             ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-             ->setSharingMode(inputDeviceId > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
-             ->setFormat(oboe::AudioFormat::Float)
-             ->setSampleRate(kSampleRate)
-             ->setChannelCount(oboe::ChannelCount::Mono);
-    if (inputDeviceId > 0) inBuilder.setDeviceId(inputDeviceId);
+    inputActive_.store(inputEnabled);
+    outputActive_.store(outputEnabled);
 
-    if (inBuilder.openStream(inStream_) != oboe::Result::OK) {
-        return false;
+    if (inputEnabled) {
+        oboe::AudioStreamBuilder inBuilder;
+        inBuilder.setDirection(oboe::Direction::Input)
+                 ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                 ->setSharingMode(inputDeviceId > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
+                 ->setFormat(oboe::AudioFormat::Float)
+                 ->setSampleRate(kSampleRate)
+                 ->setChannelCount(oboe::ChannelCount::Mono);
+        if (inputDeviceId > 0) inBuilder.setDeviceId(inputDeviceId);
+
+        if (inBuilder.openStream(inStream_) != oboe::Result::OK) {
+            inputActive_.store(false);
+        }
     }
 
+    // O stream de saída dirige o relógio de áudio (metrônomo, VS e gravação)
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
               ->setFormat(oboe::AudioFormat::Float)
@@ -80,26 +86,28 @@ bool AudioEngine::startEngine(int inputDeviceId, int outputDeviceId, bool isOutp
               ->setDataCallback(this)
               ->setErrorCallback(this);
 
-    if (isOutputUsb) {
+    if (isOutputUsb && outputEnabled) {
         outBuilder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
                   ->setSharingMode(oboe::SharingMode::Exclusive);
     } else {
-        // Bluetooth e alto-falante exigem Shared/None para não derrubar o stream
         outBuilder.setPerformanceMode(oboe::PerformanceMode::None)
                   ->setSharingMode(oboe::SharingMode::Shared);
     }
 
-    if (outputDeviceId > 0) outBuilder.setDeviceId(outputDeviceId);
+    if (outputEnabled && outputDeviceId > 0) {
+        outBuilder.setDeviceId(outputDeviceId);
+    }
 
     if (outBuilder.openStream(outStream_) != oboe::Result::OK) {
-        inStream_->close();
-        inStream_.reset();
+        if (inStream_) {
+            inStream_->close();
+            inStream_.reset();
+        }
         return false;
     }
 
-    usbActive_.store(inputDeviceId > 0 || isOutputUsb);
     isRunning_.store(true);
-    inStream_->requestStart();
+    if (inStream_) inStream_->requestStart();
     outStream_->requestStart();
     return true;
 }
@@ -118,6 +126,8 @@ void AudioEngine::stopEngine() {
         inStream_->close();
         inStream_.reset();
     }
+    inputActive_.store(false);
+    inputPeakDb_.store(-96.0f);
 }
 
 void AudioEngine::setInputTrimDb(float db) {
@@ -160,16 +170,17 @@ void AudioEngine::setCompressor(float thresholdDb, float ratio, float makeupDb) 
     compMakeupLinear_.store(std::pow(10.0f, std::clamp(makeupDb, 0.0f, 24.0f) / 20.0f));
 }
 
-void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, float volume) {
+void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, bool accentFirstBeat, float volume) {
     metroActive_.store(active);
     metroBpm_.store(std::clamp(bpm, 30.0f, 300.0f));
     metroBeats_.store(std::clamp(beatsPerBar, 1, 12));
-    metroSubdivision_.store(std::clamp(subdivision, 1, 4));
+    metroSubdivision_.store(std::clamp(subdivision, 1, 5));
+    metroAccentFirst_.store(accentFirstBeat);
     metroVolume_.store(std::clamp(volume, 0.0f, 1.5f));
     if (!active) {
         sampleCounter_ = 0;
         beatCounter_ = 0;
-        subBeatCounter_ = 0;
+        currentBeatDisplay_.store(0);
     }
 }
 
@@ -361,7 +372,7 @@ float AudioEngine::computePitchYin(const float* samples, int count, float sample
 
 float AudioEngine::getDetectedPitchHz() {
     int mode = tunerMode_.load();
-    if (mode == 0) return 0.0f;
+    if (mode == 0 || !inputActive_.load()) return 0.0f;
     if (mode == 2) return lastDrumHz_.load();
 
     float local[kTunerBufferSize];
@@ -497,34 +508,38 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
     float* outBuffer = static_cast<float*>(audioData);
     std::vector<float> inBuffer(numFrames, 0.0f);
 
-    if (inStream_) {
+    if (inStream_ && inputActive_.load()) {
         inStream_->read(inBuffer.data(), numFrames, 0);
     }
 
     float maxRawPeak = 0.0f;
     float targetTrim = targetTrimLinear_.load();
-    int subdiv = std::max(1, metroSubdivision_.load());
+    int rawSubdiv = metroSubdivision_.load();
+    bool isOffbeatMode = (rawSubdiv == 5);
+    int subdiv = isOffbeatMode ? 2 : std::max(1, rawSubdiv);
     int samplesPerBeat = std::max(1, static_cast<int>((60.0f / metroBpm_.load()) * kSampleRate));
     int samplesPerTick = std::max(1, samplesPerBeat / subdiv);
+    bool accentFirst = metroAccentFirst_.load();
     int cRoute = clickRoute_.load();
     int vRoute = vsRoute_.load();
     int toneMode = testToneMode_.load();
     int tMode = tunerMode_.load();
     float metroVol = metroVolume_.load();
     float outCeiling = outputCeilingLinear_.load();
+    bool outEnabled = outputActive_.load();
 
     // Reset manual instantâneo do Tempo 1
     if (phaseResetRequested_.exchange(false)) {
         sampleCounter_ = 0;
         beatCounter_ = 0;
-        subBeatCounter_ = 0;
+        currentBeatDisplay_.store(1);
         clickMaxEnvSamples_ = 1200;
         clickEnvSamples_ = 1200;
-        currentClickFreq_ = 1650.0f;
-        currentClickGain_ = 0.70f;
+        currentClickFreq_ = accentFirst ? 1650.0f : 1050.0f;
+        currentClickGain_ = accentFirst ? 0.72f : 0.62f;
     }
 
-    // Nudge de fase em ms (-10ms / +10ms)
+    // Nudge de fase em ms
     int64_t nudge = pendingNudgeSamples_.exchange(0);
     if (nudge != 0) {
         sampleCounter_ += nudge;
@@ -551,7 +566,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         float absRaw = std::fabs(rawIn);
         if (absRaw > maxRawPeak) maxRawPeak = absRaw;
 
-        if (tMode > 0) {
+        if (tMode > 0 && inputActive_.load()) {
             int wp = tunerWritePos_.load(std::memory_order_relaxed);
             tunerRing_[wp] = rawIn;
             tunerWritePos_.store((wp + 1) % kTunerBufferSize, std::memory_order_relaxed);
@@ -612,7 +627,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // --- PLAYER DE VS NATIVO + AUTO-CORREÇÃO PLL OPCIONAL ---
+        // --- PLAYER DE VS NATIVO ---
         float vsL = 0.0f;
         float vsR = 0.0f;
         if (canPlayVs) {
@@ -658,23 +673,35 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // --- METRÔNOMO COM SUBDIVISÕES ---
+        // --- METRÔNOMO COM COMPASSOS, FIGURAS RÍTMICAS E ACENTO OPCIONAL ---
         float clickSample = 0.0f;
         if (metroActive_.load()) {
             if (sampleCounter_ % samplesPerTick == 0) {
                 int currentSub = static_cast<int>((sampleCounter_ / samplesPerTick) % subdiv);
                 if (currentSub == 0) {
-                    beatCounter_ = (beatCounter_ + 1) % metroBeats_.load();
-                    clickMaxEnvSamples_ = 1200;
-                    clickEnvSamples_ = 1200;
-                    currentClickFreq_ = (beatCounter_ == 1) ? 1650.0f : 980.0f;
-                    currentClickGain_ = (beatCounter_ == 1) ? 0.72f : 0.56f;
+                    beatCounter_ = (beatCounter_ % metroBeats_.load()) + 1;
+                    currentBeatDisplay_.store(beatCounter_);
+                    if (!isOffbeatMode) {
+                        clickMaxEnvSamples_ = 1200;
+                        clickEnvSamples_ = 1200;
+                        bool isStrongOne = (beatCounter_ == 1 && accentFirst);
+                        currentClickFreq_ = isStrongOne ? 1650.0f : 1020.0f;
+                        currentClickGain_ = isStrongOne ? 0.75f : 0.58f;
+                    }
                 } else {
-                    // Subdivisão mais aguda e suave
-                    clickMaxEnvSamples_ = 700;
-                    clickEnvSamples_ = 700;
-                    currentClickFreq_ = 1250.0f;
-                    currentClickGain_ = 0.28f;
+                    if (isOffbeatMode) {
+                        // Contratempo ("e" do compasso)
+                        clickMaxEnvSamples_ = 1000;
+                        clickEnvSamples_ = 1000;
+                        currentClickFreq_ = 1320.0f;
+                        currentClickGain_ = 0.62f;
+                    } else {
+                        // Subdivisões (1/8, Tercina, 1/16)
+                        clickMaxEnvSamples_ = 650;
+                        clickEnvSamples_ = 650;
+                        currentClickFreq_ = 1280.0f;
+                        currentClickGain_ = 0.30f;
+                    }
                 }
             }
             if (clickEnvSamples_ > 0) {
@@ -697,50 +724,53 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         }
 
         // --- MATRIZ DE ROTEAMENTO L / R ---
-        float outL = 0.0f;
-        float outR = 0.0f;
+        if (!outEnabled) {
+            outBuffer[i * 2] = 0.0f;
+            outBuffer[i * 2 + 1] = 0.0f;
+        } else {
+            float outL = 0.0f;
+            float outR = 0.0f;
 
-        if (!monitorInputMute_.load()) {
-            outL += processedIn;
-            outR += processedIn;
+            if (!monitorInputMute_.load() && inputActive_.load()) {
+                outL += processedIn;
+                outR += processedIn;
+            }
+
+            if (vRoute == static_cast<int>(RouteTarget::ONLY_L)) {
+                outL += 0.5f * (vsL + vsR);
+            } else if (vRoute == static_cast<int>(RouteTarget::ONLY_R)) {
+                outR += 0.5f * (vsL + vsR);
+            } else if (vRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
+                outL += vsL;
+                outR += vsR;
+            }
+
+            if (cRoute == static_cast<int>(RouteTarget::ONLY_L) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
+                outL += clickSample;
+            }
+            if (cRoute == static_cast<int>(RouteTarget::ONLY_R) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
+                outR += clickSample;
+            }
+
+            outL += testSample;
+            outR += testSample;
+
+            outBuffer[i * 2] = brickwallLimiter(outL, outCeiling);
+            outBuffer[i * 2 + 1] = brickwallLimiter(outR, outCeiling);
         }
-
-        if (vRoute == static_cast<int>(RouteTarget::ONLY_L)) {
-            outL += 0.5f * (vsL + vsR);
-        } else if (vRoute == static_cast<int>(RouteTarget::ONLY_R)) {
-            outR += 0.5f * (vsL + vsR);
-        } else if (vRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
-            outL += vsL;
-            outR += vsR;
-        }
-
-        if (cRoute == static_cast<int>(RouteTarget::ONLY_L) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
-            outL += clickSample;
-        }
-        if (cRoute == static_cast<int>(RouteTarget::ONLY_R) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
-            outR += clickSample;
-        }
-
-        outL += testSample;
-        outR += testSample;
-
-        // Limiter Brickwall de proteção auditiva no retorno
-        outBuffer[i * 2] = brickwallLimiter(outL, outCeiling);
-        outBuffer[i * 2 + 1] = brickwallLimiter(outR, outCeiling);
     }
 
     if (vsLock.owns_lock()) {
         vsPlayhead_.store(playhead);
     }
 
-    float peakDb = (maxRawPeak > 1e-6f) ? 20.0f * std::log10(maxRawPeak) : -96.0f;
+    float peakDb = (inputActive_.load() && maxRawPeak > 1e-6f) ? 20.0f * std::log10(maxRawPeak) : -96.0f;
     inputPeakDb_.store(peakDb);
 
     return oboe::DataCallbackResult::Continue;
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* stream, oboe::Result error) {
-    usbActive_.store(false);
     isRunning_.store(false);
     vsPlaying_.store(false);
 }
