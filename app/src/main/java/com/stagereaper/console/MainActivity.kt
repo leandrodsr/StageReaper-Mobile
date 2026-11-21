@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -213,14 +214,17 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
             configure(fmt, null, null, 0); start()
         }
 
-        // Limite seguro de ~7 minutos estéreo em RAM
-        val maxSamples = sampleRate * 2 * 420
-        val outShorts = ArrayList<Short>(sampleRate * 2 * 60)
+        // Array primitivo (sem estourar RAM) com limite seguro de 6 minutos estéreo
+        val maxSamples = sampleRate * 2 * 360
+        var pcmBuffer = ShortArray(sampleRate * 2 * 60)
+        var totalWritten = 0
+        var tempChunk = ShortArray(16384)
+
         val info = MediaCodec.BufferInfo()
         var inEos = false
         var outEos = false
 
-        while (!outEos && outShorts.size < maxSamples) {
+        while (!outEos && totalWritten < maxSamples) {
             if (!inEos) {
                 val idx = codec.dequeueInputBuffer(5000L)
                 if (idx >= 0) {
@@ -242,15 +246,25 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
                     oBuf.position(info.offset)
                     oBuf.limit(info.offset + info.size)
                     val sBuf = oBuf.order(ByteOrder.nativeOrder()).asShortBuffer()
-                    while (sBuf.hasRemaining() && outShorts.size < maxSamples) {
-                        if (channels == 1) {
-                            val s = sBuf.get()
-                            outShorts.add(s); outShorts.add(s)
-                        } else {
-                            val l = sBuf.get()
-                            val r = if (sBuf.hasRemaining()) sBuf.get() else l
-                            for (extra in 2 until channels) if (sBuf.hasRemaining()) sBuf.get()
-                            outShorts.add(l); outShorts.add(r)
+                    val count = sBuf.remaining()
+                    if (count > 0) {
+                        if (tempChunk.size < count) tempChunk = ShortArray(count)
+                        sBuf.get(tempChunk, 0, count)
+
+                        val framesInChunk = count / channels
+                        val needed = totalWritten + framesInChunk * 2
+                        if (needed > pcmBuffer.size) {
+                            val newCap = maxOf(pcmBuffer.size * 2, needed).coerceAtMost(maxSamples)
+                            pcmBuffer = pcmBuffer.copyOf(newCap)
+                        }
+
+                        var i = 0
+                        while (i + channels <= count && totalWritten + 1 < pcmBuffer.size) {
+                            val l = tempChunk[i]
+                            val r = if (channels == 1) l else tempChunk[i + 1]
+                            pcmBuffer[totalWritten++] = l
+                            pcmBuffer[totalWritten++] = r
+                            i += channels
                         }
                     }
                 }
@@ -259,45 +273,54 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
             }
         }
 
-        val pcm = ShortArray(outShorts.size) { i -> outShorts[i] }
+        val pcm = pcmBuffer.copyOf(totalWritten)
         val totalFrames = pcm.size / 2
         if (totalFrames < sampleRate) return@withContext DecodedVsData(pcm, sampleRate, 120)
 
         // Estima BPM a partir do PCM decodificado (primeiros 20s)
         val win = (sampleRate * 0.02).toInt().coerceAtLeast(1)
         val maxFramesScan = minOf(totalFrames, sampleRate * 20)
-        val env = ArrayList<Float>(maxFramesScan / win + 1)
+        val env = FloatArray(maxFramesScan / win + 1)
+        var envLen = 0
         var acc = 0f; var cnt = 0
         for (f in 0 until maxFramesScan) {
             val m = 0.5f * (abs(pcm[f * 2].toFloat()) + abs(pcm[f * 2 + 1].toFloat()))
             acc += m; cnt++
-            if (cnt >= win) { env.add(acc / cnt); acc = 0f; cnt = 0 }
+            if (cnt >= win && envLen < env.size) {
+                env[envLen++] = acc / cnt; acc = 0f; cnt = 0
+            }
         }
         var estBpm = 120
-        if (env.size >= 180) {
-            val onset = FloatArray(env.size) { i -> if (i > 0 && env[i] > env[i - 1]) env[i] - env[i - 1] else 0f }
+        if (envLen >= 180) {
+            val onset = FloatArray(envLen) { i -> if (i > 0 && env[i] > env[i - 1]) env[i] - env[i - 1] else 0f }
             var bestLag = 25; var bestScore = -1f
             for (lag in 16..42) {
                 var sum = 0f
-                for (i in 0 until (onset.size - lag)) sum += onset[i] * onset[i + lag]
+                for (i in 0 until (envLen - lag)) sum += onset[i] * onset[i + lag]
                 if (sum > bestScore) { bestScore = sum; bestLag = lag }
             }
             estBpm = (3000 / bestLag).coerceIn(65, 195)
         }
         DecodedVsData(pcm, sampleRate, estBpm)
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
         null
     } finally {
-        try { codec?.stop(); codec?.release() } catch (_: Exception) {}
-        try { extractor.release() } catch (_: Exception) {}
+        try { codec?.stop(); codec?.release() } catch (_: Throwable) {}
+        try { extractor.release() } catch (_: Throwable) {}
     }
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val perm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _: Boolean -> }
-        perm.launch(Manifest.permission.RECORD_AUDIO)
+        val permsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+        val permsToRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            arrayOf(Manifest.permission.RECORD_AUDIO)
+        }
+        permsLauncher.launch(permsToRequest)
+
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Color(0xFF141414), primary = Color(0xFF00E5FF))) {
                 StageReaperApp()
@@ -331,6 +354,10 @@ fun StageReaperApp() {
     var sharedBeats by remember { mutableIntStateOf(4) }
     var metroOn by remember { mutableStateOf(false) }
 
+    // Estado persistente do Player de VS (mantém o som ao trocar de aba para ler letras)
+    var vsTrackIdx by remember(currentBand.id) { mutableIntStateOf(0) }
+    var vsLoadedTrackId by remember { mutableStateOf<String?>(null) }
+
     var peakDb by remember { mutableFloatStateOf(-96f) }
     var clipLatched by remember { mutableStateOf(false) }
     var grDb by remember { mutableFloatStateOf(0f) }
@@ -343,7 +370,9 @@ fun StageReaperApp() {
     var recMarkers by remember { mutableStateOf(listOf<Int>()) }
 
     fun startAudio(): Boolean {
-        context.startForegroundService(Intent(context, AudioEngineService::class.java))
+        try {
+            context.startForegroundService(Intent(context, AudioEngineService::class.java))
+        } catch (_: Exception) {}
         val (inId, outId) = NativeAudioBridge.findUsbAudioDevices(context)
         audioDeviceLabel = if (inId != 0 || outId != 0) "Áudio: Interface USB Conectada (In $inId / Out $outId)" else "Áudio: Microfone e Fone/Alto-falante do Celular"
         engineRunning = NativeAudioBridge.startEngine(inId, outId)
@@ -418,7 +447,15 @@ fun StageReaperApp() {
                     }
                     DropdownMenu(expanded = bandMenu, onDismissRequest = { bandMenu = false }) {
                         bands.forEachIndexed { idx: Int, b: BandProfile ->
-                            DropdownMenuItem(text = { Text(b.name) }, onClick = { bandIdx = idx; bandMenu = false })
+                            DropdownMenuItem(text = { Text(b.name) }, onClick = {
+                                if (idx != bandIdx) {
+                                    NativeAudioBridge.setVsPlayback(false)
+                                    NativeAudioBridge.seekVsSeconds(0f)
+                                    vsLoadedTrackId = null
+                                    bandIdx = idx
+                                }
+                                bandMenu = false
+                            })
                         }
                     }
                 }
@@ -542,6 +579,10 @@ fun StageReaperApp() {
             )
             2 -> VsPlayerTab(
                 band = currentBand,
+                trackIdx = vsTrackIdx,
+                onTrackIdxChange = { vsTrackIdx = it },
+                loadedTrackId = vsLoadedTrackId,
+                onLoadedTrackIdChange = { vsLoadedTrackId = it },
                 beatsPerBar = sharedBeats,
                 engineRunning = engineRunning,
                 onEnsureEngine = { if (!engineRunning) startAudio() else true },
@@ -770,6 +811,10 @@ fun ClickRoutingTab(
 @Composable
 fun VsPlayerTab(
     band: BandProfile,
+    trackIdx: Int,
+    onTrackIdxChange: (Int) -> Unit,
+    loadedTrackId: String?,
+    onLoadedTrackIdChange: (String?) -> Unit,
     beatsPerBar: Int,
     engineRunning: Boolean,
     onEnsureEngine: () -> Boolean,
@@ -779,10 +824,8 @@ fun VsPlayerTab(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var trackIdx by remember(band.id) { mutableIntStateOf(0) }
-    if (trackIdx >= band.vsTracks.size) trackIdx = 0
+    val safeTrackIdx = if (band.vsTracks.isEmpty()) 0 else trackIdx.coerceIn(0, band.vsTracks.lastIndex)
 
-    var loadedTrackId by remember { mutableStateOf<String?>(null) }
     var vsRoute by remember { mutableIntStateOf(2) }
     var vsVol by remember { mutableFloatStateOf(0.85f) }
     var autoPause by remember { mutableStateOf(true) }
@@ -792,13 +835,13 @@ fun VsPlayerTab(
     var countingNow by remember { mutableStateOf(false) }
     var decodingNow by remember { mutableStateOf(false) }
 
-    var loopASec by remember(trackIdx, band.id) { mutableStateOf<Float?>(null) }
-    var loopBSec by remember(trackIdx, band.id) { mutableStateOf<Float?>(null) }
+    var loopASec by remember(safeTrackIdx, band.id) { mutableStateOf<Float?>(null) }
+    var loopBSec by remember(safeTrackIdx, band.id) { mutableStateOf<Float?>(null) }
     var speed by remember { mutableFloatStateOf(1.0f) }
 
-    var isPlaying by remember { mutableStateOf(false) }
-    var posSec by remember { mutableFloatStateOf(0f) }
-    var durSec by remember { mutableFloatStateOf(1f) }
+    var isPlaying by remember { mutableStateOf(NativeAudioBridge.isVsPlaying()) }
+    var posSec by remember { mutableFloatStateOf(NativeAudioBridge.getVsPositionSec()) }
+    var durSec by remember { mutableFloatStateOf(NativeAudioBridge.getVsDurationSec().coerceAtLeast(1f)) }
     var err by remember { mutableStateOf<String?>(null) }
 
     fun stopVs(stopClick: Boolean = true) {
@@ -807,6 +850,16 @@ fun VsPlayerTab(
         NativeAudioBridge.seekVsSeconds(0f)
         isPlaying = false; posSec = 0f
         if (stopClick && syncClick) onSyncStopClick()
+    }
+
+    fun applyLoopPoints(a: Float?, b: Float?) {
+        if (a != null && b != null) {
+            val start = minOf(a, b)
+            val end = maxOf(a, b)
+            NativeAudioBridge.setVsLoop(true, start, end)
+        } else {
+            NativeAudioBridge.setVsLoop(false, 0f, 0f)
+        }
     }
 
     fun startDecodedTrack(tr: VsTrackItem) {
@@ -843,7 +896,7 @@ fun VsPlayerTab(
 
     fun loadAndPlayIndex(index: Int) {
         val tr = band.vsTracks.getOrNull(index) ?: return
-        trackIdx = index; err = null
+        onTrackIdxChange(index); err = null
         stopVs(false)
 
         if (loadedTrackId == tr.id && NativeAudioBridge.getVsDurationSec() > 0.5f) {
@@ -860,7 +913,7 @@ fun VsPlayerTab(
                 return@launch
             }
             NativeAudioBridge.loadVsTrack(decoded.pcmStereo, decoded.sampleRate)
-            loadedTrackId = tr.id
+            onLoadedTrackIdChange(tr.id)
             startDecodedTrack(tr)
         }
     }
@@ -869,18 +922,18 @@ fun VsPlayerTab(
         if (uri != null) {
             try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
             val name = getUriDisplayName(context, uri)
-            decodingNow = true
+            decodingNow = true; err = null
             scope.launch {
                 val decoded = decodeAudioForNativeVs(context, uri)
                 decodingNow = false
                 if (decoded != null) {
                     val newItem = VsTrackItem(name = name, uriString = uri.toString(), detectedBpm = decoded.detectedBpm)
                     NativeAudioBridge.loadVsTrack(decoded.pcmStereo, decoded.sampleRate)
-                    loadedTrackId = newItem.id
+                    onLoadedTrackIdChange(newItem.id)
                     durSec = NativeAudioBridge.getVsDurationSec().coerceAtLeast(1f)
                     val upd = band.vsTracks + newItem
                     onUpdateBand(band.copy(vsTracks = upd))
-                    trackIdx = upd.lastIndex
+                    onTrackIdxChange(upd.lastIndex)
                 } else {
                     err = "Não foi possível ler esse arquivo de áudio."
                 }
@@ -896,8 +949,8 @@ fun VsPlayerTab(
                 isPlaying = false; posSec = 0f
                 if (autoPause) {
                     if (syncClick) onSyncStopClick()
-                } else if (trackIdx + 1 < band.vsTracks.size) {
-                    loadAndPlayIndex(trackIdx + 1)
+                } else if (safeTrackIdx + 1 < band.vsTracks.size) {
+                    loadAndPlayIndex(safeTrackIdx + 1)
                 } else if (syncClick) {
                     onSyncStopClick()
                 }
@@ -906,18 +959,17 @@ fun VsPlayerTab(
         }
     }
 
-    DisposableEffect(band.id) { onDispose { stopVs(true) } }
-    val activeTrack = band.vsTracks.getOrNull(trackIdx)
+    val activeTrack = band.vsTracks.getOrNull(safeTrackIdx)
 
     Column(Modifier.fillMaxWidth().background(Color(0xFF121212), RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("PLAYER DE VS NATIVO C++: ${band.name.uppercase()}", color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Button(onClick = { picker.launch(arrayOf("audio/*")) }, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = { picker.launch(arrayOf("audio/*")) }, enabled = !decodingNow, modifier = Modifier.fillMaxWidth()) {
             Text(if (decodingNow) "Carregando VS no Motor C++..." else "+ Importar Arquivo de VS (MP3 / WAV)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
 
         Text("1. CANAL DE SAÍDA DO VS (ISOLADO DO CLICK):", color = Color(0xFFFFEA00), fontWeight = FontWeight.Bold, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val opts: List<Pair<Int, String>> = listOf(2 to "Só Direita (R)", 1 to "Só Esquerda (L)", 0 to "Estéreo (L+R)")
+            val opts: List<Pair<Int, String>> = listOf(2 to "Só Direita (R)", 1 to "Só Esquerda (L)", 3 to "Estéreo (L+R)")
             opts.forEach { o: Pair<Int, String> ->
                 FilterChip(selected = vsRoute == o.first, onClick = { vsRoute = o.first; NativeAudioBridge.setVsRoute(o.first) }, label = { Text(o.second, fontSize = 12.sp) })
             }
@@ -951,12 +1003,12 @@ fun VsPlayerTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
                         val nb = (activeTrack.detectedBpm - 1).coerceAtLeast(40)
-                        onUpdateBand(band.copy(vsTracks = band.vsTracks.toMutableList().apply { set(trackIdx, activeTrack.copy(detectedBpm = nb)) }))
+                        onUpdateBand(band.copy(vsTracks = band.vsTracks.toMutableList().apply { set(safeTrackIdx, activeTrack.copy(detectedBpm = nb)) }))
                         if (isPlaying && syncClick) onSyncStartClick(nb.toFloat() * speed)
                     }) { Text("-1", fontSize = 11.sp) }
                     OutlinedButton(onClick = {
                         val nb = (activeTrack.detectedBpm + 1).coerceAtMost(260)
-                        onUpdateBand(band.copy(vsTracks = band.vsTracks.toMutableList().apply { set(trackIdx, activeTrack.copy(detectedBpm = nb)) }))
+                        onUpdateBand(band.copy(vsTracks = band.vsTracks.toMutableList().apply { set(safeTrackIdx, activeTrack.copy(detectedBpm = nb)) }))
                         if (isPlaying && syncClick) onSyncStartClick(nb.toFloat() * speed)
                     }) { Text("+1", fontSize = 11.sp) }
                 }
@@ -982,28 +1034,28 @@ fun VsPlayerTab(
                     Text(formatTimeSec(durSec.toInt()), color = Color.LightGray, fontSize = 11.sp)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { if (band.vsTracks.isNotEmpty()) loadAndPlayIndex(if (trackIdx > 0) trackIdx - 1 else band.vsTracks.lastIndex) }, enabled = band.vsTracks.isNotEmpty() && !decodingNow) { Text("⏮ Ant", fontSize = 12.sp) }
+                    OutlinedButton(onClick = { if (band.vsTracks.isNotEmpty()) loadAndPlayIndex(if (safeTrackIdx > 0) safeTrackIdx - 1 else band.vsTracks.lastIndex) }, enabled = band.vsTracks.isNotEmpty() && !decodingNow) { Text("⏮ Ant", fontSize = 12.sp) }
                     Button(
                         onClick = {
                             if (isPlaying) {
                                 NativeAudioBridge.setVsPlayback(false); isPlaying = false
                                 if (syncClick) onSyncStopClick()
                             } else {
-                                loadAndPlayIndex(trackIdx)
+                                loadAndPlayIndex(safeTrackIdx)
                             }
                         },
                         enabled = band.vsTracks.isNotEmpty() && !decodingNow,
                         colors = ButtonDefaults.buttonColors(containerColor = if (isPlaying) Color(0xFFFF9100) else Color(0xFF00C853))
                     ) { Text(if (isPlaying) "⏸ PAUSAR" else "▶ TOCAR VS", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                     Button(onClick = { stopVs(true) }, enabled = isPlaying || countingNow || posSec > 0f, colors = ButtonDefaults.buttonColors(containerColor = Color.Red)) { Text("■ STOP", color = Color.White, fontSize = 12.sp) }
-                    OutlinedButton(onClick = { if (band.vsTracks.isNotEmpty()) loadAndPlayIndex(if (trackIdx + 1 < band.vsTracks.size) trackIdx + 1 else 0) }, enabled = band.vsTracks.isNotEmpty() && !decodingNow) { Text("⏭ Próx", fontSize = 12.sp) }
+                    OutlinedButton(onClick = { if (band.vsTracks.isNotEmpty()) loadAndPlayIndex(if (safeTrackIdx + 1 < band.vsTracks.size) safeTrackIdx + 1 else 0) }, enabled = band.vsTracks.isNotEmpty() && !decodingNow) { Text("⏭ Próx", fontSize = 12.sp) }
                 }
 
                 HorizontalDivider(color = Color.DarkGray)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { loopASec = posSec; if (loopBSec != null) NativeAudioBridge.setVsLoop(true, posSec, loopBSec!!) }, enabled = activeTrack != null) { Text(if (loopASec != null) "A: ${formatTimeSec(loopASec!!.toInt())}" else "Marcar A", fontSize = 11.sp) }
-                    OutlinedButton(onClick = { loopBSec = posSec; if (loopASec != null) NativeAudioBridge.setVsLoop(true, loopASec!!, posSec) }, enabled = activeTrack != null && loopASec != null) { Text(if (loopBSec != null) "B: ${formatTimeSec(loopBSec!!.toInt())}" else "Marcar B", fontSize = 11.sp) }
-                    if (loopASec != null || loopBSec != null) TextButton(onClick = { loopASec = null; loopBSec = null; NativeAudioBridge.setVsLoop(false, 0f, 0f) }) { Text("Limpar Loop", color = Color(0xFFFF5252), fontSize = 11.sp) }
+                    OutlinedButton(onClick = { loopASec = posSec; applyLoopPoints(posSec, loopBSec) }, enabled = activeTrack != null) { Text(if (loopASec != null) "A: ${formatTimeSec(loopASec!!.toInt())}" else "Marcar A", fontSize = 11.sp) }
+                    OutlinedButton(onClick = { loopBSec = posSec; applyLoopPoints(loopASec, posSec) }, enabled = activeTrack != null && loopASec != null) { Text(if (loopBSec != null) "B: ${formatTimeSec(loopBSec!!.toInt())}" else "Marcar B", fontSize = 11.sp) }
+                    if (loopASec != null || loopBSec != null) TextButton(onClick = { loopASec = null; loopBSec = null; applyLoopPoints(null, null) }) { Text("Limpar Loop", color = Color(0xFFFF5252), fontSize = 11.sp) }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val spds: List<Pair<Float, String>> = listOf(0.75f to "75%", 0.85f to "85%", 1.0f to "100%")
@@ -1019,7 +1071,7 @@ fun VsPlayerTab(
         if (err != null) Text(err!!, color = Color(0xFFFF5252), fontSize = 12.sp)
 
         band.vsTracks.forEachIndexed { idx: Int, tr: VsTrackItem ->
-            val sel = idx == trackIdx
+            val sel = idx == safeTrackIdx
             Row(
                 Modifier.fillMaxWidth().background(if (sel) Color(0xFF1D353D) else Color(0xFF1A1A1A), RoundedCornerShape(6.dp)).clickable { loadAndPlayIndex(idx) }.padding(10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
@@ -1029,9 +1081,9 @@ fun VsPlayerTab(
                     Text("BPM: ${tr.detectedBpm}", color = Color.Gray, fontSize = 11.sp)
                 }
                 TextButton(onClick = {
-                    if (sel) { stopVs(true); NativeAudioBridge.unloadVsTrack(); loadedTrackId = null }
+                    if (sel) { stopVs(true); NativeAudioBridge.unloadVsTrack(); onLoadedTrackIdChange(null) }
                     onUpdateBand(band.copy(vsTracks = band.vsTracks.toMutableList().apply { removeAt(idx) }))
-                    trackIdx = 0
+                    onTrackIdxChange(0)
                 }) { Text("Excluir", color = Color(0xFFFF5252), fontSize = 11.sp) }
             }
         }
