@@ -5,8 +5,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import java.io.File
 
-data class OutputRouteOption(
-    val modeIndex: Int, // 0=Auto/USB, 1=Bluetooth, 2=Alto-falante
+data class AudioDeviceChoice(
+    val modeIndex: Int,
     val deviceId: Int,
     val label: String,
     val isUsb: Boolean
@@ -17,7 +17,14 @@ object NativeAudioBridge {
         System.loadLibrary("stagereaper_audio")
     }
 
-    external fun startEngine(inDeviceId: Int, outDeviceId: Int, isOutputUsb: Boolean): Boolean
+    external fun startEngine(
+        inDeviceId: Int,
+        inEnabled: Boolean,
+        outDeviceId: Int,
+        outEnabled: Boolean,
+        isOutputUsb: Boolean
+    ): Boolean
+
     external fun stopEngine()
     external fun setInputTrimDb(db: Float)
     external fun setPhaseInvert(invert: Boolean)
@@ -31,7 +38,14 @@ object NativeAudioBridge {
     // Roteamento, Click e Auto-Sync
     external fun setClickRoute(route: Int)
     external fun setVsRoute(route: Int)
-    external fun setMetronome(active: Boolean, bpm: Float, beats: Int, subdivision: Int, volume: Float)
+    external fun setMetronome(
+        active: Boolean,
+        bpm: Float,
+        beats: Int,
+        subdivision: Int,
+        accentFirst: Boolean,
+        volume: Float
+    )
     external fun resetClickPhase()
     external fun nudgeClickPhaseMs(deltaMs: Float)
     external fun setTestTone(mode: Int)
@@ -60,16 +74,34 @@ object NativeAudioBridge {
     external fun getInputPeakDb(): Float
     external fun getGainReductionDb(): Float
     external fun getCurrentChapter(): Int
+    external fun getCurrentBeat(): Int
 
-    fun findUsbInputDevice(context: Context): Int {
+    // inputMode: 0=USB Momix, 1=Mic Celular
+    fun resolveInputDevice(context: Context, inputMode: Int): AudioDeviceChoice {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        return inputs.firstOrNull {
+
+        val usbIn = inputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-        }?.id ?: 0
+        }
+        val builtinMic = inputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC
+        }
+
+        return when (inputMode) {
+            1 -> AudioDeviceChoice(1, builtinMic?.id ?: 0, "Mic Interno S25", false)
+            else -> {
+                if (usbIn != null) {
+                    AudioDeviceChoice(0, usbIn.id, "USB: ${usbIn.productName}", true)
+                } else {
+                    AudioDeviceChoice(0, builtinMic?.id ?: 0, "Mic S25 (Sem USB)", false)
+                }
+            }
+        }
     }
 
-    fun resolveOutputDevice(context: Context, outputMode: Int): OutputRouteOption {
+    // outputMode: 0=USB Momix, 1=Bluetooth, 2=Alto-falante S25
+    fun resolveOutputDevice(context: Context, outputMode: Int): AudioDeviceChoice {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
@@ -88,21 +120,19 @@ object NativeAudioBridge {
         return when (outputMode) {
             1 -> {
                 if (btOut != null) {
-                    OutputRouteOption(1, btOut.id, "BT: ${btOut.productName}", false)
+                    AudioDeviceChoice(1, btOut.id, "BT: ${btOut.productName}", false)
                 } else {
-                    OutputRouteOption(1, 0, "Bluetooth (Desconectado)", false)
+                    AudioDeviceChoice(1, 0, "Bluetooth (Desconectado)", false)
                 }
             }
-            2 -> {
-                OutputRouteOption(2, speakerOut?.id ?: 0, "Alto-falante S25", false)
-            }
+            2 -> AudioDeviceChoice(2, speakerOut?.id ?: 0, "Alto-falante S25", false)
             else -> {
                 if (usbOut != null) {
-                    OutputRouteOption(0, usbOut.id, "USB: ${usbOut.productName}", true)
+                    AudioDeviceChoice(0, usbOut.id, "USB: ${usbOut.productName}", true)
                 } else if (btOut != null) {
-                    OutputRouteOption(0, btOut.id, "BT: ${btOut.productName}", false)
+                    AudioDeviceChoice(0, btOut.id, "BT: ${btOut.productName}", false)
                 } else {
-                    OutputRouteOption(0, 0, "Saída Padrão S25", false)
+                    AudioDeviceChoice(0, 0, "Saída Padrão S25", false)
                 }
             }
         }
