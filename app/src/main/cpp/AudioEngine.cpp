@@ -56,13 +56,13 @@ AudioEngine::~AudioEngine() {
     stopEngine();
 }
 
-bool AudioEngine::startEngine(int inputDeviceId, int outputDeviceId) {
+bool AudioEngine::startEngine(int inputDeviceId, int outputDeviceId, bool isOutputUsb) {
     stopEngine();
 
     oboe::AudioStreamBuilder inBuilder;
     inBuilder.setDirection(oboe::Direction::Input)
              ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-             ->setSharingMode(oboe::SharingMode::Exclusive)
+             ->setSharingMode(inputDeviceId > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
              ->setFormat(oboe::AudioFormat::Float)
              ->setSampleRate(kSampleRate)
              ->setChannelCount(oboe::ChannelCount::Mono);
@@ -74,21 +74,30 @@ bool AudioEngine::startEngine(int inputDeviceId, int outputDeviceId) {
 
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
-              ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-              ->setSharingMode(oboe::SharingMode::Exclusive)
               ->setFormat(oboe::AudioFormat::Float)
               ->setSampleRate(kSampleRate)
               ->setChannelCount(oboe::ChannelCount::Stereo)
               ->setDataCallback(this)
               ->setErrorCallback(this);
+
+    if (isOutputUsb) {
+        outBuilder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                  ->setSharingMode(oboe::SharingMode::Exclusive);
+    } else {
+        // Bluetooth e alto-falante exigem Shared/None para não derrubar o stream
+        outBuilder.setPerformanceMode(oboe::PerformanceMode::None)
+                  ->setSharingMode(oboe::SharingMode::Shared);
+    }
+
     if (outputDeviceId > 0) outBuilder.setDeviceId(outputDeviceId);
 
     if (outBuilder.openStream(outStream_) != oboe::Result::OK) {
         inStream_->close();
+        inStream_.reset();
         return false;
     }
 
-    usbActive_.store(inputDeviceId > 0 || outputDeviceId > 0);
+    usbActive_.store(inputDeviceId > 0 || isOutputUsb);
     isRunning_.store(true);
     inStream_->requestStart();
     outStream_->requestStart();
@@ -122,6 +131,11 @@ void AudioEngine::setClickRoute(int routeTarget) { clickRoute_.store(routeTarget
 void AudioEngine::setVsRoute(int routeTarget) { vsRoute_.store(routeTarget); }
 void AudioEngine::setTestTone(int mode) { testToneMode_.store(mode); }
 
+void AudioEngine::setOutputLimiterDb(float ceilingDb) {
+    float clamped = std::clamp(ceilingDb, -18.0f, -0.3f);
+    outputCeilingLinear_.store(std::pow(10.0f, clamped / 20.0f));
+}
+
 void AudioEngine::setNoiseGate(float thresholdDb, float releaseMs) {
     float clampedDb = std::clamp(thresholdDb, -80.0f, -10.0f);
     gateThreshLinear_.store(clampedDb <= -79.5f ? 0.0f : std::pow(10.0f, clampedDb / 20.0f));
@@ -146,13 +160,16 @@ void AudioEngine::setCompressor(float thresholdDb, float ratio, float makeupDb) 
     compMakeupLinear_.store(std::pow(10.0f, std::clamp(makeupDb, 0.0f, 24.0f) / 20.0f));
 }
 
-void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar) {
+void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, float volume) {
     metroActive_.store(active);
     metroBpm_.store(std::clamp(bpm, 30.0f, 300.0f));
     metroBeats_.store(std::clamp(beatsPerBar, 1, 12));
+    metroSubdivision_.store(std::clamp(subdivision, 1, 4));
+    metroVolume_.store(std::clamp(volume, 0.0f, 1.5f));
     if (!active) {
         sampleCounter_ = 0;
         beatCounter_ = 0;
+        subBeatCounter_ = 0;
     }
 }
 
@@ -160,7 +177,12 @@ void AudioEngine::resetClickPhase() {
     phaseResetRequested_.store(true);
 }
 
-// --- PLAYER DE VS NATIVO (48kHz + CORTE DE SILÊNCIO INICIAL) ---
+void AudioEngine::nudgeClickPhaseMs(float deltaMs) {
+    int64_t deltaSamples = static_cast<int64_t>((deltaMs / 1000.0f) * kSampleRate);
+    pendingNudgeSamples_.fetch_add(deltaSamples);
+}
+
+// --- PLAYER DE VS NATIVO ---
 
 void AudioEngine::loadVsTrack(const int16_t* interleavedStereo, int64_t totalFrames, int sourceSampleRate) {
     vsPlaying_.store(false);
@@ -171,7 +193,6 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedStereo, int64_t totalFra
 
     if (!interleavedStereo || totalFrames <= 0 || sourceSampleRate <= 0) return;
 
-    // 1. Detectar e cortar silêncio inicial (< -45 dBFS ≈ 180 em int16)
     constexpr int16_t kSilenceThreshold = 180;
     int64_t firstSoundFrame = 0;
     for (int64_t f = 0; f < totalFrames; ++f) {
@@ -188,7 +209,6 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedStereo, int64_t totalFra
 
     const int16_t* src = interleavedStereo + (firstSoundFrame * 2);
 
-    // 2. Reamostrar para 48kHz se o arquivo vier em 44.1kHz ou outra taxa
     if (sourceSampleRate == kSampleRate) {
         vsBuffer_.assign(src, src + (validFrames * 2));
         vsTotalFrames_.store(validFrames);
@@ -268,7 +288,7 @@ float AudioEngine::getVsDurationSec() const {
     return static_cast<float>(static_cast<double>(vsTotalFrames_.load()) / static_cast<double>(kSampleRate));
 }
 
-// --- AFINADOR DE CORDAS (YIN) E BATERIA (DRUM FUNDAMENTAL HZ) ---
+// --- AFINADOR DE CORDAS (YIN) E BATERIA ---
 
 void AudioEngine::setTunerMode(int mode) {
     tunerMode_.store(mode);
@@ -281,7 +301,6 @@ float AudioEngine::computePitchYin(const float* samples, int count, float sample
     int maxLag = std::min(count / 2, static_cast<int>(sampleRate / minHz));
     if (maxLag <= minLag + 2) return 0.0f;
 
-    // Verifica nível mínimo de sinal (RMS)
     float energy = 0.0f;
     for (int i = 0; i < count; ++i) energy += samples[i] * samples[i];
     if (std::sqrt(energy / count) < 0.004f) return 0.0f;
@@ -296,7 +315,6 @@ float AudioEngine::computePitchYin(const float* samples, int count, float sample
         diff[tau] = sum;
     }
 
-    // Normalização cumulativa (CMNDF - algoritmo YIN)
     std::vector<float> cmndf(maxLag + 1, 1.0f);
     float runningSum = 0.0f;
     for (int tau = 1; tau <= maxLag; ++tau) {
@@ -327,7 +345,6 @@ float AudioEngine::computePitchYin(const float* samples, int count, float sample
         if (minVal > 0.35f || bestTau <= 0) return 0.0f;
     }
 
-    // Interpolação parabólica para precisão sub-cent
     float betterTau = static_cast<float>(bestTau);
     if (bestTau > minLag && bestTau < maxLag - 1) {
         float s0 = cmndf[bestTau - 1];
@@ -347,14 +364,12 @@ float AudioEngine::getDetectedPitchHz() {
     if (mode == 0) return 0.0f;
     if (mode == 2) return lastDrumHz_.load();
 
-    // Modo 1: Afinador Cromático de Cordas (30 Hz a 1100 Hz)
     float local[kTunerBufferSize];
     int wp = tunerWritePos_.load();
     for (int i = 0; i < kTunerBufferSize; ++i) {
         local[i] = tunerRing_[(wp + i) % kTunerBufferSize];
     }
 
-    // Decimação 2x (48kHz -> 24kHz) para YIN ultra-rápido e preciso nos graves
     constexpr int kDecim = kTunerBufferSize / 2;
     float decim[kDecim];
     for (int i = 0; i < kDecim; ++i) {
@@ -363,12 +378,11 @@ float AudioEngine::getDetectedPitchHz() {
     return computePitchYin(decim, kDecim, kSampleRate / 2.0f, 30.0f, 1100.0f);
 }
 
-// --- CHANNEL STRIP (GATE + HPF + EQ + COMPRESSOR) ---
+// --- CHANNEL STRIP ---
 
 float AudioEngine::processChannelStrip(float sample) {
     if (phaseInvert_.load()) sample = -sample;
 
-    // 1. Noise Gate suavizado
     float gateThresh = gateThreshLinear_.load();
     if (gateThresh > 0.0f) {
         float absS = std::fabs(sample);
@@ -378,13 +392,11 @@ float AudioEngine::processChannelStrip(float sample) {
         sample *= gateEnvelope_;
     }
 
-    // 2. HPF + EQ 5 Bandas
     sample = hpfFilter_.process(sample);
     for (int i = 0; i < 5; ++i) {
         sample = eqBands_[i].process(sample);
     }
 
-    // 3. Compressor VCA
     float absIn = std::fabs(sample) + 1e-9f;
     float inDb = 20.0f * std::log10(absIn);
     float thresh = compThreshDb_.load();
@@ -399,8 +411,7 @@ float AudioEngine::processChannelStrip(float sample) {
     return sample * compGain;
 }
 
-float AudioEngine::hardLimiter(float sample) {
-    constexpr float ceiling = 0.966f;
+float AudioEngine::brickwallLimiter(float sample, float ceiling) {
     if (sample > ceiling) return ceiling;
     if (sample < -ceiling) return -ceiling;
     return sample;
@@ -492,17 +503,32 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
 
     float maxRawPeak = 0.0f;
     float targetTrim = targetTrimLinear_.load();
+    int subdiv = std::max(1, metroSubdivision_.load());
     int samplesPerBeat = std::max(1, static_cast<int>((60.0f / metroBpm_.load()) * kSampleRate));
+    int samplesPerTick = std::max(1, samplesPerBeat / subdiv);
     int cRoute = clickRoute_.load();
     int vRoute = vsRoute_.load();
     int toneMode = testToneMode_.load();
     int tMode = tunerMode_.load();
+    float metroVol = metroVolume_.load();
+    float outCeiling = outputCeilingLinear_.load();
 
     // Reset manual instantâneo do Tempo 1
     if (phaseResetRequested_.exchange(false)) {
         sampleCounter_ = 0;
         beatCounter_ = 0;
+        subBeatCounter_ = 0;
+        clickMaxEnvSamples_ = 1200;
         clickEnvSamples_ = 1200;
+        currentClickFreq_ = 1650.0f;
+        currentClickGain_ = 0.70f;
+    }
+
+    // Nudge de fase em ms (-10ms / +10ms)
+    int64_t nudge = pendingNudgeSamples_.exchange(0);
+    if (nudge != 0) {
+        sampleCounter_ += nudge;
+        if (sampleCounter_ < 0) sampleCounter_ = 0;
     }
 
     std::unique_lock<std::mutex> dspLock(dspMutex_, std::try_to_lock);
@@ -525,19 +551,16 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         float absRaw = std::fabs(rawIn);
         if (absRaw > maxRawPeak) maxRawPeak = absRaw;
 
-        // Alimenta Ring Buffer do Afinador (antes do Gate para ler decay natural)
         if (tMode > 0) {
             int wp = tunerWritePos_.load(std::memory_order_relaxed);
             tunerRing_[wp] = rawIn;
             tunerWritePos_.store((wp + 1) % kTunerBufferSize, std::memory_order_relaxed);
 
-            // Modo 2: Detector de baquetada para Afinador de Bateria
             if (tMode == 2) {
                 if (drumCooldownSamples_ > 0) drumCooldownSamples_--;
                 if (absRaw > 0.12f && drumCooldownSamples_ == 0 && drumCaptureCountdown_ < 0) {
-                    // Aguarda 2200 samples (~45ms) para passar o clique da baqueta e ler a pele/casco
                     drumCaptureCountdown_ = 2200;
-                    drumCooldownSamples_ = 12000; // 250ms lockout
+                    drumCooldownSamples_ = 12000;
                 }
                 if (drumCaptureCountdown_ > 0) {
                     drumCaptureCountdown_--;
@@ -561,14 +584,12 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // Processamento Channel Strip
         float processedIn = rawIn * currentTrimLinear_;
         if (dspLock.owns_lock()) {
             processedIn = processChannelStrip(processedIn);
         }
-        processedIn = hardLimiter(processedIn);
+        processedIn = brickwallLimiter(processedIn, 0.966f);
 
-        // Gravação WAV 24-bit Dual-Mono
         if (isRecording_.load()) {
             std::lock_guard<std::mutex> recLock(recordMutex_);
             if (wavFile_.is_open()) {
@@ -591,7 +612,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // --- PLAYER DE VS NATIVO + DETECTOR DE BATIDA PLL ---
+        // --- PLAYER DE VS NATIVO + AUTO-CORREÇÃO PLL OPCIONAL ---
         float vsL = 0.0f;
         float vsR = 0.0f;
         if (canPlayVs) {
@@ -607,7 +628,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
                 vsL = (l0 + frac * (l1 - l0)) * vsVol;
                 vsR = (r0 + frac * (r1 - r0)) * vsVol;
 
-                // Detector de Ataque Grave (Bumbo/Caixa) para Auto-Correção do Click (PLL)
                 if (beatSync && metroActive_.load()) {
                     float monoVs = 0.5f * (vsL + vsR);
                     float lowEnergy = std::fabs(vsBeatLowPass_.process(monoVs));
@@ -617,15 +637,13 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
                     if (beatLockoutSamples_ > 0) {
                         beatLockoutSamples_--;
                     } else if (beatFastEnv_ > beatSlowEnv_ * 2.3f && beatFastEnv_ > 0.03f) {
-                        // Ataque forte detectado! Calcula desvio de fase do metrônomo
                         int phase = static_cast<int>(sampleCounter_ % samplesPerBeat);
                         int error = (phase > samplesPerBeat / 2) ? (phase - samplesPerBeat) : phase;
-                        // Corrige suavemente 25% do erro a cada batida para colar sem trancos
                         if (std::abs(error) < samplesPerBeat * 0.35f) {
                             sampleCounter_ -= static_cast<int64_t>(error * 0.25f);
                             if (sampleCounter_ < 0) sampleCounter_ = 0;
                         }
-                        beatLockoutSamples_ = static_cast<int>(kSampleRate * 0.24f); // 240ms
+                        beatLockoutSamples_ = static_cast<int>(kSampleRate * 0.24f);
                     }
                 }
 
@@ -640,17 +658,28 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // --- METRÔNOMO ---
+        // --- METRÔNOMO COM SUBDIVISÕES ---
         float clickSample = 0.0f;
         if (metroActive_.load()) {
-            if (sampleCounter_ % samplesPerBeat == 0) {
-                clickEnvSamples_ = 1200;
-                beatCounter_ = (beatCounter_ + 1) % metroBeats_.load();
+            if (sampleCounter_ % samplesPerTick == 0) {
+                int currentSub = static_cast<int>((sampleCounter_ / samplesPerTick) % subdiv);
+                if (currentSub == 0) {
+                    beatCounter_ = (beatCounter_ + 1) % metroBeats_.load();
+                    clickMaxEnvSamples_ = 1200;
+                    clickEnvSamples_ = 1200;
+                    currentClickFreq_ = (beatCounter_ == 1) ? 1650.0f : 980.0f;
+                    currentClickGain_ = (beatCounter_ == 1) ? 0.72f : 0.56f;
+                } else {
+                    // Subdivisão mais aguda e suave
+                    clickMaxEnvSamples_ = 700;
+                    clickEnvSamples_ = 700;
+                    currentClickFreq_ = 1250.0f;
+                    currentClickGain_ = 0.28f;
+                }
             }
             if (clickEnvSamples_ > 0) {
-                float freq = (beatCounter_ == 1) ? 1600.0f : 950.0f;
-                float env = static_cast<float>(clickEnvSamples_) / 1200.0f;
-                clickSample = std::sin(2.0f * static_cast<float>(M_PI) * freq * sampleCounter_ / kSampleRate) * env * 0.6f;
+                float env = static_cast<float>(clickEnvSamples_) / static_cast<float>(clickMaxEnvSamples_);
+                clickSample = std::sin(2.0f * static_cast<float>(M_PI) * currentClickFreq_ * sampleCounter_ / kSampleRate) * env * currentClickGain_ * metroVol;
                 clickEnvSamples_--;
             }
             sampleCounter_++;
@@ -676,7 +705,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             outR += processedIn;
         }
 
-        // Roteamento do VS (1=Só L, 2=Só R, 3=Estéreo L+R)
         if (vRoute == static_cast<int>(RouteTarget::ONLY_L)) {
             outL += 0.5f * (vsL + vsR);
         } else if (vRoute == static_cast<int>(RouteTarget::ONLY_R)) {
@@ -686,7 +714,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             outR += vsR;
         }
 
-        // Roteamento do Click
         if (cRoute == static_cast<int>(RouteTarget::ONLY_L) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
             outL += clickSample;
         }
@@ -697,8 +724,9 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         outL += testSample;
         outR += testSample;
 
-        outBuffer[i * 2] = hardLimiter(outL);
-        outBuffer[i * 2 + 1] = hardLimiter(outR);
+        // Limiter Brickwall de proteção auditiva no retorno
+        outBuffer[i * 2] = brickwallLimiter(outL, outCeiling);
+        outBuffer[i * 2 + 1] = brickwallLimiter(outR, outCeiling);
     }
 
     if (vsLock.owns_lock()) {
