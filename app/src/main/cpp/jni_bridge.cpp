@@ -28,6 +28,11 @@ Java_com_stagereaper_console_NativeAudioBridge_setPhaseInvert(JNIEnv*, jobject, 
 }
 
 JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_setMonitorInputMute(JNIEnv*, jobject, jboolean mute) {
+    if (gEngine) gEngine->setMonitorInputMute(mute);
+}
+
+JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_setNoiseGate(JNIEnv*, jobject, jfloat threshDb, jfloat releaseMs) {
     if (gEngine) gEngine->setNoiseGate(threshDb, releaseMs);
 }
