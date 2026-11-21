@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #ifndef M_PI
@@ -43,7 +44,7 @@ void BiquadFilter::setLowPass(float sampleRate, float freq, float q) {
     a2 = (1.0f - alpha) / a0;
 }
 
-AudioEngine::AudioEngine() {
+AudioEngine::AudioEngine() : recRingBuffer_(kRecRingCapacity, 0.0f) {
     hpfFilter_.setHighPass(kSampleRate, 45.0f);
     vsBeatLowPass_.setLowPass(kSampleRate, 160.0f, 0.8f);
     float defaultFreqs[5] = {80.0f, 250.0f, 1000.0f, 3500.0f, 10000.0f};
@@ -69,6 +70,7 @@ bool AudioEngine::startEngine(int inputDeviceId, bool inputEnabled, int outputDe
                  ->setSharingMode(inputDeviceId > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
                  ->setFormat(oboe::AudioFormat::Float)
                  ->setSampleRate(kSampleRate)
+                 ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
                  ->setChannelCount(oboe::ChannelCount::Mono);
         if (inputDeviceId > 0) inBuilder.setDeviceId(inputDeviceId);
 
@@ -77,11 +79,11 @@ bool AudioEngine::startEngine(int inputDeviceId, bool inputEnabled, int outputDe
         }
     }
 
-    // O stream de saída dirige o relógio de áudio (metrônomo, VS e gravação)
     oboe::AudioStreamBuilder outBuilder;
     outBuilder.setDirection(oboe::Direction::Output)
               ->setFormat(oboe::AudioFormat::Float)
               ->setSampleRate(kSampleRate)
+              ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
               ->setChannelCount(oboe::ChannelCount::Stereo)
               ->setDataCallback(this)
               ->setErrorCallback(this);
@@ -428,34 +430,89 @@ float AudioEngine::brickwallLimiter(float sample, float ceiling) {
     return sample;
 }
 
-// --- GRAVAÇÃO EM CAPÍTULOS ---
+// --- GRAVAÇÃO ASSÍNCRONA SEM BLOQUEIO DE DISCO ---
 
 bool AudioEngine::startRecording(const std::string& baseDir, const std::string& sessionName, int chapterMinutes) {
-    std::lock_guard<std::mutex> lock(recordMutex_);
     if (isRecording_.load()) return false;
 
     recordBaseDir_ = baseDir;
     recordSessionName_ = sessionName;
     maxFramesPerChapter_ = static_cast<int64_t>(kSampleRate) * 60 * std::max(1, chapterMinutes);
     currentChapter_.store(1);
+    recWritePos_.store(0);
+    recReadPos_.store(0);
+    recSplitRequested_.store(false);
+
     openNextChapterFile();
-    isRecording_.store(wavFile_.is_open());
-    return isRecording_.load();
+    if (!wavFile_.is_open()) return false;
+
+    isRecording_.store(true);
+    recWriterThread_ = std::thread(&AudioEngine::recordWriterLoop, this);
+    return true;
 }
 
 void AudioEngine::splitNewChapter() {
-    std::lock_guard<std::mutex> lock(recordMutex_);
-    if (!isRecording_.load()) return;
-    closeCurrentChapterFile();
-    currentChapter_.fetch_add(1);
-    openNextChapterFile();
+    if (isRecording_.load()) {
+        recSplitRequested_.store(true);
+    }
 }
 
 void AudioEngine::stopRecording() {
-    std::lock_guard<std::mutex> lock(recordMutex_);
-    if (!isRecording_.load()) return;
-    isRecording_.store(false);
+    if (!isRecording_.exchange(false)) return;
+    if (recWriterThread_.joinable()) {
+        recWriterThread_.join();
+    }
     closeCurrentChapterFile();
+}
+
+void AudioEngine::recordWriterLoop() {
+    uint8_t batchBuffer[4096 * 6];
+    while (isRecording_.load() || recReadPos_.load(std::memory_order_acquire) != recWritePos_.load(std::memory_order_acquire)) {
+        if (recSplitRequested_.exchange(false)) {
+            closeCurrentChapterFile();
+            currentChapter_.fetch_add(1);
+            openNextChapterFile();
+        }
+
+        size_t r = recReadPos_.load(std::memory_order_relaxed);
+        size_t w = recWritePos_.load(std::memory_order_acquire);
+        size_t available = (w >= r) ? (w - r) : (kRecRingCapacity - r + w);
+
+        if (available == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+
+        size_t toWrite = std::min(available, size_t{4096});
+        size_t byteOffset = 0;
+        for (size_t i = 0; i < toWrite; ++i) {
+            float s = recRingBuffer_[(r + i) % kRecRingCapacity];
+            int32_t pcm24 = static_cast<int32_t>(std::clamp(s, -1.0f, 1.0f) * 8388607.0f);
+            uint8_t b0 = static_cast<uint8_t>(pcm24 & 0xFF);
+            uint8_t b1 = static_cast<uint8_t>((pcm24 >> 8) & 0xFF);
+            uint8_t b2 = static_cast<uint8_t>((pcm24 >> 16) & 0xFF);
+            batchBuffer[byteOffset++] = b0;
+            batchBuffer[byteOffset++] = b1;
+            batchBuffer[byteOffset++] = b2;
+            batchBuffer[byteOffset++] = b0;
+            batchBuffer[byteOffset++] = b1;
+            batchBuffer[byteOffset++] = b2;
+        }
+
+        recReadPos_.store((r + toWrite) % kRecRingCapacity, std::memory_order_release);
+
+        if (wavFile_.is_open()) {
+            wavFile_.write(reinterpret_cast<const char*>(batchBuffer), byteOffset);
+            dataBytesWritten_ += static_cast<uint32_t>(byteOffset);
+            recordedFramesInChapter_ += static_cast<int64_t>(toWrite);
+
+            if (recordedFramesInChapter_ >= maxFramesPerChapter_) {
+                closeCurrentChapterFile();
+                currentChapter_.fetch_add(1);
+                openNextChapterFile();
+            }
+        }
+    }
 }
 
 void AudioEngine::openNextChapterFile() {
@@ -472,6 +529,7 @@ void AudioEngine::openNextChapterFile() {
 
 void AudioEngine::closeCurrentChapterFile() {
     if (wavFile_.is_open()) {
+        wavFile_.flush();
         wavFile_.seekp(0, std::ios::beg);
         writeWavHeader(wavFile_, dataBytesWritten_);
         wavFile_.close();
@@ -507,9 +565,13 @@ void AudioEngine::writeWavHeader(std::ofstream& file, uint32_t dataSize) {
 oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) {
     float* outBuffer = static_cast<float*>(audioData);
     std::vector<float> inBuffer(numFrames, 0.0f);
+    int32_t actualInFrames = 0;
 
     if (inStream_ && inputActive_.load()) {
-        inStream_->read(inBuffer.data(), numFrames, 0);
+        auto readRes = inStream_->read(inBuffer.data(), numFrames, 0);
+        if (readRes) {
+            actualInFrames = std::clamp(readRes.value(), 0, numFrames);
+        }
     }
 
     float maxRawPeak = 0.0f;
@@ -527,8 +589,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
     float metroVol = metroVolume_.load();
     float outCeiling = outputCeilingLinear_.load();
     bool outEnabled = outputActive_.load();
+    bool recEnabled = isRecording_.load();
 
-    // Reset manual instantâneo do Tempo 1
     if (phaseResetRequested_.exchange(false)) {
         sampleCounter_ = 0;
         beatCounter_ = 0;
@@ -539,7 +601,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         currentClickGain_ = accentFirst ? 0.72f : 0.62f;
     }
 
-    // Nudge de fase em ms
     int64_t nudge = pendingNudgeSamples_.exchange(0);
     if (nudge != 0) {
         sampleCounter_ += nudge;
@@ -559,70 +620,65 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
     int64_t loopEnd = vsLoopEndFrame_.load();
     bool beatSync = vsBeatSyncEnabled_.load();
 
+    size_t localRecW = recWritePos_.load(std::memory_order_relaxed);
+    size_t localRecR = recReadPos_.load(std::memory_order_acquire);
+
     for (int i = 0; i < numFrames; ++i) {
         currentTrimLinear_ += 0.005f * (targetTrim - currentTrimLinear_);
 
-        float rawIn = inBuffer[i];
-        float absRaw = std::fabs(rawIn);
-        if (absRaw > maxRawPeak) maxRawPeak = absRaw;
+        bool hasValidInputSample = (i < actualInFrames);
+        float processedIn = 0.0f;
 
-        if (tMode > 0 && inputActive_.load()) {
-            int wp = tunerWritePos_.load(std::memory_order_relaxed);
-            tunerRing_[wp] = rawIn;
-            tunerWritePos_.store((wp + 1) % kTunerBufferSize, std::memory_order_relaxed);
+        if (hasValidInputSample) {
+            float rawIn = inBuffer[i];
+            float absRaw = std::fabs(rawIn);
+            if (absRaw > maxRawPeak) maxRawPeak = absRaw;
 
-            if (tMode == 2) {
-                if (drumCooldownSamples_ > 0) drumCooldownSamples_--;
-                if (absRaw > 0.12f && drumCooldownSamples_ == 0 && drumCaptureCountdown_ < 0) {
-                    drumCaptureCountdown_ = 2200;
-                    drumCooldownSamples_ = 12000;
-                }
-                if (drumCaptureCountdown_ > 0) {
-                    drumCaptureCountdown_--;
-                } else if (drumCaptureCountdown_ == 0) {
-                    drumCaptureCountdown_ = -1;
-                    float local[kTunerBufferSize];
-                    int curWp = tunerWritePos_.load(std::memory_order_relaxed);
-                    for (int k = 0; k < kTunerBufferSize; ++k) {
-                        local[k] = tunerRing_[(curWp + k) % kTunerBufferSize];
+            if (tMode > 0) {
+                int wp = tunerWritePos_.load(std::memory_order_relaxed);
+                tunerRing_[wp] = rawIn;
+                tunerWritePos_.store((wp + 1) % kTunerBufferSize, std::memory_order_relaxed);
+
+                if (tMode == 2) {
+                    if (drumCooldownSamples_ > 0) drumCooldownSamples_--;
+                    if (absRaw > 0.12f && drumCooldownSamples_ == 0 && drumCaptureCountdown_ < 0) {
+                        drumCaptureCountdown_ = 2200;
+                        drumCooldownSamples_ = 12000;
                     }
-                    constexpr int kDecim = kTunerBufferSize / 2;
-                    float decim[kDecim];
-                    for (int k = 0; k < kDecim; ++k) {
-                        decim[k] = 0.5f * (local[k * 2] + local[k * 2 + 1]);
-                    }
-                    float hz = computePitchYin(decim, kDecim, kSampleRate / 2.0f, 38.0f, 450.0f);
-                    if (hz > 35.0f) {
-                        lastDrumHz_.store(hz);
+                    if (drumCaptureCountdown_ > 0) {
+                        drumCaptureCountdown_--;
+                    } else if (drumCaptureCountdown_ == 0) {
+                        drumCaptureCountdown_ = -1;
+                        float local[kTunerBufferSize];
+                        int curWp = tunerWritePos_.load(std::memory_order_relaxed);
+                        for (int k = 0; k < kTunerBufferSize; ++k) {
+                            local[k] = tunerRing_[(curWp + k) % kTunerBufferSize];
+                        }
+                        constexpr int kDecim = kTunerBufferSize / 2;
+                        float decim[kDecim];
+                        for (int k = 0; k < kDecim; ++k) {
+                            decim[k] = 0.5f * (local[k * 2] + local[k * 2 + 1]);
+                        }
+                        float hz = computePitchYin(decim, kDecim, kSampleRate / 2.0f, 38.0f, 450.0f);
+                        if (hz > 35.0f) {
+                            lastDrumHz_.store(hz);
+                        }
                     }
                 }
             }
-        }
 
-        float processedIn = rawIn * currentTrimLinear_;
-        if (dspLock.owns_lock()) {
-            processedIn = processChannelStrip(processedIn);
-        }
-        processedIn = brickwallLimiter(processedIn, 0.966f);
+            processedIn = rawIn * currentTrimLinear_;
+            if (dspLock.owns_lock()) {
+                processedIn = processChannelStrip(processedIn);
+            }
+            processedIn = brickwallLimiter(processedIn, 0.966f);
 
-        if (isRecording_.load()) {
-            std::lock_guard<std::mutex> recLock(recordMutex_);
-            if (wavFile_.is_open()) {
-                int32_t pcm24 = static_cast<int32_t>(std::clamp(processedIn, -1.0f, 1.0f) * 8388607.0f);
-                uint8_t bytes[3] = {
-                    static_cast<uint8_t>(pcm24 & 0xFF),
-                    static_cast<uint8_t>((pcm24 >> 8) & 0xFF),
-                    static_cast<uint8_t>((pcm24 >> 16) & 0xFF)
-                };
-                wavFile_.write(reinterpret_cast<const char*>(bytes), 3);
-                wavFile_.write(reinterpret_cast<const char*>(bytes), 3);
-                dataBytesWritten_ += 6;
-                recordedFramesInChapter_++;
-
-                if (recordedFramesInChapter_ >= maxFramesPerChapter_) {
-                    closeCurrentChapterFile();
-                    currentChapter_.fetch_add(1);
-                    openNextChapterFile();
+            // Envia apenas amostras reais capturadas para o Ring Buffer de gravação (zero disk I/O aqui!)
+            if (recEnabled) {
+                size_t nextW = (localRecW + 1) % kRecRingCapacity;
+                if (nextW != localRecR) {
+                    recRingBuffer_[localRecW] = processedIn;
+                    localRecW = nextW;
                 }
             }
         }
@@ -673,7 +729,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             }
         }
 
-        // --- METRÔNOMO COM COMPASSOS, FIGURAS RÍTMICAS E ACENTO OPCIONAL ---
+        // --- METRÔNOMO ---
         float clickSample = 0.0f;
         if (metroActive_.load()) {
             if (sampleCounter_ % samplesPerTick == 0) {
@@ -690,13 +746,11 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
                     }
                 } else {
                     if (isOffbeatMode) {
-                        // Contratempo ("e" do compasso)
                         clickMaxEnvSamples_ = 1000;
                         clickEnvSamples_ = 1000;
                         currentClickFreq_ = 1320.0f;
                         currentClickGain_ = 0.62f;
                     } else {
-                        // Subdivisões (1/8, Tercina, 1/16)
                         clickMaxEnvSamples_ = 650;
                         clickEnvSamples_ = 650;
                         currentClickFreq_ = 1280.0f;
@@ -723,7 +777,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             testSample = (static_cast<float>(noiseSeed_ >> 9) / 4194304.0f - 1.0f) * 0.18f;
         }
 
-        // --- MATRIZ DE ROTEAMENTO L / R ---
+        // --- MATRIZ L / R ---
         if (!outEnabled) {
             outBuffer[i * 2] = 0.0f;
             outBuffer[i * 2 + 1] = 0.0f;
@@ -731,7 +785,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
             float outL = 0.0f;
             float outR = 0.0f;
 
-            if (!monitorInputMute_.load() && inputActive_.load()) {
+            if (!monitorInputMute_.load() && hasValidInputSample) {
                 outL += processedIn;
                 outR += processedIn;
             }
@@ -760,12 +814,20 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, vo
         }
     }
 
+    if (recEnabled) {
+        recWritePos_.store(localRecW, std::memory_order_release);
+    }
+
     if (vsLock.owns_lock()) {
         vsPlayhead_.store(playhead);
     }
 
-    float peakDb = (inputActive_.load() && maxRawPeak > 1e-6f) ? 20.0f * std::log10(maxRawPeak) : -96.0f;
-    inputPeakDb_.store(peakDb);
+    if (actualInFrames > 0) {
+        float peakDb = (maxRawPeak > 1e-6f) ? 20.0f * std::log10(maxRawPeak) : -96.0f;
+        inputPeakDb_.store(peakDb);
+    } else if (!inputActive_.load()) {
+        inputPeakDb_.store(-96.0f);
+    }
 
     return oboe::DataCallbackResult::Continue;
 }
