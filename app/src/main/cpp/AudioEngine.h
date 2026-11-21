@@ -7,16 +7,15 @@
 #include <fstream>
 #include <mutex>
 #include <cmath>
+#include <cstdint>
 
-// Destinos da Matriz de Roteamento (Hard-Mute matemático)
 enum class RouteTarget : int {
     MUTE = 0,
     ONLY_L = 1,   // Retorno de ouvido (Fone)
     ONLY_R = 2,   // Saída para Behringer XR12 / PA
-    BOTH_LR = 3   // Estéreo (Estudo)
+    BOTH_LR = 3   // Estéreo
 };
 
-// Filtro Biquad IIR para HPF e EQ Paramétrico 5 Bandas
 struct BiquadFilter {
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     float z1 = 0.0f, z2 = 0.0f;
@@ -31,6 +30,7 @@ struct BiquadFilter {
     void reset() { z1 = 0.0f; z2 = 0.0f; }
     void setHighPass(float sampleRate, float freq, float q = 0.707f);
     void setPeaking(float sampleRate, float freq, float q, float gainDb);
+    void setLowPass(float sampleRate, float freq, float q = 0.707f);
 };
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
@@ -42,26 +42,46 @@ public:
     bool startEngine(int inputDeviceId, int outputDeviceId);
     void stopEngine();
 
-    // Controles do Channel Strip (Entrada Bus 2 via Joyo Momix)
+    // Channel Strip (Entrada Bus 2 via Joyo Momix)
     void setInputTrimDb(float db);
     void setPhaseInvert(bool invert);
+    void setNoiseGate(float thresholdDb, float releaseMs);
     void setHpfFreq(float freqHz);
     void setEqBand(int bandIndex, float freq, float q, float gainDb);
     void setCompressor(float thresholdDb, float ratio, float makeupDb);
-    void setMonitorInputMute(bool mute); // Evita eco analógico da Momix
+    void setMonitorInputMute(bool mute);
 
-    // Matriz de Roteamento & Metrônomo
+    // Roteamento, Metrônomo e Auto-Sync
     void setClickRoute(int routeTarget);
     void setVsRoute(int routeTarget);
     void setMetronome(bool active, float bpm, int beatsPerBar);
-    void setTestTone(int mode); // 0=Off, 1=1kHz, 2=PinkNoise
+    void resetClickPhase(); // Botão "Travar Tempo 1 Agora"
+    void setTestTone(int mode);
 
-    // Gravação em Capítulos estilo GoPro (WAV 48kHz / 24-bit)
+    // Player de VS Nativo (Zero Latência + Auto-Sync PLL)
+    void loadVsTrack(const int16_t* interleavedStereo, int64_t totalFrames, int sourceSampleRate);
+    void unloadVsTrack();
+    void setVsPlayback(bool playing);
+    void seekVsSeconds(float seconds);
+    void setVsVolume(float volume);
+    void setVsSpeed(float speed);
+    void setVsLoop(bool enabled, float startSec, float endSec);
+    void setVsBeatSync(bool enabled);
+
+    float getVsPositionSec() const;
+    float getVsDurationSec() const;
+    bool isVsPlaying() const { return vsPlaying_.load(); }
+
+    // Afinador Nativo (0 = Desligado, 1 = Cordas/Cromático, 2 = Bateria Hz)
+    void setTunerMode(int mode);
+    float getDetectedPitchHz();
+
+    // Gravação em Capítulos (WAV 48kHz / 24-bit)
     bool startRecording(const std::string& baseDir, const std::string& sessionName, int chapterMinutes);
-    void splitNewChapter(); // Botão "Nova Música" ao vivo
+    void splitNewChapter();
     void stopRecording();
 
-    // Telemetria em tempo real para a UI (True-Peak dBFS e Redução de Ganho)
+    // Telemetria UI
     float getInputPeakDb() const { return inputPeakDb_.load(); }
     float getGainReductionDb() const { return gainReductionDb_.load(); }
     int getCurrentChapter() const { return currentChapter_.load(); }
@@ -79,11 +99,16 @@ private:
     std::atomic<bool> isRunning_{false};
     std::atomic<bool> usbActive_{false};
 
-    // Parâmetros DSP suavizados (sem estalos)
+    // DSP Entrada
     std::atomic<float> targetTrimLinear_{1.0f};
     float currentTrimLinear_{1.0f};
     std::atomic<bool> phaseInvert_{false};
     std::atomic<bool> monitorInputMute_{true};
+
+    // Noise Gate
+    std::atomic<float> gateThreshLinear_{0.0001f}; // -80 dB padrão (aberto)
+    std::atomic<float> gateReleaseCoeff_{0.0005f};
+    float gateEnvelope_{1.0f};
 
     BiquadFilter hpfFilter_;
     BiquadFilter eqBands_[5];
@@ -101,11 +126,40 @@ private:
     std::atomic<bool> metroActive_{false};
     std::atomic<float> metroBpm_{120.0f};
     std::atomic<int> metroBeats_{4};
+    std::atomic<bool> phaseResetRequested_{false};
     int64_t sampleCounter_{0};
     int beatCounter_{0};
     int clickEnvSamples_{0};
 
-    // Gerador de Tom de Teste
+    // Buffer e Estado do Player de VS Nativo
+    std::mutex vsMutex_;
+    std::vector<int16_t> vsBuffer_; // Interleaved Stereo 48kHz
+    std::atomic<int64_t> vsTotalFrames_{0};
+    std::atomic<double> vsPlayhead_{0.0};
+    std::atomic<bool> vsPlaying_{false};
+    std::atomic<float> vsVolume_{0.85f};
+    std::atomic<float> vsSpeed_{1.0f};
+    std::atomic<bool> vsLoopEnabled_{false};
+    std::atomic<int64_t> vsLoopStartFrame_{0};
+    std::atomic<int64_t> vsLoopEndFrame_{0};
+    std::atomic<bool> vsBeatSyncEnabled_{true};
+
+    // Seguidor de Batida em Tempo Real (Onset + PLL)
+    BiquadFilter vsBeatLowPass_;
+    float beatFastEnv_{0.0f};
+    float beatSlowEnv_{0.001f};
+    int beatLockoutSamples_{0};
+
+    // Afinador de Cordas e Bateria (Ring Buffer 4096 samples @ 48kHz)
+    static constexpr int kTunerBufferSize = 4096;
+    std::atomic<int> tunerMode_{0};
+    float tunerRing_[kTunerBufferSize]{};
+    std::atomic<int> tunerWritePos_{0};
+    std::atomic<float> lastDrumHz_{0.0f};
+    int drumCaptureCountdown_{-1};
+    int drumCooldownSamples_{0};
+
+    // Tom de Teste
     std::atomic<int> testToneMode_{0};
     float tonePhase_{0.0f};
     uint32_t noiseSeed_{22222};
@@ -114,12 +168,12 @@ private:
     std::atomic<float> inputPeakDb_{-96.0f};
     std::atomic<float> gainReductionDb_{0.0f};
 
-    // Gravação em Capítulos (GoPro Style)
+    // Gravação em Capítulos
     std::atomic<bool> isRecording_{false};
     std::atomic<int> currentChapter_{1};
     std::string recordBaseDir_;
     std::string recordSessionName_;
-    int64_t maxFramesPerChapter_{48000 * 60 * 15}; // 15 min padrão
+    int64_t maxFramesPerChapter_{48000 * 60 * 15};
     int64_t recordedFramesInChapter_{0};
     uint32_t dataBytesWritten_{0};
     std::ofstream wavFile_;
@@ -130,4 +184,5 @@ private:
     void writeWavHeader(std::ofstream& file, uint32_t dataSize);
     float processChannelStrip(float sample);
     float hardLimiter(float sample);
+    float computePitchYin(const float* samples, int count, float sampleRate, float minHz, float maxHz);
 };
