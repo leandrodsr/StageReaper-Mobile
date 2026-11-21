@@ -6,6 +6,7 @@
 #include <string>
 #include <fstream>
 #include <mutex>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 
@@ -78,7 +79,7 @@ public:
     void setTunerMode(int mode);
     float getDetectedPitchHz();
 
-    // Gravação em Capítulos (WAV 48kHz / 24-bit)
+    // Gravação em Capítulos (WAV 48kHz / 24-bit sem bloqueio de disco)
     bool startRecording(const std::string& baseDir, const std::string& sessionName, int chapterMinutes);
     void splitNewChapter();
     void stopRecording();
@@ -130,7 +131,7 @@ private:
     std::atomic<bool> metroActive_{false};
     std::atomic<float> metroBpm_{120.0f};
     std::atomic<int> metroBeats_{4};
-    std::atomic<int> metroSubdivision_{1}; // 1=1/4, 2=1/8, 3=Tercina, 4=1/16, 5=Contratempo
+    std::atomic<int> metroSubdivision_{1};
     std::atomic<bool> metroAccentFirst_{true};
     std::atomic<float> metroVolume_{0.75f};
     std::atomic<bool> phaseResetRequested_{false};
@@ -180,7 +181,14 @@ private:
     std::atomic<float> inputPeakDb_{-96.0f};
     std::atomic<float> gainReductionDb_{0.0f};
 
-    // Gravação em Capítulos
+    // Gravação Assíncrona sem Estalos (Ring Buffer -> Writer Thread)
+    static constexpr size_t kRecRingCapacity = 48000 * 6; // 6 segundos de folga
+    std::vector<float> recRingBuffer_;
+    std::atomic<size_t> recWritePos_{0};
+    std::atomic<size_t> recReadPos_{0};
+    std::atomic<bool> recSplitRequested_{false};
+    std::thread recWriterThread_;
+
     std::atomic<bool> isRecording_{false};
     std::atomic<int> currentChapter_{1};
     std::string recordBaseDir_;
@@ -189,8 +197,8 @@ private:
     int64_t recordedFramesInChapter_{0};
     uint32_t dataBytesWritten_{0};
     std::ofstream wavFile_;
-    std::mutex recordMutex_;
 
+    void recordWriterLoop();
     void openNextChapterFile();
     void closeCurrentChapterFile();
     void writeWavHeader(std::ofstream& file, uint32_t dataSize);
