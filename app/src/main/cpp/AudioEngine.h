@@ -39,10 +39,10 @@ public:
     AudioEngine();
     ~AudioEngine();
 
-    bool startEngine(int inputDeviceId, int outputDeviceId);
+    bool startEngine(int inputDeviceId, int outputDeviceId, bool isOutputUsb);
     void stopEngine();
 
-    // Channel Strip (Entrada Bus 2 via Joyo Momix)
+    // Channel Strip (Entrada via Joyo Momix)
     void setInputTrimDb(float db);
     void setPhaseInvert(bool invert);
     void setNoiseGate(float thresholdDb, float releaseMs);
@@ -50,15 +50,17 @@ public:
     void setEqBand(int bandIndex, float freq, float q, float gainDb);
     void setCompressor(float thresholdDb, float ratio, float makeupDb);
     void setMonitorInputMute(bool mute);
+    void setOutputLimiterDb(float ceilingDb);
 
     // Roteamento, Metrônomo e Auto-Sync
     void setClickRoute(int routeTarget);
     void setVsRoute(int routeTarget);
-    void setMetronome(bool active, float bpm, int beatsPerBar);
-    void resetClickPhase(); // Botão "Travar Tempo 1 Agora"
+    void setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, float volume);
+    void resetClickPhase();
+    void nudgeClickPhaseMs(float deltaMs);
     void setTestTone(int mode);
 
-    // Player de VS Nativo (Zero Latência + Auto-Sync PLL)
+    // Player de VS Nativo
     void loadVsTrack(const int16_t* interleavedStereo, int64_t totalFrames, int sourceSampleRate);
     void unloadVsTrack();
     void setVsPlayback(bool playing);
@@ -99,14 +101,15 @@ private:
     std::atomic<bool> isRunning_{false};
     std::atomic<bool> usbActive_{false};
 
-    // DSP Entrada
+    // DSP Entrada e Proteção
     std::atomic<float> targetTrimLinear_{1.0f};
     float currentTrimLinear_{1.0f};
     std::atomic<bool> phaseInvert_{false};
     std::atomic<bool> monitorInputMute_{true};
+    std::atomic<float> outputCeilingLinear_{0.966f}; // -0.3 dBFS padrão
 
     // Noise Gate
-    std::atomic<float> gateThreshLinear_{0.0001f}; // -80 dB padrão (aberto)
+    std::atomic<float> gateThreshLinear_{0.0001f};
     std::atomic<float> gateReleaseCoeff_{0.0005f};
     float gateEnvelope_{1.0f};
 
@@ -126,14 +129,21 @@ private:
     std::atomic<bool> metroActive_{false};
     std::atomic<float> metroBpm_{120.0f};
     std::atomic<int> metroBeats_{4};
+    std::atomic<int> metroSubdivision_{1}; // 1=1/4, 2=1/8, 3=Tercina, 4=1/16
+    std::atomic<float> metroVolume_{0.75f};
     std::atomic<bool> phaseResetRequested_{false};
+    std::atomic<int64_t> pendingNudgeSamples_{0};
     int64_t sampleCounter_{0};
     int beatCounter_{0};
+    int subBeatCounter_{0};
     int clickEnvSamples_{0};
+    int clickMaxEnvSamples_{1200};
+    float currentClickFreq_{950.0f};
+    float currentClickGain_{0.6f};
 
     // Buffer e Estado do Player de VS Nativo
     std::mutex vsMutex_;
-    std::vector<int16_t> vsBuffer_; // Interleaved Stereo 48kHz
+    std::vector<int16_t> vsBuffer_;
     std::atomic<int64_t> vsTotalFrames_{0};
     std::atomic<double> vsPlayhead_{0.0};
     std::atomic<bool> vsPlaying_{false};
@@ -142,7 +152,7 @@ private:
     std::atomic<bool> vsLoopEnabled_{false};
     std::atomic<int64_t> vsLoopStartFrame_{0};
     std::atomic<int64_t> vsLoopEndFrame_{0};
-    std::atomic<bool> vsBeatSyncEnabled_{true};
+    std::atomic<bool> vsBeatSyncEnabled_{false}; // Desligado por padrão para evitar deriva em contratempos
 
     // Seguidor de Batida em Tempo Real (Onset + PLL)
     BiquadFilter vsBeatLowPass_;
@@ -150,7 +160,7 @@ private:
     float beatSlowEnv_{0.001f};
     int beatLockoutSamples_{0};
 
-    // Afinador de Cordas e Bateria (Ring Buffer 4096 samples @ 48kHz)
+    // Afinador de Cordas e Bateria
     static constexpr int kTunerBufferSize = 4096;
     std::atomic<int> tunerMode_{0};
     float tunerRing_[kTunerBufferSize]{};
@@ -183,6 +193,6 @@ private:
     void closeCurrentChapterFile();
     void writeWavHeader(std::ofstream& file, uint32_t dataSize);
     float processChannelStrip(float sample);
-    float hardLimiter(float sample);
+    float brickwallLimiter(float sample, float ceiling);
     float computePitchYin(const float* samples, int count, float sampleRate, float minHz, float maxHz);
 };
