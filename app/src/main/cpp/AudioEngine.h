@@ -39,10 +39,10 @@ public:
     AudioEngine();
     ~AudioEngine();
 
-    bool startEngine(int inputDeviceId, int outputDeviceId, bool isOutputUsb);
+    bool startEngine(int inputDeviceId, bool inputEnabled, int outputDeviceId, bool outputEnabled, bool isOutputUsb);
     void stopEngine();
 
-    // Channel Strip (Entrada via Joyo Momix)
+    // Channel Strip (Entrada)
     void setInputTrimDb(float db);
     void setPhaseInvert(bool invert);
     void setNoiseGate(float thresholdDb, float releaseMs);
@@ -55,7 +55,7 @@ public:
     // Roteamento, Metrônomo e Auto-Sync
     void setClickRoute(int routeTarget);
     void setVsRoute(int routeTarget);
-    void setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, float volume);
+    void setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, bool accentFirstBeat, float volume);
     void resetClickPhase();
     void nudgeClickPhaseMs(float deltaMs);
     void setTestTone(int mode);
@@ -87,7 +87,7 @@ public:
     float getInputPeakDb() const { return inputPeakDb_.load(); }
     float getGainReductionDb() const { return gainReductionDb_.load(); }
     int getCurrentChapter() const { return currentChapter_.load(); }
-    bool isUsbConnected() const { return usbActive_.load(); }
+    int getCurrentBeat() const { return currentBeatDisplay_.load(); }
 
     // Callbacks Oboe
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) override;
@@ -99,14 +99,15 @@ private:
 
     static constexpr int32_t kSampleRate = 48000;
     std::atomic<bool> isRunning_{false};
-    std::atomic<bool> usbActive_{false};
+    std::atomic<bool> inputActive_{false};
+    std::atomic<bool> outputActive_{true};
 
     // DSP Entrada e Proteção
     std::atomic<float> targetTrimLinear_{1.0f};
     float currentTrimLinear_{1.0f};
     std::atomic<bool> phaseInvert_{false};
     std::atomic<bool> monitorInputMute_{true};
-    std::atomic<float> outputCeilingLinear_{0.966f}; // -0.3 dBFS padrão
+    std::atomic<float> outputCeilingLinear_{0.966f};
 
     // Noise Gate
     std::atomic<float> gateThreshLinear_{0.0001f};
@@ -129,16 +130,17 @@ private:
     std::atomic<bool> metroActive_{false};
     std::atomic<float> metroBpm_{120.0f};
     std::atomic<int> metroBeats_{4};
-    std::atomic<int> metroSubdivision_{1}; // 1=1/4, 2=1/8, 3=Tercina, 4=1/16
+    std::atomic<int> metroSubdivision_{1}; // 1=1/4, 2=1/8, 3=Tercina, 4=1/16, 5=Contratempo
+    std::atomic<bool> metroAccentFirst_{true};
     std::atomic<float> metroVolume_{0.75f};
     std::atomic<bool> phaseResetRequested_{false};
     std::atomic<int64_t> pendingNudgeSamples_{0};
     int64_t sampleCounter_{0};
     int beatCounter_{0};
-    int subBeatCounter_{0};
+    std::atomic<int> currentBeatDisplay_{0};
     int clickEnvSamples_{0};
     int clickMaxEnvSamples_{1200};
-    float currentClickFreq_{950.0f};
+    float currentClickFreq_{980.0f};
     float currentClickGain_{0.6f};
 
     // Buffer e Estado do Player de VS Nativo
@@ -152,7 +154,7 @@ private:
     std::atomic<bool> vsLoopEnabled_{false};
     std::atomic<int64_t> vsLoopStartFrame_{0};
     std::atomic<int64_t> vsLoopEndFrame_{0};
-    std::atomic<bool> vsBeatSyncEnabled_{false}; // Desligado por padrão para evitar deriva em contratempos
+    std::atomic<bool> vsBeatSyncEnabled_{false};
 
     // Seguidor de Batida em Tempo Real (Onset + PLL)
     BiquadFilter vsBeatLowPass_;
