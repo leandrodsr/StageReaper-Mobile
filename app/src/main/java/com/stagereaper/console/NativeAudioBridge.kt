@@ -14,12 +14,36 @@ object NativeAudioBridge {
     external fun stopEngine()
     external fun setInputTrimDb(db: Float)
     external fun setPhaseInvert(invert: Boolean)
+    external fun setNoiseGate(threshDb: Float, releaseMs: Float)
     external fun setHpfFreq(freq: Float)
     external fun setEqBand(idx: Int, freq: Float, q: Float, gain: Float)
     external fun setCompressor(thresh: Float, ratio: Float, makeup: Float)
+
+    // Roteamento, Click e Auto-Sync
     external fun setClickRoute(route: Int)
+    external fun setVsRoute(route: Int)
     external fun setMetronome(active: Boolean, bpm: Float, beats: Int)
+    external fun resetClickPhase()
     external fun setTestTone(mode: Int)
+
+    // Player de VS Nativo C++
+    external fun loadVsTrack(pcmStereo: ShortArray, sourceSampleRate: Int)
+    external fun unloadVsTrack()
+    external fun setVsPlayback(playing: Boolean)
+    external fun seekVsSeconds(seconds: Float)
+    external fun setVsVolume(volume: Float)
+    external fun setVsSpeed(speed: Float)
+    external fun setVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
+    external fun setVsBeatSync(enabled: Boolean)
+    external fun getVsPositionSec(): Float
+    external fun getVsDurationSec(): Float
+    external fun isVsPlaying(): Boolean
+
+    // Afinador de Cordas (1) e Bateria (2)
+    external fun setTunerMode(mode: Int)
+    external fun getDetectedPitchHz(): Float
+
+    // Gravador WAV 24-bit
     external fun startRecording(dir: String, name: String, mins: Int): Boolean
     external fun splitNewChapter()
     external fun stopRecording()
@@ -27,7 +51,6 @@ object NativeAudioBridge {
     external fun getGainReductionDb(): Float
     external fun getCurrentChapter(): Int
 
-    // Deteta automaticamente a Joyo Momix / Interface USB ligada no Galaxy S25
     fun findUsbAudioDevices(context: Context): Pair<Int, Int> {
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
