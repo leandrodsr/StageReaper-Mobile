@@ -312,7 +312,6 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Mantém a tela sempre acesa no ensaio/palco
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val permsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
@@ -397,7 +396,6 @@ fun StageReaperApp() {
                 lastClipTimeMs = now
                 clipLatched = true
             } else if (clipLatched && (now - lastClipTimeMs) > 2000L) {
-                // Auto-reset do indicador CLIP! após 2 segundos
                 clipLatched = false
             }
             grDb = NativeAudioBridge.getGainReductionDb()
@@ -1375,7 +1373,7 @@ fun SetlistTab(
 
         if (song != null) {
             HorizontalDivider(color = Color.DarkGray)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("${song.title} (${song.bpm} BPM)", color = Color(0xFFFFEA00), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 if (!stageLocked) {
                     OutlinedButton(onClick = { fontSp = (fontSp - 2f).coerceAtLeast(14f) }) { Text("A-") }
