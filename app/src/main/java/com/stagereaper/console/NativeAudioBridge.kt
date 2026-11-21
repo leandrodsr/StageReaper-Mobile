@@ -21,6 +21,7 @@ object NativeAudioBridge {
     external fun stopEngine()
     external fun setInputTrimDb(db: Float)
     external fun setPhaseInvert(invert: Boolean)
+    external fun setMonitorInputMute(mute: Boolean)
     external fun setNoiseGate(threshDb: Float, releaseMs: Float)
     external fun setHpfFreq(freq: Float)
     external fun setEqBand(idx: Int, freq: Float, q: Float, gain: Float)
@@ -85,17 +86,17 @@ object NativeAudioBridge {
         }
 
         return when (outputMode) {
-            1 -> { // Bluetooth forçado
+            1 -> {
                 if (btOut != null) {
                     OutputRouteOption(1, btOut.id, "BT: ${btOut.productName}", false)
                 } else {
                     OutputRouteOption(1, 0, "Bluetooth (Desconectado)", false)
                 }
             }
-            2 -> { // Alto-falante do S25
+            2 -> {
                 OutputRouteOption(2, speakerOut?.id ?: 0, "Alto-falante S25", false)
             }
-            else -> { // 0 = USB Momix / XR12 (Padrão Palco)
+            else -> {
                 if (usbOut != null) {
                     OutputRouteOption(0, usbOut.id, "USB: ${usbOut.productName}", true)
                 } else if (btOut != null) {
