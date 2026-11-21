@@ -7,9 +7,9 @@ static AudioEngine* gEngine = nullptr;
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint inId, jint outId, jboolean isOutputUsb) {
+Java_com_stagereaper_console_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint inId, jboolean inEnabled, jint outId, jboolean outEnabled, jboolean isOutputUsb) {
     if (!gEngine) gEngine = new AudioEngine();
-    return gEngine->startEngine(inId, outId, isOutputUsb);
+    return gEngine->startEngine(inId, inEnabled, outId, outEnabled, isOutputUsb);
 }
 
 JNIEXPORT void JNICALL
@@ -68,8 +68,8 @@ Java_com_stagereaper_console_NativeAudioBridge_setVsRoute(JNIEnv*, jobject, jint
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_setMetronome(JNIEnv*, jobject, jboolean active, jfloat bpm, jint beats, jint subdivision, jfloat volume) {
-    if (gEngine) gEngine->setMetronome(active, bpm, beats, subdivision, volume);
+Java_com_stagereaper_console_NativeAudioBridge_setMetronome(JNIEnv*, jobject, jboolean active, jfloat bpm, jint beats, jint subdivision, jboolean accentFirst, jfloat volume) {
+    if (gEngine) gEngine->setMetronome(active, bpm, beats, subdivision, accentFirst, volume);
 }
 
 JNIEXPORT void JNICALL
@@ -192,6 +192,11 @@ Java_com_stagereaper_console_NativeAudioBridge_getGainReductionDb(JNIEnv*, jobje
 JNIEXPORT jint JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_getCurrentChapter(JNIEnv*, jobject) {
     return gEngine ? gEngine->getCurrentChapter() : 1;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_getCurrentBeat(JNIEnv*, jobject) {
+    return gEngine ? gEngine->getCurrentBeat() : 0;
 }
 
 }
