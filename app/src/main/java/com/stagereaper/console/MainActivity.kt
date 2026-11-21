@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -214,7 +215,6 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
             configure(fmt, null, null, 0); start()
         }
 
-        // Array primitivo (sem estourar RAM) com limite seguro de 6 minutos estéreo
         val maxSamples = sampleRate * 2 * 360
         var pcmBuffer = ShortArray(sampleRate * 2 * 60)
         var totalWritten = 0
@@ -277,7 +277,6 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
         val totalFrames = pcm.size / 2
         if (totalFrames < sampleRate) return@withContext DecodedVsData(pcm, sampleRate, 120)
 
-        // Estima BPM a partir do PCM decodificado (primeiros 20s)
         val win = (sampleRate * 0.02).toInt().coerceAtLeast(1)
         val maxFramesScan = minOf(totalFrames, sampleRate * 20)
         val env = FloatArray(maxFramesScan / win + 1)
@@ -313,6 +312,9 @@ suspend fun decodeAudioForNativeVs(context: Context, uri: Uri): DecodedVsData? =
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Mantém a tela sempre acesa no ensaio/palco
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
         val permsLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
         val permsToRequest = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
@@ -336,6 +338,7 @@ fun StageReaperApp() {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var fullscreenLyrics by remember { mutableStateOf(false) }
+    var stageLocked by remember { mutableStateOf(false) }
     var engineRunning by remember { mutableStateOf(false) }
     var fullStudioMode by remember { mutableStateOf(true) }
     var showVu by remember { mutableStateOf(true) }
@@ -354,12 +357,12 @@ fun StageReaperApp() {
     var sharedBeats by remember { mutableIntStateOf(4) }
     var metroOn by remember { mutableStateOf(false) }
 
-    // Estado persistente do Player de VS (mantém o som ao trocar de aba para ler letras)
     var vsTrackIdx by remember(currentBand.id) { mutableIntStateOf(0) }
     var vsLoadedTrackId by remember { mutableStateOf<String?>(null) }
 
     var peakDb by remember { mutableFloatStateOf(-96f) }
     var clipLatched by remember { mutableStateOf(false) }
+    var lastClipTimeMs by remember { mutableLongStateOf(0L) }
     var grDb by remember { mutableFloatStateOf(0f) }
     var chapter by remember { mutableIntStateOf(1) }
     var isRecording by remember { mutableStateOf(false) }
@@ -389,11 +392,19 @@ fun StageReaperApp() {
         while (engineRunning) {
             val p = NativeAudioBridge.getInputPeakDb()
             peakDb = p
-            if (p > -0.5f) clipLatched = true
+            val now = System.currentTimeMillis()
+            if (p > -0.5f) {
+                lastClipTimeMs = now
+                clipLatched = true
+            } else if (clipLatched && (now - lastClipTimeMs) > 2000L) {
+                // Auto-reset do indicador CLIP! após 2 segundos
+                clipLatched = false
+            }
             grDb = NativeAudioBridge.getGainReductionDb()
             chapter = NativeAudioBridge.getCurrentChapter()
             delay(if (fullStudioMode) 25L else 120L)
         }
+        clipLatched = false
     }
 
     LaunchedEffect(isRecording) {
@@ -601,7 +612,9 @@ fun StageReaperApp() {
             5 -> SetlistTab(
                 band = currentBand,
                 fullscreen = fullscreenLyrics,
-                onToggleFullscreen = { full: Boolean -> fullscreenLyrics = full },
+                stageLocked = stageLocked,
+                onToggleLocked = { stageLocked = it },
+                onToggleFullscreen = { full: Boolean -> fullscreenLyrics = full; if (!full) stageLocked = false },
                 metroOn = metroOn,
                 sharedBpm = sharedBpm,
                 onToggleClick = { applyClick(!metroOn, sharedBpm, sharedBeats) },
@@ -676,12 +689,14 @@ fun MixerTab(showRta: Boolean) {
     var gateDb by remember { mutableFloatStateOf(-80f) }
     var hpf by remember { mutableFloatStateOf(45f) }
     var low by remember { mutableFloatStateOf(0f) }
+    var lowMid by remember { mutableFloatStateOf(0f) }
     var mid by remember { mutableFloatStateOf(0f) }
+    var highMid by remember { mutableFloatStateOf(0f) }
     var high by remember { mutableFloatStateOf(0f) }
     var comp by remember { mutableFloatStateOf(-12f) }
 
     Column(Modifier.fillMaxWidth().background(Color(0xFF121212), RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("ENTRADA, GATE, EQUALIZADOR E COMPRESSOR", color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text("ENTRADA, GATE, EQ 5 BANDAS E COMPRESSOR", color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Ganho Entrada: ${"%.1f".format(trimDb)} dB", color = Color.White, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -700,15 +715,19 @@ fun MixerTab(showRta: Boolean) {
 
         if (showRta) {
             Box(Modifier.fillMaxWidth().height(30.dp).background(Color(0xFF101820), RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-                Text("Analisador de Espectro Ativo (20Hz - 20kHz)", color = Color(0xFF00E5FF), fontSize = 11.sp)
+                Text("Processamento DSP Nativo 48 kHz / 32-bit Float Ativo", color = Color(0xFF00E5FF), fontSize = 11.sp)
             }
         }
         HorizontalDivider(color = Color.DarkGray)
-        Text("Graves (80Hz): ${"%.1f".format(low)} dB", color = Color.White, fontSize = 13.sp)
+        Text("Sub / Graves (80Hz): ${"%.1f".format(low)} dB", color = Color.White, fontSize = 13.sp)
         Slider(value = low, onValueChange = { low = it; NativeAudioBridge.setEqBand(0, 80f, 1.2f, it) }, valueRange = -12f..12f)
+        Text("Grave-Médio / Corpo (250Hz): ${"%.1f".format(lowMid)} dB", color = Color.White, fontSize = 13.sp)
+        Slider(value = lowMid, onValueChange = { lowMid = it; NativeAudioBridge.setEqBand(1, 250f, 1.4f, it) }, valueRange = -12f..12f)
         Text("Médios (1kHz): ${"%.1f".format(mid)} dB", color = Color.White, fontSize = 13.sp)
         Slider(value = mid, onValueChange = { mid = it; NativeAudioBridge.setEqBand(2, 1000f, 1.4f, it) }, valueRange = -12f..12f)
-        Text("Agudos (10kHz): ${"%.1f".format(high)} dB", color = Color.White, fontSize = 13.sp)
+        Text("Presença / Ataque (3.5kHz): ${"%.1f".format(highMid)} dB", color = Color.White, fontSize = 13.sp)
+        Slider(value = highMid, onValueChange = { highMid = it; NativeAudioBridge.setEqBand(3, 3500f, 1.4f, it) }, valueRange = -12f..12f)
+        Text("Agudos / Brilho (10kHz): ${"%.1f".format(high)} dB", color = Color.White, fontSize = 13.sp)
         Slider(value = high, onValueChange = { high = it; NativeAudioBridge.setEqBand(4, 10000f, 1.0f, it) }, valueRange = -12f..12f)
         HorizontalDivider(color = Color.DarkGray)
         Text("Compressor Limite: ${"%.1f".format(comp)} dB", color = Color(0xFFFFD600), fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -1093,7 +1112,7 @@ fun VsPlayerTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TunerTab(engineRunning: Boolean, onEnsureEngine: () -> Boolean) {
-    var mode by remember { mutableIntStateOf(1) } // 1 = Cordas, 2 = Bateria (Hz)
+    var mode by remember { mutableIntStateOf(1) }
     var detectedHz by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(mode, engineRunning) {
@@ -1297,6 +1316,8 @@ fun RecordingsTab() {
 fun SetlistTab(
     band: BandProfile,
     fullscreen: Boolean,
+    stageLocked: Boolean,
+    onToggleLocked: (Boolean) -> Unit,
     onToggleFullscreen: (Boolean) -> Unit,
     metroOn: Boolean,
     sharedBpm: Float,
@@ -1311,14 +1332,22 @@ fun SetlistTab(
     var fontSp by remember { mutableFloatStateOf(20f) }
     val song = band.songs.getOrNull(songIdx)
 
-    Column(Modifier.fillMaxWidth().background(Color(0xFF121212), RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().background(if (fullscreen) Color.Black else Color(0xFF121212), RoundedCornerShape(8.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (fullscreen) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onToggleFullscreen(false) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))) { Text("Sair Tela Cheia", fontSize = 12.sp, color = Color.White) }
-                Button(onClick = onToggleClick, colors = ButtonDefaults.buttonColors(containerColor = if (metroOn) Color(0xFF00C853) else Color(0xFF00838F))) {
-                    Text(if (metroOn) "PARAR CLICK (${sharedBpm.toInt()})" else "CLICK (${sharedBpm.toInt()} BPM)", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (stageLocked) {
+                    Button(
+                        onClick = { onToggleLocked(false) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF6D00))
+                    ) { Text("🔓 DESTRAVAR TELA", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                } else {
+                    Button(onClick = { onToggleFullscreen(false) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E2E2E))) { Text("Sair Tela Cheia", fontSize = 12.sp, color = Color.White) }
+                    Button(onClick = onToggleClick, colors = ButtonDefaults.buttonColors(containerColor = if (metroOn) Color(0xFF00C853) else Color(0xFF00838F))) {
+                        Text(if (metroOn) "PARAR CLICK (${sharedBpm.toInt()})" else "CLICK (${sharedBpm.toInt()} BPM)", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(onClick = { if (band.songs.isNotEmpty()) songIdx = if (songIdx + 1 < band.songs.size) songIdx + 1 else 0 }) { Text("Próxima ⏭", fontSize = 12.sp) }
+                    OutlinedButton(onClick = { onToggleLocked(true) }) { Text("🔒 Travar", fontSize = 12.sp, color = Color(0xFFFFEA00)) }
                 }
-                OutlinedButton(onClick = { if (band.songs.isNotEmpty()) songIdx = if (songIdx + 1 < band.songs.size) songIdx + 1 else 0 }) { Text("Próxima ⏭", fontSize = 12.sp) }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1346,11 +1375,13 @@ fun SetlistTab(
 
         if (song != null) {
             HorizontalDivider(color = Color.DarkGray)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${song.title} (${song.bpm} BPM)", color = Color(0xFFFFEA00), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                OutlinedButton(onClick = { fontSp = (fontSp - 2f).coerceAtLeast(14f) }) { Text("A-") }
-                OutlinedButton(onClick = { fontSp = (fontSp + 2f).coerceAtMost(38f) }) { Text("A+") }
-                if (!fullscreen) OutlinedButton(onClick = { onToggleFullscreen(true) }) { Text("Tela Cheia Show", fontSize = 11.sp, color = Color(0xFF00E5FF)) }
+                if (!stageLocked) {
+                    OutlinedButton(onClick = { fontSp = (fontSp - 2f).coerceAtLeast(14f) }) { Text("A-") }
+                    OutlinedButton(onClick = { fontSp = (fontSp + 2f).coerceAtMost(38f) }) { Text("A+") }
+                    if (!fullscreen) OutlinedButton(onClick = { onToggleFullscreen(true) }) { Text("Tela Cheia Show", fontSize = 11.sp, color = Color(0xFF00E5FF)) }
+                }
             }
             Box(Modifier.fillMaxWidth().background(Color.Black, RoundedCornerShape(6.dp)).border(1.dp, Color.DarkGray, RoundedCornerShape(6.dp)).padding(12.dp)) {
                 Text(song.lyrics.ifBlank { "Sem letra cadastrada." }, color = Color.White, fontSize = fontSp.sp, lineHeight = (fontSp + 6f).sp)
