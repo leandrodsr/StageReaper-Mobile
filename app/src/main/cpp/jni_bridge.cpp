@@ -7,9 +7,9 @@ static AudioEngine* gEngine = nullptr;
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint inId, jint outId) {
+Java_com_stagereaper_console_NativeAudioBridge_startEngine(JNIEnv*, jobject, jint inId, jint outId, jboolean isOutputUsb) {
     if (!gEngine) gEngine = new AudioEngine();
-    return gEngine->startEngine(inId, outId);
+    return gEngine->startEngine(inId, outId, isOutputUsb);
 }
 
 JNIEXPORT void JNICALL
@@ -48,6 +48,11 @@ Java_com_stagereaper_console_NativeAudioBridge_setCompressor(JNIEnv*, jobject, j
 }
 
 JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_setOutputLimiterDb(JNIEnv*, jobject, jfloat ceilingDb) {
+    if (gEngine) gEngine->setOutputLimiterDb(ceilingDb);
+}
+
+JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_setClickRoute(JNIEnv*, jobject, jint route) {
     if (gEngine) gEngine->setClickRoute(route);
 }
@@ -58,13 +63,18 @@ Java_com_stagereaper_console_NativeAudioBridge_setVsRoute(JNIEnv*, jobject, jint
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_setMetronome(JNIEnv*, jobject, jboolean active, jfloat bpm, jint beats) {
-    if (gEngine) gEngine->setMetronome(active, bpm, beats);
+Java_com_stagereaper_console_NativeAudioBridge_setMetronome(JNIEnv*, jobject, jboolean active, jfloat bpm, jint beats, jint subdivision, jfloat volume) {
+    if (gEngine) gEngine->setMetronome(active, bpm, beats, subdivision, volume);
 }
 
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_resetClickPhase(JNIEnv*, jobject) {
     if (gEngine) gEngine->resetClickPhase();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nudgeClickPhaseMs(JNIEnv*, jobject, jfloat deltaMs) {
+    if (gEngine) gEngine->nudgeClickPhaseMs(deltaMs);
 }
 
 JNIEXPORT void JNICALL
