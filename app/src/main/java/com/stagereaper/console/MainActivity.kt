@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.StatFs
 import android.view.KeyEvent
 import android.widget.Toast
@@ -24,14 +26,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -117,7 +119,9 @@ fun StageReaperApp(activity: MainActivity) {
     val scope = rememberCoroutineScope()
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
-    // Permissões Runtime (Microfone + Notificações para Foreground Service)
+    var engineErrorBanner by remember { mutableStateOf<String?>(null) }
+
+    // Permissões Runtime
     var hasAudioPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -126,7 +130,8 @@ fun StageReaperApp(activity: MainActivity) {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        hasAudioPerm = grants[Manifest.permission.RECORD_AUDIO] == true || hasAudioPerm
+        hasAudioPerm = grants[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
     LaunchedEffect(Unit) {
@@ -137,7 +142,7 @@ fun StageReaperApp(activity: MainActivity) {
         permLauncher.launch(reqs.toTypedArray())
     }
 
-    // Estados Persistidos (Bandas, Modo Básico/Pro, Formato REC)
+    // Estados Persistidos
     var bands by remember { mutableStateOf(StageRepository.loadBands(context)) }
     var selectedBandId by remember { mutableStateOf(StageRepository.getSelectedBandId(context)) }
     val currentBand = remember(bands, selectedBandId) {
@@ -148,7 +153,7 @@ fun StageReaperApp(activity: MainActivity) {
 
     // Estados de Hardware Auto-Detectados
     var usbConnected by remember { mutableStateOf(false) }
-    var hardwareLabel by remember { mutableStateOf("Detectando áudio...") }
+    var hardwareLabel by remember { mutableStateOf("Aguardando permissão de áudio...") }
     var activePreset by remember { mutableStateOf(HardwarePresetType.MIXER_MOMIX) }
     var detectedChannels by remember { mutableIntStateOf(1) }
     var activeSampleRate by remember { mutableIntStateOf(48000) }
@@ -162,7 +167,7 @@ fun StageReaperApp(activity: MainActivity) {
     // Estados de Áudio & Channel Strip Modular
     var inputTrimDb by remember { mutableFloatStateOf(0f) }
     var phaseInvert by remember { mutableStateOf(false) }
-    var monitorInputMute by remember { mutableStateOf(true) } // OFF por padrão na Momix (evita eco)
+    var monitorInputMute by remember { mutableStateOf(true) }
     var gateEnabled by remember { mutableStateOf(false) }
     var gateThreshDb by remember { mutableFloatStateOf(-48f) }
     var hpfEnabled by remember { mutableStateOf(true) }
@@ -183,8 +188,8 @@ fun StageReaperApp(activity: MainActivity) {
     var subdivision by remember { mutableIntStateOf(1) }
     var accentFirst by remember { mutableStateOf(true) }
     var clickVolume by remember { mutableFloatStateOf(0.85f) }
-    var clickRoute by remember { mutableIntStateOf(1) } // 1 = Só L (Padrão Cabo Y)
-    var vsRoute by remember { mutableIntStateOf(2) }    // 2 = Só R (Padrão Cabo Y)
+    var clickRoute by remember { mutableIntStateOf(1) }
+    var vsRoute by remember { mutableIntStateOf(2) }
     var testToneMode by remember { mutableIntStateOf(0) }
 
     // Player de VS
@@ -228,7 +233,14 @@ fun StageReaperApp(activity: MainActivity) {
     var grDb by remember { mutableFloatStateOf(0f) }
     var currentBeat by remember { mutableIntStateOf(0) }
 
-    // Função para aplicar Preset de Hardware
+    fun safeNative(block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            engineErrorBanner = "Aviso motor áudio: ${t.javaClass.simpleName}: ${t.message}"
+        }
+    }
+
     fun applyHardwarePreset(preset: HardwarePresetType) {
         activePreset = preset
         when (preset) {
@@ -245,7 +257,7 @@ fun StageReaperApp(activity: MainActivity) {
             }
             HardwarePresetType.PHONE_MIC -> {
                 inputTrimDb = 2f
-                monitorInputMute = true // Nunca retorna mic interno para evitar microfonia
+                monitorInputMute = true
                 gateEnabled = true
                 gateThreshDb = -44f
                 hpfEnabled = true
@@ -272,7 +284,7 @@ fun StageReaperApp(activity: MainActivity) {
                 limiterEnabled = true
             }
             HardwarePresetType.PRACTICE_VS -> {
-                inputTrimDb = -60f // Mudo absoluto (-inf)
+                inputTrimDb = -60f
                 monitorInputMute = true
                 gateEnabled = false
                 hpfEnabled = false
@@ -282,76 +294,93 @@ fun StageReaperApp(activity: MainActivity) {
                 vsRoute = 2
             }
         }
-        NativeAudioBridge.setInputTrimDb(inputTrimDb)
-        NativeAudioBridge.setMonitorInputMute(monitorInputMute)
-        NativeAudioBridge.setNoiseGate(gateEnabled, gateThreshDb, 150f)
-        NativeAudioBridge.setHpf(hpfEnabled, hpfFreqHz)
-        NativeAudioBridge.setEqEnabled(eqEnabled)
-        NativeAudioBridge.setCompressor(compEnabled, compThreshDb, compRatio, compMakeupDb)
-        NativeAudioBridge.setOutputLimiter(limiterEnabled, limiterCeilingDb)
-        NativeAudioBridge.setClickRoute(clickRoute)
-        NativeAudioBridge.setVsRoute(vsRoute)
+        safeNative {
+            NativeAudioBridge.setInputTrimDb(inputTrimDb)
+            NativeAudioBridge.setMonitorInputMute(monitorInputMute)
+            NativeAudioBridge.setNoiseGate(gateEnabled, gateThreshDb, 150f)
+            NativeAudioBridge.setHpf(hpfEnabled, hpfFreqHz)
+            NativeAudioBridge.setEqEnabled(eqEnabled)
+            NativeAudioBridge.setCompressor(compEnabled, compThreshDb, compRatio, compMakeupDb)
+            NativeAudioBridge.setOutputLimiter(limiterEnabled, limiterCeilingDb)
+            NativeAudioBridge.setClickRoute(clickRoute)
+            NativeAudioBridge.setVsRoute(vsRoute)
+        }
     }
 
-    // Função de Detecção Automática de Hardware + Inicialização do Motor C++
     fun scanAndStartAudioEngine() {
         if (!hasAudioPerm) return
-        val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        try {
+            val inputs = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
 
-        val usbIn = inputs.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-        }
-        val usbOut = outputs.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-        }
-        val wiredOut = outputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES }
-
-        val hasUsb = (usbIn != null || usbOut != null)
-        usbConnected = hasUsb
-
-        val inId = usbIn?.id ?: 0
-        val outId = usbOut?.id ?: wiredOut?.id ?: 0
-
-        val started = NativeAudioBridge.startEngine(
-            inDeviceId = inId,
-            inEnabled = true,
-            outDeviceId = outId,
-            outEnabled = true,
-            isOutputUsb = (usbOut != null)
-        )
-
-        if (started) {
-            detectedChannels = NativeAudioBridge.getDetectedInputChannels()
-            activeSampleRate = NativeAudioBridge.getActiveSampleRate()
-            val devName = usbIn?.productName?.toString()?.takeIf { it.isNotBlank() }
-                ?: if (hasUsb) "USB Audio (Momix)" else "Mic Interno (${Build.MODEL})"
-            val chTag = if (detectedChannels >= 2) "Estéreo" else "Dual-Mono"
-            hardwareLabel = "$devName • ${activeSampleRate / 1000}kHz $chTag"
-
-            if (hasUsb) {
-                applyHardwarePreset(HardwarePresetType.MIXER_MOMIX)
-            } else {
-                applyHardwarePreset(HardwarePresetType.PHONE_MIC)
+            val usbIn = inputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            val usbOut = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            val wiredOut = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
             }
 
-            NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
-            NativeAudioBridge.setRecordMatrix(recInput, recInputVol, recVs, recVsVol, recClick, recClickVol)
+            val hasUsb = (usbIn != null || usbOut != null)
+            usbConnected = hasUsb
 
-            StageAudioService.syncService(
-                context = context,
-                active = true,
-                statusText = "${currentBand.name} • $hardwareLabel",
-                isRecording = isRecording
+            val inId = usbIn?.id ?: 0
+            val outId = usbOut?.id ?: wiredOut?.id ?: 0
+
+            val started = NativeAudioBridge.startEngine(
+                inDeviceId = inId,
+                inEnabled = true,
+                outDeviceId = outId,
+                outEnabled = true,
+                isOutputUsb = (usbOut != null)
             )
+
+            if (started) {
+                engineErrorBanner = null
+                detectedChannels = NativeAudioBridge.getDetectedInputChannels()
+                activeSampleRate = NativeAudioBridge.getActiveSampleRate()
+                val devName = usbIn?.productName?.toString()?.takeIf { it.isNotBlank() }
+                    ?: if (hasUsb) "USB Audio (Momix)" else "Mic Interno (${Build.MODEL})"
+                val chTag = if (detectedChannels >= 2) "Estéreo" else "Dual-Mono"
+                hardwareLabel = "$devName • ${activeSampleRate / 1000}kHz $chTag"
+
+                if (hasUsb) {
+                    applyHardwarePreset(HardwarePresetType.MIXER_MOMIX)
+                } else {
+                    applyHardwarePreset(HardwarePresetType.PHONE_MIC)
+                }
+
+                NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                NativeAudioBridge.setRecordMatrix(recInput, recInputVol, recVs, recVsVol, recClick, recClickVol)
+
+                StageAudioService.syncService(
+                    context = context,
+                    active = true,
+                    statusText = "${currentBand.name} • $hardwareLabel",
+                    isRecording = isRecording
+                )
+            } else {
+                hardwareLabel = "Toque em Mixer para reiniciar áudio"
+            }
+        } catch (t: Throwable) {
+            engineErrorBanner = "Erro ao iniciar áudio: ${t.javaClass.simpleName} (${t.message})"
+            hardwareLabel = "Modo Interface Segura"
         }
     }
 
-    // Listener Plug & Play (Detecta na hora quando você pluga/despluga a Joyo Momix)
-    DisposableEffect(hasAudioPerm) {
+    // Aguarda 350ms com a Activity visível antes de iniciar motor e serviço (Android 15/16 One UI)
+    LaunchedEffect(hasAudioPerm) {
         if (hasAudioPerm) {
+            delay(350)
             scanAndStartAudioEngine()
         }
+    }
+
+    // Listener Plug & Play USB
+    DisposableEffect(hasAudioPerm) {
+        val handler = Handler(Looper.getMainLooper())
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 if (hasAudioPerm && !isRecording) {
@@ -365,13 +394,19 @@ fun StageReaperApp(activity: MainActivity) {
                 }
             }
         }
-        audioManager.registerAudioDeviceCallback(callback, null)
+        try {
+            audioManager.registerAudioDeviceCallback(callback, handler)
+        } catch (_: Throwable) {
+        }
         onDispose {
-            audioManager.unregisterAudioDeviceCallback(callback)
+            try {
+                audioManager.unregisterAudioDeviceCallback(callback)
+            } catch (_: Throwable) {
+            }
         }
     }
 
-    // Sincroniza controles de tecla de volume
+    // Teclas de Volume
     LaunchedEffect(volumeKeysEnabled, selectedSongIndex, currentBand) {
         activity.volumeKeyAdvanceEnabled = volumeKeysEnabled
         activity.onVolumeNextSong = {
@@ -382,7 +417,9 @@ fun StageReaperApp(activity: MainActivity) {
                     if (next.autoBpm) {
                         bpm = next.bpm
                         beatsPerBar = next.beatsPerBar
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative {
+                            NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        }
                     }
                 }
             }
@@ -392,27 +429,30 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
-    // Loop leve de telemetria (apenas lê estado atômico do C++)
+    // Loop leve de telemetria
     LaunchedEffect(Unit) {
         var secTick = 0
         while (true) {
-            delay(65)
-            if (NativeAudioBridge.isEngineRunning()) {
-                peakDb = NativeAudioBridge.getInputPeakDb()
-                grDb = NativeAudioBridge.getGainReductionDb()
-                currentBeat = NativeAudioBridge.getCurrentBeat()
-                vsPlaying = NativeAudioBridge.isVsPlaying()
-                countInActive = NativeAudioBridge.isCountInActive()
-                vsPosSec = NativeAudioBridge.getVsPositionSec()
-                vsDurSec = NativeAudioBridge.getVsDurationSec()
-                if (tunerMode != 0) {
-                    detectedHz = NativeAudioBridge.getDetectedPitchHz()
+            delay(70)
+            try {
+                if (NativeAudioBridge.isEngineRunning()) {
+                    peakDb = NativeAudioBridge.getInputPeakDb()
+                    grDb = NativeAudioBridge.getGainReductionDb()
+                    currentBeat = NativeAudioBridge.getCurrentBeat()
+                    vsPlaying = NativeAudioBridge.isVsPlaying()
+                    countInActive = NativeAudioBridge.isCountInActive()
+                    vsPosSec = NativeAudioBridge.getVsPositionSec()
+                    vsDurSec = NativeAudioBridge.getVsDurationSec()
+                    if (tunerMode != 0) {
+                        detectedHz = NativeAudioBridge.getDetectedPitchHz()
+                    }
+                    if (isRecording) {
+                        currentChapter = NativeAudioBridge.getCurrentChapter()
+                    }
                 }
-                if (isRecording) {
-                    currentChapter = NativeAudioBridge.getCurrentChapter()
-                }
+            } catch (_: Throwable) {
             }
-            secTick += 65
+            secTick += 70
             if (secTick >= 1000) {
                 secTick = 0
                 if (isRecording) recElapsedSec++
@@ -420,16 +460,17 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
-    // Launcher para carregar arquivo de VS do celular
     val vsPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
                 Toast.makeText(context, "Decodificando faixa para 48kHz...", Toast.LENGTH_SHORT).show()
                 val res = StageParsers.decodeAudioUriToPcm(context, uri)
                 res.onSuccess { pcm ->
-                    NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                    safeNative {
+                        NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                        vsDurSec = NativeAudioBridge.getVsDurationSec()
+                    }
                     vsLoadedName = uri.lastPathSegment?.substringAfterLast("/") ?: "Faixa VS"
-                    vsDurSec = NativeAudioBridge.getVsDurationSec()
                     vsLoopStart = 0f
                     vsLoopEnd = vsDurSec
                     vsLoopEnabled = false
@@ -449,15 +490,19 @@ fun StageReaperApp(activity: MainActivity) {
             bpm = song.bpm
             beatsPerBar = song.beatsPerBar
             subdivision = song.subdivision
-            NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+            safeNative {
+                NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+            }
         }
         if (song.autoVs && song.vsUri.isNotBlank()) {
             scope.launch {
                 val res = StageParsers.decodeAudioUriToPcm(context, Uri.parse(song.vsUri))
                 res.onSuccess { pcm ->
-                    NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                    safeNative {
+                        NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                        vsDurSec = NativeAudioBridge.getVsDurationSec()
+                    }
                     vsLoadedName = song.title
-                    vsDurSec = NativeAudioBridge.getVsDurationSec()
                 }
             }
         }
@@ -465,13 +510,15 @@ fun StageReaperApp(activity: MainActivity) {
 
     fun performCleanExit() {
         isRecording = false
-        NativeAudioBridge.stopRecording()
-        NativeAudioBridge.stopEngine()
+        safeNative {
+            NativeAudioBridge.stopRecording()
+            NativeAudioBridge.stopEngine()
+        }
         StageAudioService.syncService(context, active = false, statusText = "", isRecording = false)
         activity.finish()
     }
 
-    // --- MODO PALCO TELA CHEIA (ALTO CONTRASTE PARA BATERIA) ---
+    // --- MODO PALCO TELA CHEIA ---
     if (stageModeActive) {
         StagePerformanceOverlay(
             band = currentBand,
@@ -490,12 +537,14 @@ fun StageReaperApp(activity: MainActivity) {
             fontSize = lyricsFontSize,
             onToggleClick = {
                 clickActive = !clickActive
-                NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                safeNative {
+                    NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                }
             },
-            onStartWithCountIn = { NativeAudioBridge.startVsWithCountIn() },
+            onStartWithCountIn = { safeNative { NativeAudioBridge.startVsWithCountIn() } },
             onToggleVs = {
                 val next = !vsPlaying
-                NativeAudioBridge.setVsPlayback(next)
+                safeNative { NativeAudioBridge.setVsPlayback(next) }
                 vsPlaying = next
             },
             onPrevSong = {
@@ -510,10 +559,12 @@ fun StageReaperApp(activity: MainActivity) {
                 }
             },
             onSeekSection = { sec ->
-                NativeAudioBridge.seekVsSeconds(sec)
-                if (!vsPlaying) {
-                    NativeAudioBridge.setVsPlayback(true)
-                    vsPlaying = true
+                safeNative {
+                    NativeAudioBridge.seekVsSeconds(sec)
+                    if (!vsPlaying) {
+                        NativeAudioBridge.setVsPlayback(true)
+                        vsPlaying = true
+                    }
                 }
             },
             onExitStageMode = { stageModeActive = false }
@@ -567,7 +618,6 @@ fun StageReaperApp(activity: MainActivity) {
                         )
                     }
 
-                    // Seletor Básico | Pro
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -587,7 +637,6 @@ fun StageReaperApp(activity: MainActivity) {
 
                     Spacer(Modifier.width(6.dp))
 
-                    // Botão Palco
                     Button(
                         onClick = { stageModeActive = true },
                         colors = ButtonDefaults.buttonColors(containerColor = CyanAccent, contentColor = Color.Black),
@@ -599,7 +648,6 @@ fun StageReaperApp(activity: MainActivity) {
 
                     Spacer(Modifier.width(4.dp))
 
-                    // Botão Sair Seguro
                     IconButton(
                         onClick = {
                             if (isRecording || vsPlaying || clickActive) {
@@ -614,7 +662,16 @@ fun StageReaperApp(activity: MainActivity) {
                     }
                 }
 
-                // Barra de Seleção Rápida de Banda
+                if (engineErrorBanner != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = engineErrorBanner!!,
+                        color = AmberWarn,
+                        fontSize = 11.sp,
+                        maxLines = 2
+                    )
+                }
+
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -663,7 +720,7 @@ fun StageReaperApp(activity: MainActivity) {
                             selectedTab = idx
                             if (idx != 2 && tunerMode != 0) {
                                 tunerMode = 0
-                                NativeAudioBridge.setTunerMode(0)
+                                safeNative { NativeAudioBridge.setTunerMode(0) }
                             }
                         },
                         icon = {
@@ -726,61 +783,61 @@ fun StageReaperApp(activity: MainActivity) {
                     testToneMode = testToneMode,
                     onBpmChange = {
                         bpm = it.coerceIn(30f, 300f)
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onToggleClick = {
                         clickActive = !clickActive
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onBeatsChange = {
                         beatsPerBar = it
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onSubdivChange = {
                         subdivision = it
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onAccentChange = {
                         accentFirst = it
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onClickVolChange = {
                         clickVolume = it
-                        NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                        safeNative { NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume) }
                     },
                     onClickRouteChange = {
                         clickRoute = it
-                        NativeAudioBridge.setClickRoute(it)
+                        safeNative { NativeAudioBridge.setClickRoute(it) }
                     },
                     onVsRouteChange = {
                         vsRoute = it
-                        NativeAudioBridge.setVsRoute(it)
+                        safeNative { NativeAudioBridge.setVsRoute(it) }
                     },
                     onPickVsFile = { vsPickerLauncher.launch("audio/*") },
                     onToggleVsPlay = {
                         val next = !vsPlaying
-                        NativeAudioBridge.setVsPlayback(next)
+                        safeNative { NativeAudioBridge.setVsPlayback(next) }
                         vsPlaying = next
                     },
-                    onStartCountIn = { NativeAudioBridge.startVsWithCountIn() },
-                    onSeekVs = { NativeAudioBridge.seekVsSeconds(it) },
+                    onStartCountIn = { safeNative { NativeAudioBridge.startVsWithCountIn() } },
+                    onSeekVs = { safeNative { NativeAudioBridge.seekVsSeconds(it) } },
                     onVsVolChange = {
                         vsVolume = it
-                        NativeAudioBridge.setVsVolume(it)
+                        safeNative { NativeAudioBridge.setVsVolume(it) }
                     },
                     onVsSpeedChange = {
                         vsSpeed = it
-                        NativeAudioBridge.setVsSpeed(it)
+                        safeNative { NativeAudioBridge.setVsSpeed(it) }
                     },
                     onLoopChange = { en, s, e ->
                         vsLoopEnabled = en
                         vsLoopStart = s
                         vsLoopEnd = e
-                        NativeAudioBridge.setVsLoop(en, s, e)
+                        safeNative { NativeAudioBridge.setVsLoop(en, s, e) }
                     },
                     onTestToneChange = {
                         testToneMode = it
-                        NativeAudioBridge.setTestTone(it)
+                        safeNative { NativeAudioBridge.setTestTone(it) }
                     }
                 )
 
@@ -808,47 +865,47 @@ fun StageReaperApp(activity: MainActivity) {
                     onSelectPreset = { applyHardwarePreset(it) },
                     onTrimChange = {
                         inputTrimDb = it
-                        NativeAudioBridge.setInputTrimDb(it)
+                        safeNative { NativeAudioBridge.setInputTrimDb(it) }
                     },
                     onPhaseChange = {
                         phaseInvert = it
-                        NativeAudioBridge.setPhaseInvert(it)
+                        safeNative { NativeAudioBridge.setPhaseInvert(it) }
                     },
                     onMonitorMuteChange = {
                         monitorInputMute = it
-                        NativeAudioBridge.setMonitorInputMute(it)
+                        safeNative { NativeAudioBridge.setMonitorInputMute(it) }
                     },
                     onGateChange = { en, th ->
                         gateEnabled = en
                         gateThreshDb = th
-                        NativeAudioBridge.setNoiseGate(en, th, 150f)
+                        safeNative { NativeAudioBridge.setNoiseGate(en, th, 150f) }
                     },
                     onHpfChange = { en, freq ->
                         hpfEnabled = en
                         hpfFreqHz = freq
-                        NativeAudioBridge.setHpf(en, freq)
+                        safeNative { NativeAudioBridge.setHpf(en, freq) }
                     },
                     onEqToggle = {
                         eqEnabled = it
-                        NativeAudioBridge.setEqEnabled(it)
+                        safeNative { NativeAudioBridge.setEqEnabled(it) }
                     },
                     onEqBandChange = { idx, gain ->
                         val freqs = listOf(80f, 250f, 1000f, 4000f, 10000f)
                         val updated = eqGains.toMutableList().apply { this[idx] = gain }
                         eqGains = updated
-                        NativeAudioBridge.setEqBand(idx, freqs[idx], 1.2f, gain)
+                        safeNative { NativeAudioBridge.setEqBand(idx, freqs[idx], 1.2f, gain) }
                     },
                     onCompChange = { en, th, rat, mk ->
                         compEnabled = en
                         compThreshDb = th
                         compRatio = rat
                         compMakeupDb = mk
-                        NativeAudioBridge.setCompressor(en, th, rat, mk)
+                        safeNative { NativeAudioBridge.setCompressor(en, th, rat, mk) }
                     },
                     onLimiterChange = { en, ceil ->
                         limiterEnabled = en
                         limiterCeilingDb = ceil
-                        NativeAudioBridge.setOutputLimiter(en, ceil)
+                        safeNative { NativeAudioBridge.setOutputLimiter(en, ceil) }
                     }
                 )
 
@@ -857,7 +914,7 @@ fun StageReaperApp(activity: MainActivity) {
                     detectedHz = detectedHz,
                     onModeChange = {
                         tunerMode = it
-                        NativeAudioBridge.setTunerMode(it)
+                        safeNative { NativeAudioBridge.setTunerMode(it) }
                     }
                 )
 
@@ -879,10 +936,12 @@ fun StageReaperApp(activity: MainActivity) {
                     onToggleAutoScroll = { autoScrollActive = !autoScrollActive },
                     onToggleVolumeKeys = { volumeKeysEnabled = it },
                     onSeekSection = { sec ->
-                        NativeAudioBridge.seekVsSeconds(sec)
-                        if (!vsPlaying) {
-                            NativeAudioBridge.setVsPlayback(true)
-                            vsPlaying = true
+                        safeNative {
+                            NativeAudioBridge.seekVsSeconds(sec)
+                            if (!vsPlaying) {
+                                NativeAudioBridge.setVsPlayback(true)
+                                vsPlaying = true
+                            }
                         }
                     },
                     onUpdateBands = { updated ->
@@ -921,14 +980,17 @@ fun StageReaperApp(activity: MainActivity) {
                         recInput = rIn; recInputVol = vIn
                         recVs = rVs; recVsVol = vVs
                         recClick = rCl; recClickVol = vCl
-                        NativeAudioBridge.setRecordMatrix(rIn, vIn, rVs, vVs, rCl, vCl)
+                        safeNative { NativeAudioBridge.setRecordMatrix(rIn, vIn, rVs, vVs, rCl, vCl) }
                     },
                     onStartRec = {
                         val dir = getRecordingsDir(context)
                         val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())
                         val safeBand = currentBand.name.replace(Regex("[^a-zA-Z0-9]"), "")
                         val baseName = "${safeBand}_$stamp"
-                        val ok = NativeAudioBridge.startRecording(dir.absolutePath, baseName, chapterMinutes, recFormatMode)
+                        var ok = false
+                        safeNative {
+                            ok = NativeAudioBridge.startRecording(dir.absolutePath, baseName, chapterMinutes, recFormatMode)
+                        }
                         if (ok) {
                             isRecording = true
                             recElapsedSec = 0
@@ -941,9 +1003,9 @@ fun StageReaperApp(activity: MainActivity) {
                             )
                         }
                     },
-                    onSplitChapter = { NativeAudioBridge.splitNewChapter() },
+                    onSplitChapter = { safeNative { NativeAudioBridge.splitNewChapter() } },
                     onStopRec = {
-                        NativeAudioBridge.stopRecording()
+                        safeNative { NativeAudioBridge.stopRecording() }
                         isRecording = false
                         StageAudioService.syncService(
                             context,
@@ -956,9 +1018,11 @@ fun StageReaperApp(activity: MainActivity) {
                         scope.launch {
                             val res = StageParsers.decodeAudioUriToPcm(context, Uri.fromFile(file))
                             res.onSuccess { pcm ->
-                                NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                                safeNative {
+                                    NativeAudioBridge.loadVsTrack(pcm.pcmStereo, pcm.numFrames, pcm.sampleRate)
+                                    vsDurSec = NativeAudioBridge.getVsDurationSec()
+                                }
                                 vsLoadedName = file.name
-                                vsDurSec = NativeAudioBridge.getVsDurationSec()
                                 vsLoopStart = 0f
                                 vsLoopEnd = vsDurSec
                                 selectedTab = 0
@@ -990,9 +1054,6 @@ fun StageReaperApp(activity: MainActivity) {
     }
 }
 
-// =========================================================================
-// ABA 1: VS / CLICK (RELÓGIO MESTRE + COUNT-IN + LOOP A-B)
-// =========================================================================
 @Composable
 fun VsAndClickTab(
     isProMode: Boolean,
@@ -1041,7 +1102,6 @@ fun VsAndClickTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Card Metrônomo Mestre
         SectionCard(title = "METRÔNOMO & RELÓGIO MESTRE 48kHz") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1059,7 +1119,6 @@ fun VsAndClickTab(
                     IconButton(onClick = { onBpmChange(bpm + 1f) }) { Text("+1", color = CyanAccent, fontWeight = FontWeight.Bold) }
                 }
 
-                // Tap Tempo
                 OutlinedButton(onClick = {
                     val now = System.currentTimeMillis()
                     val recent = (tapTimes + now).filter { now - it < 3000L }.takeLast(5)
@@ -1080,7 +1139,6 @@ fun VsAndClickTab(
                 colors = SliderDefaults.colors(thumbColor = CyanAccent, activeTrackColor = CyanAccent)
             )
 
-            // LEDs de Compasso
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Center,
@@ -1119,12 +1177,11 @@ fun VsAndClickTab(
                 ) {
                     Text(if (clickActive) "PARAR CLICK" else "INICIAR CLICK", fontWeight = FontWeight.Black)
                 }
-                OutlinedButton(onClick = { NativeAudioBridge.resetClickPhase() }) {
+                OutlinedButton(onClick = { try { NativeAudioBridge.resetClickPhase() } catch (_: Throwable) {} }) {
                     Text("Reset 1")
                 }
             }
 
-            // Roteamento L/R do Click
             Spacer(Modifier.height(6.dp))
             RouteSelectorRow("Saída Click:", clickRoute, onClickRouteChange)
 
@@ -1167,10 +1224,10 @@ fun VsAndClickTab(
                     Switch(checked = accentFirst, onCheckedChange = onAccentChange)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { NativeAudioBridge.nudgeClickPhaseMs(-5f) }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { try { NativeAudioBridge.nudgeClickPhaseMs(-5f) } catch (_: Throwable) {} }, modifier = Modifier.weight(1f)) {
                         Text("-5ms", fontSize = 11.sp)
                     }
-                    OutlinedButton(onClick = { NativeAudioBridge.nudgeClickPhaseMs(5f) }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { try { NativeAudioBridge.nudgeClickPhaseMs(5f) } catch (_: Throwable) {} }, modifier = Modifier.weight(1f)) {
                         Text("+5ms", fontSize = 11.sp)
                     }
                     OutlinedButton(
@@ -1191,7 +1248,6 @@ fun VsAndClickTab(
             Slider(value = clickVolume, onValueChange = onClickVolChange, valueRange = 0f..1.2f)
         }
 
-        // Card Player de VS & Estudo Songsterr
         SectionCard(title = "PLAYER DE VS & ESTUDO (LOOP A–B)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1264,7 +1320,6 @@ fun VsAndClickTab(
             Spacer(Modifier.height(6.dp))
             RouteSelectorRow("Saída VS:", vsRoute, onVsRouteChange)
 
-            // Ferramentas Estilo Songsterr: Velocidade + Loop A-B
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1313,9 +1368,6 @@ fun VsAndClickTab(
     }
 }
 
-// =========================================================================
-// ABA 2: MIXER MODULAR (ESTÚDIO LIGA / DESLIGA + PRESETS DE HARDWARE)
-// =========================================================================
 @Composable
 fun MixerStudioTab(
     isProMode: Boolean,
@@ -1355,7 +1407,6 @@ fun MixerStudioTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Presets de Hardware
         SectionCard(title = "PRESET DE HARDWARE (AUTO-CALIBRADO)") {
             Text(hardwareLabel, color = EmeraldOk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
@@ -1388,7 +1439,6 @@ fun MixerStudioTab(
             }
         }
 
-        // Medidor VU Real & Pré-Ganho
         SectionCard(title = "ENTRADA & MEDIDOR VU") {
             val normVu = ((peakDb + 60f) / 60f).coerceIn(0f, 1f)
             val vuColor = when {
@@ -1452,9 +1502,7 @@ fun MixerStudioTab(
             }
         }
 
-        // Blocos Modulares Liga / Desliga
         SectionCard(title = "MÓDULOS DSP (LIGA / DESLIGA INDIVIDUAL)") {
-            // 1. HPF
             ModuleToggleHeader("Corte de Grave (HPF — ${hpfFreqHz.roundToInt()} Hz)", hpfEnabled) {
                 onHpfChange(it, hpfFreqHz)
             }
@@ -1464,7 +1512,6 @@ fun MixerStudioTab(
 
             HorizontalDivider(color = BgDark, modifier = Modifier.padding(vertical = 4.dp))
 
-            // 2. Noise Gate
             ModuleToggleHeader("Noise Gate (${gateThreshDb.roundToInt()} dB)", gateEnabled) {
                 onGateChange(it, gateThreshDb)
             }
@@ -1474,7 +1521,6 @@ fun MixerStudioTab(
 
             HorizontalDivider(color = BgDark, modifier = Modifier.padding(vertical = 4.dp))
 
-            // 3. EQ 5 Bandas
             ModuleToggleHeader("Equalizador 5 Bandas", eqEnabled) { onEqToggle(it) }
             if (eqEnabled) {
                 val bandNames = listOf("80Hz", "250Hz", "1kHz", "4kHz", "10kHz")
@@ -1487,7 +1533,6 @@ fun MixerStudioTab(
 
             HorizontalDivider(color = BgDark, modifier = Modifier.padding(vertical = 4.dp))
 
-            // 4. Compressor
             ModuleToggleHeader(
                 "Compressor ${if (compEnabled && grDb > 0.2f) "(-${String.format(Locale.US, "%.1f", grDb)} dB)" else ""}",
                 compEnabled
@@ -1502,7 +1547,6 @@ fun MixerStudioTab(
 
             HorizontalDivider(color = BgDark, modifier = Modifier.padding(vertical = 4.dp))
 
-            // 5. Limiter de Proteção do Fone
             ModuleToggleHeader("Limiter Proteção Fone (${String.format(Locale.US, "%.1f", limiterCeilingDb)} dBFS)", limiterEnabled) {
                 onLimiterChange(it, limiterCeilingDb)
             }
@@ -1510,9 +1554,6 @@ fun MixerStudioTab(
     }
 }
 
-// =========================================================================
-// ABA 3: AFINADOR CROMÁTICO & BATERIA (Hz)
-// =========================================================================
 @Composable
 fun TunerTab(
     tunerMode: Int,
@@ -1589,9 +1630,6 @@ fun TunerTab(
     }
 }
 
-// =========================================================================
-// ABA 4: SETLIST, SPOTIFY, CIFRA CLUB & MAPA DE SEÇÕES (SONGSTERR)
-// =========================================================================
 @Composable
 fun SetlistAndLyricsTab(
     context: Context,
@@ -1622,7 +1660,6 @@ fun SetlistAndLyricsTab(
     var showEditSongDialog by remember { mutableStateOf(false) }
     var showNewBandDialog by remember { mutableStateOf(false) }
 
-    // Teleprompter Auto-Scroll
     LaunchedEffect(autoScrollActive, currentSong?.id) {
         while (autoScrollActive) {
             delay(60)
@@ -1632,7 +1669,6 @@ fun SetlistAndLyricsTab(
         }
     }
 
-    // Exportador & Importador Backup JSON
     val exportJsonLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -1665,7 +1701,6 @@ fun SetlistAndLyricsTab(
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Barra de Ações do Repertório
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1701,7 +1736,6 @@ fun SetlistAndLyricsTab(
             }
         }
 
-        // Lista Horizontal das Músicas da Banda
         if (currentBand.songs.isNotEmpty()) {
             Row(
                 modifier = Modifier
@@ -1721,7 +1755,6 @@ fun SetlistAndLyricsTab(
         }
 
         if (currentSong != null) {
-            // Cabeçalho da Música + Próxima Música Gigante
             SectionCard(title = "MÚSICA ATUAL (${selectedSongIndex + 1}/${currentBand.songs.size})") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1744,7 +1777,6 @@ fun SetlistAndLyricsTab(
                     }
                 }
 
-                // Mapa de Seções Clicáveis (Estilo Songsterr)
                 val sections = remember(currentSong.lyricsAndChords) {
                     StageParsers.extractSections(currentSong.lyricsAndChords)
                 }
@@ -1768,7 +1800,6 @@ fun SetlistAndLyricsTab(
                     }
                 }
 
-                // Deixas de Bateria em Destaque
                 if (currentSong.drumCues.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     Box(
@@ -1788,7 +1819,6 @@ fun SetlistAndLyricsTab(
                     }
                 }
 
-                // Controles do Visor de Cifras
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier
@@ -1833,7 +1863,6 @@ fun SetlistAndLyricsTab(
                 }
             }
 
-            // Visor de Letra e Cifras Alinhadas (Fonte Monospace Travada)
             SectionCard(title = "LETRA & CIFRAS (ALINHAMENTO TRAVADO)") {
                 val lines = remember(currentSong.lyricsAndChords, showChords, transposeSemitones) {
                     StageParsers.formatLyricsForDisplay(currentSong.lyricsAndChords, showChords, transposeSemitones)
@@ -1857,7 +1886,6 @@ fun SetlistAndLyricsTab(
         }
     }
 
-    // Modal Importar Spotify ou Lista de Texto
     if (showImportDialog) {
         var spotifyInput by remember { mutableStateOf("") }
         var plainTextInput by remember { mutableStateOf("") }
@@ -1933,7 +1961,6 @@ fun SetlistAndLyricsTab(
         )
     }
 
-    // Modal Editar / Adicionar Música
     if (showEditSongDialog) {
         val editing = currentSong
         var title by remember { mutableStateOf(editing?.title ?: "") }
@@ -1994,7 +2021,6 @@ fun SetlistAndLyricsTab(
         )
     }
 
-    // Modal Nova Banda
     if (showNewBandDialog) {
         var bandName by remember { mutableStateOf("") }
         var style by remember { mutableStateOf("Rock / Metal") }
@@ -2024,9 +2050,6 @@ fun SetlistAndLyricsTab(
     }
 }
 
-// =========================================================================
-// ABA 5: ESTÚDIO DE GRAVAÇÃO BLINDADO + REAPROVEITAMENTO DE TAKES
-// =========================================================================
 @Composable
 fun RecorderTab(
     context: Context,
@@ -2077,7 +2100,6 @@ fun RecorderTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Card Transporte de Gravação
         SectionCard(title = "ESTÚDIO DE GRAVAÇÃO WAV (SEGUNDO PLANO ATIVO)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2124,7 +2146,6 @@ fun RecorderTab(
                 }
             }
 
-            // Seletor de Qualidade de Áudio (Tamanho vs Fidelidade)
             if (!isRecording) {
                 Spacer(Modifier.height(8.dp))
                 Text("Qualidade do Arquivo WAV:", color = TextSecondary, fontSize = 12.sp)
@@ -2150,7 +2171,6 @@ fun RecorderTab(
                 }
             }
 
-            // Matriz de Gravação (Auto-Balanceada no Básico / Volumes Individuais no Pro)
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (isProMode) "Matriz de Gravação (Volumes Individuais):"
@@ -2204,7 +2224,6 @@ fun RecorderTab(
             }
         }
 
-        // Lista de Takes Gravados (Ouvir, Enviar p/ Player Loop A-B, Renomear, Compartilhar)
         SectionCard(title = "TAKES GRAVADOS (${takes.size})") {
             if (takes.isEmpty()) {
                 Text("Nenhuma gravação salva ainda.", color = TextSecondary, fontSize = 12.sp)
@@ -2304,9 +2323,6 @@ fun RecorderTab(
     }
 }
 
-// =========================================================================
-// MODO PALCO TELA CHEIA (ALTO CONTRASTE)
-// =========================================================================
 @Composable
 fun StagePerformanceOverlay(
     band: BandProfile,
@@ -2359,7 +2375,6 @@ fun StagePerformanceOverlay(
             }
         }
 
-        // Pulso Visual Gigante
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2396,7 +2411,6 @@ fun StagePerformanceOverlay(
             }
         }
 
-        // Letra / Cifra em Alto Contraste
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -2418,7 +2432,6 @@ fun StagePerformanceOverlay(
             }
         }
 
-        // Botões Gigantes de Palco
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2466,9 +2479,6 @@ fun StagePerformanceOverlay(
     }
 }
 
-// =========================================================================
-// COMPONENTES & UTILITÁRIOS
-// =========================================================================
 @Composable
 fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
