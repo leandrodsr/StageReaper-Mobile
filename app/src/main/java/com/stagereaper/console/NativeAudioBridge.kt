@@ -2,7 +2,7 @@ package com.stagereaper.console
 
 object NativeAudioBridge {
     init {
-        System.loadLibrary("stagereaper")
+        System.loadLibrary("stagereaper_audio")
     }
 
     // Motor Principal
@@ -91,3 +91,4 @@ object NativeAudioBridge {
     external fun getDetectedInputChannels(): Int
     external fun getActiveSampleRate(): Int
 }
+
