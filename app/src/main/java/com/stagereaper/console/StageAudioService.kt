@@ -18,7 +18,6 @@ class StageAudioService : Service() {
     companion object {
         const val CHANNEL_ID = "stagereaper_audio_channel"
         const val NOTIF_ID = 2048
-        const val ACTION_START = "com.stagereaper.console.ACTION_START"
         const val ACTION_UPDATE = "com.stagereaper.console.ACTION_UPDATE"
         const val ACTION_STOP = "com.stagereaper.console.ACTION_STOP"
         const val EXTRA_STATUS = "extra_status"
@@ -43,8 +42,8 @@ class StageAudioService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
-                // Ignora caso o sistema restrinja início em segundo plano antes da Activity abrir
+            } catch (_: Throwable) {
+                // Evita crash caso o sistema adie o serviço em segundo plano
             }
         }
     }
@@ -60,11 +59,14 @@ class StageAudioService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             releaseWakeLock()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    stopForeground(true)
+                }
+            } catch (_: Throwable) {
             }
             stopSelf()
             return START_NOT_STICKY
@@ -74,15 +76,30 @@ class StageAudioService : Service() {
         val isRec = intent?.getBooleanExtra(EXTRA_RECORDING, false) ?: false
         val notification = buildNotification(status, isRec)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val serviceType = if (isRec) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                }
+                startForeground(NOTIF_ID, notification, serviceType)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                startForeground(NOTIF_ID, notification)
             }
-            startForeground(NOTIF_ID, notification, serviceType)
-        } else {
-            startForeground(NOTIF_ID, notification)
+        } catch (_: Throwable) {
+            // Fallback seguro no Android 14/15/16 caso o tipo microphone seja restrito
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                } else {
+                    startForeground(NOTIF_ID, notification)
+                }
+            } catch (_: Throwable) {
+                stopSelf()
+            }
         }
 
         return START_STICKY
@@ -96,11 +113,14 @@ class StageAudioService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock?.isHeld == true) return
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StageReaper::AudioClockWakeLock").apply {
-            setReferenceCounted(false)
-            acquire()
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StageReaper::AudioClockWakeLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -109,7 +129,7 @@ class StageAudioService : Service() {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         wakeLock = null
     }
