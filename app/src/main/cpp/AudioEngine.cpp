@@ -1,838 +1,792 @@
 #include "AudioEngine.h"
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
-void BiquadFilter::setHighPass(float sampleRate, float freq, float q) {
-    float w0 = 2.0f * static_cast<float>(M_PI) * std::clamp(freq, 20.0f, 400.0f) / sampleRate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cosw0 = std::cos(w0);
-    float a0 = 1.0f + alpha;
-    b0 = ((1.0f + cosw0) / 2.0f) / a0;
-    b1 = (-(1.0f + cosw0)) / a0;
-    b2 = ((1.0f + cosw0) / 2.0f) / a0;
-    a1 = (-2.0f * cosw0) / a0;
-    a2 = (1.0f - alpha) / a0;
-}
-
-void BiquadFilter::setPeaking(float sampleRate, float freq, float q, float gainDb) {
-    float A = std::pow(10.0f, gainDb / 40.0f);
-    float w0 = 2.0f * static_cast<float>(M_PI) * std::clamp(freq, 20.0f, 20000.0f) / sampleRate;
-    float alpha = std::sin(w0) / (2.0f * std::max(0.1f, q));
-    float cosw0 = std::cos(w0);
-    float a0 = 1.0f + alpha / A;
-    b0 = (1.0f + alpha * A) / a0;
-    b1 = (-2.0f * cosw0) / a0;
-    b2 = (1.0f - alpha * A) / a0;
-    a1 = (-2.0f * cosw0) / a0;
-    a2 = (1.0f - alpha / A) / a0;
-}
-
-void BiquadFilter::setLowPass(float sampleRate, float freq, float q) {
-    float w0 = 2.0f * static_cast<float>(M_PI) * std::clamp(freq, 40.0f, 12000.0f) / sampleRate;
-    float alpha = std::sin(w0) / (2.0f * q);
-    float cosw0 = std::cos(w0);
-    float a0 = 1.0f + alpha;
-    b0 = ((1.0f - cosw0) / 2.0f) / a0;
-    b1 = (1.0f - cosw0) / a0;
-    b2 = ((1.0f - cosw0) / 2.0f) / a0;
-    a1 = (-2.0f * cosw0) / a0;
-    a2 = (1.0f - alpha) / a0;
-}
-
-AudioEngine::AudioEngine() : recRingBuffer_(kRecRingCapacity, 0.0f) {
-    hpfFilter_.setHighPass(kSampleRate, 45.0f);
-    vsBeatLowPass_.setLowPass(kSampleRate, 160.0f, 0.8f);
-    float defaultFreqs[5] = {80.0f, 250.0f, 1000.0f, 3500.0f, 10000.0f};
-    for (int i = 0; i < 5; ++i) {
-        eqBands_[i].setPeaking(kSampleRate, defaultFreqs[i], 1.4f, 0.0f);
-    }
+AudioEngine::AudioEngine() {
+    mHpfFilterL.setHighPass(48000.0f, 40.0f);
+    mHpfFilterR.setHighPass(48000.0f, 40.0f);
 }
 
 AudioEngine::~AudioEngine() {
     stopEngine();
 }
 
-bool AudioEngine::startEngine(int inputDeviceId, bool inputEnabled, int outputDeviceId, bool outputEnabled, bool isOutputUsb) {
+bool AudioEngine::startEngine(int inDeviceId, bool inEnabled, int outDeviceId, bool outEnabled, bool isOutputUsb) {
     stopEngine();
 
-    inputActive_.store(inputEnabled);
-    outputActive_.store(outputEnabled);
+    mInputEnabled = inEnabled;
+    mOutputEnabled = outEnabled;
+    mRingWrite.store(0);
+    mRingRead.store(0);
+    mHpfFilterL.reset();
+    mHpfFilterR.reset();
+    for (int i = 0; i < 5; ++i) {
+        mEqBandsL[i].reset();
+        mEqBandsR[i].reset();
+    }
 
-    if (inputEnabled) {
+    // 1. Abre Saída primeiro (evita conflito USB 1.1 na Joyo Momix no Android 15)
+    if (mOutputEnabled) {
+        oboe::AudioStreamBuilder outBuilder;
+        outBuilder.setDirection(oboe::Direction::Output)
+                  ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+                  ->setSharingMode(isOutputUsb ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
+                  ->setFormat(oboe::AudioFormat::Float)
+                  ->setChannelCount(oboe::ChannelCount::Stereo)
+                  ->setUsage(oboe::Usage::Media)
+                  ->setContentType(oboe::ContentType::Music)
+                  ->setDataCallback(this)
+                  ->setErrorCallback(this);
+
+        if (outDeviceId > 0) {
+            outBuilder.setDeviceId(outDeviceId);
+        }
+
+        oboe::Result res = outBuilder.openStream(mOutputStream);
+        if (res != oboe::Result::OK && isOutputUsb) {
+            // Fallback seguro para modo Shared caso o driver USB exija
+            outBuilder.setSharingMode(oboe::SharingMode::Shared);
+            res = outBuilder.openStream(mOutputStream);
+        }
+        if (res != oboe::Result::OK || !mOutputStream) {
+            return false;
+        }
+        mSampleRate = static_cast<float>(mOutputStream->getSampleRate());
+    } else {
+        mSampleRate = 48000.0f;
+    }
+
+    // 2. Abre Entrada (Autodetecta Mono da Joyo Momix/S25 ou Estéreo de mesas multicanal)
+    if (mInputEnabled) {
         oboe::AudioStreamBuilder inBuilder;
         inBuilder.setDirection(oboe::Direction::Input)
                  ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-                 ->setSharingMode(inputDeviceId > 0 ? oboe::SharingMode::Exclusive : oboe::SharingMode::Shared)
+                 ->setSharingMode(oboe::SharingMode::Shared)
                  ->setFormat(oboe::AudioFormat::Float)
-                 ->setSampleRate(kSampleRate)
-                 ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
-                 ->setChannelCount(oboe::ChannelCount::Mono);
-        if (inputDeviceId > 0) inBuilder.setDeviceId(inputDeviceId);
+                 ->setSampleRate(static_cast<int32_t>(mSampleRate))
+                 ->setInputPreset(oboe::InputPreset::Unprocessed)
+                 ->setErrorCallback(this);
 
-        if (inBuilder.openStream(inStream_) != oboe::Result::OK) {
-            inputActive_.store(false);
+        if (inDeviceId > 0) {
+            inBuilder.setDeviceId(inDeviceId);
+        }
+        if (!mOutputEnabled) {
+            inBuilder.setDataCallback(this);
+        }
+
+        oboe::Result inRes = inBuilder.openStream(mInputStream);
+        if (inRes == oboe::Result::OK && mInputStream) {
+            mDetectedInChannels.store(mInputStream->getChannelCount());
+            mInputStream->requestStart();
+        } else {
+            mInputStream.reset();
+            mDetectedInChannels.store(1);
         }
     }
 
-    oboe::AudioStreamBuilder outBuilder;
-    outBuilder.setDirection(oboe::Direction::Output)
-              ->setFormat(oboe::AudioFormat::Float)
-              ->setSampleRate(kSampleRate)
-              ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
-              ->setChannelCount(oboe::ChannelCount::Stereo)
-              ->setDataCallback(this)
-              ->setErrorCallback(this);
-
-    if (isOutputUsb && outputEnabled) {
-        outBuilder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
-                  ->setSharingMode(oboe::SharingMode::Exclusive);
-    } else {
-        outBuilder.setPerformanceMode(oboe::PerformanceMode::None)
-                  ->setSharingMode(oboe::SharingMode::Shared);
+    if (mOutputStream) {
+        mOutputStream->requestStart();
     }
 
-    if (outputEnabled && outputDeviceId > 0) {
-        outBuilder.setDeviceId(outputDeviceId);
-    }
-
-    if (outBuilder.openStream(outStream_) != oboe::Result::OK) {
-        if (inStream_) {
-            inStream_->close();
-            inStream_.reset();
-        }
-        return false;
-    }
-
-    isRunning_.store(true);
-    if (inStream_) inStream_->requestStart();
-    outStream_->requestStart();
+    mEngineRunning.store(true);
     return true;
 }
 
 void AudioEngine::stopEngine() {
-    isRunning_.store(false);
-    vsPlaying_.store(false);
+    mEngineRunning.store(false);
     stopRecording();
-    if (outStream_) {
-        outStream_->stop();
-        outStream_->close();
-        outStream_.reset();
+
+    if (mInputStream) {
+        mInputStream->requestStop();
+        mInputStream->close();
+        mInputStream.reset();
     }
-    if (inStream_) {
-        inStream_->stop();
-        inStream_->close();
-        inStream_.reset();
+    if (mOutputStream) {
+        mOutputStream->requestStop();
+        mOutputStream->close();
+        mOutputStream.reset();
     }
-    inputActive_.store(false);
-    inputPeakDb_.store(-96.0f);
 }
+
+// --- Controles DSP Modulares ---
 
 void AudioEngine::setInputTrimDb(float db) {
-    float clamped = std::clamp(db, -24.0f, 24.0f);
-    targetTrimLinear_.store(std::pow(10.0f, clamped / 20.0f));
+    if (db <= -59.5f) {
+        mInputTrimGain.store(0.0f); // Mudo absoluto (-inf)
+    } else {
+        mInputTrimGain.store(std::pow(10.0f, db / 20.0f));
+    }
 }
 
-void AudioEngine::setPhaseInvert(bool invert) { phaseInvert_.store(invert); }
-void AudioEngine::setMonitorInputMute(bool mute) { monitorInputMute_.store(mute); }
-void AudioEngine::setClickRoute(int routeTarget) { clickRoute_.store(routeTarget); }
-void AudioEngine::setVsRoute(int routeTarget) { vsRoute_.store(routeTarget); }
-void AudioEngine::setTestTone(int mode) { testToneMode_.store(mode); }
-
-void AudioEngine::setOutputLimiterDb(float ceilingDb) {
-    float clamped = std::clamp(ceilingDb, -18.0f, -0.3f);
-    outputCeilingLinear_.store(std::pow(10.0f, clamped / 20.0f));
+void AudioEngine::setPhaseInvert(bool invert) {
+    mPhaseInvert.store(invert);
 }
 
-void AudioEngine::setNoiseGate(float thresholdDb, float releaseMs) {
-    float clampedDb = std::clamp(thresholdDb, -80.0f, -10.0f);
-    gateThreshLinear_.store(clampedDb <= -79.5f ? 0.0f : std::pow(10.0f, clampedDb / 20.0f));
-    float relSec = std::clamp(releaseMs, 10.0f, 1000.0f) / 1000.0f;
-    gateReleaseCoeff_.store(1.0f - std::exp(-1.0f / (kSampleRate * relSec)));
+void AudioEngine::setMonitorInputMute(bool mute) {
+    mMonitorInputMute.store(mute);
 }
 
-void AudioEngine::setHpfFreq(float freqHz) {
-    std::lock_guard<std::mutex> lock(dspMutex_);
-    hpfFilter_.setHighPass(kSampleRate, freqHz);
+void AudioEngine::setNoiseGate(bool enabled, float thresholdDb, float releaseMs) {
+    mGateEnabled.store(enabled);
+    mGateThreshold.store(std::pow(10.0f, thresholdDb / 20.0f));
+    float relSec = std::max(0.01f, releaseMs / 1000.0f);
+    mGateReleaseCoeff.store(std::exp(-1.0f / (mSampleRate * relSec)));
+}
+
+void AudioEngine::setHpf(bool enabled, float freqHz) {
+    mHpfEnabled.store(enabled);
+    mHpfFilterL.setHighPass(mSampleRate, freqHz);
+    mHpfFilterR.setHighPass(mSampleRate, freqHz);
+}
+
+void AudioEngine::setEqEnabled(bool enabled) {
+    mEqEnabled.store(enabled);
 }
 
 void AudioEngine::setEqBand(int bandIndex, float freq, float q, float gainDb) {
-    if (bandIndex < 0 || bandIndex >= 5) return;
-    std::lock_guard<std::mutex> lock(dspMutex_);
-    eqBands_[bandIndex].setPeaking(kSampleRate, freq, q, gainDb);
-}
-
-void AudioEngine::setCompressor(float thresholdDb, float ratio, float makeupDb) {
-    compThreshDb_.store(std::clamp(thresholdDb, -40.0f, 0.0f));
-    compRatio_.store(std::clamp(ratio, 1.0f, 20.0f));
-    compMakeupLinear_.store(std::pow(10.0f, std::clamp(makeupDb, 0.0f, 24.0f) / 20.0f));
-}
-
-void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, bool accentFirstBeat, float volume) {
-    metroActive_.store(active);
-    metroBpm_.store(std::clamp(bpm, 30.0f, 300.0f));
-    metroBeats_.store(std::clamp(beatsPerBar, 1, 12));
-    metroSubdivision_.store(std::clamp(subdivision, 1, 5));
-    metroAccentFirst_.store(accentFirstBeat);
-    metroVolume_.store(std::clamp(volume, 0.0f, 1.5f));
-    if (!active) {
-        sampleCounter_ = 0;
-        beatCounter_ = 0;
-        currentBeatDisplay_.store(0);
+    if (bandIndex >= 0 && bandIndex < 5) {
+        mEqBandsL[bandIndex].setPeakingEQ(mSampleRate, freq, q, gainDb);
+        mEqBandsR[bandIndex].setPeakingEQ(mSampleRate, freq, q, gainDb);
     }
+}
+
+void AudioEngine::setCompressor(bool enabled, float thresholdDb, float ratio, float makeupDb) {
+    mCompEnabled.store(enabled);
+    mCompThresholdDb.store(thresholdDb);
+    mCompRatio.store(std::max(1.0f, ratio));
+    mCompMakeupGain.store(std::pow(10.0f, makeupDb / 20.0f));
+}
+
+void AudioEngine::setOutputLimiter(bool enabled, float ceilingDb) {
+    mLimiterEnabled.store(enabled);
+    mLimiterCeiling.store(std::pow(10.0f, ceilingDb / 20.0f));
+}
+
+// --- Roteamento & Relógio Mestre ---
+
+void AudioEngine::setClickRoute(int route) { mClickRoute.store(route); }
+void AudioEngine::setVsRoute(int route) { mVsRoute.store(route); }
+
+void AudioEngine::setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, bool accentFirst, float volume) {
+    mMetroActive.store(active);
+    mMetroBpm.store(std::clamp(bpm, 30.0f, 300.0f));
+    mMetroBeats.store(std::clamp(beatsPerBar, 1, 16));
+    mMetroSubdiv.store(std::clamp(subdivision, 1, 8));
+    mMetroAccent.store(accentFirst);
+    mMetroVolume.store(std::clamp(volume, 0.0f, 1.5f));
 }
 
 void AudioEngine::resetClickPhase() {
-    phaseResetRequested_.store(true);
+    mResetClickRequested.store(true);
 }
 
 void AudioEngine::nudgeClickPhaseMs(float deltaMs) {
-    int64_t deltaSamples = static_cast<int64_t>((deltaMs / 1000.0f) * kSampleRate);
-    pendingNudgeSamples_.fetch_add(deltaSamples);
+    int samples = static_cast<int>((deltaMs / 1000.0f) * mSampleRate);
+    mNudgeSamples.fetch_add(samples);
 }
 
-// --- PLAYER DE VS NATIVO ---
+void AudioEngine::setTestTone(int mode) {
+    mTestToneMode.store(mode);
+}
 
-void AudioEngine::loadVsTrack(const int16_t* interleavedStereo, int64_t totalFrames, int sourceSampleRate) {
-    vsPlaying_.store(false);
-    std::lock_guard<std::mutex> lock(vsMutex_);
-    vsBuffer_.clear();
-    vsTotalFrames_.store(0);
-    vsPlayhead_.store(0.0);
+// --- Player de VS Nativo C++ ---
 
-    if (!interleavedStereo || totalFrames <= 0 || sourceSampleRate <= 0) return;
+void AudioEngine::loadVsTrack(const int16_t* interleavedStereo, int numFrames, int sourceSampleRate) {
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    mVsPlaying.store(false);
+    mVsPlayhead = 0.0;
+    mVsBufferL.resize(numFrames);
+    mVsBufferR.resize(numFrames);
 
-    constexpr int16_t kSilenceThreshold = 180;
-    int64_t firstSoundFrame = 0;
-    for (int64_t f = 0; f < totalFrames; ++f) {
-        int16_t l = interleavedStereo[f * 2];
-        int16_t r = interleavedStereo[f * 2 + 1];
-        if (std::abs(l) > kSilenceThreshold || std::abs(r) > kSilenceThreshold) {
-            firstSoundFrame = f;
-            break;
-        }
+    const float scale = 1.0f / 32768.0f;
+    for (int i = 0; i < numFrames; ++i) {
+        mVsBufferL[i] = static_cast<float>(interleavedStereo[i * 2]) * scale;
+        mVsBufferR[i] = static_cast<float>(interleavedStereo[i * 2 + 1]) * scale;
     }
-
-    int64_t validFrames = totalFrames - firstSoundFrame;
-    if (validFrames <= 0) return;
-
-    const int16_t* src = interleavedStereo + (firstSoundFrame * 2);
-
-    if (sourceSampleRate == kSampleRate) {
-        vsBuffer_.assign(src, src + (validFrames * 2));
-        vsTotalFrames_.store(validFrames);
-    } else {
-        double ratio = static_cast<double>(sourceSampleRate) / static_cast<double>(kSampleRate);
-        int64_t outFrames = static_cast<int64_t>(validFrames / ratio);
-        vsBuffer_.resize(outFrames * 2);
-        for (int64_t i = 0; i < outFrames; ++i) {
-            double srcPos = i * ratio;
-            int64_t idx0 = static_cast<int64_t>(srcPos);
-            int64_t idx1 = std::min(idx0 + 1, validFrames - 1);
-            float frac = static_cast<float>(srcPos - idx0);
-            float l0 = src[idx0 * 2], l1 = src[idx1 * 2];
-            float r0 = src[idx0 * 2 + 1], r1 = src[idx1 * 2 + 1];
-            vsBuffer_[i * 2] = static_cast<int16_t>(l0 + frac * (l1 - l0));
-            vsBuffer_[i * 2 + 1] = static_cast<int16_t>(r0 + frac * (r1 - r0));
-        }
-        vsTotalFrames_.store(outFrames);
-    }
-
-    vsLoopEnabled_.store(false);
-    vsLoopStartFrame_.store(0);
-    vsLoopEndFrame_.store(vsTotalFrames_.load());
-    beatFastEnv_ = 0.0f;
-    beatSlowEnv_ = 0.001f;
-    beatLockoutSamples_ = 0;
+    mVsSourceRateRatio = static_cast<double>(sourceSampleRate) / static_cast<double>(mSampleRate);
+    mVsLoopStartFrame.store(0.0);
+    mVsLoopEndFrame.store(static_cast<double>(numFrames));
 }
 
 void AudioEngine::unloadVsTrack() {
-    vsPlaying_.store(false);
-    std::lock_guard<std::mutex> lock(vsMutex_);
-    vsBuffer_.clear();
-    vsTotalFrames_.store(0);
-    vsPlayhead_.store(0.0);
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    mVsPlaying.store(false);
+    mVsPlayhead = 0.0;
+    mVsBufferL.clear();
+    mVsBufferR.clear();
 }
 
 void AudioEngine::setVsPlayback(bool playing) {
-    if (vsTotalFrames_.load() <= 0) {
-        vsPlaying_.store(false);
-        return;
+    if (playing) {
+        mCountInBeatsRemaining.store(0);
     }
-    if (playing && vsPlayhead_.load() >= static_cast<double>(vsTotalFrames_.load() - 1)) {
-        vsPlayhead_.store(0.0);
-    }
-    vsPlaying_.store(playing);
+    mVsPlaying.store(playing);
+}
+
+void AudioEngine::startVsWithCountIn() {
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    if (mVsBufferL.empty()) return;
+    mVsPlaying.store(false);
+    mVsPlayhead = 0.0;
+    mSampleCounter = 0.0;
+    mCurrentBeat.store(0);
+    mMetroActive.store(true);
+    mCountInBeatsRemaining.store(mMetroBeats.load());
 }
 
 void AudioEngine::seekVsSeconds(float seconds) {
-    int64_t total = vsTotalFrames_.load();
-    if (total <= 0) return;
-    double target = std::clamp(static_cast<double>(seconds) * kSampleRate, 0.0, static_cast<double>(total - 1));
-    vsPlayhead_.store(target);
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    if (mVsBufferL.empty()) return;
+    double sourceSr = static_cast<double>(mSampleRate) * mVsSourceRateRatio;
+    double targetFrame = static_cast<double>(seconds) * sourceSr;
+    mVsPlayhead = std::clamp(targetFrame, 0.0, static_cast<double>(mVsBufferL.size() - 1));
 }
 
-void AudioEngine::setVsVolume(float volume) { vsVolume_.store(std::clamp(volume, 0.0f, 1.5f)); }
-void AudioEngine::setVsSpeed(float speed) { vsSpeed_.store(std::clamp(speed, 0.5f, 1.5f)); }
-void AudioEngine::setVsBeatSync(bool enabled) { vsBeatSyncEnabled_.store(enabled); }
+void AudioEngine::setVsVolume(float volume) { mVsVolume.store(std::clamp(volume, 0.0f, 1.5f)); }
+void AudioEngine::setVsSpeed(float speed) { mVsSpeed.store(std::clamp(speed, 0.5f, 1.5f)); }
 
 void AudioEngine::setVsLoop(bool enabled, float startSec, float endSec) {
-    int64_t total = vsTotalFrames_.load();
-    if (!enabled || total <= 0) {
-        vsLoopEnabled_.store(false);
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    if (mVsBufferL.empty()) {
+        mVsLoopEnabled.store(false);
         return;
     }
-    int64_t s = std::clamp(static_cast<int64_t>(startSec * kSampleRate), int64_t{0}, total - 1);
-    int64_t e = std::clamp(static_cast<int64_t>(endSec * kSampleRate), s + kSampleRate / 2, total);
-    vsLoopStartFrame_.store(s);
-    vsLoopEndFrame_.store(e);
-    vsLoopEnabled_.store(true);
+    double sourceSr = static_cast<double>(mSampleRate) * mVsSourceRateRatio;
+    double maxF = static_cast<double>(mVsBufferL.size() - 1);
+    double sF = std::clamp(static_cast<double>(startSec) * sourceSr, 0.0, maxF);
+    double eF = (endSec <= startSec) ? maxF : std::clamp(static_cast<double>(endSec) * sourceSr, sF + 100.0, maxF);
+    mVsLoopStartFrame.store(sF);
+    mVsLoopEndFrame.store(eF);
+    mVsLoopEnabled.store(enabled);
 }
 
+void AudioEngine::setVsBeatSync(bool enabled) { mVsBeatSync.store(enabled); }
+
 float AudioEngine::getVsPositionSec() const {
-    return static_cast<float>(vsPlayhead_.load() / static_cast<double>(kSampleRate));
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    if (mVsBufferL.empty() || mSampleRate <= 0.0f) return 0.0f;
+    double sourceSr = static_cast<double>(mSampleRate) * mVsSourceRateRatio;
+    return static_cast<float>(mVsPlayhead / sourceSr);
 }
 
 float AudioEngine::getVsDurationSec() const {
-    return static_cast<float>(static_cast<double>(vsTotalFrames_.load()) / static_cast<double>(kSampleRate));
+    std::lock_guard<std::mutex> lock(mVsMutex);
+    if (mVsBufferL.empty() || mSampleRate <= 0.0f) return 0.0f;
+    double sourceSr = static_cast<double>(mSampleRate) * mVsSourceRateRatio;
+    return static_cast<float>(static_cast<double>(mVsBufferL.size()) / sourceSr);
 }
 
-// --- AFINADOR DE CORDAS (YIN) E BATERIA ---
+bool AudioEngine::isVsPlaying() const { return mVsPlaying.load(); }
+
+// --- Afinador ---
 
 void AudioEngine::setTunerMode(int mode) {
-    tunerMode_.store(mode);
-    lastDrumHz_.store(0.0f);
-    drumCaptureCountdown_ = -1;
+    mTunerMode.store(mode);
+    if (mode == 0) mDetectedPitchHz.store(0.0f);
 }
 
-float AudioEngine::computePitchYin(const float* samples, int count, float sampleRate, float minHz, float maxHz) {
-    int minLag = std::max(2, static_cast<int>(sampleRate / maxHz));
-    int maxLag = std::min(count / 2, static_cast<int>(sampleRate / minHz));
-    if (maxLag <= minLag + 2) return 0.0f;
+float AudioEngine::getDetectedPitchHz() const { return mDetectedPitchHz.load(); }
 
-    float energy = 0.0f;
-    for (int i = 0; i < count; ++i) energy += samples[i] * samples[i];
-    if (std::sqrt(energy / count) < 0.004f) return 0.0f;
+void AudioEngine::analyzePitch() {
+    int mode = mTunerMode.load();
+    if (mode == 0) return;
 
-    std::vector<float> diff(maxLag + 1, 0.0f);
-    for (int tau = 1; tau <= maxLag; ++tau) {
-        float sum = 0.0f;
-        for (int i = 0; i < count - maxLag; ++i) {
-            float d = samples[i] - samples[i + tau];
-            sum += d * d;
-        }
-        diff[tau] = sum;
-    }
+    float minFreq = (mode == 2) ? 45.0f : 65.0f;
+    float maxFreq = (mode == 2) ? 350.0f : 550.0f;
+    int minLag = std::max(1, static_cast<int>(mSampleRate / maxFreq));
+    int maxLag = std::min(kTunerBufferSize / 2, static_cast<int>(mSampleRate / minFreq));
 
-    std::vector<float> cmndf(maxLag + 1, 1.0f);
-    float runningSum = 0.0f;
-    for (int tau = 1; tau <= maxLag; ++tau) {
-        runningSum += diff[tau];
-        cmndf[tau] = (runningSum > 1e-9f) ? (diff[tau] * tau / runningSum) : 1.0f;
-    }
-
-    constexpr float kYinThreshold = 0.18f;
-    int bestTau = -1;
-    for (int tau = minLag; tau < maxLag; ++tau) {
-        if (cmndf[tau] < kYinThreshold) {
-            while (tau + 1 < maxLag && cmndf[tau + 1] < cmndf[tau]) {
-                tau++;
-            }
-            bestTau = tau;
-            break;
-        }
-    }
-
-    if (bestTau < 0) {
-        float minVal = 1.0f;
-        for (int tau = minLag; tau < maxLag; ++tau) {
-            if (cmndf[tau] < minVal) {
-                minVal = cmndf[tau];
-                bestTau = tau;
-            }
-        }
-        if (minVal > 0.35f || bestTau <= 0) return 0.0f;
-    }
-
-    float betterTau = static_cast<float>(bestTau);
-    if (bestTau > minLag && bestTau < maxLag - 1) {
-        float s0 = cmndf[bestTau - 1];
-        float s1 = cmndf[bestTau];
-        float s2 = cmndf[bestTau + 1];
-        float denom = 2.0f * (2.0f * s1 - s2 - s0);
-        if (std::fabs(denom) > 1e-6f) {
-            betterTau += (s2 - s0) / denom;
-        }
-    }
-
-    return sampleRate / betterTau;
-}
-
-float AudioEngine::getDetectedPitchHz() {
-    int mode = tunerMode_.load();
-    if (mode == 0 || !inputActive_.load()) return 0.0f;
-    if (mode == 2) return lastDrumHz_.load();
-
-    float local[kTunerBufferSize];
-    int wp = tunerWritePos_.load();
+    float rms = 0.0f;
     for (int i = 0; i < kTunerBufferSize; ++i) {
-        local[i] = tunerRing_[(wp + i) % kTunerBufferSize];
+        rms += mTunerRing[i] * mTunerRing[i];
+    }
+    rms = std::sqrt(rms / static_cast<float>(kTunerBufferSize));
+    if (rms < 0.008f) {
+        mDetectedPitchHz.store(0.0f);
+        return;
     }
 
-    constexpr int kDecim = kTunerBufferSize / 2;
-    float decim[kDecim];
-    for (int i = 0; i < kDecim; ++i) {
-        decim[i] = 0.5f * (local[i * 2] + local[i * 2 + 1]);
-    }
-    return computePitchYin(decim, kDecim, kSampleRate / 2.0f, 30.0f, 1100.0f);
-}
-
-// --- CHANNEL STRIP ---
-
-float AudioEngine::processChannelStrip(float sample) {
-    if (phaseInvert_.load()) sample = -sample;
-
-    float gateThresh = gateThreshLinear_.load();
-    if (gateThresh > 0.0f) {
-        float absS = std::fabs(sample);
-        float targetGate = (absS >= gateThresh) ? 1.0f : 0.0f;
-        float coeff = (targetGate > gateEnvelope_) ? 0.05f : gateReleaseCoeff_.load();
-        gateEnvelope_ += coeff * (targetGate - gateEnvelope_);
-        sample *= gateEnvelope_;
-    }
-
-    sample = hpfFilter_.process(sample);
-    for (int i = 0; i < 5; ++i) {
-        sample = eqBands_[i].process(sample);
-    }
-
-    float absIn = std::fabs(sample) + 1e-9f;
-    float inDb = 20.0f * std::log10(absIn);
-    float thresh = compThreshDb_.load();
-    float ratio = compRatio_.load();
-    float targetGrDb = (inDb > thresh) ? (inDb - thresh) * (1.0f - (1.0f / ratio)) : 0.0f;
-
-    float coeff = (targetGrDb > compEnvelope_) ? 0.01f : 0.0005f;
-    compEnvelope_ += coeff * (targetGrDb - compEnvelope_);
-    gainReductionDb_.store(compEnvelope_);
-
-    float compGain = std::pow(10.0f, -compEnvelope_ / 20.0f) * compMakeupLinear_.load();
-    return sample * compGain;
-}
-
-float AudioEngine::brickwallLimiter(float sample, float ceiling) {
-    if (sample > ceiling) return ceiling;
-    if (sample < -ceiling) return -ceiling;
-    return sample;
-}
-
-// --- GRAVAÇÃO ASSÍNCRONA SEM BLOQUEIO DE DISCO ---
-
-bool AudioEngine::startRecording(const std::string& baseDir, const std::string& sessionName, int chapterMinutes) {
-    if (isRecording_.load()) return false;
-
-    recordBaseDir_ = baseDir;
-    recordSessionName_ = sessionName;
-    maxFramesPerChapter_ = static_cast<int64_t>(kSampleRate) * 60 * std::max(1, chapterMinutes);
-    currentChapter_.store(1);
-    recWritePos_.store(0);
-    recReadPos_.store(0);
-    recSplitRequested_.store(false);
-
-    openNextChapterFile();
-    if (!wavFile_.is_open()) return false;
-
-    isRecording_.store(true);
-    recWriterThread_ = std::thread(&AudioEngine::recordWriterLoop, this);
-    return true;
-}
-
-void AudioEngine::splitNewChapter() {
-    if (isRecording_.load()) {
-        recSplitRequested_.store(true);
-    }
-}
-
-void AudioEngine::stopRecording() {
-    if (!isRecording_.exchange(false)) return;
-    if (recWriterThread_.joinable()) {
-        recWriterThread_.join();
-    }
-    closeCurrentChapterFile();
-}
-
-void AudioEngine::recordWriterLoop() {
-    uint8_t batchBuffer[4096 * 6];
-    while (isRecording_.load() || recReadPos_.load(std::memory_order_acquire) != recWritePos_.load(std::memory_order_acquire)) {
-        if (recSplitRequested_.exchange(false)) {
-            closeCurrentChapterFile();
-            currentChapter_.fetch_add(1);
-            openNextChapterFile();
+    float bestCorr = 0.0f;
+    int bestLag = -1;
+    for (int lag = minLag; lag <= maxLag; ++lag) {
+        float corr = 0.0f;
+        float normA = 0.0f;
+        float normB = 0.0f;
+        for (int i = 0; i < kTunerBufferSize / 2; ++i) {
+            float a = mTunerRing[(mTunerWriteIdx + i) % kTunerBufferSize];
+            float b = mTunerRing[(mTunerWriteIdx + i + lag) % kTunerBufferSize];
+            corr += a * b;
+            normA += a * a;
+            normB += b * b;
         }
-
-        size_t r = recReadPos_.load(std::memory_order_relaxed);
-        size_t w = recWritePos_.load(std::memory_order_acquire);
-        size_t available = (w >= r) ? (w - r) : (kRecRingCapacity - r + w);
-
-        if (available == 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            continue;
-        }
-
-        size_t toWrite = std::min(available, size_t{4096});
-        size_t byteOffset = 0;
-        for (size_t i = 0; i < toWrite; ++i) {
-            float s = recRingBuffer_[(r + i) % kRecRingCapacity];
-            int32_t pcm24 = static_cast<int32_t>(std::clamp(s, -1.0f, 1.0f) * 8388607.0f);
-            uint8_t b0 = static_cast<uint8_t>(pcm24 & 0xFF);
-            uint8_t b1 = static_cast<uint8_t>((pcm24 >> 8) & 0xFF);
-            uint8_t b2 = static_cast<uint8_t>((pcm24 >> 16) & 0xFF);
-            batchBuffer[byteOffset++] = b0;
-            batchBuffer[byteOffset++] = b1;
-            batchBuffer[byteOffset++] = b2;
-            batchBuffer[byteOffset++] = b0;
-            batchBuffer[byteOffset++] = b1;
-            batchBuffer[byteOffset++] = b2;
-        }
-
-        recReadPos_.store((r + toWrite) % kRecRingCapacity, std::memory_order_release);
-
-        if (wavFile_.is_open()) {
-            wavFile_.write(reinterpret_cast<const char*>(batchBuffer), byteOffset);
-            dataBytesWritten_ += static_cast<uint32_t>(byteOffset);
-            recordedFramesInChapter_ += static_cast<int64_t>(toWrite);
-
-            if (recordedFramesInChapter_ >= maxFramesPerChapter_) {
-                closeCurrentChapterFile();
-                currentChapter_.fetch_add(1);
-                openNextChapterFile();
-            }
+        float denom = std::sqrt(normA * normB) + 1e-9f;
+        float nCorr = corr / denom;
+        if (nCorr > bestCorr) {
+            bestCorr = nCorr;
+            bestLag = lag;
         }
     }
-}
 
-void AudioEngine::openNextChapterFile() {
-    char fileName[512];
-    snprintf(fileName, sizeof(fileName), "%s/%s_Parte%02d.wav",
-             recordBaseDir_.c_str(), recordSessionName_.c_str(), currentChapter_.load());
-    wavFile_.open(fileName, std::ios::binary | std::ios::out);
-    recordedFramesInChapter_ = 0;
-    dataBytesWritten_ = 0;
-    if (wavFile_.is_open()) {
-        writeWavHeader(wavFile_, 0);
+    if (bestCorr > 0.78f && bestLag > 0) {
+        mDetectedPitchHz.store(mSampleRate / static_cast<float>(bestLag));
     }
 }
 
-void AudioEngine::closeCurrentChapterFile() {
-    if (wavFile_.is_open()) {
-        wavFile_.flush();
-        wavFile_.seekp(0, std::ios::beg);
-        writeWavHeader(wavFile_, dataBytesWritten_);
-        wavFile_.close();
-    }
-}
-
-void AudioEngine::writeWavHeader(std::ofstream& file, uint32_t dataSize) {
-    uint16_t numChannels = 2;
-    uint32_t sampleRate = kSampleRate;
-    uint16_t bitsPerSample = 24;
-    uint32_t byteRate = sampleRate * numChannels * (bitsPerSample / 8);
-    uint16_t blockAlign = numChannels * (bitsPerSample / 8);
-    uint32_t chunkSize = 36 + dataSize;
-
-    file.write("RIFF", 4);
-    file.write(reinterpret_cast<const char*>(&chunkSize), 4);
-    file.write("WAVEfmt ", 8);
-    uint32_t subchunk1Size = 16;
-    uint16_t audioFormat = 1;
-    file.write(reinterpret_cast<const char*>(&subchunk1Size), 4);
-    file.write(reinterpret_cast<const char*>(&audioFormat), 2);
-    file.write(reinterpret_cast<const char*>(&numChannels), 2);
-    file.write(reinterpret_cast<const char*>(&sampleRate), 4);
-    file.write(reinterpret_cast<const char*>(&byteRate), 4);
-    file.write(reinterpret_cast<const char*>(&blockAlign), 2);
-    file.write(reinterpret_cast<const char*>(&bitsPerSample), 2);
-    file.write("data", 4);
-    file.write(reinterpret_cast<const char*>(&dataSize), 4);
-}
-
-// --- CALLBACK PRINCIPAL EM TEMPO REAL ---
+// --- Callback Principal (Relógio Mestre 48kHz) ---
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) {
     float* outBuffer = static_cast<float*>(audioData);
-    std::vector<float> inBuffer(numFrames, 0.0f);
-    int32_t actualInFrames = 0;
 
-    if (inStream_ && inputActive_.load()) {
-        auto readRes = inStream_->read(inBuffer.data(), numFrames, 0);
-        if (readRes) {
-            actualInFrames = std::clamp(readRes.value(), 0, numFrames);
+    // 1. Leitura da Entrada (Momix Mono -> Dual-Mono ou Interface Estéreo)
+    if (mInputStream && mInputEnabled) {
+        int inCh = mDetectedInChannels.load();
+        float tempIn[2048 * 2];
+        int32_t framesToRead = std::min(numFrames, 2048);
+        auto res = mInputStream->read(tempIn, framesToRead, 0);
+        if (res && res.value() > 0) {
+            int32_t got = res.value();
+            int w = mRingWrite.load(std::memory_order_relaxed);
+            for (int32_t i = 0; i < got; ++i) {
+                float sL = (inCh >= 2) ? tempIn[i * inCh] : tempIn[i];
+                float sR = (inCh >= 2) ? tempIn[i * inCh + 1] : tempIn[i]; // Dual-Mono automático
+                mInputRingL[w] = sL;
+                mInputRingR[w] = sR;
+                w = (w + 1) % kRingSize;
+            }
+            mRingWrite.store(w, std::memory_order_release);
         }
     }
 
-    float maxRawPeak = 0.0f;
-    float targetTrim = targetTrimLinear_.load();
-    int rawSubdiv = metroSubdivision_.load();
-    bool isOffbeatMode = (rawSubdiv == 5);
-    int subdiv = isOffbeatMode ? 2 : std::max(1, rawSubdiv);
-    int samplesPerBeat = std::max(1, static_cast<int>((60.0f / metroBpm_.load()) * kSampleRate));
-    int samplesPerTick = std::max(1, samplesPerBeat / subdiv);
-    bool accentFirst = metroAccentFirst_.load();
-    int cRoute = clickRoute_.load();
-    int vRoute = vsRoute_.load();
-    int toneMode = testToneMode_.load();
-    int tMode = tunerMode_.load();
-    float metroVol = metroVolume_.load();
-    float outCeiling = outputCeilingLinear_.load();
-    bool outEnabled = outputActive_.load();
-    bool recEnabled = isRecording_.load();
+    // Snapshot de parâmetros para o bloco
+    const float trimGain = mInputTrimGain.load();
+    const float phaseSign = mPhaseInvert.load() ? -1.0f : 1.0f;
+    const bool muteMonitor = mMonitorInputMute.load();
+    const bool gateOn = mGateEnabled.load();
+    const float gateThresh = mGateThreshold.load();
+    const float gateRel = mGateReleaseCoeff.load();
+    const bool hpfOn = mHpfEnabled.load();
+    const bool eqOn = mEqEnabled.load();
+    const bool compOn = mCompEnabled.load();
+    const float compThresh = mCompThresholdDb.load();
+    const float compRatio = mCompRatio.load();
+    const float compMakeup = mCompMakeupGain.load();
+    const bool limOn = mLimiterEnabled.load();
+    const float limCeil = mLimiterCeiling.load();
 
-    if (phaseResetRequested_.exchange(false)) {
-        sampleCounter_ = 0;
-        beatCounter_ = 0;
-        currentBeatDisplay_.store(1);
-        clickMaxEnvSamples_ = 1200;
-        clickEnvSamples_ = 1200;
-        currentClickFreq_ = accentFirst ? 1650.0f : 1050.0f;
-        currentClickGain_ = accentFirst ? 0.72f : 0.62f;
+    const int clickRoute = mClickRoute.load();
+    const int vsRoute = mVsRoute.load();
+    const bool metroActive = mMetroActive.load();
+    const float bpm = mMetroBpm.load();
+    const int beatsPerBar = mMetroBeats.load();
+    const int subdiv = mMetroSubdiv.load();
+    const bool accentFirst = mMetroAccent.load();
+    const float metroVol = mMetroVolume.load();
+    const int testTone = mTestToneMode.load();
+
+    const bool recActive = mIsRecording.load();
+    const bool recIn = mRecordInput.load();
+    const float recInVol = mRecInputVol.load();
+    const bool recVs = mRecordVs.load();
+    const float recVsVol = mRecVsVol.load();
+    const bool recClick = mRecordClick.load();
+    const float recClickVol = mRecClickVol.load();
+
+    if (mResetClickRequested.exchange(false)) {
+        mSampleCounter = 0.0;
+        mCurrentBeat.store(0);
     }
-
-    int64_t nudge = pendingNudgeSamples_.exchange(0);
+    int nudge = mNudgeSamples.exchange(0);
     if (nudge != 0) {
-        sampleCounter_ += nudge;
-        if (sampleCounter_ < 0) sampleCounter_ = 0;
+        mSampleCounter = std::max(0.0, mSampleCounter + static_cast<double>(nudge));
     }
 
-    std::unique_lock<std::mutex> dspLock(dspMutex_, std::try_to_lock);
-    std::unique_lock<std::mutex> vsLock(vsMutex_, std::try_to_lock);
+    double samplesPerSubBeat = (60.0 / static_cast<double>(bpm)) * static_cast<double>(mSampleRate) / static_cast<double>(subdiv);
+    float blockPeak = 0.0f;
+    float blockGrDb = 0.0f;
 
-    bool canPlayVs = vsPlaying_.load() && vsLock.owns_lock() && vsTotalFrames_.load() > 0;
-    double playhead = vsPlayhead_.load();
-    int64_t totalVsFrames = vsTotalFrames_.load();
-    float vsVol = vsVolume_.load();
-    float vsSpd = vsSpeed_.load();
-    bool loopOn = vsLoopEnabled_.load();
-    int64_t loopStart = vsLoopStartFrame_.load();
-    int64_t loopEnd = vsLoopEndFrame_.load();
-    bool beatSync = vsBeatSyncEnabled_.load();
+    std::unique_lock<std::mutex> vsLock(mVsMutex, std::try_to_lock);
+    bool hasVs = vsLock.owns_lock() && !mVsBufferL.empty();
 
-    size_t localRecW = recWritePos_.load(std::memory_order_relaxed);
-    size_t localRecR = recReadPos_.load(std::memory_order_acquire);
+    int r = mRingRead.load(std::memory_order_relaxed);
+    int w = mRingWrite.load(std::memory_order_acquire);
+    int recW = mRecWrite.load(std::memory_order_relaxed);
 
-    for (int i = 0; i < numFrames; ++i) {
-        currentTrimLinear_ += 0.005f * (targetTrim - currentTrimLinear_);
+    for (int32_t i = 0; i < numFrames; ++i) {
+        // A. Entrada + Channel Strip Modular
+        float inL = 0.0f, inR = 0.0f;
+        if (r != w) {
+            inL = mInputRingL[r];
+            inR = mInputRingR[r];
+            r = (r + 1) % kRingSize;
+        }
 
-        bool hasValidInputSample = (i < actualInFrames);
-        float processedIn = 0.0f;
+        inL *= trimGain * phaseSign;
+        inR *= trimGain * phaseSign;
 
-        if (hasValidInputSample) {
-            float rawIn = inBuffer[i];
-            float absRaw = std::fabs(rawIn);
-            if (absRaw > maxRawPeak) maxRawPeak = absRaw;
+        float monoDet = std::max(std::abs(inL), std::abs(inR));
 
-            if (tMode > 0) {
-                int wp = tunerWritePos_.load(std::memory_order_relaxed);
-                tunerRing_[wp] = rawIn;
-                tunerWritePos_.store((wp + 1) % kTunerBufferSize, std::memory_order_relaxed);
-
-                if (tMode == 2) {
-                    if (drumCooldownSamples_ > 0) drumCooldownSamples_--;
-                    if (absRaw > 0.12f && drumCooldownSamples_ == 0 && drumCaptureCountdown_ < 0) {
-                        drumCaptureCountdown_ = 2200;
-                        drumCooldownSamples_ = 12000;
-                    }
-                    if (drumCaptureCountdown_ > 0) {
-                        drumCaptureCountdown_--;
-                    } else if (drumCaptureCountdown_ == 0) {
-                        drumCaptureCountdown_ = -1;
-                        float local[kTunerBufferSize];
-                        int curWp = tunerWritePos_.load(std::memory_order_relaxed);
-                        for (int k = 0; k < kTunerBufferSize; ++k) {
-                            local[k] = tunerRing_[(curWp + k) % kTunerBufferSize];
-                        }
-                        constexpr int kDecim = kTunerBufferSize / 2;
-                        float decim[kDecim];
-                        for (int k = 0; k < kDecim; ++k) {
-                            decim[k] = 0.5f * (local[k * 2] + local[k * 2 + 1]);
-                        }
-                        float hz = computePitchYin(decim, kDecim, kSampleRate / 2.0f, 38.0f, 450.0f);
-                        if (hz > 35.0f) {
-                            lastDrumHz_.store(hz);
-                        }
-                    }
-                }
+        if (gateOn) {
+            if (monoDet > gateThresh) {
+                mGateEnv = 1.0f;
+            } else {
+                mGateEnv *= gateRel;
             }
+            inL *= mGateEnv;
+            inR *= mGateEnv;
+        }
 
-            processedIn = rawIn * currentTrimLinear_;
-            if (dspLock.owns_lock()) {
-                processedIn = processChannelStrip(processedIn);
-            }
-            processedIn = brickwallLimiter(processedIn, 0.966f);
+        if (hpfOn) {
+            inL = mHpfFilterL.process(inL);
+            inR = mHpfFilterR.process(inR);
+        }
 
-            // Envia apenas amostras reais capturadas para o Ring Buffer de gravação (zero disk I/O aqui!)
-            if (recEnabled) {
-                size_t nextW = (localRecW + 1) % kRecRingCapacity;
-                if (nextW != localRecR) {
-                    recRingBuffer_[localRecW] = processedIn;
-                    localRecW = nextW;
-                }
+        if (eqOn) {
+            for (int b = 0; b < 5; ++b) {
+                inL = mEqBandsL[b].process(inL);
+                inR = mEqBandsR[b].process(inR);
             }
         }
 
-        // --- PLAYER DE VS NATIVO ---
-        float vsL = 0.0f;
-        float vsR = 0.0f;
-        if (canPlayVs) {
-            int64_t idx0 = static_cast<int64_t>(playhead);
-            if (idx0 >= 0 && idx0 < totalVsFrames) {
-                int64_t idx1 = std::min(idx0 + 1, totalVsFrames - 1);
-                float frac = static_cast<float>(playhead - idx0);
-                float l0 = vsBuffer_[idx0 * 2] / 32768.0f;
-                float l1 = vsBuffer_[idx1 * 2] / 32768.0f;
-                float r0 = vsBuffer_[idx0 * 2 + 1] / 32768.0f;
-                float r1 = vsBuffer_[idx1 * 2 + 1] / 32768.0f;
+        if (compOn) {
+            float postEqDet = std::max(std::abs(inL), std::abs(inR));
+            mCompEnv = 0.995f * mCompEnv + 0.005f * postEqDet;
+            float envDb = 20.0f * std::log10(mCompEnv + 1e-6f);
+            float grDb = 0.0f;
+            if (envDb > compThresh) {
+                float over = envDb - compThresh;
+                grDb = over * (1.0f - 1.0f / compRatio);
+            }
+            float compGain = std::pow(10.0f, -grDb / 20.0f) * compMakeup;
+            inL *= compGain;
+            inR *= compGain;
+            blockGrDb = std::max(blockGrDb, grDb);
+        }
 
-                vsL = (l0 + frac * (l1 - l0)) * vsVol;
-                vsR = (r0 + frac * (r1 - r0)) * vsVol;
+        // Pico pós-ganho/EQ para o medidor VU real
+        float postPeak = std::max(std::abs(inL), std::abs(inR));
+        blockPeak = std::max(blockPeak, postPeak);
 
-                if (beatSync && metroActive_.load()) {
-                    float monoVs = 0.5f * (vsL + vsR);
-                    float lowEnergy = std::fabs(vsBeatLowPass_.process(monoVs));
-                    beatFastEnv_ += 0.02f * (lowEnergy - beatFastEnv_);
-                    beatSlowEnv_ += 0.0004f * (lowEnergy - beatSlowEnv_);
-
-                    if (beatLockoutSamples_ > 0) {
-                        beatLockoutSamples_--;
-                    } else if (beatFastEnv_ > beatSlowEnv_ * 2.3f && beatFastEnv_ > 0.03f) {
-                        int phase = static_cast<int>(sampleCounter_ % samplesPerBeat);
-                        int error = (phase > samplesPerBeat / 2) ? (phase - samplesPerBeat) : phase;
-                        if (std::abs(error) < samplesPerBeat * 0.35f) {
-                            sampleCounter_ -= static_cast<int64_t>(error * 0.25f);
-                            if (sampleCounter_ < 0) sampleCounter_ = 0;
-                        }
-                        beatLockoutSamples_ = static_cast<int>(kSampleRate * 0.24f);
-                    }
-                }
-
-                playhead += static_cast<double>(vsSpd);
-                if (loopOn && playhead >= static_cast<double>(loopEnd)) {
-                    playhead = static_cast<double>(loopStart);
-                } else if (playhead >= static_cast<double>(totalVsFrames)) {
-                    playhead = 0.0;
-                    vsPlaying_.store(false);
-                    canPlayVs = false;
-                }
+        // Alimenta Afinador
+        if (mTunerMode.load() != 0) {
+            mTunerRing[mTunerWriteIdx] = 0.5f * (inL + inR);
+            mTunerWriteIdx = (mTunerWriteIdx + 1) % kTunerBufferSize;
+            if (++mTunerDecimateCounter >= 2048) {
+                mTunerDecimateCounter = 0;
+                analyzePitch();
             }
         }
 
-        // --- METRÔNOMO ---
+        // B. Metrônomo & Count-In no Relógio Mestre
         float clickSample = 0.0f;
-        if (metroActive_.load()) {
-            if (sampleCounter_ % samplesPerTick == 0) {
-                int currentSub = static_cast<int>((sampleCounter_ / samplesPerTick) % subdiv);
-                if (currentSub == 0) {
-                    beatCounter_ = (beatCounter_ % metroBeats_.load()) + 1;
-                    currentBeatDisplay_.store(beatCounter_);
-                    if (!isOffbeatMode) {
-                        clickMaxEnvSamples_ = 1200;
-                        clickEnvSamples_ = 1200;
-                        bool isStrongOne = (beatCounter_ == 1 && accentFirst);
-                        currentClickFreq_ = isStrongOne ? 1650.0f : 1020.0f;
-                        currentClickGain_ = isStrongOne ? 0.75f : 0.58f;
-                    }
-                } else {
-                    if (isOffbeatMode) {
-                        clickMaxEnvSamples_ = 1000;
-                        clickEnvSamples_ = 1000;
-                        currentClickFreq_ = 1320.0f;
-                        currentClickGain_ = 0.62f;
-                    } else {
-                        clickMaxEnvSamples_ = 650;
-                        clickEnvSamples_ = 650;
-                        currentClickFreq_ = 1280.0f;
-                        currentClickGain_ = 0.30f;
+        if (metroActive) {
+            if (mSampleCounter >= samplesPerSubBeat || mSampleCounter == 0.0) {
+                if (mSampleCounter >= samplesPerSubBeat) {
+                    mSampleCounter -= samplesPerSubBeat;
+                }
+                int totalSub = (mCurrentBeat.load() * subdiv);
+                int beatIdx = (totalSub / subdiv) % beatsPerBar;
+                bool isDownbeat = (beatIdx == 0);
+
+                // Count-In: libera VS exatamente no pulso 0 após a contagem
+                int countRem = mCountInBeatsRemaining.load();
+                if (countRem > 0) {
+                    countRem--;
+                    mCountInBeatsRemaining.store(countRem);
+                    if (countRem == 0 && hasVs) {
+                        mVsPlayhead = 0.0;
+                        mVsPlaying.store(true);
                     }
                 }
+
+                mClickBeepFreq = (accentFirst && isDownbeat) ? 1480.0f : 980.0f;
+                mClickBeepRemaining = static_cast<int>(mSampleRate * 0.032f);
+                mClickPhase = 0.0f;
+                mCurrentBeat.store((beatIdx + 1) % beatsPerBar);
             }
-            if (clickEnvSamples_ > 0) {
-                float env = static_cast<float>(clickEnvSamples_) / static_cast<float>(clickMaxEnvSamples_);
-                clickSample = std::sin(2.0f * static_cast<float>(M_PI) * currentClickFreq_ * sampleCounter_ / kSampleRate) * env * currentClickGain_ * metroVol;
-                clickEnvSamples_--;
+            mSampleCounter += 1.0;
+
+            if (mClickBeepRemaining > 0) {
+                float env = static_cast<float>(mClickBeepRemaining) / (mSampleRate * 0.032f);
+                clickSample = std::sin(mClickPhase) * env * metroVol * 0.65f;
+                mClickPhase += 2.0f * static_cast<float>(M_PI) * mClickBeepFreq / mSampleRate;
+                mClickBeepRemaining--;
             }
-            sampleCounter_++;
         }
 
-        // --- TOM DE TESTE ---
-        float testSample = 0.0f;
-        if (toneMode == 1) {
-            testSample = std::sin(tonePhase_) * 0.25f;
-            tonePhase_ += 2.0f * static_cast<float>(M_PI) * 1000.0f / kSampleRate;
-            if (tonePhase_ > 2.0f * static_cast<float>(M_PI)) tonePhase_ -= 2.0f * static_cast<float>(M_PI);
-        } else if (toneMode == 2) {
-            noiseSeed_ = noiseSeed_ * 1664525u + 1013904223u;
-            testSample = (static_cast<float>(noiseSeed_ >> 9) / 4194304.0f - 1.0f) * 0.18f;
+        // C. Player de VS com Reamostragem Exata
+        float vsL = 0.0f, vsR = 0.0f;
+        if (hasVs && mVsPlaying.load()) {
+            size_t idx0 = static_cast<size_t>(mVsPlayhead);
+            size_t idx1 = std::min(idx0 + 1, mVsBufferL.size() - 1);
+            float frac = static_cast<float>(mVsPlayhead - static_cast<double>(idx0));
+            float vol = mVsVolume.load();
+
+            vsL = (mVsBufferL[idx0] * (1.0f - frac) + mVsBufferL[idx1] * frac) * vol;
+            vsR = (mVsBufferR[idx0] * (1.0f - frac) + mVsBufferR[idx1] * frac) * vol;
+
+            double step = mVsSourceRateRatio * static_cast<double>(mVsSpeed.load());
+            mVsPlayhead += step;
+
+            if (mVsLoopEnabled.load() && mVsPlayhead >= mVsLoopEndFrame.load()) {
+                mVsPlayhead = mVsLoopStartFrame.load();
+            } else if (mVsPlayhead >= static_cast<double>(mVsBufferL.size() - 1)) {
+                mVsPlayhead = 0.0;
+                mVsPlaying.store(false);
+            }
         }
 
-        // --- MATRIZ L / R ---
-        if (!outEnabled) {
-            outBuffer[i * 2] = 0.0f;
-            outBuffer[i * 2 + 1] = 0.0f;
-        } else {
+        // D. Matriz de Gravação com Volumes Individuais + Limiter Dedicado
+        if (recActive) {
+            float recMixL = 0.0f;
+            float recMixR = 0.0f;
+            if (recIn) {
+                recMixL += inL * recInVol;
+                recMixR += inR * recInVol;
+            }
+            if (recVs) {
+                recMixL += vsL * recVsVol;
+                recMixR += vsR * recVsVol;
+            }
+            if (recClick) {
+                recMixL += clickSample * recClickVol;
+                recMixR += clickSample * recClickVol;
+            }
+            // Limiter dedicado da gravação (-1.0 dBFS) para nunca clipar o arquivo
+            recMixL = std::clamp(recMixL, -0.89125f, 0.89125f);
+            recMixR = std::clamp(recMixR, -0.89125f, 0.89125f);
+
+            mRecRingL[recW] = recMixL;
+            mRecRingR[recW] = recMixR;
+            recW = (recW + 1) % kRecBufferFrames;
+        }
+
+        // E. Matriz de Saída (Monitoramento no Fone / Cabo Y L-R)
+        if (mOutputEnabled && outBuffer != nullptr) {
             float outL = 0.0f;
             float outR = 0.0f;
 
-            if (!monitorInputMute_.load() && hasValidInputSample) {
-                outL += processedIn;
-                outR += processedIn;
+            if (!muteMonitor) {
+                outL += inL;
+                outR += inR;
             }
 
-            if (vRoute == static_cast<int>(RouteTarget::ONLY_L)) {
-                outL += 0.5f * (vsL + vsR);
-            } else if (vRoute == static_cast<int>(RouteTarget::ONLY_R)) {
-                outR += 0.5f * (vsL + vsR);
-            } else if (vRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
+            if (clickRoute == 1 || clickRoute == 3) outL += clickSample;
+            if (clickRoute == 2 || clickRoute == 3) outR += clickSample;
+
+            float vsMono = 0.5f * (vsL + vsR);
+            if (vsRoute == 1) outL += vsMono;
+            else if (vsRoute == 2) outR += vsMono;
+            else if (vsRoute == 3) {
                 outL += vsL;
                 outR += vsR;
             }
 
-            if (cRoute == static_cast<int>(RouteTarget::ONLY_L) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
-                outL += clickSample;
-            }
-            if (cRoute == static_cast<int>(RouteTarget::ONLY_R) || cRoute == static_cast<int>(RouteTarget::BOTH_LR)) {
-                outR += clickSample;
+            if (testTone != 0) {
+                float tone = std::sin(mTestTonePhase) * 0.25f;
+                mTestTonePhase += 2.0f * static_cast<float>(M_PI) * 440.0f / mSampleRate;
+                if (testTone == 1) outL = tone;
+                else if (testTone == 2) outR = tone;
             }
 
-            outL += testSample;
-            outR += testSample;
+            if (limOn) {
+                outL = std::clamp(outL, -limCeil, limCeil);
+                outR = std::clamp(outR, -limCeil, limCeil);
+            }
 
-            outBuffer[i * 2] = brickwallLimiter(outL, outCeiling);
-            outBuffer[i * 2 + 1] = brickwallLimiter(outR, outCeiling);
+            outBuffer[i * 2] = outL;
+            outBuffer[i * 2 + 1] = outR;
         }
     }
 
-    if (recEnabled) {
-        recWritePos_.store(localRecW, std::memory_order_release);
+    mRingRead.store(r, std::memory_order_release);
+    if (recActive) {
+        mRecWrite.store(recW, std::memory_order_release);
     }
 
-    if (vsLock.owns_lock()) {
-        vsPlayhead_.store(playhead);
-    }
-
-    if (actualInFrames > 0) {
-        float peakDb = (maxRawPeak > 1e-6f) ? 20.0f * std::log10(maxRawPeak) : -96.0f;
-        inputPeakDb_.store(peakDb);
-    } else if (!inputActive_.load()) {
-        inputPeakDb_.store(-96.0f);
-    }
+    float peakDb = (blockPeak > 1e-5f) ? (20.0f * std::log10(blockPeak)) : -96.0f;
+    mInputPeakDb.store(peakDb);
+    mGainReductionDb.store(blockGrDb);
 
     return oboe::DataCallbackResult::Continue;
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* stream, oboe::Result error) {
-    isRunning_.store(false);
-    vsPlaying_.store(false);
+    mEngineRunning.store(false);
+}
+
+// --- Gravador WAV Blindado (3 Qualidades + Atualização de Cabeçalho a cada 10s) ---
+
+bool AudioEngine::startRecording(const std::string& directory, const std::string& baseName, int chapterMinutes, int formatMode) {
+    if (mIsRecording.load()) return true;
+
+    mRecDir = directory;
+    mRecBaseName = baseName;
+    mRecFormatMode.store(std::clamp(formatMode, 0, 2));
+    mChapterIndex.store(1);
+    mSplitRequested.store(false);
+    mRecRead.store(0);
+    mRecWrite.store(0);
+
+    mMaxFramesPerChapter = (chapterMinutes > 0)
+        ? static_cast<uint64_t>(chapterMinutes) * 60ULL * static_cast<uint64_t>(mSampleRate)
+        : 0ULL;
+
+    mIsRecording.store(true);
+    mWriterThread = std::thread(&AudioEngine::writerLoop, this);
+    return true;
+}
+
+void AudioEngine::setRecordMatrix(bool recInput, float inVol, bool recVs, float vsVol, bool recClick, float clickVol) {
+    mRecordInput.store(recInput);
+    mRecInputVol.store(std::clamp(inVol, 0.0f, 1.5f));
+    mRecordVs.store(recVs);
+    mRecVsVol.store(std::clamp(vsVol, 0.0f, 1.5f));
+    mRecordClick.store(recClick);
+    mRecClickVol.store(std::clamp(clickVol, 0.0f, 1.5f));
+}
+
+void AudioEngine::splitNewChapter() {
+    if (mIsRecording.load()) {
+        mSplitRequested.store(true);
+    }
+}
+
+void AudioEngine::stopRecording() {
+    if (!mIsRecording.exchange(false)) return;
+    if (mWriterThread.joinable()) {
+        mWriterThread.join();
+    }
+}
+
+void AudioEngine::writeWavHeader(FILE* f, uint32_t dataBytes, int channels, int bitsPerSample) {
+    uint32_t sampleRate = static_cast<uint32_t>(mSampleRate);
+    uint16_t blockAlign = static_cast<uint16_t>(channels * (bitsPerSample / 8));
+    uint32_t byteRate = sampleRate * blockAlign;
+    uint32_t riffSize = 36 + dataBytes;
+    uint16_t audioFormat = 1; // PCM
+    uint16_t numChannels = static_cast<uint16_t>(channels);
+    uint16_t bps = static_cast<uint16_t>(bitsPerSample);
+    uint32_t fmtSize = 16;
+
+    std::fwrite("RIFF", 1, 4, f);
+    std::fwrite(&riffSize, 4, 1, f);
+    std::fwrite("WAVEfmt ", 1, 8, f);
+    std::fwrite(&fmtSize, 4, 1, f);
+    std::fwrite(&audioFormat, 2, 1, f);
+    std::fwrite(&numChannels, 2, 1, f);
+    std::fwrite(&sampleRate, 4, 1, f);
+    std::fwrite(&byteRate, 4, 1, f);
+    std::fwrite(&blockAlign, 2, 1, f);
+    std::fwrite(&bps, 2, 1, f);
+    std::fwrite("data", 1, 4, f);
+    std::fwrite(&dataBytes, 4, 1, f);
+}
+
+void AudioEngine::writerLoop() {
+    int mode = mRecFormatMode.load();
+    int channels = (mode == 2) ? 1 : 2;
+    int bits = (mode == 0) ? 24 : 16;
+    int bytesPerFrame = channels * (bits / 8);
+
+    auto openChapterFile = [&](int chap) -> FILE* {
+        char path[512];
+        std::snprintf(path, sizeof(path), "%s/%s_Cap%02d.wav", mRecDir.c_str(), mRecBaseName.c_str(), chap);
+        FILE* f = std::fopen(path, "wb");
+        if (f) {
+            writeWavHeader(f, 0, channels, bits);
+            std::fflush(f);
+        }
+        return f;
+    };
+
+    int currentChap = mChapterIndex.load();
+    FILE* file = openChapterFile(currentChap);
+    uint32_t bytesWritten = 0;
+    uint32_t framesSinceHeaderFlush = 0;
+    const uint32_t flushIntervalFrames = static_cast<uint32_t>(mSampleRate) * 10; // A cada 10s
+    mFramesInCurrentChapter = 0;
+
+    uint8_t byteBuf[4096 * 6];
+
+    while (mIsRecording.load() || mRecRead.load() != mRecWrite.load()) {
+        int r = mRecRead.load(std::memory_order_relaxed);
+        int w = mRecWrite.load(std::memory_order_acquire);
+
+        if (r == w) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
+
+        int batch = 0;
+        while (r != w && batch < 4096) {
+            float l = mRecRingL[r];
+            float right = mRecRingR[r];
+            r = (r + 1) % kRecBufferFrames;
+
+            if (mode == 0) {
+                // 24-bit Estéreo
+                int32_t il = static_cast<int32_t>(l * 8388607.0f);
+                int32_t ir = static_cast<int32_t>(right * 8388607.0f);
+                int off = batch * 6;
+                byteBuf[off + 0] = static_cast<uint8_t>(il & 0xFF);
+                byteBuf[off + 1] = static_cast<uint8_t>((il >> 8) & 0xFF);
+                byteBuf[off + 2] = static_cast<uint8_t>((il >> 16) & 0xFF);
+                byteBuf[off + 3] = static_cast<uint8_t>(ir & 0xFF);
+                byteBuf[off + 4] = static_cast<uint8_t>((ir >> 8) & 0xFF);
+                byteBuf[off + 5] = static_cast<uint8_t>((ir >> 16) & 0xFF);
+            } else if (mode == 1) {
+                // 16-bit Estéreo
+                int16_t il = static_cast<int16_t>(l * 32767.0f);
+                int16_t ir = static_cast<int16_t>(right * 32767.0f);
+                int off = batch * 4;
+                std::memcpy(&byteBuf[off], &il, 2);
+                std::memcpy(&byteBuf[off + 2], &ir, 2);
+            } else {
+                // 16-bit Mono (Ideal para Joyo Momix / Show Longo)
+                int16_t im = static_cast<int16_t>(0.5f * (l + right) * 32767.0f);
+                int off = batch * 2;
+                std::memcpy(&byteBuf[off], &im, 2);
+            }
+            batch++;
+        }
+        mRecRead.store(r, std::memory_order_release);
+
+        if (file && batch > 0) {
+            uint32_t chunkBytes = static_cast<uint32_t>(batch * bytesPerFrame);
+            std::fwrite(byteBuf, 1, chunkBytes, file);
+            bytesWritten += chunkBytes;
+            mFramesInCurrentChapter += batch;
+            framesSinceHeaderFlush += batch;
+
+            // Atualiza cabeçalho WAV a cada 10s (proteção contra queda de energia/bateria)
+            if (framesSinceHeaderFlush >= flushIntervalFrames) {
+                long pos = std::ftell(file);
+                std::fseek(file, 0, SEEK_SET);
+                writeWavHeader(file, bytesWritten, channels, bits);
+                std::fseek(file, pos, SEEK_SET);
+                std::fflush(file);
+                framesSinceHeaderFlush = 0;
+            }
+
+            bool timeLimit = (mMaxFramesPerChapter > 0 && mFramesInCurrentChapter >= mMaxFramesPerChapter);
+            if (timeLimit || mSplitRequested.exchange(false)) {
+                std::fseek(file, 0, SEEK_SET);
+                writeWavHeader(file, bytesWritten, channels, bits);
+                std::fclose(file);
+
+                currentChap++;
+                mChapterIndex.store(currentChap);
+                file = openChapterFile(currentChap);
+                bytesWritten = 0;
+                framesSinceHeaderFlush = 0;
+                mFramesInCurrentChapter = 0;
+            }
+        }
+    }
+
+    if (file) {
+        std::fseek(file, 0, SEEK_SET);
+        writeWavHeader(file, bytesWritten, channels, bits);
+        std::fclose(file);
+    }
 }
