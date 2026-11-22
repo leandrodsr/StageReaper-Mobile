@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceCallback
@@ -37,7 +38,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +84,9 @@ private data class DetectedAudioEndpoint(
     val label: String,
     val isUsb: Boolean,
     val isBluetooth: Boolean,
-    val isInput: Boolean
+    val isSpeaker: Boolean,
+    val isInput: Boolean,
+    val deviceInfo: AudioDeviceInfo? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -132,6 +138,8 @@ fun StageReaperTheme(content: @Composable () -> Unit) {
 @Composable
 fun StageReaperApp(activity: MainActivity) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val deviceName = remember { resolveDeviceName(context) }
@@ -166,6 +174,9 @@ fun StageReaperApp(activity: MainActivity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             reqs.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            reqs.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
         permLauncher.launch(reqs.toTypedArray())
     }
 
@@ -183,6 +194,7 @@ fun StageReaperApp(activity: MainActivity) {
     var availableOutputs by remember { mutableStateOf(listOf<DetectedAudioEndpoint>()) }
     var selectedInputEndpoint by remember { mutableStateOf<DetectedAudioEndpoint?>(null) }
     var selectedOutputEndpoint by remember { mutableStateOf<DetectedAudioEndpoint?>(null) }
+    var userPinnedOutputType by remember { mutableStateOf<String?>(null) } // "USB", "BT", "SPEAKER"
     var inputEnabled by remember { mutableStateOf(true) }
     var outputEnabled by remember { mutableStateOf(true) }
     var engineRunning by remember { mutableStateOf(false) }
@@ -194,6 +206,7 @@ fun StageReaperApp(activity: MainActivity) {
     var showExitConfirm by remember { mutableStateOf(false) }
     var editingBand by remember { mutableStateOf<BandProfile?>(null) }
     var creatingNewBand by remember { mutableStateOf(false) }
+    var deletingBandConfirm by remember { mutableStateOf<BandProfile?>(null) }
     var volumeKeysEnabled by remember { mutableStateOf(false) }
 
     // Áudio, Click & VS
@@ -281,6 +294,50 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
+    fun forceAndroidOutputRoute(outEp: DetectedAudioEndpoint?) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (outEp == null) {
+                    audioManager.clearCommunicationDevice()
+                } else {
+                    val commDevices = audioManager.availableCommunicationDevices
+                    val match = when {
+                        outEp.isBluetooth -> commDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        }
+                        outEp.isUsb -> commDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+                        }
+                        outEp.isSpeaker -> commDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+                        else -> commDevices.firstOrNull { it.id == outEp.id }
+                    }
+                    if (match != null) {
+                        audioManager.setCommunicationDevice(match)
+                    } else if (outEp.isSpeaker) {
+                        audioManager.clearCommunicationDevice()
+                        audioManager.isSpeakerphoneOn = true
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (outEp?.isBluetooth == true) {
+                    audioManager.startBluetoothSco()
+                    audioManager.isBluetoothScoOn = true
+                } else {
+                    audioManager.stopBluetoothSco()
+                    audioManager.isBluetoothScoOn = false
+                    audioManager.isSpeakerphoneOn = outEp?.isSpeaker == true
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     fun applyAudioRouting(
         inEp: DetectedAudioEndpoint?,
         inAct: Boolean,
@@ -289,6 +346,7 @@ fun StageReaperApp(activity: MainActivity) {
     ) {
         if (!hasAudioPerm || !nativeBridgeReady) return
         try {
+            forceAndroidOutputRoute(if (outAct) outEp else null)
             val started = NativeAudioBridge.startEngine(
                 inDeviceId = inEp?.id ?: 0,
                 inEnabled = inAct && inEp != null,
@@ -316,7 +374,7 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
-    fun refreshDetectedHardware(autoPickBest: Boolean) {
+    fun refreshDetectedHardware(autoPickInput: Boolean) {
         val ins = mutableListOf<DetectedAudioEndpoint>()
         val outs = mutableListOf<DetectedAudioEndpoint>()
 
@@ -329,18 +387,27 @@ fun StageReaperApp(activity: MainActivity) {
                     val customName = dev.productName?.toString()?.trim().orEmpty()
                     val label = when {
                         isUsb && customName.isNotBlank() -> "USB: $customName"
-                        isUsb -> "USB Audio (Momix)"
+                        isUsb -> "Joyo Momix (USB)"
                         isBt -> if (customName.isNotBlank()) "BT: $customName" else "Bluetooth"
                         else -> "Mic Interno ($deviceName)"
                     }
-                    ins.add(DetectedAudioEndpoint(dev.id, label, isUsb, isBt, isInput = true))
+                    if (ins.none { it.label == label }) {
+                        ins.add(DetectedAudioEndpoint(dev.id, label, isUsb, isBt, isSpeaker = false, isInput = true, deviceInfo = dev))
+                    }
                 }
             }
         } catch (_: Throwable) {
         }
 
         try {
-            for (dev in audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            val allOutDevices = buildList {
+                addAll(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    addAll(audioManager.availableCommunicationDevices)
+                }
+            }
+            for (dev in allOutDevices) {
+                if (!dev.isSink && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) continue
                 val isUsb = dev.type == AudioDeviceInfo.TYPE_USB_DEVICE || dev.type == AudioDeviceInfo.TYPE_USB_HEADSET
                 val isBt = dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                     dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
@@ -353,33 +420,52 @@ fun StageReaperApp(activity: MainActivity) {
                     val customName = dev.productName?.toString()?.trim().orEmpty()
                     val label = when {
                         isUsb && customName.isNotBlank() -> "USB: $customName"
-                        isUsb -> "USB Audio (Momix)"
+                        isUsb -> "Joyo Momix (USB)"
                         isBt -> if (customName.isNotBlank()) "BT: $customName" else "Bluetooth"
                         isWired -> if (customName.isNotBlank()) "Fone: $customName" else "Fone Cabo"
                         else -> "Celular ($deviceName)"
                     }
-                    outs.add(DetectedAudioEndpoint(dev.id, label, isUsb, isBt, isInput = false))
+                    if (outs.none { it.label == label }) {
+                        outs.add(DetectedAudioEndpoint(dev.id, label, isUsb, isBt, isSpeaker, isInput = false, deviceInfo = dev))
+                    }
                 }
             }
         } catch (_: Throwable) {
         }
 
+        // Garante que o alto-falante do celular sempre apareça como opção mesmo com USB/BT plugado
+        if (outs.none { it.isSpeaker }) {
+            outs.add(
+                DetectedAudioEndpoint(
+                    id = 0,
+                    label = "Celular ($deviceName)",
+                    isUsb = false,
+                    isBluetooth = false,
+                    isSpeaker = true,
+                    isInput = false
+                )
+            )
+        }
+
         availableInputs = ins
         availableOutputs = outs
 
-        val nextIn = if (autoPickBest) {
+        // Entrada: sempre automática priorizando USB (Momix) quando plugada
+        val nextIn = if (autoPickInput) {
             ins.firstOrNull { it.isUsb } ?: ins.firstOrNull()
         } else {
             ins.find { it.id == selectedInputEndpoint?.id } ?: ins.firstOrNull { it.isUsb } ?: ins.firstOrNull()
         }
 
-        val nextOut = if (autoPickBest) {
-            outs.firstOrNull { it.isUsb }
+        // Saída: respeita a escolha manual do usuário (Bluetooth, Celular ou Joyo USB)
+        val nextOut = when (userPinnedOutputType) {
+            "BT" -> outs.firstOrNull { it.isBluetooth } ?: outs.firstOrNull { it.isUsb } ?: outs.firstOrNull()
+            "SPEAKER" -> outs.firstOrNull { it.isSpeaker } ?: outs.firstOrNull()
+            "USB" -> outs.firstOrNull { it.isUsb } ?: outs.firstOrNull()
+            else -> outs.firstOrNull { it.isUsb }
                 ?: outs.firstOrNull { it.isBluetooth }
-                ?: outs.firstOrNull { !it.label.startsWith("Celular") }
+                ?: outs.firstOrNull { it.isSpeaker }
                 ?: outs.firstOrNull()
-        } else {
-            outs.find { it.id == selectedOutputEndpoint?.id } ?: outs.firstOrNull()
         }
 
         selectedInputEndpoint = nextIn
@@ -393,7 +479,7 @@ fun StageReaperApp(activity: MainActivity) {
     LaunchedEffect(hasAudioPerm, nativeBridgeReady) {
         if (hasAudioPerm && nativeBridgeReady) {
             delay(300)
-            refreshDetectedHardware(autoPickBest = true)
+            refreshDetectedHardware(autoPickInput = true)
         }
     }
 
@@ -402,13 +488,13 @@ fun StageReaperApp(activity: MainActivity) {
         val callback = object : AudioDeviceCallback() {
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
                 if (hasAudioPerm && nativeBridgeReady && !isRecording) {
-                    refreshDetectedHardware(autoPickBest = true)
+                    refreshDetectedHardware(autoPickInput = true)
                 }
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
                 if (hasAudioPerm && nativeBridgeReady && !isRecording) {
-                    refreshDetectedHardware(autoPickBest = true)
+                    refreshDetectedHardware(autoPickInput = true)
                 }
             }
         }
@@ -532,6 +618,7 @@ fun StageReaperApp(activity: MainActivity) {
             NativeAudioBridge.stopRecording()
             NativeAudioBridge.stopEngine()
         }
+        forceAndroidOutputRoute(null)
         StageAudioService.syncService(context, active = false, statusText = "", isRecording = false)
         activity.finish()
     }
@@ -583,49 +670,72 @@ fun StageReaperApp(activity: MainActivity) {
     Scaffold(
         containerColor = BgDark,
         topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CardDark)
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
+            if (isLandscape) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CardDark)
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.widthIn(max = 150.dp)) {
                         Text(
                             text = currentBand.name,
                             color = TextPrimary,
                             fontWeight = FontWeight.Black,
-                            fontSize = 20.sp,
+                            fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val statusColor = when {
-                            nativeErrorMsg != null -> AmberWarn
-                            engineRunning -> EmeraldOk
-                            else -> TextSecondary
-                        }
-                        val statusText = when {
-                            nativeErrorMsg != null -> "● $nativeErrorMsg"
-                            engineRunning -> "● Motor ${activeSampleRate / 1000}kHz Ativo • $deviceName"
-                            else -> "● Preparando áudio • $deviceName"
-                        }
                         Text(
-                            text = statusText,
-                            color = statusColor,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = if (engineRunning) "● ${activeSampleRate / 1000}kHz" else "● Pronto",
+                            color = if (engineRunning) EmeraldOk else TextSecondary,
+                            fontSize = 10.sp,
+                            maxLines = 1
                         )
                     }
 
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        bands.forEach { band ->
+                            val active = band.id == currentBand.id
+                            Box(
+                                modifier = Modifier.clickable {
+                                    selectedBandId = band.id
+                                    selectedSongIndex = 0
+                                    StageRepository.setSelectedBandId(context, band.id)
+                                }
+                            ) {
+                                BandAvatarCircle(
+                                    name = band.name,
+                                    logoBase64 = band.logoBase64,
+                                    selected = active,
+                                    sizeDp = 34
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(CardElevated)
+                                .clickable { editingBand = currentBand },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Editar", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
                             .background(BgDark)
                             .padding(2.dp)
                     ) {
@@ -639,18 +749,14 @@ fun StageReaperApp(activity: MainActivity) {
                         }
                     }
 
-                    Spacer(Modifier.width(8.dp))
-
                     Button(
                         onClick = { stageModeActive = true },
                         colors = ButtonDefaults.buttonColors(containerColor = CardElevated, contentColor = TextPrimary),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(36.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
                     ) {
-                        Text("Palco", fontWeight = FontWeight.Bold, fontSize = 13.sp, softWrap = false)
+                        Text("Palco", fontWeight = FontWeight.Bold, fontSize = 11.sp, softWrap = false)
                     }
-
-                    Spacer(Modifier.width(6.dp))
 
                     Button(
                         onClick = {
@@ -658,141 +764,275 @@ fun StageReaperApp(activity: MainActivity) {
                             else performCleanExit()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(36.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
                     ) {
-                        Text("Sair", fontWeight = FontWeight.Bold, fontSize = 13.sp, softWrap = false)
+                        Text("Sair", fontWeight = FontWeight.Bold, fontSize = 11.sp, softWrap = false)
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-                Row(
+            } else {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.Top
+                        .background(CardDark)
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    bands.forEach { band ->
-                        val active = band.id == currentBand.id
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(68.dp)
-                                .clickable {
-                                    selectedBandId = band.id
-                                    selectedSongIndex = 0
-                                    StageRepository.setSelectedBandId(context, band.id)
-                                    band.songs.firstOrNull()?.let { first ->
-                                        if (first.autoBpm) {
-                                            bpm = first.bpm
-                                            beatsPerBar = first.beatsPerBar
-                                            safeNative {
-                                                NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
-                                            }
-                                        }
-                                    }
-                                }
-                        ) {
-                            BandAvatarCircle(
-                                name = band.name,
-                                logoBase64 = band.logoBase64,
-                                selected = active,
-                                sizeDp = 56
-                            )
-                            Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = band.name,
-                                color = if (active) CyanAccent else TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                text = currentBand.name,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 20.sp,
                                 maxLines = 1,
-                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val statusColor = when {
+                                nativeErrorMsg != null -> AmberWarn
+                                engineRunning -> EmeraldOk
+                                else -> TextSecondary
+                            }
+                            val statusText = when {
+                                nativeErrorMsg != null -> "● $nativeErrorMsg"
+                                engineRunning -> "● Motor ${activeSampleRate / 1000}kHz Ativo • $deviceName"
+                                else -> "● Preparando áudio • $deviceName"
+                            }
+                            Text(
+                                text = statusText,
+                                color = statusColor,
+                                fontSize = 11.sp,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
 
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(64.dp)
-                            .clickable { editingBand = currentBand }
-                    ) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(CardElevated)
-                                .border(1.5.dp, TextSecondary.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BgDark)
+                                .padding(2.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Editar Banda", tint = TextPrimary)
+                            ModeChip("Básico", !isProMode) {
+                                isProMode = false
+                                StageRepository.setProMode(context, false)
+                            }
+                            ModeChip("Pro", isProMode) {
+                                isProMode = true
+                                StageRepository.setProMode(context, true)
+                            }
                         }
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Editar",
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(BgDark)
-            ) {
-                TelemetryStripBar(
-                    peakDb = peakDb,
-                    grDb = grDb,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
 
-                NavigationBar(containerColor = CardDark, tonalElevation = 4.dp) {
-                    val tabs = listOf("VS & Click", "Mixer", "Afinador", "Setlist", "Gravar")
-                    tabs.forEachIndexed { idx, label ->
-                        NavigationBarItem(
-                            selected = selectedTab == idx,
+                        Spacer(Modifier.width(8.dp))
+
+                        Button(
+                            onClick = { stageModeActive = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = CardElevated, contentColor = TextPrimary),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Palco", fontWeight = FontWeight.Bold, fontSize = 13.sp, softWrap = false)
+                        }
+
+                        Spacer(Modifier.width(6.dp))
+
+                        Button(
                             onClick = {
-                                selectedTab = idx
-                                if (idx != 2 && tunerMode != 0) {
-                                    tunerMode = 0
-                                    safeNative { NativeAudioBridge.setTunerMode(0) }
-                                }
+                                if (isRecording || vsPlaying || clickActive) showExitConfirm = true
+                                else performCleanExit()
                             },
-                            icon = {
-                                val glyph = when (idx) {
-                                    0 -> "▶"
-                                    1 -> "🎚"
-                                    2 -> "🎯"
-                                    3 -> "🎵"
-                                    else -> if (isRecording) "●" else "⏺"
-                                }
-                                Text(
-                                    text = glyph,
-                                    fontSize = 16.sp,
-                                    color = when {
-                                        idx == 4 && isRecording -> RedAlert
-                                        selectedTab == idx -> CyanAccent
-                                        else -> TextSecondary
+                            colors = ButtonDefaults.buttonColors(containerColor = RedAlert, contentColor = Color.White),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(36.dp)
+                        ) {
+                            Text("Sair", fontWeight = FontWeight.Bold, fontSize = 13.sp, softWrap = false)
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        bands.forEach { band ->
+                            val active = band.id == currentBand.id
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(68.dp)
+                                    .clickable {
+                                        selectedBandId = band.id
+                                        selectedSongIndex = 0
+                                        StageRepository.setSelectedBandId(context, band.id)
+                                        band.songs.firstOrNull()?.let { first ->
+                                            if (first.autoBpm) {
+                                                bpm = first.bpm
+                                                beatsPerBar = first.beatsPerBar
+                                                safeNative {
+                                                    NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
+                                                }
+                                            }
+                                        }
                                     }
+                            ) {
+                                BandAvatarCircle(
+                                    name = band.name,
+                                    logoBase64 = band.logoBase64,
+                                    selected = active,
+                                    sizeDp = 56
                                 )
-                            },
-                            label = {
+                                Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = label,
+                                    text = band.name,
+                                    color = if (active) CyanAccent else TextSecondary,
                                     fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .width(64.dp)
+                                .clickable { editingBand = currentBand }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(CardElevated)
+                                    .border(1.5.dp, TextSecondary.copy(alpha = 0.5f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Editar Banda", tint = TextPrimary)
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Editar",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        bottomBar = {
+            val tabs = listOf("VS & Click", "Mixer", "Afinador", "Setlist", "Gravar")
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CardDark)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val dbStr = if (peakDb <= -90f) "-96dB" else "${peakDb.roundToInt()}dB"
+                    Text(
+                        text = "IN $dbStr",
+                        color = if (peakDb > -3f) RedAlert else EmeraldOk,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        softWrap = false
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        tabs.forEachIndexed { idx, label ->
+                            val sel = selectedTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) CyanAccent else BgDark)
+                                    .clickable {
+                                        selectedTab = idx
+                                        if (idx != 2 && tunerMode != 0) {
+                                            tunerMode = 0
+                                            safeNative { NativeAudioBridge.setTunerMode(0) }
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (sel) Color.Black else if (idx == 4 && isRecording) RedAlert else TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(BgDark)
+                ) {
+                    TelemetryStripBar(
+                        peakDb = peakDb,
+                        grDb = grDb,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+
+                    NavigationBar(containerColor = CardDark, tonalElevation = 4.dp) {
+                        tabs.forEachIndexed { idx, label ->
+                            NavigationBarItem(
+                                selected = selectedTab == idx,
+                                onClick = {
+                                    selectedTab = idx
+                                    if (idx != 2 && tunerMode != 0) {
+                                        tunerMode = 0
+                                        safeNative { NativeAudioBridge.setTunerMode(0) }
+                                    }
+                                },
+                                icon = {
+                                    val glyph = when (idx) {
+                                        0 -> "▶"
+                                        1 -> "🎚"
+                                        2 -> "🎯"
+                                        3 -> "🎵"
+                                        else -> if (isRecording) "●" else "⏺"
+                                    }
+                                    Text(
+                                        text = glyph,
+                                        fontSize = 16.sp,
+                                        color = when {
+                                            idx == 4 && isRecording -> RedAlert
+                                            selectedTab == idx -> CyanAccent
+                                            else -> TextSecondary
+                                        }
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -806,40 +1046,6 @@ fun StageReaperApp(activity: MainActivity) {
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HardwareIoCard(
-                title = "ENTRADA (IN)",
-                activeLabel = if (inputEnabled) (selectedInputEndpoint?.label ?: "Sem entrada") else "Desligada",
-                enabled = inputEnabled,
-                endpoints = availableInputs,
-                selectedId = selectedInputEndpoint?.id,
-                onToggleEnabled = { en ->
-                    inputEnabled = en
-                    applyAudioRouting(selectedInputEndpoint, inputEnabled, selectedOutputEndpoint, outputEnabled)
-                },
-                onSelectEndpoint = { ep ->
-                    selectedInputEndpoint = ep
-                    inputEnabled = true
-                    applyAudioRouting(ep, true, selectedOutputEndpoint, outputEnabled)
-                }
-            )
-
-            HardwareIoCard(
-                title = "SAÍDA (OUT)",
-                activeLabel = if (outputEnabled) (selectedOutputEndpoint?.label ?: "Sem saída") else "Desligada",
-                enabled = outputEnabled,
-                endpoints = availableOutputs,
-                selectedId = selectedOutputEndpoint?.id,
-                onToggleEnabled = { en ->
-                    outputEnabled = en
-                    applyAudioRouting(selectedInputEndpoint, inputEnabled, selectedOutputEndpoint, outputEnabled)
-                },
-                onSelectEndpoint = { ep ->
-                    selectedOutputEndpoint = ep
-                    outputEnabled = true
-                    applyAudioRouting(selectedInputEndpoint, inputEnabled, ep, true)
-                }
-            )
-
             when (selectedTab) {
                 0 -> VsAndClickSection(
                     isProMode = isProMode,
@@ -918,15 +1124,59 @@ fun StageReaperApp(activity: MainActivity) {
                     }
                 )
 
-                1 -> MixerCleanSection(
-                    isProMode = isProMode,
-                    isUsbInput = selectedInputEndpoint?.isUsb == true,
-                    inputTrimDb = inputTrimDb,
-                    onTrimChange = {
-                        inputTrimDb = it
-                        safeNative { NativeAudioBridge.setInputTrimDb(it) }
-                    }
-                )
+                1 -> {
+                    HardwareIoCard(
+                        title = "ENTRADA (IN) • Automática",
+                        activeLabel = if (inputEnabled) (selectedInputEndpoint?.label ?: "Sem entrada") else "Desligada",
+                        enabled = inputEnabled,
+                        endpoints = availableInputs,
+                        selectedLabel = selectedInputEndpoint?.label,
+                        onToggleEnabled = { en ->
+                            inputEnabled = en
+                            applyAudioRouting(selectedInputEndpoint, inputEnabled, selectedOutputEndpoint, outputEnabled)
+                        },
+                        onSelectEndpoint = { ep ->
+                            selectedInputEndpoint = ep
+                            inputEnabled = true
+                            applyAudioRouting(ep, true, selectedOutputEndpoint, outputEnabled)
+                        },
+                        onRefresh = { refreshDetectedHardware(autoPickInput = true) }
+                    )
+
+                    HardwareIoCard(
+                        title = "SAÍDA (OUT) • Joyo, Bluetooth ou Celular",
+                        activeLabel = if (outputEnabled) (selectedOutputEndpoint?.label ?: "Sem saída") else "Desligada",
+                        enabled = outputEnabled,
+                        endpoints = availableOutputs,
+                        selectedLabel = selectedOutputEndpoint?.label,
+                        onToggleEnabled = { en ->
+                            outputEnabled = en
+                            applyAudioRouting(selectedInputEndpoint, inputEnabled, selectedOutputEndpoint, outputEnabled)
+                        },
+                        onSelectEndpoint = { ep ->
+                            selectedOutputEndpoint = ep
+                            outputEnabled = true
+                            userPinnedOutputType = when {
+                                ep.isBluetooth -> "BT"
+                                ep.isUsb -> "USB"
+                                else -> "SPEAKER"
+                            }
+                            applyAudioRouting(selectedInputEndpoint, inputEnabled, ep, true)
+                            Toast.makeText(context, "Saída: ${ep.label}", Toast.LENGTH_SHORT).show()
+                        },
+                        onRefresh = { refreshDetectedHardware(autoPickInput = false) }
+                    )
+
+                    MixerCleanSection(
+                        isProMode = isProMode,
+                        isUsbInput = selectedInputEndpoint?.isUsb == true,
+                        inputTrimDb = inputTrimDb,
+                        onTrimChange = {
+                            inputTrimDb = it
+                            safeNative { NativeAudioBridge.setInputTrimDb(it) }
+                        }
+                    )
+                }
 
                 2 -> TunerCleanSection(
                     tunerMode = tunerMode,
@@ -966,6 +1216,9 @@ fun StageReaperApp(activity: MainActivity) {
                     onUpdateBands = { updated ->
                         bands = updated
                         StageRepository.saveBands(context, updated)
+                        if (selectedSongIndex >= currentBand.songs.size) {
+                            selectedSongIndex = 0
+                        }
                     },
                     onSelectBand = { id ->
                         selectedBandId = id
@@ -1098,6 +1351,19 @@ fun StageReaperApp(activity: MainActivity) {
                         label = { Text("Estilo") },
                         singleLine = true
                     )
+                    if (!creatingNewBand && bands.size > 1) {
+                        TextButton(
+                            onClick = {
+                                val toDelete = target
+                                editingBand = null
+                                deletingBandConfirm = toDelete
+                            }
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = RedAlert, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Excluir esta Banda", color = RedAlert, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1146,6 +1412,33 @@ fun StageReaperApp(activity: MainActivity) {
         )
     }
 
+    if (deletingBandConfirm != null) {
+        val target = deletingBandConfirm!!
+        AlertDialog(
+            onDismissRequest = { deletingBandConfirm = null },
+            title = { Text("Excluir ${target.name}?") },
+            text = { Text("Todas as músicas e configurações desta banda serão removidas.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val remaining = bands.filter { it.id != target.id }
+                    if (remaining.isNotEmpty()) {
+                        bands = remaining
+                        selectedBandId = remaining.first().id
+                        selectedSongIndex = 0
+                        StageRepository.saveBands(context, remaining)
+                        StageRepository.setSelectedBandId(context, selectedBandId)
+                    }
+                    deletingBandConfirm = null
+                }) {
+                    Text("Excluir", color = RedAlert, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingBandConfirm = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
     if (showExitConfirm) {
         AlertDialog(
             onDismissRequest = { showExitConfirm = false },
@@ -1169,9 +1462,10 @@ private fun HardwareIoCard(
     activeLabel: String,
     enabled: Boolean,
     endpoints: List<DetectedAudioEndpoint>,
-    selectedId: Int?,
+    selectedLabel: String?,
     onToggleEnabled: (Boolean) -> Unit,
-    onSelectEndpoint: (DetectedAudioEndpoint) -> Unit
+    onSelectEndpoint: (DetectedAudioEndpoint) -> Unit,
+    onRefresh: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1195,6 +1489,9 @@ private fun HardwareIoCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.Refresh, contentDescription = "Atualizar dispositivos", tint = CyanAccent, modifier = Modifier.size(18.dp))
+            }
             Switch(
                 checked = enabled,
                 onCheckedChange = onToggleEnabled,
@@ -1214,7 +1511,7 @@ private fun HardwareIoCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 endpoints.forEach { ep ->
-                    val isSel = enabled && ep.id == selectedId
+                    val isSel = enabled && ep.label == selectedLabel
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -1651,6 +1948,8 @@ private fun SetlistCleanSection(
     val currentSong = currentBand.songs.getOrNull(selectedSongIndex)
     var showImportDialog by remember { mutableStateOf(false) }
     var showEditSongDialog by remember { mutableStateOf(false) }
+    var creatingNewSong by remember { mutableStateOf(false) }
+    var deletingSongConfirm by remember { mutableStateOf<SongItem?>(null) }
 
     val exportJson = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) {
@@ -1690,8 +1989,22 @@ private fun SetlistCleanSection(
             ) {
                 Text("+ Spotify / Lista", fontWeight = FontWeight.Bold, fontSize = 12.sp, softWrap = false)
             }
-            OutlinedButton(onClick = { showEditSongDialog = true }) {
-                Text(if (currentSong != null) "Editar Cifra/Letra" else "+ Música", fontSize = 12.sp, softWrap = false)
+            OutlinedButton(onClick = {
+                creatingNewSong = true
+                showEditSongDialog = true
+            }) {
+                Text("+ Nova Música", fontSize = 12.sp, softWrap = false)
+            }
+            if (currentSong != null) {
+                OutlinedButton(onClick = {
+                    creatingNewSong = false
+                    showEditSongDialog = true
+                }) {
+                    Text("Editar", fontSize = 12.sp, softWrap = false)
+                }
+                OutlinedButton(onClick = { deletingSongConfirm = currentSong }) {
+                    Text("Excluir", color = RedAlert, fontSize = 12.sp, softWrap = false)
+                }
             }
             if (isProMode) {
                 OutlinedButton(onClick = { exportJson.launch("StageReaper_Backup.json") }) {
@@ -1831,6 +2144,31 @@ private fun SetlistCleanSection(
         }
     }
 
+    if (deletingSongConfirm != null) {
+        val target = deletingSongConfirm!!
+        AlertDialog(
+            onDismissRequest = { deletingSongConfirm = null },
+            title = { Text("Excluir ${target.title}?") },
+            text = { Text("Remover esta música do repertório de ${currentBand.name}?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val updatedBands = bands.map { b ->
+                        if (b.id != currentBand.id) b
+                        else b.copy(songs = b.songs.filterIndexed { i, _ -> i != selectedSongIndex })
+                    }
+                    onUpdateBands(updatedBands)
+                    deletingSongConfirm = null
+                    Toast.makeText(context, "Música excluída", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Excluir", color = RedAlert, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSongConfirm = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
     if (showImportDialog) {
         var spotifyUrl by remember { mutableStateOf("") }
         var listText by remember { mutableStateOf("") }
@@ -1900,7 +2238,7 @@ private fun SetlistCleanSection(
     }
 
     if (showEditSongDialog) {
-        val editing = currentSong
+        val editing = if (creatingNewSong) null else currentSong
         var title by remember { mutableStateOf(editing?.title ?: "") }
         var key by remember { mutableStateOf(editing?.musicalKey ?: "Em") }
         var songBpm by remember { mutableStateOf((editing?.bpm ?: 120f).roundToInt().toString()) }
@@ -1937,6 +2275,7 @@ private fun SetlistCleanSection(
                             else b.copy(songs = b.songs + updatedSong)
                         }
                         onUpdateBands(updatedBands)
+                        if (editing == null) onSelectSong(currentBand.songs.size)
                         showEditSongDialog = false
                     }
                 }) { Text("Salvar") }
@@ -1974,6 +2313,7 @@ private fun RecorderCleanSection(
     var playingName by remember { mutableStateOf<String?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     var renamingFile by remember { mutableStateOf<File?>(null) }
+    var deletingFile by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(isRecording) {
         if (!isRecording) takes = listRecordedFiles(context)
@@ -2102,7 +2442,11 @@ private fun RecorderCleanSection(
                 ) {
                     Text(file.name, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         OutlinedButton(onClick = {
                             try {
                                 player?.stop(); player?.release(); player = null
@@ -2129,11 +2473,14 @@ private fun RecorderCleanSection(
                         ) {
                             Text("Loop", fontSize = 11.sp, fontWeight = FontWeight.Bold, softWrap = false)
                         }
-                        IconButton(onClick = { renamingFile = file }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { renamingFile = file }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.Edit, contentDescription = "Renomear", tint = TextSecondary)
                         }
-                        IconButton(onClick = { shareAudioFile(context, file) }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { shareAudioFile(context, file) }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = EmeraldOk)
+                        }
+                        IconButton(onClick = { deletingFile = file }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = RedAlert)
                         }
                     }
                 }
@@ -2159,6 +2506,33 @@ private fun RecorderCleanSection(
                 }) { Text("Salvar") }
             },
             dismissButton = { TextButton(onClick = { renamingFile = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (deletingFile != null) {
+        val target = deletingFile!!
+        AlertDialog(
+            onDismissRequest = { deletingFile = null },
+            title = { Text("Excluir gravação?") },
+            text = { Text("Deseja apagar permanentemente ${target.name}?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (playingName == target.name) {
+                        try { player?.stop(); player?.release(); player = null } catch (_: Exception) {}
+                        playingName = null
+                    }
+                    if (target.delete()) {
+                        takes = listRecordedFiles(context)
+                        Toast.makeText(context, "Gravação excluída", Toast.LENGTH_SHORT).show()
+                    }
+                    deletingFile = null
+                }) {
+                    Text("Excluir", color = RedAlert, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingFile = null }) { Text("Cancelar") }
+            }
         )
     }
 }
