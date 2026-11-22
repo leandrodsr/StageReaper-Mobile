@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
@@ -257,10 +256,9 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
-    fun applyHardwareProfile(inEp: DetectedAudioEndpoint?, outEp: DetectedAudioEndpoint?) {
+    fun applyHardwareProfile(inEp: DetectedAudioEndpoint?) {
         val isUsbIn = inEp?.isUsb == true
         if (isUsbIn) {
-            // USB Momix / Mesa: Dual-Mono automático, retorno por software desligado, HPF 40Hz e Limiter -1.0 dB
             inputTrimDb = 0f
             safeNative {
                 NativeAudioBridge.setInputTrimDb(0f)
@@ -271,7 +269,6 @@ fun StageReaperApp(activity: MainActivity) {
                 NativeAudioBridge.setOutputLimiter(true, -1.0f)
             }
         } else {
-            // Microfone interno do celular: limpeza automática para ensaio/sala, sem retorno para evitar microfonia
             inputTrimDb = 2f
             safeNative {
                 NativeAudioBridge.setInputTrimDb(2f)
@@ -282,7 +279,6 @@ fun StageReaperApp(activity: MainActivity) {
                 NativeAudioBridge.setOutputLimiter(true, -1.0f)
             }
         }
-        val _unusedOut = outEp
     }
 
     fun applyAudioRouting(
@@ -303,7 +299,7 @@ fun StageReaperApp(activity: MainActivity) {
             engineRunning = started
             if (started) {
                 activeSampleRate = NativeAudioBridge.getActiveSampleRate().takeIf { it > 0 } ?: 48000
-                applyHardwareProfile(inEp, outEp)
+                applyHardwareProfile(inEp)
                 NativeAudioBridge.setMetronome(clickActive, bpm, beatsPerBar, subdivision, accentFirst, clickVolume)
                 NativeAudioBridge.setRecordMatrix(recInput, recInputVol, recVs, recVsVol, recClick, recClickVol)
                 val inName = if (inAct && inEp != null) inEp.label else "Entrada Desligada"
@@ -379,7 +375,7 @@ fun StageReaperApp(activity: MainActivity) {
 
         val nextOut = if (autoPickBest) {
             outs.firstOrNull { it.isUsb }
-                ?: outs.firstOrNull { it.isBt }
+                ?: outs.firstOrNull { it.isBluetooth }
                 ?: outs.firstOrNull { !it.label.startsWith("Celular") }
                 ?: outs.firstOrNull()
         } else {
@@ -614,7 +610,7 @@ fun StageReaperApp(activity: MainActivity) {
                             else -> TextSecondary
                         }
                         val statusText = when {
-                            nativeErrorMsg != null -> "● ${nativeErrorMsg}"
+                            nativeErrorMsg != null -> "● $nativeErrorMsg"
                             engineRunning -> "● Motor ${activeSampleRate / 1000}kHz Ativo • $deviceName"
                             else -> "● Preparando áudio • $deviceName"
                         }
@@ -669,7 +665,6 @@ fun StageReaperApp(activity: MainActivity) {
                     }
                 }
 
-                // Logos Circulares das Bandas + Botão Editar (Estilo v1.0)
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier
@@ -718,7 +713,6 @@ fun StageReaperApp(activity: MainActivity) {
                         }
                     }
 
-                    // Botão Circular + Editar
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -753,7 +747,6 @@ fun StageReaperApp(activity: MainActivity) {
                     .fillMaxWidth()
                     .background(BgDark)
             ) {
-                // Barra Única de Medidor VU + Limiter + GR (Estilo v1.0)
                 TelemetryStripBar(
                     peakDb = peakDb,
                     grDb = grDb,
@@ -813,7 +806,6 @@ fun StageReaperApp(activity: MainActivity) {
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Cartões ENTRADA (IN) e SAÍDA (OUT) Auto-Detectados (Estilo v1.0)
             HardwareIoCard(
                 title = "ENTRADA (IN)",
                 activeLabel = if (inputEnabled) (selectedInputEndpoint?.label ?: "Sem entrada") else "Desligada",
@@ -848,7 +840,6 @@ fun StageReaperApp(activity: MainActivity) {
                 }
             )
 
-            // Conteúdo da Aba Selecionada
             when (selectedTab) {
                 0 -> VsAndClickSection(
                     isProMode = isProMode,
@@ -1062,7 +1053,6 @@ fun StageReaperApp(activity: MainActivity) {
         }
     }
 
-    // Modal Editar Banda / Trocar Logo pela Galeria / Criar Nova Banda
     if (editingBand != null || creatingNewBand) {
         val target = editingBand ?: BandProfile(name = "", styleTag = "Rock / Metal")
         var nameInput by remember { mutableStateOf(target.name) }
@@ -1173,9 +1163,6 @@ fun StageReaperApp(activity: MainActivity) {
     }
 }
 
-// =========================================================================
-// CARTÃO ENTRADA / SAÍDA (ESTILO v1.0 COM HARDWARE REAL)
-// =========================================================================
 @Composable
 private fun HardwareIoCard(
     title: String,
@@ -1255,9 +1242,6 @@ private fun HardwareIoCard(
     }
 }
 
-// =========================================================================
-// BARRA ÚNICA DE MEDIDOR VU + LIMITER + GR (ESTILO v1.0)
-// =========================================================================
 @Composable
 private fun TelemetryStripBar(
     peakDb: Float,
@@ -1281,7 +1265,7 @@ private fun TelemetryStripBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val dbStr = if (peakDb <= -90f) "-32 dBFS" else "${peakDb.roundToInt()} dBFS"
+            val dbStr = if (peakDb <= -90f) "-96 dBFS" else "${peakDb.roundToInt()} dBFS"
             Text(
                 text = "IN: $dbStr  |  Limiter: -1,0 dB",
                 color = TextSecondary,
@@ -1316,9 +1300,6 @@ private fun TelemetryStripBar(
     }
 }
 
-// =========================================================================
-// SEÇÃO VS & CLICK (ESTILO v1.0 + COUNT-IN + LOOP A-B)
-// =========================================================================
 @Composable
 private fun VsAndClickSection(
     isProMode: Boolean,
@@ -1402,7 +1383,6 @@ private fun VsAndClickSection(
             }
         }
 
-        // LEDs de Tempo (Estilo v1.0)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
@@ -1481,7 +1461,6 @@ private fun VsAndClickSection(
 
         HorizontalDivider(color = BgDark)
 
-        // Player de VS
         Text("BACKING TRACK / VS", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1563,9 +1542,6 @@ private fun VsAndClickSection(
     }
 }
 
-// =========================================================================
-// SEÇÃO MIXER (LIMPA E ADAPTADA AO HARDWARE)
-// =========================================================================
 @Composable
 private fun MixerCleanSection(
     isProMode: Boolean,
@@ -1598,9 +1574,6 @@ private fun MixerCleanSection(
     }
 }
 
-// =========================================================================
-// SEÇÃO AFINADOR
-// =========================================================================
 @Composable
 private fun TunerCleanSection(
     tunerMode: Int,
@@ -1652,9 +1625,6 @@ private fun TunerCleanSection(
     }
 }
 
-// =========================================================================
-// SEÇÃO SETLIST, SPOTIFY & CIFRA CLUB
-// =========================================================================
 @Composable
 private fun SetlistCleanSection(
     context: Context,
@@ -1976,9 +1946,6 @@ private fun SetlistCleanSection(
     }
 }
 
-// =========================================================================
-// SEÇÃO GRAVAR WAV EM SEGUNDO PLANO
-// =========================================================================
 @Composable
 private fun RecorderCleanSection(
     context: Context,
@@ -2196,9 +2163,6 @@ private fun RecorderCleanSection(
     }
 }
 
-// =========================================================================
-// MODO PALCO
-// =========================================================================
 @Composable
 private fun StagePerformanceOverlay(
     band: BandProfile,
@@ -2333,9 +2297,6 @@ private fun StagePerformanceOverlay(
     }
 }
 
-// =========================================================================
-// COMPONENTES & UTILITÁRIOS
-// =========================================================================
 @Composable
 private fun BandAvatarCircle(
     name: String,
