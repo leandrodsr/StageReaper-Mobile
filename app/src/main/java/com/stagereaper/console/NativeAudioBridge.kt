@@ -2,11 +2,20 @@ package com.stagereaper.console
 
 object NativeAudioBridge {
 
+    var isNativeLoaded: Boolean = false
+        private set
+
     init {
-        System.loadLibrary("stagereaper_audio")
+        try {
+            System.loadLibrary("stagereaper_audio")
+            isNativeLoaded = true
+        } catch (t: Throwable) {
+            isNativeLoaded = false
+        }
     }
 
-    external fun startEngine(
+    // Ciclo de vida & Hardware
+    external fun nativeStartEngine(
         inDeviceId: Int,
         inEnabled: Boolean,
         outDeviceId: Int,
@@ -14,21 +23,29 @@ object NativeAudioBridge {
         isOutputUsb: Boolean
     ): Boolean
 
-    external fun stopEngine()
-    external fun isEngineRunning(): Boolean
-    external fun getActiveSampleRate(): Int
+    external fun nativeStopEngine()
+    external fun nativeIsEngineRunning(): Boolean
+    external fun nativeGetActiveSampleRate(): Int
+    external fun nativeGetEstimatedLatencyMs(): Float
+    external fun nativeGetDetectedInputChannels(): Int
 
-    // Channel Strip & DSP
-    external fun setInputTrimDb(db: Float)
-    external fun setMonitorInputMute(mute: Boolean)
-    external fun setMonitorGain(gain: Float)
-    external fun setHpf(enabled: Boolean, freqHz: Float)
-    external fun setNoiseGate(enabled: Boolean, threshDb: Float, releaseMs: Float)
-    external fun setCompressor(enabled: Boolean, threshDb: Float, ratio: Float, makeupDb: Float)
-    external fun setOutputLimiter(enabled: Boolean, ceilingDb: Float)
+    // Entrada, Joyo Momix Mono & Monitoramento
+    external fun nativeSetMonoInputMirror(mirrorLtoBoth: Boolean)
+    external fun nativeSetInputTrimDb(db: Float)
+    external fun nativeSetMonitorInputMute(mute: Boolean)
+    external fun nativeSetMonitorGain(gain: Float)
+    external fun nativeSetMasterVolume(gain: Float)
+    external fun nativeSetPanicMute(panicMute: Boolean)
 
-    // Metrônomo, Compassos & Nudge
-    external fun setMetronome(
+    // Channel Strip (HPF, EQ 3 Bandas, Gate, Compressor, Limiter)
+    external fun nativeSetHpf(enabled: Boolean, freqHz: Float)
+    external fun nativeSetEq3Band(enabled: Boolean, lowDb: Float, midDb: Float, highDb: Float)
+    external fun nativeSetNoiseGate(enabled: Boolean, threshDb: Float, releaseMs: Float)
+    external fun nativeSetCompressor(enabled: Boolean, threshDb: Float, ratio: Float, makeupDb: Float)
+    external fun nativeSetOutputLimiter(enabled: Boolean, ceilingDb: Float)
+
+    // Metrônomo Mestre & Alinhamento
+    external fun nativeSetMetronome(
         active: Boolean,
         bpm: Float,
         beatsPerBar: Int,
@@ -36,32 +53,35 @@ object NativeAudioBridge {
         accentFirst: Boolean,
         volume: Float
     )
-    external fun setTimeSignatureDenominator(denominator: Int)
-    external fun setBeatAccent(beatIndex: Int, accentType: Int)
-    external fun nudgeMetronomeMs(deltaMs: Float)
-    external fun setClickRoute(route: Int)
-    external fun setVsRoute(route: Int)
+
+    external fun nativeSetTimeSignatureDenominator(denominator: Int)
+    external fun nativeSetBeatAccent(beatIndex: Int, accentType: Int)
+    external fun nativeAlignBeatOneNow()
+    external fun nativeNudgeMetronomeMs(deltaMs: Float)
+    external fun nativeSetClickRoute(route: Int)
 
     // Backing Track / VS
-    external fun loadVsTrack(pcmStereo: FloatArray, numFrames: Int, sampleRate: Int)
-    external fun setVsPlayback(playing: Boolean)
-    external fun startVsWithCountIn()
-    external fun seekVsSeconds(sec: Float)
-    external fun setVsVolume(vol: Float)
-    external fun setVsSpeed(speed: Float)
-    external fun setVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
-    external fun getVsDurationSec(): Float
-    external fun getVsPositionSec(): Float
-    external fun isVsPlaying(): Boolean
-    external fun isCountInActive(): Boolean
+    external fun nativeSetVsRoute(route: Int)
+    external fun nativeLoadVsTrack(pcmStereo: FloatArray, numFrames: Int, sampleRate: Int)
+    external fun nativeUnloadVsTrack()
+    external fun nativeSetVsPlayback(playing: Boolean)
+    external fun nativeStartVsWithCountIn()
+    external fun nativeSeekVsSeconds(sec: Float)
+    external fun nativeSetVsVolume(vol: Float)
+    external fun nativeSetVsSpeed(speed: Float)
+    external fun nativeSetVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
+    external fun nativeGetVsDurationSec(): Float
+    external fun nativeGetVsPositionSec(): Float
+    external fun nativeIsVsPlaying(): Boolean
+    external fun nativeIsCountInActive(): Boolean
 
     // Afinador & Diapasão
-    external fun setTunerMode(mode: Int)
-    external fun getDetectedPitchHz(): Float
-    external fun setReferenceTone(active: Boolean, freqHz: Float)
+    external fun nativeSetTunerMode(mode: Int)
+    external fun nativeGetDetectedPitchHz(): Float
+    external fun nativeSetReferenceTone(active: Boolean, freqHz: Float)
 
-    // Gravador WAV
-    external fun setRecordMatrix(
+    // Gravação WAV (0=24-bit Estéreo, 1=16-bit Estéreo, 2=16-bit Mono)
+    external fun nativeSetRecordMatrix(
         recIn: Boolean,
         inVol: Float,
         recVs: Boolean,
@@ -69,13 +89,22 @@ object NativeAudioBridge {
         recClick: Boolean,
         clickVol: Float
     )
-    external fun startRecording(dirPath: String, baseName: String, chapterMin: Int, formatMode: Int): Boolean
-    external fun splitNewChapter()
-    external fun stopRecording()
-    external fun getCurrentChapter(): Int
 
-    // Telemetria
-    external fun getInputPeakDb(): Float
-    external fun getGainReductionDb(): Float
-    external fun getCurrentBeat(): Int
+    external fun nativeStartRecording(
+        dirPath: String,
+        baseName: String,
+        chapterMin: Int,
+        formatMode: Int
+    ): Boolean
+
+    external fun nativeSplitNewChapter()
+    external fun nativeStopRecording()
+    external fun nativeGetCurrentChapter(): Int
+    external fun nativeIsRecording(): Boolean
+
+    // Telemetria & Sensor Vocal
+    external fun nativeGetInputPeakDb(): Float
+    external fun nativeGetGainReductionDb(): Float
+    external fun nativeGetCurrentBeat(): Int
+    external fun nativeGetVocalActivityLevel(): Float
 }
