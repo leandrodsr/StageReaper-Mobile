@@ -2,109 +2,213 @@ package com.stagereaper.console
 
 object NativeAudioBridge {
 
-    var isNativeLoaded: Boolean = false
+    const val ROUTE_LR = 0
+    const val ROUTE_L = 1
+    const val ROUTE_R = 2
+    const val ROUTE_MUTE = 3
+
+    var isLoaded: Boolean = false
         private set
 
     init {
         try {
-            System.loadLibrary("stagereaper_audio")
-            isNativeLoaded = true
-        } catch (t: Throwable) {
-            isNativeLoaded = false
+            System.loadLibrary("stagereaper")
+            isLoaded = true
+        } catch (_: Throwable) {
+            isLoaded = false
         }
     }
 
-    // Ciclo de vida & Hardware
-    external fun nativeStartEngine(
-        inDeviceId: Int,
-        inEnabled: Boolean,
-        outDeviceId: Int,
-        outEnabled: Boolean,
-        isOutputUsb: Boolean
-    ): Boolean
+    // Ciclo de vida e chaves rápidas IN / OUT
+    fun startEngine(enableInput: Boolean = true, enableOutput: Boolean = true): Boolean =
+        if (isLoaded) nativeStartEngine(enableInput, enableOutput) else false
 
-    external fun nativeStopEngine()
-    external fun nativeIsEngineRunning(): Boolean
-    external fun nativeGetActiveSampleRate(): Int
-    external fun nativeGetEstimatedLatencyMs(): Float
-    external fun nativeGetDetectedInputChannels(): Int
+    fun stopEngine() {
+        if (isLoaded) nativeStopEngine()
+    }
 
-    // Entrada, Joyo Momix Mono & Monitoramento
-    external fun nativeSetMonoInputMirror(mirrorLtoBoth: Boolean)
-    external fun nativeSetInputTrimDb(db: Float)
-    external fun nativeSetMonitorInputMute(mute: Boolean)
-    external fun nativeSetMonitorGain(gain: Float)
-    external fun nativeSetMasterVolume(gain: Float)
-    external fun nativeSetPanicMute(panicMute: Boolean)
+    fun restartOnDeviceChange() {
+        if (isLoaded) nativeRestartOnDeviceChange()
+    }
 
-    // Channel Strip (HPF, EQ 3 Bandas, Gate, Compressor, Limiter)
-    external fun nativeSetHpf(enabled: Boolean, freqHz: Float)
-    external fun nativeSetEq3Band(enabled: Boolean, lowDb: Float, midDb: Float, highDb: Float)
-    external fun nativeSetNoiseGate(enabled: Boolean, threshDb: Float, releaseMs: Float)
-    external fun nativeSetCompressor(enabled: Boolean, threshDb: Float, ratio: Float, makeupDb: Float)
-    external fun nativeSetOutputLimiter(enabled: Boolean, ceilingDb: Float)
+    fun setInputEnabled(enabled: Boolean) {
+        if (isLoaded) nativeSetInputEnabled(enabled)
+    }
 
-    // Metrônomo Mestre & Alinhamento
-    external fun nativeSetMetronome(
-        active: Boolean,
-        bpm: Float,
-        beatsPerBar: Int,
-        subdivision: Int,
-        accentFirst: Boolean,
-        volume: Float
-    )
+    fun setOutputEnabled(enabled: Boolean) {
+        if (isLoaded) nativeSetOutputEnabled(enabled)
+    }
 
-    external fun nativeSetTimeSignatureDenominator(denominator: Int)
-    external fun nativeSetBeatAccent(beatIndex: Int, accentType: Int)
-    external fun nativeAlignBeatOneNow()
-    external fun nativeNudgeMetronomeMs(deltaMs: Float)
-    external fun nativeSetClickRoute(route: Int)
+    fun isInputEnabled(): Boolean =
+        if (isLoaded) nativeIsInputEnabled() else false
+
+    fun isOutputEnabled(): Boolean =
+        if (isLoaded) nativeIsOutputEnabled() else true
+
+    // Metrônomo (Click)
+    fun setMetronomePlaying(playing: Boolean) {
+        if (isLoaded) nativeSetMetronomePlaying(playing)
+    }
+
+    fun setBpm(bpm: Float) {
+        if (isLoaded) nativeSetBpm(bpm)
+    }
+
+    fun setTimeSignature(numerator: Int, denominator: Int) {
+        if (isLoaded) nativeSetTimeSignature(numerator, denominator)
+    }
+
+    fun setClickVolume(volume: Float) {
+        if (isLoaded) nativeSetClickVolume(volume)
+    }
+
+    fun setClickRouting(mode: Int) {
+        if (isLoaded) nativeSetClickRouting(mode)
+    }
+
+    fun getCurrentBeat(): Int =
+        if (isLoaded) nativeGetCurrentBeat() else 0
+
+    fun isMetronomePlaying(): Boolean =
+        if (isLoaded) nativeIsMetronomePlaying() else false
 
     // Backing Track / VS
-    external fun nativeSetVsRoute(route: Int)
-    external fun nativeLoadVsTrack(pcmStereo: FloatArray, numFrames: Int, sampleRate: Int)
-    external fun nativeUnloadVsTrack()
-    external fun nativeSetVsPlayback(playing: Boolean)
-    external fun nativeStartVsWithCountIn()
-    external fun nativeSeekVsSeconds(sec: Float)
-    external fun nativeSetVsVolume(vol: Float)
-    external fun nativeSetVsSpeed(speed: Float)
-    external fun nativeSetVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
-    external fun nativeGetVsDurationSec(): Float
-    external fun nativeGetVsPositionSec(): Float
-    external fun nativeIsVsPlaying(): Boolean
-    external fun nativeIsCountInActive(): Boolean
+    fun loadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int) {
+        if (isLoaded) nativeLoadVsTrack(pcmData, numFrames, channels)
+    }
 
-    // Afinador & Diapasão
-    external fun nativeSetTunerMode(mode: Int)
-    external fun nativeGetDetectedPitchHz(): Float
-    external fun nativeSetReferenceTone(active: Boolean, freqHz: Float)
+    fun unloadVsTrack() {
+        if (isLoaded) nativeUnloadVsTrack()
+    }
 
-    // Gravação WAV (0=24-bit Estéreo, 1=16-bit Estéreo, 2=16-bit Mono)
-    external fun nativeSetRecordMatrix(
-        recIn: Boolean,
-        inVol: Float,
-        recVs: Boolean,
-        vsVol: Float,
-        recClick: Boolean,
-        clickVol: Float
-    )
+    fun setVsPlaying(playing: Boolean) {
+        if (isLoaded) nativeSetVsPlaying(playing)
+    }
 
-    external fun nativeStartRecording(
-        dirPath: String,
-        baseName: String,
-        chapterMin: Int,
-        formatMode: Int
-    ): Boolean
+    fun seekVs(positionSec: Float) {
+        if (isLoaded) nativeSeekVs(positionSec)
+    }
 
-    external fun nativeSplitNewChapter()
-    external fun nativeStopRecording()
-    external fun nativeGetCurrentChapter(): Int
-    external fun nativeIsRecording(): Boolean
+    fun setVsVolume(volume: Float) {
+        if (isLoaded) nativeSetVsVolume(volume)
+    }
 
-    // Telemetria & Sensor Vocal
-    external fun nativeGetInputPeakDb(): Float
-    external fun nativeGetGainReductionDb(): Float
-    external fun nativeGetCurrentBeat(): Int
-    external fun nativeGetVocalActivityLevel(): Float
+    fun setVsRouting(mode: Int) {
+        if (isLoaded) nativeSetVsRouting(mode)
+    }
+
+    fun setVsPlaybackRate(rate: Float) {
+        if (isLoaded) nativeSetVsPlaybackRate(rate)
+    }
+
+    fun setVsLoop(enabled: Boolean, startSec: Float, endSec: Float) {
+        if (isLoaded) nativeSetVsLoop(enabled, startSec, endSec)
+    }
+
+    fun getVsPositionSec(): Float =
+        if (isLoaded) nativeGetVsPositionSec() else 0f
+
+    fun getVsDurationSec(): Float =
+        if (isLoaded) nativeGetVsDurationSec() else 0f
+
+    fun isVsPlaying(): Boolean =
+        if (isLoaded) nativeIsVsPlaying() else false
+
+    // Master e DSP da Entrada (VU, Afinador e Gravação)
+    fun setMasterVolume(volume: Float) {
+        if (isLoaded) nativeSetMasterVolume(volume)
+    }
+
+    fun setInputGainDb(gainDb: Float) {
+        if (isLoaded) nativeSetInputGainDb(gainDb)
+    }
+
+    fun setEqBandsDb(lowDb: Float, midDb: Float, highDb: Float) {
+        if (isLoaded) nativeSetEqBandsDb(lowDb, midDb, highDb)
+    }
+
+    fun setDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean) {
+        if (isLoaded) nativeSetDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+    }
+
+    // Telemetria e Afinador
+    fun getInputLevelDb(): Float =
+        if (isLoaded) nativeGetInputLevelDb() else -96f
+
+    fun getCompressorGrDb(): Float =
+        if (isLoaded) nativeGetCompressorGrDb() else 0f
+
+    fun getDetectedPitchHz(): Float =
+        if (isLoaded) nativeGetDetectedPitchHz() else 0f
+
+    fun getActualSampleRate(): Int =
+        if (isLoaded) nativeGetActualSampleRate() else 48000
+
+    fun getInputChannelCount(): Int =
+        if (isLoaded) nativeGetInputChannelCount() else 1
+
+    fun playReferenceTone(freqHz: Float, durationSec: Float = 1.5f) {
+        if (isLoaded) nativePlayReferenceTone(freqHz, durationSec)
+    }
+
+    // Gravação WAV
+    fun startRecording(includeVs: Boolean, includeClick: Boolean, stereo: Boolean) {
+        if (isLoaded) nativeStartRecording(includeVs, includeClick, stereo)
+    }
+
+    fun stopRecording() {
+        if (isLoaded) nativeStopRecording()
+    }
+
+    fun isRecording(): Boolean =
+        if (isLoaded) nativeIsRecording() else false
+
+    fun drainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int =
+        if (isLoaded) nativeDrainRecordingBuffer(outBuffer, maxSamples) else 0
+
+    // Declarações JNI
+    private external fun nativeStartEngine(enableInput: Boolean, enableOutput: Boolean): Boolean
+    private external fun nativeStopEngine()
+    private external fun nativeRestartOnDeviceChange()
+    private external fun nativeSetInputEnabled(enabled: Boolean)
+    private external fun nativeSetOutputEnabled(enabled: Boolean)
+    private external fun nativeIsInputEnabled(): Boolean
+    private external fun nativeIsOutputEnabled(): Boolean
+
+    private external fun nativeSetMetronomePlaying(playing: Boolean)
+    private external fun nativeSetBpm(bpm: Float)
+    private external fun nativeSetTimeSignature(numerator: Int, denominator: Int)
+    private external fun nativeSetClickVolume(volume: Float)
+    private external fun nativeSetClickRouting(mode: Int)
+    private external fun nativeGetCurrentBeat(): Int
+    private external fun nativeIsMetronomePlaying(): Boolean
+
+    private external fun nativeLoadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int)
+    private external fun nativeUnloadVsTrack()
+    private external fun nativeSetVsPlaying(playing: Boolean)
+    private external fun nativeSeekVs(positionSec: Float)
+    private external fun nativeSetVsVolume(volume: Float)
+    private external fun nativeSetVsRouting(mode: Int)
+    private external fun nativeSetVsPlaybackRate(rate: Float)
+    private external fun nativeSetVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
+    private external fun nativeGetVsPositionSec(): Float
+    private external fun nativeGetVsDurationSec(): Float
+    private external fun nativeIsVsPlaying(): Boolean
+
+    private external fun nativeSetMasterVolume(volume: Float)
+    private external fun nativeSetInputGainDb(gainDb: Float)
+    private external fun nativeSetEqBandsDb(lowDb: Float, midDb: Float, highDb: Float)
+    private external fun nativeSetDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean)
+
+    private external fun nativeGetInputLevelDb(): Float
+    private external fun nativeGetCompressorGrDb(): Float
+    private external fun nativeGetDetectedPitchHz(): Float
+    private external fun nativeGetActualSampleRate(): Int
+    private external fun nativeGetInputChannelCount(): Int
+    private external fun nativePlayReferenceTone(freqHz: Float, durationSec: Float)
+
+    private external fun nativeStartRecording(includeVs: Boolean, includeClick: Boolean, stereo: Boolean)
+    private external fun nativeStopRecording()
+    private external fun nativeIsRecording(): Boolean
+    private external fun nativeDrainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int
 }
