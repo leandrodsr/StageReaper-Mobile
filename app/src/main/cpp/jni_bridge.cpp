@@ -1,319 +1,282 @@
 #include <jni.h>
-#include <string>
+#include <memory>
 #include "AudioEngine.h"
+
+namespace {
+    std::unique_ptr<AudioEngine> gEngine;
+
+    AudioEngine* getEngine() {
+        if (!gEngine) {
+            gEngine = std::make_unique<AudioEngine>();
+        }
+        return gEngine.get();
+    }
+}
 
 extern "C" {
 
-// Ciclo de vida & Hardware
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeStartEngine(
-        JNIEnv *, jobject,
-        jint inDeviceId, jboolean inEnabled,
-        jint outDeviceId, jboolean outEnabled,
-        jboolean isOutputUsb) {
-    return AudioEngine::getInstance().startEngine(
-            inDeviceId, inEnabled == JNI_TRUE,
-            outDeviceId, outEnabled == JNI_TRUE,
-            isOutputUsb == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enableInput, jboolean enableOutput) {
+    return getEngine()->startEngine(enableInput == JNI_TRUE, enableOutput == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeStopEngine(JNIEnv *, jobject) {
-    AudioEngine::getInstance().stopEngine();
+Java_com_stagereaper_console_NativeAudioBridge_nativeStopEngine(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    if (gEngine) {
+        gEngine->stopEngine();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeRestartOnDeviceChange(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    if (gEngine) {
+        gEngine->restartOnDeviceChange();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetInputEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+    getEngine()->setInputEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetOutputEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+    getEngine()->setOutputEnabled(enabled == JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeIsEngineRunning(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().isEngineRunning() ? JNI_TRUE : JNI_FALSE;
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isInputEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsOutputEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isOutputEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+// Metrônomo
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronomePlaying(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean playing) {
+    getEngine()->setMetronomePlaying(playing == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetBpm(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat bpm) {
+    getEngine()->setBpm(bpm);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetTimeSignature(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint numerator, jint denominator) {
+    getEngine()->setTimeSignature(numerator, denominator);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickVolume(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
+    getEngine()->setClickVolume(volume);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickRouting(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint mode) {
+    getEngine()->setClickRouting(mode);
 }
 
 JNIEXPORT jint JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetActiveSampleRate(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getActiveSampleRate();
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetCurrentBeat(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getCurrentBeat();
 }
 
-JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetEstimatedLatencyMs(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getEstimatedLatencyMs();
-}
-
-JNIEXPORT jint JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedInputChannels(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getDetectedInputChannels();
-}
-
-// Entrada, Joyo Momix Mono & Monitoramento
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetMonoInputMirror(JNIEnv *, jobject, jboolean mirrorLtoBoth) {
-    AudioEngine::getInstance().setMonoInputMirror(mirrorLtoBoth == JNI_TRUE);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetInputTrimDb(JNIEnv *, jobject, jfloat db) {
-    AudioEngine::getInstance().setInputTrimDb(db);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetMonitorInputMute(JNIEnv *, jobject, jboolean mute) {
-    AudioEngine::getInstance().setMonitorInputMute(mute == JNI_TRUE);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetMonitorGain(JNIEnv *, jobject, jfloat gain) {
-    AudioEngine::getInstance().setMonitorGain(gain);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetMasterVolume(JNIEnv *, jobject, jfloat gain) {
-    AudioEngine::getInstance().setMasterVolume(gain);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetPanicMute(JNIEnv *, jobject, jboolean panicMute) {
-    AudioEngine::getInstance().setPanicMute(panicMute == JNI_TRUE);
-}
-
-// Channel Strip (HPF, EQ 3 Bandas, Gate, Compressor, Limiter)
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetHpf(JNIEnv *, jobject, jboolean enabled, jfloat freqHz) {
-    AudioEngine::getInstance().setHpf(enabled == JNI_TRUE, freqHz);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetEq3Band(
-        JNIEnv *, jobject,
-        jboolean enabled, jfloat lowDb, jfloat midDb, jfloat highDb) {
-    AudioEngine::getInstance().setEq3Band(enabled == JNI_TRUE, lowDb, midDb, highDb);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetNoiseGate(
-        JNIEnv *, jobject,
-        jboolean enabled, jfloat threshDb, jfloat releaseMs) {
-    AudioEngine::getInstance().setNoiseGate(enabled == JNI_TRUE, threshDb, releaseMs);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetCompressor(
-        JNIEnv *, jobject,
-        jboolean enabled, jfloat threshDb, jfloat ratio, jfloat makeupDb) {
-    AudioEngine::getInstance().setCompressor(enabled == JNI_TRUE, threshDb, ratio, makeupDb);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetOutputLimiter(
-        JNIEnv *, jobject,
-        jboolean enabled, jfloat ceilingDb) {
-    AudioEngine::getInstance().setOutputLimiter(enabled == JNI_TRUE, ceilingDb);
-}
-
-// Metrônomo Mestre & Alinhamento
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronome(
-        JNIEnv *, jobject,
-        jboolean active, jfloat bpm, jint beatsPerBar, jint subdivision,
-        jboolean accentFirst, jfloat volume) {
-    AudioEngine::getInstance().setMetronome(
-            active == JNI_TRUE, bpm, beatsPerBar, subdivision,
-            accentFirst == JNI_TRUE, volume);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetTimeSignatureDenominator(
-        JNIEnv *, jobject, jint denominator) {
-    AudioEngine::getInstance().setTimeSignatureDenominator(denominator);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetBeatAccent(
-        JNIEnv *, jobject, jint beatIndex, jint accentType) {
-    AudioEngine::getInstance().setBeatAccent(beatIndex, accentType);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeAlignBeatOneNow(JNIEnv *, jobject) {
-    AudioEngine::getInstance().alignBeatOneNow();
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeNudgeMetronomeMs(JNIEnv *, jobject, jfloat deltaMs) {
-    AudioEngine::getInstance().nudgeMetronomeMs(deltaMs);
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickRoute(JNIEnv *, jobject, jint route) {
-    AudioEngine::getInstance().setClickRoute(route);
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsMetronomePlaying(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isMetronomePlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
 // Backing Track / VS
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsRoute(JNIEnv *, jobject, jint route) {
-    AudioEngine::getInstance().setVsRoute(route);
-}
-
-JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeLoadVsTrack(
-        JNIEnv *env, jobject,
-        jfloatArray pcmStereo, jint numFrames, jint sampleRate) {
-    if (!pcmStereo || numFrames <= 0) {
-        AudioEngine::getInstance().unloadVsTrack();
+        JNIEnv* env, jobject /*thiz*/, jshortArray pcmData, jint numFrames, jint channels) {
+    if (!pcmData || numFrames <= 0) {
+        getEngine()->unloadVsTrack();
         return;
     }
-    jsize len = env->GetArrayLength(pcmStereo);
-    if (len < numFrames * 2) {
-        AudioEngine::getInstance().unloadVsTrack();
-        return;
-    }
-    jfloat *ptr = env->GetFloatArrayElements(pcmStereo, nullptr);
-    if (ptr) {
-        AudioEngine::getInstance().loadVsTrack(ptr, numFrames, sampleRate);
-        env->ReleaseFloatArrayElements(pcmStereo, ptr, JNI_ABORT);
+    jshort* elements = env->GetShortArrayElements(pcmData, nullptr);
+    if (elements) {
+        getEngine()->loadVsTrack(reinterpret_cast<const int16_t*>(elements), numFrames, channels);
+        env->ReleaseShortArrayElements(pcmData, elements, JNI_ABORT);
     }
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeUnloadVsTrack(JNIEnv *, jobject) {
-    AudioEngine::getInstance().unloadVsTrack();
+Java_com_stagereaper_console_NativeAudioBridge_nativeUnloadVsTrack(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    getEngine()->unloadVsTrack();
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsPlayback(JNIEnv *, jobject, jboolean playing) {
-    AudioEngine::getInstance().setVsPlayback(playing == JNI_TRUE);
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsPlaying(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean playing) {
+    getEngine()->setVsPlaying(playing == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeStartVsWithCountIn(JNIEnv *, jobject) {
-    AudioEngine::getInstance().startVsWithCountIn();
+Java_com_stagereaper_console_NativeAudioBridge_nativeSeekVs(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat positionSec) {
+    getEngine()->seekVs(positionSec);
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSeekVsSeconds(JNIEnv *, jobject, jfloat sec) {
-    AudioEngine::getInstance().seekVsSeconds(sec);
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsVolume(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
+    getEngine()->setVsVolume(volume);
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsVolume(JNIEnv *, jobject, jfloat vol) {
-    AudioEngine::getInstance().setVsVolume(vol);
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsRouting(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint mode) {
+    getEngine()->setVsRouting(mode);
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsSpeed(JNIEnv *, jobject, jfloat speed) {
-    AudioEngine::getInstance().setVsSpeed(speed);
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsPlaybackRate(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat rate) {
+    getEngine()->setVsPlaybackRate(rate);
 }
 
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetVsLoop(
-        JNIEnv *, jobject,
-        jboolean enabled, jfloat startSec, jfloat endSec) {
-    AudioEngine::getInstance().setVsLoop(enabled == JNI_TRUE, startSec, endSec);
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled, jfloat startSec, jfloat endSec) {
+    getEngine()->setVsLoop(enabled == JNI_TRUE, startSec, endSec);
 }
 
 JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsDurationSec(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getVsDurationSec();
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsPositionSec(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getVsPositionSec();
 }
 
 JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsPositionSec(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getVsPositionSec();
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsDurationSec(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getVsDurationSec();
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().isVsPlaying() ? JNI_TRUE : JNI_FALSE;
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isVsPlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeIsCountInActive(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().isCountInActive() ? JNI_TRUE : JNI_FALSE;
-}
-
-// Afinador & Diapasão
+// Master e DSP da Entrada
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetTunerMode(JNIEnv *, jobject, jint mode) {
-    AudioEngine::getInstance().setTunerMode(mode);
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetMasterVolume(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
+    getEngine()->setMasterVolume(volume);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetInputGainDb(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat gainDb) {
+    getEngine()->setInputGainDb(gainDb);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetEqBandsDb(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat lowDb, jfloat midDb, jfloat highDb) {
+    getEngine()->setEqBandsDb(lowDb, midDb, highDb);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetDynamics(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean hpfEnabled, jboolean gateEnabled,
+        jboolean compEnabled, jboolean limiterEnabled) {
+    getEngine()->setDynamics(
+            hpfEnabled == JNI_TRUE,
+            gateEnabled == JNI_TRUE,
+            compEnabled == JNI_TRUE,
+            limiterEnabled == JNI_TRUE);
+}
+
+// Telemetria e Afinador
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputLevelDb(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getInputLevelDb();
 }
 
 JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedPitchHz(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getDetectedPitchHz();
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetCompressorGrDb(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getCompressorGrDb();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedPitchHz(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getDetectedPitchHz();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetActualSampleRate(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getActualSampleRate();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputChannelCount(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getInputChannelCount();
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetReferenceTone(
-        JNIEnv *, jobject, jboolean active, jfloat freqHz) {
-    AudioEngine::getInstance().setReferenceTone(active == JNI_TRUE, freqHz);
+Java_com_stagereaper_console_NativeAudioBridge_nativePlayReferenceTone(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat freqHz, jfloat durationSec) {
+    getEngine()->playReferenceTone(freqHz, durationSec);
 }
 
 // Gravação WAV
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordMatrix(
-        JNIEnv *, jobject,
-        jboolean recIn, jfloat inVol,
-        jboolean recVs, jfloat vsVol,
-        jboolean recClick, jfloat clickVol) {
-    AudioEngine::getInstance().setRecordMatrix(
-            recIn == JNI_TRUE, inVol,
-            recVs == JNI_TRUE, vsVol,
-            recClick == JNI_TRUE, clickVol);
-}
-
-JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeStartRecording(
-        JNIEnv *env, jobject,
-        jstring dirPath, jstring baseName,
-        jint chapterMin, jint formatMode) {
-    if (!dirPath || !baseName) return JNI_FALSE;
-    const char *dirChars = env->GetStringUTFChars(dirPath, nullptr);
-    const char *nameChars = env->GetStringUTFChars(baseName, nullptr);
-    std::string dirStr(dirChars ? dirChars : "");
-    std::string nameStr(nameChars ? nameChars : "StageReaper_Rec");
-    if (dirChars) env->ReleaseStringUTFChars(dirPath, dirChars);
-    if (nameChars) env->ReleaseStringUTFChars(baseName, nameChars);
-
-    return AudioEngine::getInstance().startRecording(dirStr, nameStr, chapterMin, formatMode)
-           ? JNI_TRUE : JNI_FALSE;
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean includeVs, jboolean includeClick, jboolean stereo) {
+    getEngine()->startRecording(
+            includeVs == JNI_TRUE,
+            includeClick == JNI_TRUE,
+            stereo == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeSplitNewChapter(JNIEnv *, jobject) {
-    AudioEngine::getInstance().splitNewChapter();
-}
-
-JNIEXPORT void JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeStopRecording(JNIEnv *, jobject) {
-    AudioEngine::getInstance().stopRecording();
-}
-
-JNIEXPORT jint JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetCurrentChapter(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getCurrentChapter();
+Java_com_stagereaper_console_NativeAudioBridge_nativeStopRecording(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    getEngine()->stopRecording();
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeIsRecording(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().isRecording() ? JNI_TRUE : JNI_FALSE;
-}
-
-// Telemetria & Sensor Vocal
-JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputPeakDb(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getInputPeakDb();
-}
-
-JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetGainReductionDb(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getGainReductionDb();
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsRecording(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isRecording() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetCurrentBeat(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getCurrentBeat();
-}
-
-JNIEXPORT jfloat JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetVocalActivityLevel(JNIEnv *, jobject) {
-    return AudioEngine::getInstance().getVocalActivityLevel();
+Java_com_stagereaper_console_NativeAudioBridge_nativeDrainRecordingBuffer(
+        JNIEnv* env, jobject /*thiz*/, jshortArray outBuffer, jint maxSamples) {
+    if (!outBuffer || maxSamples <= 0) return 0;
+    jshort* elements = env->GetShortArrayElements(outBuffer, nullptr);
+    if (!elements) return 0;
+    int count = getEngine()->drainRecordingBuffer(reinterpret_cast<int16_t*>(elements), maxSamples);
+    env->ReleaseShortArrayElements(outBuffer, elements, 0);
+    return count;
 }
 
 } // extern "C"
