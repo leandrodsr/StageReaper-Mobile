@@ -169,6 +169,8 @@ data class SetlistSong(
     }
 }
 
+typealias SongItem = SetlistSong
+
 data class BandProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
