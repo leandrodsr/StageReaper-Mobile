@@ -274,7 +274,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
     var recordingJob by remember { mutableStateOf<Job?>(null) }
 
-    // Limpa aviso temporário automaticamente após 4 segundos
     LaunchedEffect(statusToastBanner) {
         if (statusToastBanner != null) {
             delay(4000L)
@@ -364,7 +363,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         loopEndSec = if (vsDurSec > 1f) vsDurSec else 15f
     }
 
-    // Loop de telemetria leve (25 fps) sem tocar na configuração do motor
+    // Loop de telemetria leve (25 fps)
     LaunchedEffect(Unit) {
         while (true) {
             isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
@@ -412,7 +411,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             updateWorkspace(workspace.copy(bands = bandsWithLink))
                             statusToastBanner = "VS vinculado à música: ${imported.title}"
                         } else {
-                            // Cria faixa no Setlist e carrega imediatamente no Palco
                             val autoSong = SetlistSong(
                                 title = imported.title,
                                 bpm = bpm,
@@ -471,6 +469,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         StageStudioExtensions.decodeBase64ToImageBitmap(workspace.profile.photoBase64)
     }
 
+    val bandLogoBitmap = remember(activeBand?.logoBase64) {
+        StageStudioExtensions.decodeBase64ToImageBitmap(activeBand?.logoBase64)
+    }
+
     Scaffold(
         containerColor = BgDark,
         topBar = {
@@ -492,7 +494,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        // Avatar do Músico (com foto ou iniciais)
+                        // Avatar do Músico
                         val initials = workspace.profile.name.trim()
                             .split(" ")
                             .filter { it.isNotBlank() }
@@ -528,39 +530,55 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
                         Spacer(modifier = Modifier.width(10.dp))
 
-                        // Seletor de Banda & Subtítulo do Músico
-                        Column(
+                        // Seletor de Banda (com Logo da Banda) & Subtítulo do Músico
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { showBandsDialog = true }
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (bandLogoBitmap != null) {
+                                Image(
+                                    bitmap = bandLogoBitmap,
+                                    contentDescription = "Logo da banda",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, AccentGreen, RoundedCornerShape(8.dp))
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                val subText = listOf(workspace.profile.name, workspace.profile.instrument)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" • ")
+                                    .ifBlank { "Toque no círculo para perfil • banda para logo" }
                                 Text(
-                                    text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
+                                    text = subText,
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
-                            val subText = listOf(workspace.profile.name, workspace.profile.instrument)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                                .ifBlank { "Toque no círculo para configurar perfil" }
-                            Text(
-                                text = subText,
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                     }
 
@@ -568,7 +586,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Botão Status Hardware (S25 / USB Momix)
                         Surface(
                             onClick = { showHardwareDialog = true },
                             shape = RoundedCornerShape(8.dp),
@@ -587,7 +604,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             )
                         }
 
-                        // Botão Sair
                         Surface(
                             onClick = onExitApp,
                             shape = RoundedCornerShape(8.dp),
@@ -628,7 +644,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     onOpenHardware = { showHardwareDialog = true }
                 )
 
-                // Aviso caso a biblioteca nativa C++ tenha falhado ao carregar
                 if (!NativeAudioBridge.isLoaded) {
                     Box(
                         modifier = Modifier
@@ -683,6 +698,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             } else {
                 when (currentTab) {
                     0 -> PalcoTab(
+                        activeBand = activeBand,
                         activeSong = activeSong,
                         activeVsTrack = activeVsTrack,
                         vsLibraryCount = activeBand?.vsLibrary?.size ?: 0,
@@ -786,6 +802,26 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 showVsPickerDialog = true
                             } else {
                                 importVsLauncher.launch(arrayOf("audio/*"))
+                            }
+                        },
+                        onSaveSpotifyUrl = { newUrl ->
+                            if (activeBand != null) {
+                                if (activeSong != null) {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(songs = b.songs.map { s ->
+                                                if (s.id == activeSong.id) s.copy(spotifyUrl = newUrl.trim()) else s
+                                            })
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                } else {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = newUrl.trim()) else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                }
+                                statusToastBanner = "Link do Spotify salvo!"
                             }
                         },
                         onGoToSetlist = { currentTab = 2 }
@@ -996,7 +1032,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         )
     }
 
-    // Modal: Minhas Bandas
+    // Modal: Minhas Bandas (com Logo/Imagem e Playlist Spotify da Banda)
     if (showBandsDialog) {
         BandsManagerDialog(
             bands = workspace.bands,
@@ -1012,10 +1048,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 )
                 showBandsDialog = false
             },
-            onCreateBand = { bandName ->
+            onCreateBand = { bandName, logoBase64, playlistUrl ->
                 val clean = bandName.trim()
                 if (clean.isNotBlank()) {
-                    val created = BandProfile(name = clean)
+                    val created = BandProfile(
+                        name = clean,
+                        logoBase64 = logoBase64,
+                        spotifyPlaylistUrl = playlistUrl.trim()
+                    )
                     updateWorkspace(
                         workspace.copy(
                             bands = workspace.bands + created,
@@ -1025,6 +1065,20 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     )
                     showBandsDialog = false
                 }
+            },
+            onUpdateBandLogo = { bandId, logoBase64 ->
+                val updatedBands = workspace.bands.map { b ->
+                    if (b.id == bandId) b.copy(logoBase64 = logoBase64) else b
+                }
+                updateWorkspace(workspace.copy(bands = updatedBands))
+                statusToastBanner = "Logo da banda atualizado!"
+            },
+            onUpdateBandPlaylist = { bandId, playlistUrl ->
+                val updatedBands = workspace.bands.map { b ->
+                    if (b.id == bandId) b.copy(spotifyPlaylistUrl = playlistUrl.trim()) else b
+                }
+                updateWorkspace(workspace.copy(bands = updatedBands))
+                statusToastBanner = "Playlist Spotify da banda salva!"
             },
             onDeleteBand = { bandId ->
                 val remaining = workspace.bands.filterNot { it.id == bandId }
@@ -1158,7 +1212,6 @@ private fun GlobalMonitoringBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Botão Rápido IN (Entrada)
         Surface(
             onClick = onToggleInput,
             shape = RoundedCornerShape(6.dp),
@@ -1180,7 +1233,6 @@ private fun GlobalMonitoringBar(
             )
         }
 
-        // Medidor VU Contínuo
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -1226,7 +1278,6 @@ private fun GlobalMonitoringBar(
             }
         }
 
-        // Botão Rápido OUT (Saída / Corte Geral)
         Surface(
             onClick = onToggleOutput,
             shape = RoundedCornerShape(6.dp),
@@ -1302,6 +1353,7 @@ private fun EmptyWorkspaceWelcome(
 
 @Composable
 private fun PalcoTab(
+    activeBand: BandProfile?,
     activeSong: SetlistSong?,
     activeVsTrack: VsTrackItem?,
     vsLibraryCount: Int,
@@ -1337,11 +1389,21 @@ private fun PalcoTab(
     onChangeVsVolume: (Float) -> Unit,
     onImportVs: () -> Unit,
     onOpenVsLibrary: () -> Unit,
+    onSaveSpotifyUrl: (String) -> Unit,
     onGoToSetlist: () -> Unit
 ) {
     var tapTimes by remember { mutableStateOf(listOf<Long>()) }
     var karaokeMode by remember { mutableStateOf(true) }
     val scrollState = rememberScrollState()
+
+    val effectiveSpotifyUrl = activeSong?.spotifyUrl?.takeIf { it.isNotBlank() }
+        ?: activeBand?.spotifyPlaylistUrl?.takeIf { it.isNotBlank() }
+        ?: ""
+    val spotifySourceLabel = when {
+        !activeSong?.spotifyUrl.isNullOrBlank() -> "Música: ${activeSong?.title}"
+        !activeBand?.spotifyPlaylistUrl.isNullOrBlank() -> "Playlist da Banda: ${activeBand?.name}"
+        else -> "Cole um link de música ou playlist do Spotify"
+    }
 
     Column(
         modifier = Modifier
@@ -1394,7 +1456,6 @@ private fun PalcoTab(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // LEDs de Tempo
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1434,7 +1495,6 @@ private fun PalcoTab(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Display BPM + Botões -1 / +1 / TAP / PLAY
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1519,7 +1579,7 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 2: BACKING TRACK / VS (COM TROCA RÁPIDA E IMPORTAÇÃO DIRETA)
+        // CARD 2: BACKING TRACK / VS
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1722,10 +1782,12 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 3: PLAYER SPOTIFY EMBUTIDO (QUANDO A MÚSICA TEM LINK DO SPOTIFY)
-        if (activeSong != null && activeSong.spotifyUrl.isNotBlank()) {
-            SpotifyReferenceCard(spotifyUrl = activeSong.spotifyUrl)
-        }
+        // CARD 3: PLAYER SPOTIFY SEMPRE VISÍVEL NO PALCO
+        SpotifyReferenceCard(
+            spotifyUrl = effectiveSpotifyUrl,
+            sourceLabel = spotifySourceLabel,
+            onSaveSpotifyUrl = onSaveSpotifyUrl
+        )
 
         // CARD 4: LETRA, CIFRA & KARAOKÊ NO PALCO
         ConsoleCard {
@@ -1867,10 +1929,16 @@ private fun PalcoTab(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SpotifyReferenceCard(spotifyUrl: String) {
+private fun SpotifyReferenceCard(
+    spotifyUrl: String,
+    sourceLabel: String,
+    onSaveSpotifyUrl: (String) -> Unit
+) {
     val context = LocalContext.current
-    var expanded by remember(spotifyUrl) { mutableStateOf(false) }
     val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
+    var playerExpanded by remember(spotifyUrl) { mutableStateOf(embedUrl != null) }
+    var editingLink by remember { mutableStateOf(false) }
+    var draftUrl by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
 
     ConsoleCard {
         Row(
@@ -1880,29 +1948,46 @@ private fun SpotifyReferenceCard(spotifyUrl: String) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "REFERÊNCIA SPOTIFY",
+                    text = "PLAYER SPOTIFY",
                     color = AccentGreen,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
                 )
                 Text(
-                    text = if (embedUrl != null) "Player embutido pronto para ensaio" else "Link externo do Spotify",
+                    text = sourceLabel,
                     color = TextSecondary,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    onClick = { editingLink = !editingLink },
+                    shape = RoundedCornerShape(8.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, AccentCyan)
+                ) {
+                    Text(
+                        text = if (spotifyUrl.isBlank()) "+ Link" else "Link",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
+
                 if (embedUrl != null) {
                     Surface(
-                        onClick = { expanded = !expanded },
+                        onClick = { playerExpanded = !playerExpanded },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (expanded) AccentRed.copy(alpha = 0.18f) else AccentGreen,
-                        border = if (expanded) BorderStroke(1.dp, AccentRed) else null
+                        color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else AccentGreen,
+                        border = if (playerExpanded) BorderStroke(1.dp, AccentRed) else null
                     ) {
                         Text(
-                            text = if (expanded) "Fechar Player" else "Abrir Player",
-                            color = if (expanded) AccentRed else Color.Black,
+                            text = if (playerExpanded) "Ocultar" else "Player",
+                            color = if (playerExpanded) AccentRed else Color.Black,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1910,29 +1995,64 @@ private fun SpotifyReferenceCard(spotifyUrl: String) {
                     }
                 }
 
-                Surface(
-                    onClick = {
-                        try {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUrl)))
-                        } catch (_: Exception) {
-                        }
-                    },
-                    shape = RoundedCornerShape(8.dp),
-                    color = CardElevated,
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Text(
-                        text = "App",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                if (spotifyUrl.isNotBlank()) {
+                    Surface(
+                        onClick = {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUrl)))
+                            } catch (_: Exception) {
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        color = CardElevated,
+                        border = BorderStroke(1.dp, BorderSubtle)
+                    ) {
+                        Text(
+                            text = "App",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
         }
 
-        if (expanded && embedUrl != null) {
+        if (editingLink) {
+            Spacer(modifier = Modifier.height(10.dp))
+            StageTextField(
+                value = draftUrl,
+                onValueChange = { draftUrl = it },
+                label = "URL do Spotify (música, álbum ou playlist)",
+                placeholder = "https://open.spotify.com/track/..."
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { editingLink = false }) {
+                    Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = {
+                        onSaveSpotifyUrl(draftUrl)
+                        editingLink = false
+                        playerExpanded = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Salvar Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (playerExpanded && embedUrl != null) {
             Spacer(modifier = Modifier.height(10.dp))
             Box(
                 modifier = Modifier
@@ -3361,7 +3481,6 @@ private fun ProfileAndBackupDialog(
                     fontSize = 18.sp
                 )
 
-                // Seletor de Foto de Perfil
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -3474,10 +3593,46 @@ private fun BandsManagerDialog(
     activeBandId: String,
     onDismiss: () -> Unit,
     onSelectBand: (String) -> Unit,
-    onCreateBand: (String) -> Unit,
+    onCreateBand: (String, String?, String) -> Unit,
+    onUpdateBandLogo: (String, String) -> Unit,
+    onUpdateBandPlaylist: (String, String) -> Unit,
     onDeleteBand: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var newBandName by remember { mutableStateOf("") }
+    var newBandLogoBase64 by remember { mutableStateOf<String?>(null) }
+    var newBandPlaylistUrl by remember { mutableStateOf("") }
+    var targetBandIdForLogo by remember { mutableStateOf<String?>(null) }
+
+    val activeBand = bands.firstOrNull { it.id == activeBandId }
+    var activePlaylistDraft by remember(activeBand?.id, activeBand?.spotifyPlaylistUrl) {
+        mutableStateOf(activeBand?.spotifyPlaylistUrl ?: "")
+    }
+
+    val newLogoPreview = remember(newBandLogoBase64) {
+        StageStudioExtensions.decodeBase64ToImageBitmap(newBandLogoBase64)
+    }
+
+    val pickLogoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val targetId = targetBandIdForLogo
+            scope.launch {
+                val encoded = StageStudioExtensions.encodeAvatarToBase64(context, uri)
+                if (encoded != null) {
+                    if (targetId != null) {
+                        onUpdateBandLogo(targetId, encoded)
+                    } else {
+                        newBandLogoBase64 = encoded
+                    }
+                }
+                targetBandIdForLogo = null
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -3507,6 +3662,9 @@ private fun BandsManagerDialog(
 
                 bands.forEach { band ->
                     val isCurrent = band.id == activeBandId
+                    val logoBmp = remember(band.logoBase64) {
+                        StageStudioExtensions.decodeBase64ToImageBitmap(band.logoBase64)
+                    }
                     Surface(
                         onClick = { onSelectBand(band.id) },
                         shape = RoundedCornerShape(10.dp),
@@ -3516,52 +3674,189 @@ private fun BandsManagerDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = band.name,
-                                color = if (isCurrent) AccentGreen else TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { onDeleteBand(band.id) },
-                                modifier = Modifier.size(28.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remover", tint = AccentRed, modifier = Modifier.size(18.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(CardDark)
+                                        .border(1.dp, if (isCurrent) AccentGreen else BorderSubtle, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (logoBmp != null) {
+                                        Image(
+                                            bitmap = logoBmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = band.name.take(2).uppercase(),
+                                            color = if (isCurrent) AccentGreen else TextSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Text(
+                                    text = band.name,
+                                    color = if (isCurrent) AccentGreen else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        targetBandIdForLogo = band.id
+                                        pickLogoLauncher.launch("image/*")
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = CardDark,
+                                    border = BorderStroke(1.dp, AccentCyan)
+                                ) {
+                                    Text(
+                                        text = if (band.logoBase64 == null) "+ Logo" else "Logo",
+                                        color = AccentCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onDeleteBand(band.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Remover",
+                                        tint = AccentRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
+
+                // Playlist Spotify padrão da Banda Ativa
+                if (activeBand != null) {
+                    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                    Text(
+                        text = "Playlist Spotify da Banda (${activeBand.name})",
+                        color = AccentGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StageTextField(
+                            value = activePlaylistDraft,
+                            onValueChange = { activePlaylistDraft = it },
+                            label = "Link da Playlist / Álbum",
+                            placeholder = "https://open.spotify.com/playlist/...",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { onUpdateBandPlaylist(activeBand.id, activePlaylistDraft) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+
+                Text(
+                    text = "Criar Nova Banda",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CardElevated)
+                            .border(1.dp, AccentCyan, RoundedCornerShape(10.dp))
+                            .clickable {
+                                targetBandIdForLogo = null
+                                pickLogoLauncher.launch("image/*")
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (newLogoPreview != null) {
+                            Image(
+                                bitmap = newLogoPreview,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Text("+Logo", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     StageTextField(
                         value = newBandName,
                         onValueChange = { newBandName = it },
-                        label = "Nova Banda",
+                        label = "Nome da Banda",
                         placeholder = "Digite o nome da banda",
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
-                        onClick = {
-                            if (newBandName.isNotBlank()) {
-                                onCreateBand(newBandName)
-                                newBandName = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.padding(top = 6.dp)
-                    ) {
-                        Text("Criar", fontWeight = FontWeight.Bold)
-                    }
+                }
+
+                StageTextField(
+                    value = newBandPlaylistUrl,
+                    onValueChange = { newBandPlaylistUrl = it },
+                    label = "Playlist Spotify da Banda (opcional)",
+                    placeholder = "https://open.spotify.com/playlist/..."
+                )
+
+                Button(
+                    onClick = {
+                        if (newBandName.isNotBlank()) {
+                            onCreateBand(newBandName, newBandLogoBase64, newBandPlaylistUrl)
+                            newBandName = ""
+                            newBandLogoBase64 = null
+                            newBandPlaylistUrl = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Criar Banda", fontWeight = FontWeight.Bold)
                 }
 
                 Row(
