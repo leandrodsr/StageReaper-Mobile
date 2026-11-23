@@ -1,11 +1,11 @@
 package com.stagereaper.console
 
 object NativeAudioBridge {
+
     init {
         System.loadLibrary("stagereaper_audio")
     }
 
-    // Motor Principal
     external fun startEngine(
         inDeviceId: Int,
         inEnabled: Boolean,
@@ -16,21 +16,18 @@ object NativeAudioBridge {
 
     external fun stopEngine()
     external fun isEngineRunning(): Boolean
+    external fun getActiveSampleRate(): Int
 
-    // Channel Strip Modular (Cada bloco com Bypass independente)
+    // Channel Strip & DSP
     external fun setInputTrimDb(db: Float)
-    external fun setPhaseInvert(invert: Boolean)
     external fun setMonitorInputMute(mute: Boolean)
-    external fun setNoiseGate(enabled: Boolean, thresholdDb: Float, releaseMs: Float)
+    external fun setMonitorGain(gain: Float)
     external fun setHpf(enabled: Boolean, freqHz: Float)
-    external fun setEqEnabled(enabled: Boolean)
-    external fun setEqBand(bandIndex: Int, freq: Float, q: Float, gainDb: Float)
-    external fun setCompressor(enabled: Boolean, thresholdDb: Float, ratio: Float, makeupDb: Float)
+    external fun setNoiseGate(enabled: Boolean, threshDb: Float, releaseMs: Float)
+    external fun setCompressor(enabled: Boolean, threshDb: Float, ratio: Float, makeupDb: Float)
     external fun setOutputLimiter(enabled: Boolean, ceilingDb: Float)
 
-    // Roteamento, Metrônomo & Relógio Mestre
-    external fun setClickRoute(route: Int)
-    external fun setVsRoute(route: Int)
+    // Metrônomo, Compassos & Nudge
     external fun setMetronome(
         active: Boolean,
         bpm: Float,
@@ -39,56 +36,46 @@ object NativeAudioBridge {
         accentFirst: Boolean,
         volume: Float
     )
+    external fun setTimeSignatureDenominator(denominator: Int)
+    external fun setBeatAccent(beatIndex: Int, accentType: Int)
+    external fun nudgeMetronomeMs(deltaMs: Float)
+    external fun setClickRoute(route: Int)
+    external fun setVsRoute(route: Int)
 
-    external fun resetClickPhase()
-    external fun nudgeClickPhaseMs(deltaMs: Float)
-    external fun setTestTone(mode: Int)
-
-    // Player de VS Nativo C++
-    external fun loadVsTrack(pcmData: ShortArray, numFrames: Int, sourceSampleRate: Int)
-    external fun unloadVsTrack()
+    // Backing Track / VS
+    external fun loadVsTrack(pcmStereo: FloatArray, numFrames: Int, sampleRate: Int)
     external fun setVsPlayback(playing: Boolean)
     external fun startVsWithCountIn()
-    external fun seekVsSeconds(seconds: Float)
-    external fun setVsVolume(volume: Float)
+    external fun seekVsSeconds(sec: Float)
+    external fun setVsVolume(vol: Float)
     external fun setVsSpeed(speed: Float)
     external fun setVsLoop(enabled: Boolean, startSec: Float, endSec: Float)
-    external fun setVsBeatSync(enabled: Boolean)
-    external fun getVsPositionSec(): Float
     external fun getVsDurationSec(): Float
+    external fun getVsPositionSec(): Float
     external fun isVsPlaying(): Boolean
     external fun isCountInActive(): Boolean
 
-    // Afinador Cromático
+    // Afinador & Diapasão
     external fun setTunerMode(mode: Int)
     external fun getDetectedPitchHz(): Float
+    external fun setReferenceTone(active: Boolean, freqHz: Float)
 
-    // Gravador WAV Blindado + Matriz com Volumes Individuais
-    external fun startRecording(
-        directory: String,
-        baseName: String,
-        chapterMinutes: Int,
-        formatMode: Int
-    ): Boolean
-
+    // Gravador WAV
     external fun setRecordMatrix(
-        recInput: Boolean,
+        recIn: Boolean,
         inVol: Float,
         recVs: Boolean,
         vsVol: Float,
         recClick: Boolean,
         clickVol: Float
     )
-
+    external fun startRecording(dirPath: String, baseName: String, chapterMin: Int, formatMode: Int): Boolean
     external fun splitNewChapter()
     external fun stopRecording()
+    external fun getCurrentChapter(): Int
 
-    // Telemetria em Tempo Real
+    // Telemetria
     external fun getInputPeakDb(): Float
     external fun getGainReductionDb(): Float
-    external fun getCurrentChapter(): Int
     external fun getCurrentBeat(): Int
-    external fun getDetectedInputChannels(): Int
-    external fun getActiveSampleRate(): Int
 }
-
