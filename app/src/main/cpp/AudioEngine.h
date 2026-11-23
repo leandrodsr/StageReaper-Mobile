@@ -14,16 +14,18 @@ public:
     AudioEngine();
     ~AudioEngine() override;
 
-    // Ciclo de vida do motor (chamado na inicialização e troca física de USB)
+    // Ciclo de vida do motor
     bool startEngine(bool enableInput, bool enableOutput);
     void stopEngine();
     void restartOnDeviceChange();
 
-    // Chaves rápidas da barra fixa superior (sem derrubar o clock de saída)
+    // Chaves rápidas IN / OUT e estado real do hardware
     void setInputEnabled(bool enabled);
     void setOutputEnabled(bool enabled);
     bool isInputEnabled() const { return mInputEnabled.load(); }
     bool isOutputEnabled() const { return mOutputEnabled.load(); }
+    bool isOutputStreamActive() const;
+    bool isInputStreamActive() const;
 
     // Metrônomo (Click)
     void setMetronomePlaying(bool playing);
@@ -34,7 +36,7 @@ public:
     int getCurrentBeat() const { return mCurrentBeat.load(); }
     bool isMetronomePlaying() const { return mMetronomePlaying.load(); }
 
-    // Backing Track / VS (48 kHz Estéreo PCM 16-bit)
+    // Backing Track / VS (recebe PCM 48 kHz Estéreo e adapta à saída real)
     void loadVsTrack(const int16_t* pcmData, int numFrames, int channels);
     void unloadVsTrack();
     void setVsPlaying(bool playing);
@@ -50,16 +52,17 @@ public:
     // Master Saída
     void setMasterVolume(float volume);
 
-    // Cadeia de Entrada (afeta exclusivamente VU, Afinador e Gravação)
+    // Cadeia de Entrada (exclusiva para VU, Afinador e Gravação)
     void setInputGainDb(float gainDb);
     void setEqBandsDb(float lowDb, float midDb, float highDb);
     void setDynamics(bool hpfEnabled, bool gateEnabled, bool compEnabled, bool limiterEnabled);
 
-    // Telemetria para UI (VU Meter e Afinador)
+    // Telemetria e Diapasão
     float getInputLevelDb() const { return mInputLevelDb.load(); }
     float getCompressorGrDb() const { return mCompGrDb.load(); }
     float getDetectedPitchHz() const { return mDetectedPitchHz.load(); }
-    int getActualSampleRate() const { return mSampleRate; }
+    int getOutputSampleRate() const { return mOutputSampleRate; }
+    int getInputSampleRate() const { return mInputSampleRate; }
     int getInputChannelCount() const { return mInputChannels; }
     void playReferenceTone(float freqHz, float durationSec);
 
@@ -92,7 +95,8 @@ private:
     std::shared_ptr<oboe::AudioStream> mInStream;
     std::mutex mStreamMutex;
 
-    int mSampleRate = 48000;
+    int mOutputSampleRate = 48000;
+    int mInputSampleRate = 48000;
     int mInputChannels = 1;
 
     std::atomic<bool> mInputEnabled{true};
@@ -104,19 +108,19 @@ private:
     std::atomic<int> mTimeSigNum{4};
     std::atomic<int> mTimeSigDen{4};
     std::atomic<float> mClickVolume{0.85f};
-    std::atomic<int> mClickRouting{1}; // Padrão L (fone) para facilitar cabo Y
+    std::atomic<int> mClickRouting{0}; // Padrão L+R para ouvir direto no S25 ou fone
     std::atomic<int> mCurrentBeat{0};
     double mSamplesUntilNextBeat = 0.0;
     int mClickEnvSamples = 0;
     double mClickPhase = 0.0;
     bool mIsAccentBeat = true;
 
-    // Estado do VS
-    std::vector<float> mVsBufferL;
-    std::vector<float> mVsBufferR;
+    // Estado do VS (armazenado originalmente em 48 kHz estéreo)
+    std::vector<float> mVsRaw48kL;
+    std::vector<float> mVsRaw48kR;
     std::mutex mVsMutex;
     std::atomic<bool> mVsPlaying{false};
-    std::atomic<double> mVsReadPos{0.0};
+    std::atomic<double> mVsReadPos48k{0.0};
     std::atomic<float> mVsVolume{0.85f};
     std::atomic<int> mVsRouting{0}; // Padrão L+R
     std::atomic<float> mVsRate{1.0f};
@@ -124,13 +128,13 @@ private:
     std::atomic<float> mVsLoopStartSec{0.0f};
     std::atomic<float> mVsLoopEndSec{0.0f};
 
-    // Master e Tom de Referência do Afinador
+    // Master e Diapasão
     std::atomic<float> mMasterVolume{1.0f};
     std::atomic<float> mRefToneFreq{0.0f};
     std::atomic<int> mRefToneSamplesLeft{0};
     double mRefTonePhase = 0.0;
 
-    // DSP da Entrada (EQ 3 bandas + HPF + Gate + Compressor + Limiter)
+    // DSP da Entrada
     std::atomic<float> mInputGainLinear{1.0f};
     std::atomic<float> mEqLowDb{0.0f};
     std::atomic<float> mEqMidDb{0.0f};
@@ -142,7 +146,6 @@ private:
     std::atomic<bool> mCompEnabled{false};
     std::atomic<bool> mLimiterEnabled{true};
 
-    // Estados de filtros IIR
     float mHpfPrevIn = 0.0f, mHpfPrevOut = 0.0f;
     float mLowB0 = 1.0f, mLowB1 = 0.0f, mLowB2 = 0.0f, mLowA1 = 0.0f, mLowA2 = 0.0f;
     float mMidB0 = 1.0f, mMidB1 = 0.0f, mMidB2 = 0.0f, mMidA1 = 0.0f, mMidA2 = 0.0f;
@@ -152,14 +155,15 @@ private:
     float mHighZ1 = 0.0f, mHighZ2 = 0.0f;
     float mCompEnv = 0.0f;
 
-    // Medidores e Afinador
+    // Medidores e Afinador (buffers pré-alocados)
     std::atomic<float> mInputLevelDb{-96.0f};
     std::atomic<float> mCompGrDb{0.0f};
     std::atomic<float> mDetectedPitchHz{0.0f};
     std::vector<float> mPitchWindow;
+    std::vector<float> mYinDiffBuffer;
     int mPitchWriteIdx = 0;
 
-    // Buffer circular de gravação (capacidade ~4 segundos estéreo a 48 kHz)
+    // Buffer circular de gravação
     static constexpr size_t kRecRingCapacity = 48000 * 2 * 4;
     std::vector<int16_t> mRecRing;
     std::atomic<size_t> mRecWriteIndex{0};
@@ -169,10 +173,10 @@ private:
     std::atomic<bool> mRecIncludeClick{false};
     std::atomic<bool> mRecStereo{true};
 
-    // Último bloco gerado pela saída para alimentar a gravação combinada
+    // Buffer pré-alocado para soma opcional de VS/Click na gravação
+    static constexpr int kMaxFramesBuffer = 8192;
     std::vector<float> mLastOutL;
     std::vector<float> mLastOutR;
-    std::mutex mLastOutMutex;
 };
 
 #endif // STAGEREAPER_AUDIO_ENGINE_H
