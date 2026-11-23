@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -38,7 +37,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -127,7 +132,6 @@ fun StageReaperMainScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // ==================== PERFIS (MÚSICO + BANDAS ZERADAS) ====================
     var musician by remember { mutableStateOf(StageRepository.loadMusicianProfile(context)) }
     var bands by remember { mutableStateOf(StageRepository.loadBands(context)) }
     var selectedBandId by remember { mutableStateOf(StageRepository.getSelectedBandId(context)) }
@@ -135,8 +139,7 @@ fun StageReaperMainScreen() {
         bands.find { it.id == selectedBandId } ?: bands.firstOrNull()
     }
 
-    // ==================== NAVEGAÇÃO & SUBMENUS ====================
-    var selectedTab by remember { mutableIntStateOf(0) } // 0=Palco/Click, 1=Mixer, 2=Setlist, 3=Afinador, 4=Gravar
+    var selectedTab by remember { mutableIntStateOf(0) }
     var showMusicianSheet by remember { mutableStateOf(false) }
     var showBandSheet by remember { mutableStateOf(false) }
     var showTimeSigSheet by remember { mutableStateOf(false) }
@@ -144,7 +147,6 @@ fun StageReaperMainScreen() {
     var showMixerPresetSheet by remember { mutableStateOf(false) }
     var activeSongDetail by remember { mutableStateOf<SongItem?>(null) }
 
-    // ==================== ÁUDIO & DISPOSITIVOS ====================
     var engineRunning by remember { mutableStateOf(false) }
     var isUsbConnected by remember { mutableStateOf(false) }
     var activeInName by remember { mutableStateOf("Mic Interno") }
@@ -152,19 +154,17 @@ fun StageReaperMainScreen() {
     var inputPeakDb by remember { mutableFloatStateOf(-96f) }
     var gainReductionDb by remember { mutableFloatStateOf(0f) }
 
-    // ==================== METRÔNOMO & COMPASSO ====================
     var clickActive by remember { mutableStateOf(false) }
     var bpm by remember { mutableFloatStateOf(120f) }
     var timeSigNum by remember { mutableIntStateOf(4) }
     var timeSigDen by remember { mutableIntStateOf(4) }
     var subdivision by remember { mutableIntStateOf(1) }
     var clickVolume by remember { mutableFloatStateOf(0.85f) }
-    var clickRoute by remember { mutableIntStateOf(3) } // 0=Mudo, 1=L, 2=R, 3=L+R
+    var clickRoute by remember { mutableIntStateOf(3) }
     var currentBeat by remember { mutableIntStateOf(1) }
     var beatAccents by remember { mutableStateOf(List(32) { if (it == 0) 2 else 1 }) }
     var tapTimes by remember { mutableStateOf(listOf<Long>()) }
 
-    // ==================== VS / BACKING TRACK ====================
     var vsLibrary by remember { mutableStateOf(StageStudioExtensions.loadVsLibrary(context)) }
     var activeVsTrack by remember { mutableStateOf<SavedVsTrack?>(null) }
     var vsPlaying by remember { mutableStateOf(false) }
@@ -178,7 +178,6 @@ fun StageReaperMainScreen() {
     var vsLoopB by remember { mutableFloatStateOf(0f) }
     var isDecodingVs by remember { mutableStateOf(false) }
 
-    // ==================== MIXER / CHANNEL STRIP ====================
     var selectedPresetIdx by remember { mutableIntStateOf(0) }
     var trimDb by remember { mutableFloatStateOf(0f) }
     var hpfEnabled by remember { mutableStateOf(true) }
@@ -192,14 +191,12 @@ fun StageReaperMainScreen() {
     var monitorEnabled by remember { mutableStateOf(false) }
     var monitorGain by remember { mutableFloatStateOf(0.6f) }
 
-    // ==================== AFINADOR & DIAPASÃO ====================
-    var tunerMode by remember { mutableIntStateOf(1) } // 1=Cordas, 2=Bateria
+    var tunerMode by remember { mutableIntStateOf(1) }
     var detectedHz by remember { mutableFloatStateOf(0f) }
     var refToneActive by remember { mutableStateOf(false) }
     var refToneHz by remember { mutableFloatStateOf(440f) }
     var refToneLabel by remember { mutableStateOf("A4 (440 Hz)") }
 
-    // ==================== GRAVAÇÃO "NO AR" ====================
     var isRecording by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var currentChapter by remember { mutableIntStateOf(1) }
@@ -280,7 +277,6 @@ fun StageReaperMainScreen() {
                 else -> "Alto-falante"
             }
 
-        // Trava de segurança: muta retorno direto se estiver no alto-falante ou Bluetooth
         val safeWiredOrUsb = (usbOut != null || wiredOut != null)
         if (!safeWiredOrUsb && monitorEnabled) {
             monitorEnabled = false
@@ -345,12 +341,11 @@ fun StageReaperMainScreen() {
                     loadSavedVsIntoEngine(foundVs)
                 }
             }
-            Toast.makeText(context, "🔗 Sincronizado: ${song.title}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Sincronizado: ${song.title}", Toast.LENGTH_SHORT).show()
         }
         activeSongDetail = song
     }
 
-    // Inicializa motor ao abrir e atualiza telemetria em tempo real
     LaunchedEffect(Unit) {
         refreshAudioRoutingAndStart()
         while (true) {
@@ -376,7 +371,6 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // Cronômetro de gravação
     LaunchedEffect(isRecording) {
         if (isRecording) {
             recElapsedSec = 0
@@ -387,7 +381,6 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // Seletor de VS da galeria/arquivos do S25
     val vsPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -402,7 +395,6 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // Seletor de backup JSON
     val backupImportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -425,7 +417,6 @@ fun StageReaperMainScreen() {
     Scaffold(
         containerColor = BgDark,
         topBar = {
-            // ==================== CABEÇALHO DUPLO (MÚSICO + BANDA) ====================
             Surface(color = CardDark, tonalElevation = 4.dp) {
                 Row(
                     modifier = Modifier
@@ -436,7 +427,6 @@ fun StageReaperMainScreen() {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        // Avatar do Músico (abre submenu Perfil Pessoal)
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
@@ -466,7 +456,6 @@ fun StageReaperMainScreen() {
 
                         Spacer(Modifier.width(10.dp))
 
-                        // Seletor da Banda Ativa (abre submenu Bandas)
                         Column(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -499,7 +488,6 @@ fun StageReaperMainScreen() {
                         }
                     }
 
-                    // Status USB / NO AR
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isRecording) {
                             Surface(
@@ -527,24 +515,13 @@ fun StageReaperMainScreen() {
                                 Toast.makeText(context, "Roteamento atualizado: $activeInName", Toast.LENGTH_SHORT).show()
                             }
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            Text(
+                                text = if (isUsbConnected) "🔌 USB" else "📱 S25",
+                                color = if (isUsbConnected) AccentGreen else TextMuted,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Usb,
-                                    contentDescription = "USB",
-                                    tint = if (isUsbConnected) AccentGreen else TextMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (isUsbConnected) "USB" else "S25",
-                                    color = if (isUsbConnected) AccentGreen else TextMuted,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -552,31 +529,36 @@ fun StageReaperMainScreen() {
         },
         bottomBar = {
             NavigationBar(containerColor = CardDark, tonalElevation = 8.dp) {
-                val items = listOf(
-                    Triple("Palco & VS", Icons.Default.PlayCircle, 0),
-                    Triple("Mixer", Icons.Default.Tune, 1),
-                    Triple("Setlist", Icons.Default.QueueMusic, 2),
-                    Triple("Afinador", Icons.Default.GraphicEq, 3),
-                    Triple("Gravar", Icons.Default.FiberManualRecord, 4)
+                val navTabs = listOf(
+                    Triple("Palco & VS", Icons.Default.PlayArrow, 0),
+                    Triple("Mixer", Icons.Default.Settings, 1),
+                    Triple("Setlist", Icons.Default.List, 2),
+                    Triple("Afinador", Icons.Default.Edit, 3),
+                    Triple("Gravar", Icons.Default.Add, 4)
                 )
-                items.forEach { (label, icon, idx) ->
+                navTabs.forEach { (label, icon, idx) ->
                     NavigationBarItem(
                         selected = selectedTab == idx,
                         onClick = { selectedTab = idx },
                         icon = {
-                            Icon(
-                                icon,
-                                contentDescription = label,
-                                tint = when {
-                                    idx == 4 && isRecording -> AccentRed
-                                    selectedTab == idx -> AccentCyan
-                                    else -> TextMuted
-                                }
-                            )
+                            if (idx == 4) {
+                                Text(
+                                    text = "●",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = if (isRecording || selectedTab == 4) AccentRed else TextMuted
+                                )
+                            } else {
+                                Icon(
+                                    icon,
+                                    contentDescription = label,
+                                    tint = if (selectedTab == idx) AccentCyan else TextMuted
+                                )
+                            }
                         },
                         label = {
                             Text(
-                                label,
+                                text = label,
                                 fontSize = 11.sp,
                                 color = if (selectedTab == idx) AccentCyan else TextMuted
                             )
@@ -602,7 +584,6 @@ fun StageReaperMainScreen() {
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // CARD DO METRÔNOMO & NUDGE
                         Card(
                             colors = CardDefaults.cardColors(containerColor = CardDark),
                             shape = RoundedCornerShape(14.dp)
@@ -632,7 +613,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(10.dp))
 
-                                // Bolinhas de pulso clicáveis (Acento / Normal / Mudo)
                                 LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -671,7 +651,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(12.dp))
 
-                                // BPM + Tap Tempo + Nudge << / >>
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -685,7 +664,7 @@ fun StageReaperMainScreen() {
                                             },
                                             modifier = Modifier.background(CardElevated, CircleShape)
                                         ) {
-                                            Icon(Icons.Default.Remove, "Menos BPM", tint = TextPrimary)
+                                            Text("−", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                         }
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -749,7 +728,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(10.dp))
 
-                                // Botões Nudge << / >> + Subdivisão + Roteamento L/R
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -784,7 +762,7 @@ fun StageReaperMainScreen() {
                             }
                         }
 
-                        // BARRA DE SINCRONIA COM MÍDIA EXTERNA (SPOTIFY EM 2º PLANO)
+                        // SPOTIFY / MÍDIA EXTERNA EM 2º PLANO
                         Card(
                             colors = CardDefaults.cardColors(containerColor = CardDark),
                             shape = RoundedCornerShape(14.dp)
@@ -804,27 +782,27 @@ fun StageReaperMainScreen() {
                                         Text("Toca junto com o Click + Nudge", color = TextMuted, fontSize = 11.sp)
                                     }
                                 }
-                                Row {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     IconButton(onClick = {
                                         StageStudioExtensions.sendExternalMediaCommand(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                                     }) {
-                                        Icon(Icons.Default.SkipPrevious, "Reiniciar Faixa", tint = TextPrimary)
+                                        Text("⏮", color = TextPrimary, fontSize = 16.sp)
                                     }
                                     IconButton(onClick = {
                                         StageStudioExtensions.sendExternalMediaCommand(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
                                     }) {
-                                        Icon(Icons.Default.PlayArrow, "Play/Pause Spotify", tint = AccentGreen)
+                                        Text("⏯", color = AccentGreen, fontSize = 18.sp)
                                     }
                                     IconButton(onClick = {
                                         StageStudioExtensions.sendExternalMediaCommand(context, KeyEvent.KEYCODE_MEDIA_NEXT)
                                     }) {
-                                        Icon(Icons.Default.SkipNext, "Próxima", tint = TextPrimary)
+                                        Text("⏭", color = TextPrimary, fontSize = 16.sp)
                                     }
                                 }
                             }
                         }
 
-                        // CARD DO BACKING TRACK / VS COM LINHA DO TEMPO & LOOP A-B
+                        // BACKING TRACK / VS
                         Card(
                             colors = CardDefaults.cardColors(containerColor = CardDark),
                             shape = RoundedCornerShape(14.dp)
@@ -848,15 +826,12 @@ fun StageReaperMainScreen() {
                                         )
                                     }
                                     FilledTonalButton(onClick = { showVsLibrarySheet = true }) {
-                                        Icon(Icons.Default.LibraryMusic, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
                                         Text("Biblioteca (${vsLibrary.size})", fontSize = 12.sp)
                                     }
                                 }
 
                                 Spacer(Modifier.height(8.dp))
 
-                                // Linha do tempo interativa do VS
                                 Slider(
                                     value = if (vsDurationSec > 0f) (vsPositionSec / vsDurationSec).coerceIn(0f, 1f) else 0f,
                                     onValueChange = { frac ->
@@ -880,7 +855,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(8.dp))
 
-                                // Controles Play / Count-In / Loop A-B
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -896,9 +870,11 @@ fun StageReaperMainScreen() {
                                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Icon(if (vsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = BgDark)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(if (vsPlaying) "PAUSAR" else "TOCAR VS", color = BgDark, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = if (vsPlaying) "⏸ PAUSAR" else "▶ TOCAR VS",
+                                            color = BgDark,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
 
                                     OutlinedButton(
@@ -959,7 +935,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(10.dp))
 
-                                // Medidor VU de Pico
                                 val meterNorm = ((inputPeakDb + 60f) / 60f).coerceIn(0f, 1f)
                                 Text(
                                     text = "Nível Entrada: ${if (inputPeakDb <= -90f) "-∞" else "${inputPeakDb.roundToInt()} dB"}  |  GR: -${gainReductionDb.roundToInt()} dB",
@@ -993,7 +968,6 @@ fun StageReaperMainScreen() {
                                     valueRange = -12f..18f
                                 )
 
-                                // Retorno Direto no Fone
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1015,7 +989,6 @@ fun StageReaperMainScreen() {
                             }
                         }
 
-                        // HPF, GATE & COMPRESSOR
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(
@@ -1171,7 +1144,7 @@ fun StageReaperMainScreen() {
                                                     fontSize = 12.sp
                                                 )
                                             }
-                                            Icon(Icons.Default.ChevronRight, null, tint = AccentCyan)
+                                            Text("›", color = AccentCyan, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -1180,7 +1153,7 @@ fun StageReaperMainScreen() {
                     }
                 }
 
-                // ==================== ABA 3: AFINADOR & DIAPASÃO (SOM) ====================
+                // ==================== ABA 3: AFINADOR & DIAPASÃO ====================
                 3 -> {
                     val noteInfo = remember(detectedHz) { hzToNoteInfo(detectedHz) }
                     Column(
@@ -1240,7 +1213,6 @@ fun StageReaperMainScreen() {
                             }
                         }
 
-                        // DIAPASÃO SONORO (GERADOR DE NOTAS DE REFERÊNCIA)
                         Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
@@ -1344,7 +1316,6 @@ fun StageReaperMainScreen() {
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Painel NO AR
                         Card(
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isRecording) AccentRed.copy(alpha = 0.16f) else CardDark
@@ -1381,7 +1352,6 @@ fun StageReaperMainScreen() {
 
                                 Spacer(Modifier.height(10.dp))
 
-                                // Matriz o que entra na gravação
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilterChip(
                                         selected = recInput,
@@ -1455,7 +1425,6 @@ fun StageReaperMainScreen() {
                             }
                         }
 
-                        // Player da Gravação selecionada com Linha do Tempo
                         playingRecFile?.let { file ->
                             Card(colors = CardDefaults.cardColors(containerColor = CardElevated)) {
                                 Column(modifier = Modifier.padding(12.dp)) {
@@ -1489,7 +1458,6 @@ fun StageReaperMainScreen() {
                             }
                         }
 
-                        // Lista de Takes Gravados
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(recordingsList, key = { it.absolutePath }) { file ->
                                 Card(colors = CardDefaults.cardColors(containerColor = CardDark)) {
@@ -1504,7 +1472,7 @@ fun StageReaperMainScreen() {
                                             Text(file.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                             Text("${file.length() / 1024} KB", color = TextMuted, fontSize = 11.sp)
                                         }
-                                        Row {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
                                             IconButton(onClick = {
                                                 mediaPlayer?.release()
                                                 val mp = MediaPlayer().apply {
@@ -1519,7 +1487,7 @@ fun StageReaperMainScreen() {
                                             }) {
                                                 Icon(Icons.Default.PlayArrow, "Ouvir", tint = AccentGreen)
                                             }
-                                            IconButton(onClick = {
+                                            TextButton(onClick = {
                                                 val imported = StageStudioExtensions.importRecordedFileToVsLibrary(
                                                     context, file, "Take ${file.nameWithoutExtension}"
                                                 )
@@ -1528,7 +1496,7 @@ fun StageReaperMainScreen() {
                                                     Toast.makeText(context, "Enviado para Biblioteca de VS!", Toast.LENGTH_SHORT).show()
                                                 }
                                             }) {
-                                                Icon(Icons.Default.LibraryAdd, "Usar como VS", tint = AccentCyan)
+                                                Text("+VS", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                             }
                                             IconButton(onClick = { shareFileViaIntent(context, file, "audio/wav") }) {
                                                 WhatsAppVectorIcon(modifier = Modifier.size(20.dp))
@@ -1586,7 +1554,7 @@ fun StageReaperMainScreen() {
                         if (bmp != null) {
                             Image(bmp.asImageBitmap(), null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         } else {
-                            Icon(Icons.Default.CameraAlt, "Foto", tint = AccentCyan)
+                            Text("📷", fontSize = 20.sp)
                         }
                     }
                     OutlinedTextField(
@@ -1652,7 +1620,7 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // ==================== SUBMENU 2: GERENCIAR BANDAS (ZERADAS POR PADRÃO) ====================
+    // ==================== SUBMENU 2: GERENCIAR BANDAS ====================
     if (showBandSheet) {
         var newBandName by remember { mutableStateOf("") }
         var newBandStyle by remember { mutableStateOf("Rock / Heavy Metal") }
@@ -1743,7 +1711,7 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // ==================== SUBMENU 3: COMPASSOS (INCLUINDO IRRACIONAIS) ====================
+    // ==================== SUBMENU 3: COMPASSOS ====================
     if (showTimeSigSheet) {
         ModalBottomSheet(onDismissRequest = { showTimeSigSheet = false }, containerColor = CardDark) {
             Column(
@@ -1869,12 +1837,12 @@ fun StageReaperMainScreen() {
         }
     }
 
-    // ==================== SUBMENU 6: FICHA DA MÚSICA, LETRA ONLINE & VÍNCULO 🔗 ====================
+    // ==================== SUBMENU 6: FICHA DA MÚSICA, LETRA ONLINE & VÍNCULO ====================
     activeSongDetail?.let { song ->
         var editBpm by remember(song.id) { mutableStateOf(song.bpm.roundToInt().toString()) }
         var editKey by remember(song.id) { mutableStateOf(song.musicalKey) }
         var editLyrics by remember(song.id) { mutableStateOf(song.lyricsAndChords) }
-        var artistSearch by remember(song.id) { mutableStateOf("") }
+        var artistSearch by remember(song.id) { mutableStateOf(song.artist) }
         var isFetchingLyrics by remember(song.id) { mutableStateOf(false) }
         var linkCfg by remember(song.id) { mutableStateOf(StageStudioExtensions.getSongLinkConfig(context, song.id)) }
 
@@ -1905,7 +1873,6 @@ fun StageReaperMainScreen() {
                     )
                 }
 
-                // Vínculo Opcional 🔗
                 Surface(color = CardElevated, shape = RoundedCornerShape(10.dp)) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -1942,7 +1909,6 @@ fun StageReaperMainScreen() {
                     }
                 }
 
-                // Busca Online de Letras
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = artistSearch,
@@ -2002,6 +1968,7 @@ fun StageReaperMainScreen() {
                             val band = activeBand ?: return@Button
                             val parsedBpm = editBpm.toFloatOrNull()?.coerceIn(30f, 300f) ?: song.bpm
                             val updatedSong = song.copy(
+                                artist = artistSearch.trim(),
                                 bpm = parsedBpm,
                                 musicalKey = editKey.trim().ifEmpty { "Em" },
                                 lyricsAndChords = editLyrics
@@ -2028,7 +1995,6 @@ fun StageReaperMainScreen() {
     }
 }
 
-// ==================== ÍCONES VETORIAIS (SPOTIFY & WHATSAPP) ====================
 @Composable
 private fun SpotifyVectorIcon(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -2051,7 +2017,6 @@ private fun WhatsAppVectorIcon(modifier: Modifier = Modifier) {
     }
 }
 
-// ==================== DECODIFICADOR DE ÁUDIO PARA VS (MP3/WAV/M4A -> PCM STEREO) ====================
 private data class DecodedAudioPcm(
     val pcmStereo: FloatArray,
     val numFrames: Int,
@@ -2155,7 +2120,6 @@ private suspend fun decodeAudioFileToStereoFloat(file: File): DecodedAudioPcm? =
     }
 }
 
-// ==================== HELPERS GERAIS ====================
 private data class NoteReadout(val noteName: String, val cents: Int)
 
 private fun hzToNoteInfo(hz: Float): NoteReadout {
