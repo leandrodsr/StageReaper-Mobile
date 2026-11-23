@@ -10,12 +10,17 @@ object NativeAudioBridge {
     var isLoaded: Boolean = false
         private set
 
+    var loadError: String? = null
+        private set
+
     init {
         try {
             System.loadLibrary("stagereaper")
             isLoaded = true
-        } catch (_: Throwable) {
+            loadError = null
+        } catch (t: Throwable) {
             isLoaded = false
+            loadError = t.message ?: "Falha ao carregar biblioteca nativa"
         }
     }
 
@@ -43,7 +48,13 @@ object NativeAudioBridge {
         if (isLoaded) nativeIsInputEnabled() else false
 
     fun isOutputEnabled(): Boolean =
-        if (isLoaded) nativeIsOutputEnabled() else true
+        if (isLoaded) nativeIsOutputEnabled() else false
+
+    fun isOutputStreamActive(): Boolean =
+        if (isLoaded) nativeIsOutputStreamActive() else false
+
+    fun isInputStreamActive(): Boolean =
+        if (isLoaded) nativeIsInputStreamActive() else false
 
     // Metrônomo (Click)
     fun setMetronomePlaying(playing: Boolean) {
@@ -141,8 +152,11 @@ object NativeAudioBridge {
     fun getDetectedPitchHz(): Float =
         if (isLoaded) nativeGetDetectedPitchHz() else 0f
 
-    fun getActualSampleRate(): Int =
-        if (isLoaded) nativeGetActualSampleRate() else 48000
+    fun getOutputSampleRate(): Int =
+        if (isLoaded) nativeGetOutputSampleRate() else 48000
+
+    fun getInputSampleRate(): Int =
+        if (isLoaded) nativeGetInputSampleRate() else 48000
 
     fun getInputChannelCount(): Int =
         if (isLoaded) nativeGetInputChannelCount() else 1
@@ -174,6 +188,8 @@ object NativeAudioBridge {
     private external fun nativeSetOutputEnabled(enabled: Boolean)
     private external fun nativeIsInputEnabled(): Boolean
     private external fun nativeIsOutputEnabled(): Boolean
+    private external fun nativeIsOutputStreamActive(): Boolean
+    private external fun nativeIsInputStreamActive(): Boolean
 
     private external fun nativeSetMetronomePlaying(playing: Boolean)
     private external fun nativeSetBpm(bpm: Float)
@@ -203,7 +219,8 @@ object NativeAudioBridge {
     private external fun nativeGetInputLevelDb(): Float
     private external fun nativeGetCompressorGrDb(): Float
     private external fun nativeGetDetectedPitchHz(): Float
-    private external fun nativeGetActualSampleRate(): Int
+    private external fun nativeGetOutputSampleRate(): Int
+    private external fun nativeGetInputSampleRate(): Int
     private external fun nativeGetInputChannelCount(): Int
     private external fun nativePlayReferenceTone(freqHz: Float, durationSec: Float)
 
