@@ -1,310 +1,301 @@
 package com.stagereaper.console
 
-import android.content.Context
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
-import android.net.Uri
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.nio.ByteOrder
+import java.util.UUID
 
-data class DecodedPcmData(
-    val pcmStereo: ShortArray,
-    val numFrames: Int,
-    val sampleRate: Int
+data class MusicianProfile(
+    val name: String = "Leandro",
+    val instrument: String = "Bateria",
+    val tuningNotes: String = "Caixa G3 (196 Hz) • Bumbo 60 Hz • Surdo 85 Hz",
+    val photoBase64: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("instrument", instrument)
+        put("tuningNotes", tuningNotes)
+        if (photoBase64 != null) put("photoBase64", photoBase64)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): MusicianProfile {
+            if (obj == null) return MusicianProfile()
+            return MusicianProfile(
+                name = obj.optString("name", "Leandro").ifBlank { "Leandro" },
+                instrument = obj.optString("instrument", "Bateria").ifBlank { "Bateria" },
+                tuningNotes = obj.optString("tuningNotes", "Caixa G3 (196 Hz) • Bumbo 60 Hz"),
+                photoBase64 = obj.optString("photoBase64", "").ifBlank { null }
+            )
+        }
+    }
+}
+
+data class SongSection(
+    val label: String,
+    val timeSec: Float? = null,
+    val lineIndex: Int = 0
 )
 
-object StageParsers {
+data class SyncedLyricLine(
+    val timeSec: Float,
+    val text: String
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("timeSec", timeSec.toDouble())
+        put("text", text)
+    }
 
-    private val NOTES_SHARP = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-    private val FLAT_TO_SHARP = mapOf(
-        "Db" to "C#", "Eb" to "D#", "Gb" to "F#", "Ab" to "G#", "Bb" to "A#"
-    )
-    private val CHORD_TOKEN_REGEX = Regex(
-        "^[A-G](#|b)?(m|maj|min|dim|aug|sus|add)?[0-9]{0,2}(\\((#|b)?[0-9]{1,2}\\))?(/[A-G](#|b)?)?$"
-    )
-    private val SECTION_HEADER_REGEX = Regex(
-        "^\\[(?:(\\d{1,2}):(\\d{2})\\s+)?(.+?)\\]$"
-    )
+    companion object {
+        fun fromJson(obj: JSONObject): SyncedLyricLine {
+            return SyncedLyricLine(
+                timeSec = obj.optDouble("timeSec", 0.0).toFloat(),
+                text = obj.optString("text", "")
+            )
+        }
+    }
+}
 
-    // --- 1. Importador de Playlist Pública do Spotify ---
-    suspend fun importFromSpotifyUrl(playlistUrl: String): Result<List<SongItem>> = withContext(Dispatchers.IO) {
-        try {
-            val cleanUrl = playlistUrl.trim()
-            val idMatch = Regex("playlist/([a-zA-Z0-9]+)").find(cleanUrl)
-                ?: return@withContext Result.failure(Exception("Link inválido. Cole o link completo de uma playlist pública do Spotify."))
+data class VsTrackItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val filePath: String,
+    val durationSec: Float = 0f,
+    val sampleRate: Int = 48000,
+    val formatInfo: String = "WAV/PCM"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("filePath", filePath)
+        put("durationSec", durationSec.toDouble())
+        put("sampleRate", sampleRate)
+        put("formatInfo", formatInfo)
+    }
 
-            val playlistId = idMatch.groupValues[1]
-            val embedUrl = "https://open.spotify.com/embed/playlist/$playlistId"
+    companion object {
+        fun fromJson(obj: JSONObject): VsTrackItem {
+            return VsTrackItem(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", "Faixa VS"),
+                filePath = obj.optString("filePath", ""),
+                durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
+                sampleRate = obj.optInt("sampleRate", 48000),
+                formatInfo = obj.optString("formatInfo", "WAV/PCM")
+            )
+        }
+    }
+}
 
-            val conn = (URL(embedUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15; Galaxy S25)")
+data class RecordingMetadata(
+    val fileName: String,
+    val customTitle: String = "",
+    val linkedSongId: String? = null,
+    val linkedSongTitle: String = "",
+    val qualityLabel: String = "Show 16-bit"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("fileName", fileName)
+        put("customTitle", customTitle)
+        if (linkedSongId != null) put("linkedSongId", linkedSongId)
+        put("linkedSongTitle", linkedSongTitle)
+        put("qualityLabel", qualityLabel)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): RecordingMetadata {
+            return RecordingMetadata(
+                fileName = obj.optString("fileName", ""),
+                customTitle = obj.optString("customTitle", ""),
+                linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
+                linkedSongTitle = obj.optString("linkedSongTitle", ""),
+                qualityLabel = obj.optString("qualityLabel", "Show 16-bit")
+            )
+        }
+    }
+}
+
+data class SetlistSong(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val artist: String = "",
+    val bpm: Float = 120f,
+    val timeSigNum: Int = 4,
+    val timeSigDen: Int = 4,
+    val keySignature: String = "Em",
+    val spotifyUrl: String = "",
+    val lyricsAndChords: String = "",
+    val vsTrackId: String? = null,
+    val syncedLines: List<SyncedLyricLine> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("artist", artist)
+        put("bpm", bpm.toDouble())
+        put("timeSigNum", timeSigNum)
+        put("timeSigDen", timeSigDen)
+        put("keySignature", keySignature)
+        put("spotifyUrl", spotifyUrl)
+        put("lyricsAndChords", lyricsAndChords)
+        if (vsTrackId != null) put("vsTrackId", vsTrackId)
+        val arr = JSONArray()
+        syncedLines.forEach { arr.put(it.toJson()) }
+        put("syncedLines", arr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SetlistSong {
+            val sArr = obj.optJSONArray("syncedLines")
+            val synced = mutableListOf<SyncedLyricLine>()
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { synced.add(SyncedLyricLine.fromJson(it)) }
+                }
             }
+            return SetlistSong(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", "Música sem título"),
+                artist = obj.optString("artist", ""),
+                bpm = obj.optDouble("bpm", 120.0).toFloat(),
+                timeSigNum = obj.optInt("timeSigNum", 4),
+                timeSigDen = obj.optInt("timeSigDen", 4),
+                keySignature = obj.optString("keySignature", "Em"),
+                spotifyUrl = obj.optString("spotifyUrl", ""),
+                lyricsAndChords = obj.optString("lyricsAndChords", ""),
+                vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
+                syncedLines = synced
+            )
+        }
+    }
+}
 
-            val html = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
+typealias SongItem = SetlistSong
 
-            val items = mutableListOf<SongItem>()
-            val nextDataRegex = Regex("<script id=\"__NEXT_DATA__\" type=\"application/json\">(.*?)</script>", RegexOption.DOT_MATCHES_ALL)
-            val jsonMatch = nextDataRegex.find(html)
+data class BandProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val songs: List<SetlistSong> = emptyList(),
+    val vsLibrary: List<VsTrackItem> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        val sArr = JSONArray()
+        songs.forEach { sArr.put(it.toJson()) }
+        put("songs", sArr)
 
-            if (jsonMatch != null) {
-                val root = JSONObject(jsonMatch.groupValues[1])
-                val entity = root.optJSONObject("props")
-                    ?.optJSONObject("pageProps")
-                    ?.optJSONObject("state")
-                    ?.optJSONObject("data")
-                    ?.optJSONObject("entity")
-                val trackList = entity?.optJSONArray("trackList")
+        val vArr = JSONArray()
+        vsLibrary.forEach { vArr.put(it.toJson()) }
+        put("vsLibrary", vArr)
+    }
 
-                if (trackList != null) {
-                    for (i in 0 until trackList.length()) {
-                        val tr = trackList.optJSONObject(i) ?: continue
-                        val title = tr.optString("title").trim()
-                        val subtitle = tr.optString("subtitle").trim()
-                        val uri = tr.optString("uri", "")
-                        val trackId = uri.substringAfterLast(":", "")
-                        val link = if (trackId.isNotBlank()) "https://open.spotify.com/track/$trackId" else cleanUrl
-
-                        if (title.isNotBlank()) {
-                            items.add(
-                                SongItem(
-                                    title = title,
-                                    artist = subtitle,
-                                    spotifyUrl = link
-                                )
-                            )
-                        }
-                    }
+    companion object {
+        fun fromJson(obj: JSONObject): BandProfile {
+            val songsList = mutableListOf<SetlistSong>()
+            val sArr = obj.optJSONArray("songs")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { songsList.add(SetlistSong.fromJson(it)) }
                 }
             }
 
-            if (items.isEmpty()) {
-                return@withContext Result.failure(
-                    Exception("Não foi possível ler as faixas. Verifique se a playlist está marcada como Pública no Spotify.")
+            val vsList = mutableListOf<VsTrackItem>()
+            val vArr = obj.optJSONArray("vsLibrary")
+            if (vArr != null) {
+                for (i in 0 until vArr.length()) {
+                    vArr.optJSONObject(i)?.let { vsList.add(VsTrackItem.fromJson(it)) }
+                }
+            }
+
+            return BandProfile(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                name = obj.optString("name", "Minha Banda"),
+                songs = songsList,
+                vsLibrary = vsList
+            )
+        }
+    }
+}
+
+data class StageWorkspace(
+    val profile: MusicianProfile = MusicianProfile(),
+    val bands: List<BandProfile> = emptyList(),
+    val activeBandId: String = "",
+    val activeSongId: String? = null,
+    val recordingsMeta: List<RecordingMetadata> = emptyList()
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("version", 3)
+        put("profile", profile.toJson())
+        val bArr = JSONArray()
+        bands.forEach { bArr.put(it.toJson()) }
+        put("bands", bArr)
+        put("activeBandId", activeBandId)
+        if (activeSongId != null) put("activeSongId", activeSongId)
+
+        val rArr = JSONArray()
+        recordingsMeta.forEach { rArr.put(it.toJson()) }
+        put("recordingsMeta", rArr)
+    }.toString(2)
+
+    companion object {
+        fun fromJsonString(raw: String?): StageWorkspace {
+            if (raw.isNullOrBlank()) return createDefault()
+            return try {
+                val obj = JSONObject(raw)
+                val profile = MusicianProfile.fromJson(obj.optJSONObject("profile"))
+                val bandsList = mutableListOf<BandProfile>()
+                val bArr = obj.optJSONArray("bands")
+                if (bArr != null) {
+                    for (i in 0 until bArr.length()) {
+                        bArr.optJSONObject(i)?.let { bandsList.add(BandProfile.fromJson(it)) }
+                    }
+                }
+                if (bandsList.isEmpty()) return createDefault()
+
+                val activeId = obj.optString("activeBandId", bandsList.first().id)
+                    .takeIf { id -> bandsList.any { it.id == id } } ?: bandsList.first().id
+
+                val rArr = obj.optJSONArray("recordingsMeta")
+                val rList = mutableListOf<RecordingMetadata>()
+                if (rArr != null) {
+                    for (i in 0 until rArr.length()) {
+                        rArr.optJSONObject(i)?.let { rList.add(RecordingMetadata.fromJson(it)) }
+                    }
+                }
+
+                StageWorkspace(
+                    profile = profile,
+                    bands = bandsList,
+                    activeBandId = activeId,
+                    activeSongId = obj.optString("activeSongId", "").ifBlank { null },
+                    recordingsMeta = rList
                 )
-            }
-            Result.success(items)
-        } catch (e: Exception) {
-            Result.failure(Exception("Erro ao acessar Spotify: ${e.message ?: "verifique sua conexão"}"))
-        }
-    }
-
-    // --- 2. Importador de Setlist em Texto (WhatsApp / Notas) ---
-    fun importFromPlainText(rawText: String): List<SongItem> {
-        return rawText.lines()
-            .map { it.trim().replace(Regex("^\\d+[.)\\-\\s]+"), "") }
-            .filter { it.isNotBlank() }
-            .map { line ->
-                val parts = line.split(" - ", " – ", " | ", limit = 2)
-                if (parts.size == 2) {
-                    SongItem(title = parts[0].trim(), artist = parts[1].trim())
-                } else {
-                    SongItem(title = line)
-                }
-            }
-    }
-
-    // --- 3. Parser Inteligente do Cifra Club (Alinhamento + Transposição + Seções) ---
-    fun isChordLine(line: String): Boolean {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty()) return false
-        if (trimmed.startsWith("[") && trimmed.endsWith("]")) return false
-        if (trimmed.any { it == ',' || it == '.' || it == '!' || it == '?' }) return false
-
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return false
-
-        val chordCount = tokens.count { CHORD_TOKEN_REGEX.matches(it) }
-        return chordCount > 0 && (chordCount.toFloat() / tokens.size.toFloat()) >= 0.65f
-    }
-
-    fun transposeChordToken(token: String, semitones: Int): String {
-        if (semitones == 0 || !CHORD_TOKEN_REGEX.matches(token)) return token
-        val slashParts = token.split("/")
-        val mainTransposed = transposeSingleRoot(slashParts[0], semitones)
-        return if (slashParts.size == 2) {
-            "$mainTransposed/${transposeSingleRoot(slashParts[1], semitones)}"
-        } else {
-            mainTransposed
-        }
-    }
-
-    private fun transposeSingleRoot(chordPart: String, semitones: Int): String {
-        if (chordPart.isEmpty()) return chordPart
-        val hasAccidental = chordPart.length >= 2 && (chordPart[1] == '#' || chordPart[1] == 'b')
-        val rootRaw = if (hasAccidental) chordPart.substring(0, 2) else chordPart.substring(0, 1)
-        val suffix = chordPart.substring(rootRaw.length)
-
-        val normalizedRoot = FLAT_TO_SHARP[rootRaw] ?: rootRaw
-        val idx = NOTES_SHARP.indexOf(normalizedRoot)
-        if (idx < 0) return chordPart
-
-        val newIdx = ((idx + semitones) % 12 + 12) % 12
-        return NOTES_SHARP[newIdx] + suffix
-    }
-
-    fun transposeChordLinePreserveSpacing(line: String, semitones: Int): String {
-        if (semitones == 0) return line
-        val regex = Regex("\\S+")
-        return regex.replace(line) { match ->
-            transposeChordToken(match.value, semitones)
-        }
-    }
-
-    fun formatLyricsForDisplay(
-        rawText: String,
-        showChords: Boolean,
-        transposeSemitones: Int
-    ): List<Pair<String, Boolean>> {
-        val result = mutableListOf<Pair<String, Boolean>>()
-        for (line in rawText.lines()) {
-            val chordLine = isChordLine(line)
-            if (chordLine) {
-                if (showChords) {
-                    result.add(transposeChordLinePreserveSpacing(line, transposeSemitones) to true)
-                }
-            } else {
-                result.add(line to false)
+            } catch (_: Exception) {
+                createDefault()
             }
         }
-        return result
-    }
 
-    fun extractSections(rawText: String): List<SongSection> {
-        val sections = mutableListOf<SongSection>()
-        rawText.lines().forEachIndexed { index, line ->
-            val trimmed = line.trim()
-            val match = SECTION_HEADER_REGEX.find(trimmed)
-            if (match != null) {
-                val minStr = match.groupValues[1]
-                val secStr = match.groupValues[2]
-                val label = match.groupValues[3].trim()
-                val timeSec = if (minStr.isNotBlank() && secStr.isNotBlank()) {
-                    (minStr.toIntOrNull() ?: 0) * 60f + (secStr.toIntOrNull() ?: 0)
-                } else {
-                    null
-                }
-                sections.add(SongSection(label = label, timeSec = timeSec, lineIndex = index))
-            }
+        fun createDefault(): StageWorkspace {
+            val defaultSong = SetlistSong(
+                title = "Torre de Paineira",
+                artist = "Pietá Noir",
+                bpm = 112f,
+                timeSigNum = 4,
+                timeSigDen = 4,
+                keySignature = "Em",
+                lyricsAndChords = "[Intro - Bateria & Teclado]\nEm  C  G  D\n\n[Verso 1]\nNas raízes antigas onde o vento soprou...\nCada galho guarda a história que o tempo deixou.\n\n[Refrão]\nEm cada folha, uma alma reina!\nEcos do vale chamam pelo nome!"
+            )
+            val pieta = BandProfile(
+                name = "Pietá Noir",
+                songs = listOf(defaultSong)
+            )
+            return StageWorkspace(
+                profile = MusicianProfile(),
+                bands = listOf(pieta),
+                activeBandId = pieta.id,
+                activeSongId = defaultSong.id
+            )
         }
-        return sections
     }
-
-    // --- 4. Decodificador de VS / Takes para PCM Estéreo C++ ---
-    suspend fun decodeAudioUriToPcm(context: Context, uri: Uri, maxDurationSec: Int = 1200): Result<DecodedPcmData> =
-        withContext(Dispatchers.IO) {
-            val extractor = MediaExtractor()
-            var codec: MediaCodec? = null
-            try {
-                extractor.setDataSource(context, uri, null)
-                var audioTrackIndex = -1
-                var format: MediaFormat? = null
-
-                for (i in 0 until extractor.trackCount) {
-                    val f = extractor.getTrackFormat(i)
-                    val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
-                    if (mime.startsWith("audio/")) {
-                        audioTrackIndex = i
-                        format = f
-                        break
-                    }
-                }
-
-                if (audioTrackIndex < 0 || format == null) {
-                    return@withContext Result.failure(Exception("Nenhuma faixa de áudio encontrada neste arquivo."))
-                }
-
-                extractor.selectTrack(audioTrackIndex)
-                val mime = format.getString(MediaFormat.KEY_MIME)!!
-                val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                val channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-                codec = MediaCodec.createDecoderByType(mime)
-                codec.configure(format, null, null, 0)
-                codec.start()
-
-                val bufferInfo = MediaCodec.BufferInfo()
-                val outStream = ByteArrayOutputStream()
-                val maxBytes = sampleRate * 2 * 2 * maxDurationSec
-                var inputDone = false
-                var outputDone = false
-
-                while (!outputDone && outStream.size() < maxBytes) {
-                    if (!inputDone) {
-                        val inIdx = codec.dequeueInputBuffer(10000)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
-                            }
-                        }
-                    }
-
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10000)
-                    if (outIdx >= 0) {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            val chunk = ByteArray(bufferInfo.size)
-                            outBuf.get(chunk)
-                            outStream.write(chunk)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
-                        }
-                    }
-                }
-
-                val rawBytes = outStream.toByteArray()
-                val shortBuf = java.nio.ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                val totalSamples = shortBuf.remaining()
-
-                val stereoShorts = if (channelCount >= 2) {
-                    val frames = totalSamples / channelCount
-                    ShortArray(frames * 2).also { dst ->
-                        for (f in 0 until frames) {
-                            dst[f * 2] = shortBuf.get(f * channelCount)
-                            dst[f * 2 + 1] = shortBuf.get(f * channelCount + 1)
-                        }
-                    }
-                } else {
-                    ShortArray(totalSamples * 2).also { dst ->
-                        for (f in 0 until totalSamples) {
-                            val s = shortBuf.get(f)
-                            dst[f * 2] = s
-                            dst[f * 2 + 1] = s
-                        }
-                    }
-                }
-
-                Result.success(
-                    DecodedPcmData(
-                        pcmStereo = stereoShorts,
-                        numFrames = stereoShorts.size / 2,
-                        sampleRate = sampleRate
-                    )
-                )
-            } catch (e: Exception) {
-                Result.failure(Exception("Falha ao decodificar áudio: ${e.message}"))
-            } finally {
-                try { codec?.stop(); codec?.release() } catch (_: Exception) {}
-                try { extractor.release() } catch (_: Exception) {}
-            }
-        }
 }
