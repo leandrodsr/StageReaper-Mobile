@@ -1,6 +1,8 @@
 package com.stagereaper.console
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaCodec
@@ -8,10 +10,11 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -19,7 +22,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -32,6 +34,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class LyricSearchCandidate(
@@ -68,6 +71,11 @@ data class TunerTargetPreset(
     val freqHz: Float
 )
 
+sealed class VsImportResult {
+    data class Success(val track: VsTrackItem) : VsImportResult()
+    data class Error(val message: String) : VsImportResult()
+}
+
 object StageStudioExtensions {
 
     val GUITAR_TARGETS = listOf(
@@ -96,7 +104,7 @@ object StageStudioExtensions {
         val cents = ((midiFloat - midiNearest) * 100.0).toFloat().coerceIn(-50f, 50f)
         val noteIdx = ((midiNearest % 12) + 12) % 12
         val octave = (midiNearest / 12) - 1
-        val targetHz = (440.0 * Math.pow(2.0, (midiNearest - 69) / 12.0)).toFloat()
+        val targetHz = (440.0 * 2.0.pow((midiNearest - 69) / 12.0)).toFloat()
         return PitchReadout(
             noteName = NOTE_NAMES[noteIdx],
             octave = octave,
@@ -156,6 +164,61 @@ object StageStudioExtensions {
             inputLabel = inLabel,
             outputLabel = outLabel
         )
+    }
+
+    // Converte link do Spotify (incluindo /intl-pt/ e spotify:track:) para URL Embed
+    fun toSpotifyEmbedUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+
+        // Formato URI: spotify:track:4cOdK2wGLETKBW3PvgPWqT
+        if (trimmed.startsWith("spotify:", ignoreCase = true)) {
+            val parts = trimmed.split(":")
+            if (parts.size >= 3) {
+                val type = parts[1].lowercase(Locale.US)
+                val id = parts[2].substringBefore("?")
+                if (type in listOf("track", "album", "playlist", "episode") && id.isNotBlank()) {
+                    return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
+                }
+            }
+            return null
+        }
+
+        // Formato Web: https://open.spotify.com/intl-pt/track/...
+        val cleanNoLocale = trimmed.replace(Regex("""open\.spotify\.com/intl-[a-zA-Z-]+/"""), "open.spotify.com/")
+        val regex = Regex("""open\.spotify\.com/(embed/)?(track|album|playlist|episode)/([a-zA-Z0-9]+)""")
+        val match = regex.find(cleanNoLocale) ?: return null
+        val type = match.groupValues[2].lowercase(Locale.US)
+        val id = match.groupValues[3]
+        return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
+    }
+
+    // Foto de Perfil -> Base64 compacta (256x256 JPEG)
+    suspend fun encodeAvatarToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        try {
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
+            val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return@withContext null
+            val maxDim = 256
+            val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+            val w = maxOf(1, (original.width * ratio).roundToInt())
+            val h = maxOf(1, (original.height * ratio).roundToInt())
+            val scaled = Bitmap.createScaledBitmap(original, w, h, true)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodeBase64ToImageBitmap(base64: String?): ImageBitmap? {
+        if (base64.isNullOrBlank()) return null
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // Busca inteligente em 2 etapas na API LRCLIB (Título+Artista -> fallback só Título)
@@ -258,8 +321,8 @@ object StageStudioExtensions {
         return lines.sortedBy { it.timeSec }
     }
 
-    // Importa áudio (MP3/WAV/M4A), decodifica e reamostra para 48kHz Estéreo PCM
-    suspend fun importAndConvertVs(context: Context, uri: Uri): VsTrackItem? =
+    // Importa áudio (MP3/WAV/M4A/OGG/OPUS), decodifica e salva em 48kHz Estéreo PCM
+    suspend fun importAndConvertVs(context: Context, uri: Uri): VsImportResult =
         withContext(Dispatchers.IO) {
             val extractor = MediaExtractor()
             var codec: MediaCodec? = null
@@ -276,12 +339,21 @@ object StageStudioExtensions {
                         break
                     }
                 }
-                if (audioTrackIndex < 0 || inputFormat == null) return@withContext null
+                if (audioTrackIndex < 0 || inputFormat == null) {
+                    return@withContext VsImportResult.Error("Nenhuma faixa de áudio encontrada no arquivo.")
+                }
 
                 extractor.selectTrack(audioTrackIndex)
-                val mime = inputFormat.getString(MediaFormat.KEY_MIME) ?: return@withContext null
-                var srcSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                var srcChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+                    ?: return@withContext VsImportResult.Error("Formato de áudio não reconhecido.")
+
+                var srcSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                    inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                } else 44100
+
+                var srcChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                    inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                } else 2
 
                 codec = MediaCodec.createDecoderByType(mime)
                 codec.configure(inputFormat, null, null, 0)
@@ -336,15 +408,23 @@ object StageStudioExtensions {
 
                 val rawBytes = pcmOut.toByteArray()
                 val totalShorts = rawBytes.size / 2
+                if (totalShorts <= 0) {
+                    return@withContext VsImportResult.Error("O arquivo selecionado está vazio ou sem dados PCM.")
+                }
+
                 val rawShorts = ShortArray(totalShorts)
                 ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(rawShorts)
 
-                val srcFrames = totalShorts / maxOf(1, srcChannels)
-                if (srcFrames <= 0) return@withContext null
+                val safeChannels = maxOf(1, srcChannels)
+                val safeRate = maxOf(8000, srcSampleRate)
+                val srcFrames = totalShorts / safeChannels
+                if (srcFrames <= 0) {
+                    return@withContext VsImportResult.Error("Falha ao calcular quadros do áudio.")
+                }
 
-                // Converte para Estéreo 48.000 Hz
+                // Padroniza para Estéreo 48.000 Hz
                 val targetRate = 48000
-                val dstFrames = ((srcFrames.toLong() * targetRate) / maxOf(8000, srcSampleRate)).toInt()
+                val dstFrames = ((srcFrames.toLong() * targetRate) / safeRate).toInt()
                 val stereo48k = ShortArray(dstFrames * 2)
                 val ratio = srcFrames.toDouble() / maxOf(1, dstFrames).toDouble()
 
@@ -354,10 +434,10 @@ object StageStudioExtensions {
                     val idx1 = (idx0 + 1).coerceIn(0, srcFrames - 1)
                     val frac = (pos - idx0).toFloat()
 
-                    val l0 = rawShorts[idx0 * srcChannels].toFloat()
-                    val l1 = rawShorts[idx1 * srcChannels].toFloat()
-                    val r0 = if (srcChannels > 1) rawShorts[idx0 * srcChannels + 1].toFloat() else l0
-                    val r1 = if (srcChannels > 1) rawShorts[idx1 * srcChannels + 1].toFloat() else l1
+                    val l0 = rawShorts[idx0 * safeChannels].toFloat()
+                    val l1 = rawShorts[idx1 * safeChannels].toFloat()
+                    val r0 = if (safeChannels > 1) rawShorts[idx0 * safeChannels + 1].toFloat() else l0
+                    val r1 = if (safeChannels > 1) rawShorts[idx1 * safeChannels + 1].toFloat() else l1
 
                     stereo48k[i * 2] = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767).toShort()
                     stereo48k[i * 2 + 1] = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767).toShort()
@@ -375,16 +455,18 @@ object StageStudioExtensions {
                     .ifBlank { "Faixa VS" }
                 val durationSec = dstFrames.toFloat() / targetRate.toFloat()
 
-                VsTrackItem(
-                    id = id,
-                    title = displayName,
-                    filePath = outFile.absolutePath,
-                    durationSec = durationSec,
-                    sampleRate = targetRate,
-                    formatInfo = "48 kHz Estéreo"
+                VsImportResult.Success(
+                    VsTrackItem(
+                        id = id,
+                        title = displayName,
+                        filePath = outFile.absolutePath,
+                        durationSec = durationSec,
+                        sampleRate = targetRate,
+                        formatInfo = "48 kHz Estéreo"
+                    )
                 )
-            } catch (_: Exception) {
-                null
+            } catch (e: Exception) {
+                VsImportResult.Error("Erro ao decodificar áudio: ${e.message ?: "formato incompatível"}")
             } finally {
                 try {
                     codec?.stop()
@@ -432,17 +514,18 @@ object StageStudioExtensions {
         return uri.lastPathSegment ?: "Faixa VS"
     }
 
-    // Gravação WAV em background drenando o RingBuffer do C++
+    // Gravação WAV em background drenando o RingBuffer do C++ na taxa real da entrada
     suspend fun recordAudioLoop(
         context: Context,
         stereo: Boolean,
-        sampleRate: Int = 48000,
+        sampleRate: Int,
         onElapsedSec: (Int) -> Unit
     ): File? = withContext(Dispatchers.IO) {
         val recDir = File(context.filesDir, "recordings").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val wavFile = File(recDir, "REC_$stamp.wav")
         val channels = if (stereo) 2 else 1
+        val safeRate = maxOf(8000, sampleRate)
 
         var totalDataBytes = 0L
         val tempBuf = ShortArray(4096)
@@ -452,7 +535,6 @@ object StageStudioExtensions {
 
         try {
             FileOutputStream(wavFile).use { fos ->
-                // Reserva 44 bytes para cabeçalho WAV
                 fos.write(ByteArray(44))
 
                 while (currentCoroutineContext().isActive && NativeAudioBridge.isRecording()) {
@@ -476,7 +558,6 @@ object StageStudioExtensions {
                     }
                 }
 
-                // Drena amostras finais após parar
                 while (true) {
                     val count = NativeAudioBridge.drainRecordingBuffer(tempBuf, tempBuf.size)
                     if (count <= 0) break
@@ -488,7 +569,7 @@ object StageStudioExtensions {
                 }
             }
 
-            writeWavHeader(wavFile, totalDataBytes, sampleRate, channels, 16)
+            writeWavHeader(wavFile, totalDataBytes, safeRate, channels, 16)
             wavFile
         } catch (_: Exception) {
             null
@@ -511,8 +592,8 @@ object StageStudioExtensions {
             putInt(totalDataLen.toInt())
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16) // Subchunk1Size PCM
-            putShort(1) // AudioFormat PCM
+            putInt(16)
+            putShort(1)
             putShort(channels.toShort())
             putInt(sampleRate)
             putInt(byteRate)
