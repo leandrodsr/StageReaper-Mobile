@@ -12,15 +12,24 @@ data class MusicianProfile(
     val drumTuningsNote: String = "Caixa: 196 Hz (G3) • Bumbo: 60 Hz • Tom 1: 145 Hz"
 )
 
+data class SongSection(
+    val name: String = "",
+    val content: String = "",
+    val bars: Int = 4
+)
+
 data class SongItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
+    val artist: String = "",
+    val spotifyUrl: String = "",
     val musicalKey: String = "Em",
     val bpm: Float = 120f,
     val beatsPerBar: Int = 4,
     val subdivision: Int = 1,
     val drumCues: String = "",
     val lyricsAndChords: String = "",
+    val sections: List<SongSection> = emptyList(),
     val vsUri: String = "",
     val autoBpm: Boolean = true,
     val autoVs: Boolean = true
@@ -172,6 +181,8 @@ object StageRepository {
                 songsArr.put(JSONObject().apply {
                     put("id", s.id)
                     put("title", s.title)
+                    put("artist", s.artist)
+                    put("spotifyUrl", s.spotifyUrl)
                     put("musicalKey", s.musicalKey)
                     put("bpm", s.bpm.toDouble())
                     put("beatsPerBar", s.beatsPerBar)
@@ -206,6 +217,8 @@ object StageRepository {
                             SongItem(
                                 id = so.optString("id", UUID.randomUUID().toString()),
                                 title = so.optString("title", "Sem Título"),
+                                artist = so.optString("artist", ""),
+                                spotifyUrl = so.optString("spotifyUrl", ""),
                                 musicalKey = so.optString("musicalKey", "Em"),
                                 bpm = so.optDouble("bpm", 120.0).toFloat(),
                                 beatsPerBar = so.optInt("beatsPerBar", 4),
