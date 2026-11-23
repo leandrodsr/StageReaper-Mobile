@@ -1,250 +1,299 @@
 package com.stagereaper.console
 
-import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
 data class MusicianProfile(
-    val name: String = "Músico",
+    val name: String = "Leandro",
     val instrument: String = "Bateria",
-    val avatarBase64: String = "",
-    val drumTuningsNote: String = "Caixa: 196 Hz (G3) • Bumbo: 60 Hz • Tom 1: 145 Hz"
-)
+    val tuningNotes: String = "Caixa G3 (196 Hz) • Bumbo 60 Hz • Surdo 85 Hz",
+    val photoBase64: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("instrument", instrument)
+        put("tuningNotes", tuningNotes)
+        if (photoBase64 != null) put("photoBase64", photoBase64)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): MusicianProfile {
+            if (obj == null) return MusicianProfile()
+            return MusicianProfile(
+                name = obj.optString("name", "Leandro").ifBlank { "Leandro" },
+                instrument = obj.optString("instrument", "Bateria").ifBlank { "Bateria" },
+                tuningNotes = obj.optString("tuningNotes", "Caixa G3 (196 Hz) • Bumbo 60 Hz"),
+                photoBase64 = obj.optString("photoBase64", "").ifBlank { null }
+            )
+        }
+    }
+}
 
 data class SongSection(
-    val label: String = "",
-    val timeSec: Float? = 0f,
-    val lineIndex: Int = 0,
-    val name: String = "",
-    val content: String = "",
-    val bars: Int = 4
+    val label: String,
+    val timeSec: Float? = null,
+    val lineIndex: Int = 0
 )
 
-data class SongItem(
+data class SyncedLyricLine(
+    val timeSec: Float,
+    val text: String
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("timeSec", timeSec.toDouble())
+        put("text", text)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SyncedLyricLine {
+            return SyncedLyricLine(
+                timeSec = obj.optDouble("timeSec", 0.0).toFloat(),
+                text = obj.optString("text", "")
+            )
+        }
+    }
+}
+
+data class VsTrackItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val filePath: String,
+    val durationSec: Float = 0f,
+    val sampleRate: Int = 48000,
+    val formatInfo: String = "WAV/PCM"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("filePath", filePath)
+        put("durationSec", durationSec.toDouble())
+        put("sampleRate", sampleRate)
+        put("formatInfo", formatInfo)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): VsTrackItem {
+            return VsTrackItem(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", "Faixa VS"),
+                filePath = obj.optString("filePath", ""),
+                durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
+                sampleRate = obj.optInt("sampleRate", 48000),
+                formatInfo = obj.optString("formatInfo", "WAV/PCM")
+            )
+        }
+    }
+}
+
+data class RecordingMetadata(
+    val fileName: String,
+    val customTitle: String = "",
+    val linkedSongId: String? = null,
+    val linkedSongTitle: String = "",
+    val qualityLabel: String = "Show 16-bit"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("fileName", fileName)
+        put("customTitle", customTitle)
+        if (linkedSongId != null) put("linkedSongId", linkedSongId)
+        put("linkedSongTitle", linkedSongTitle)
+        put("qualityLabel", qualityLabel)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): RecordingMetadata {
+            return RecordingMetadata(
+                fileName = obj.optString("fileName", ""),
+                customTitle = obj.optString("customTitle", ""),
+                linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
+                linkedSongTitle = obj.optString("linkedSongTitle", ""),
+                qualityLabel = obj.optString("qualityLabel", "Show 16-bit")
+            )
+        }
+    }
+}
+
+data class SetlistSong(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val artist: String = "",
-    val spotifyUrl: String = "",
-    val musicalKey: String = "Em",
     val bpm: Float = 120f,
-    val beatsPerBar: Int = 4,
-    val subdivision: Int = 1,
-    val drumCues: String = "",
+    val timeSigNum: Int = 4,
+    val timeSigDen: Int = 4,
+    val keySignature: String = "Em",
+    val spotifyUrl: String = "",
     val lyricsAndChords: String = "",
-    val sections: List<SongSection> = emptyList(),
-    val vsUri: String = "",
-    val autoBpm: Boolean = true,
-    val autoVs: Boolean = true
-)
+    val vsTrackId: String? = null,
+    val syncedLines: List<SyncedLyricLine> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("artist", artist)
+        put("bpm", bpm.toDouble())
+        put("timeSigNum", timeSigNum)
+        put("timeSigDen", timeSigDen)
+        put("keySignature", keySignature)
+        put("spotifyUrl", spotifyUrl)
+        put("lyricsAndChords", lyricsAndChords)
+        if (vsTrackId != null) put("vsTrackId", vsTrackId)
+        val arr = JSONArray()
+        syncedLines.forEach { arr.put(it.toJson()) }
+        put("syncedLines", arr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SetlistSong {
+            val sArr = obj.optJSONArray("syncedLines")
+            val synced = mutableListOf<SyncedLyricLine>()
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { synced.add(SyncedLyricLine.fromJson(it)) }
+                }
+            }
+            return SetlistSong(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", "Música sem título"),
+                artist = obj.optString("artist", ""),
+                bpm = obj.optDouble("bpm", 120.0).toFloat(),
+                timeSigNum = obj.optInt("timeSigNum", 4),
+                timeSigDen = obj.optInt("timeSigDen", 4),
+                keySignature = obj.optString("keySignature", "Em"),
+                spotifyUrl = obj.optString("spotifyUrl", ""),
+                lyricsAndChords = obj.optString("lyricsAndChords", ""),
+                vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
+                syncedLines = synced
+            )
+        }
+    }
+}
 
 data class BandProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val styleTag: String = "Rock",
-    val logoBase64: String = "",
-    val songs: List<SongItem> = emptyList()
-)
+    val songs: List<SetlistSong> = emptyList(),
+    val vsLibrary: List<VsTrackItem> = emptyList()
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        val sArr = JSONArray()
+        songs.forEach { sArr.put(it.toJson()) }
+        put("songs", sArr)
 
-enum class RecFormatMode(val code: Int, val label: String) {
-    STUDIO_24BIT(0, "Estúdio 24-bit Estéreo"),
-    SHOW_16BIT(1, "Show 16-bit Estéreo")
+        val vArr = JSONArray()
+        vsLibrary.forEach { vArr.put(it.toJson()) }
+        put("vsLibrary", vArr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BandProfile {
+            val songsList = mutableListOf<SetlistSong>()
+            val sArr = obj.optJSONArray("songs")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { songsList.add(SetlistSong.fromJson(it)) }
+                }
+            }
+
+            val vsList = mutableListOf<VsTrackItem>()
+            val vArr = obj.optJSONArray("vsLibrary")
+            if (vArr != null) {
+                for (i in 0 until vArr.length()) {
+                    vArr.optJSONObject(i)?.let { vsList.add(VsTrackItem.fromJson(it)) }
+                }
+            }
+
+            return BandProfile(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                name = obj.optString("name", "Minha Banda"),
+                songs = songsList,
+                vsLibrary = vsList
+            )
+        }
+    }
 }
 
-object StageRepository {
-    private const val PREFS_NAME = "stagereaper_v2_clean_store"
-    private const val KEY_BANDS = "bands_json"
-    private const val KEY_SELECTED_BAND = "selected_band_id"
-    private const val KEY_MUSICIAN = "musician_profile_json"
-    private const val KEY_REC_FORMAT = "rec_format_mode"
+data class StageWorkspace(
+    val profile: MusicianProfile = MusicianProfile(),
+    val bands: List<BandProfile> = emptyList(),
+    val activeBandId: String = "",
+    val activeSongId: String? = null,
+    val recordingsMeta: List<RecordingMetadata> = emptyList()
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("version", 3)
+        put("profile", profile.toJson())
+        val bArr = JSONArray()
+        bands.forEach { bArr.put(it.toJson()) }
+        put("bands", bArr)
+        put("activeBandId", activeBandId)
+        if (activeSongId != null) put("activeSongId", activeSongId)
 
-    fun loadMusicianProfile(context: Context): MusicianProfile {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_MUSICIAN, null) ?: return MusicianProfile()
-        return try {
-            val o = JSONObject(raw)
-            MusicianProfile(
-                name = o.optString("name", "Músico"),
-                instrument = o.optString("instrument", "Bateria"),
-                avatarBase64 = o.optString("avatarBase64", ""),
-                drumTuningsNote = o.optString("drumTuningsNote", "Caixa: 196 Hz (G3) • Bumbo: 60 Hz")
-            )
-        } catch (_: Throwable) {
-            MusicianProfile()
-        }
-    }
+        val rArr = JSONArray()
+        recordingsMeta.forEach { rArr.put(it.toJson()) }
+        put("recordingsMeta", rArr)
+    }.toString(2)
 
-    fun saveMusicianProfile(context: Context, profile: MusicianProfile) {
-        val o = JSONObject().apply {
-            put("name", profile.name)
-            put("instrument", profile.instrument)
-            put("avatarBase64", profile.avatarBase64)
-            put("drumTuningsNote", profile.drumTuningsNote)
-        }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_MUSICIAN, o.toString())
-            .apply()
-    }
-
-    fun loadBands(context: Context): List<BandProfile> {
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_BANDS, null) ?: return emptyList()
-        return try {
-            parseBandsArray(JSONArray(raw))
-        } catch (_: Throwable) {
-            emptyList()
-        }
-    }
-
-    fun saveBands(context: Context, bands: List<BandProfile>) {
-        val arr = serializeBandsArray(bands)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_BANDS, arr.toString())
-            .apply()
-    }
-
-    fun getSelectedBandId(context: Context): String {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_SELECTED_BAND, "") ?: ""
-    }
-
-    fun setSelectedBandId(context: Context, id: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SELECTED_BAND, id)
-            .apply()
-    }
-
-    fun getRecFormatMode(context: Context): Int {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_REC_FORMAT, 0)
-    }
-
-    fun setRecFormatMode(context: Context, mode: Int) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(KEY_REC_FORMAT, mode)
-            .apply()
-    }
-
-    fun exportFullBackupJson(context: Context): String {
-        val musician = loadMusicianProfile(context)
-        val bands = loadBands(context)
-        val root = JSONObject().apply {
-            put("app", "StageReaper")
-            put("version", 2)
-            put("musician", JSONObject().apply {
-                put("name", musician.name)
-                put("instrument", musician.instrument)
-                put("avatarBase64", musician.avatarBase64)
-                put("drumTuningsNote", musician.drumTuningsNote)
-            })
-            put("bands", serializeBandsArray(bands))
-        }
-        return root.toString(2)
-    }
-
-    fun importFullBackupJson(context: Context, jsonStr: String): Result<Int> {
-        return try {
-            val root = JSONObject(jsonStr)
-            if (root.has("musician")) {
-                val m = root.getJSONObject("musician")
-                saveMusicianProfile(
-                    context,
-                    MusicianProfile(
-                        name = m.optString("name", "Músico"),
-                        instrument = m.optString("instrument", "Bateria"),
-                        avatarBase64 = m.optString("avatarBase64", ""),
-                        drumTuningsNote = m.optString("drumTuningsNote", "")
-                    )
-                )
-            }
-            val importedBands = if (root.has("bands")) {
-                parseBandsArray(root.getJSONArray("bands"))
-            } else {
-                emptyList()
-            }
-            saveBands(context, importedBands)
-            if (importedBands.isNotEmpty()) {
-                setSelectedBandId(context, importedBands.first().id)
-            }
-            Result.success(importedBands.size)
-        } catch (t: Throwable) {
-            Result.failure(Exception("Arquivo de backup inválido: ${t.message}"))
-        }
-    }
-
-    private fun serializeBandsArray(bands: List<BandProfile>): JSONArray {
-        val arr = JSONArray()
-        bands.forEach { b ->
-            val songsArr = JSONArray()
-            b.songs.forEach { s ->
-                songsArr.put(JSONObject().apply {
-                    put("id", s.id)
-                    put("title", s.title)
-                    put("artist", s.artist)
-                    put("spotifyUrl", s.spotifyUrl)
-                    put("musicalKey", s.musicalKey)
-                    put("bpm", s.bpm.toDouble())
-                    put("beatsPerBar", s.beatsPerBar)
-                    put("subdivision", s.subdivision)
-                    put("drumCues", s.drumCues)
-                    put("lyricsAndChords", s.lyricsAndChords)
-                    put("vsUri", s.vsUri)
-                    put("autoBpm", s.autoBpm)
-                    put("autoVs", s.autoVs)
-                })
-            }
-            arr.put(JSONObject().apply {
-                put("id", b.id)
-                put("name", b.name)
-                put("styleTag", b.styleTag)
-                put("logoBase64", b.logoBase64)
-                put("songs", songsArr)
-            })
-        }
-        return arr
-    }
-
-    private fun parseBandsArray(arr: JSONArray): List<BandProfile> {
-        return buildList {
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val sArr = o.optJSONArray("songs") ?: JSONArray()
-                val songs = buildList {
-                    for (j in 0 until sArr.length()) {
-                        val so = sArr.getJSONObject(j)
-                        add(
-                            SongItem(
-                                id = so.optString("id", UUID.randomUUID().toString()),
-                                title = so.optString("title", "Sem Título"),
-                                artist = so.optString("artist", ""),
-                                spotifyUrl = so.optString("spotifyUrl", ""),
-                                musicalKey = so.optString("musicalKey", "Em"),
-                                bpm = so.optDouble("bpm", 120.0).toFloat(),
-                                beatsPerBar = so.optInt("beatsPerBar", 4),
-                                subdivision = so.optInt("subdivision", 1),
-                                drumCues = so.optString("drumCues", ""),
-                                lyricsAndChords = so.optString("lyricsAndChords", ""),
-                                vsUri = so.optString("vsUri", ""),
-                                autoBpm = so.optBoolean("autoBpm", true),
-                                autoVs = so.optBoolean("autoVs", true)
-                            )
-                        )
+    companion object {
+        fun fromJsonString(raw: String?): StageWorkspace {
+            if (raw.isNullOrBlank()) return createDefault()
+            return try {
+                val obj = JSONObject(raw)
+                val profile = MusicianProfile.fromJson(obj.optJSONObject("profile"))
+                val bandsList = mutableListOf<BandProfile>()
+                val bArr = obj.optJSONArray("bands")
+                if (bArr != null) {
+                    for (i in 0 until bArr.length()) {
+                        bArr.optJSONObject(i)?.let { bandsList.add(BandProfile.fromJson(it)) }
                     }
                 }
-                add(
-                    BandProfile(
-                        id = o.optString("id", UUID.randomUUID().toString()),
-                        name = o.optString("name", "Banda"),
-                        styleTag = o.optString("styleTag", "Rock"),
-                        logoBase64 = o.optString("logoBase64", ""),
-                        songs = songs
-                    )
+                if (bandsList.isEmpty()) return createDefault()
+
+                val activeId = obj.optString("activeBandId", bandsList.first().id)
+                    .takeIf { id -> bandsList.any { it.id == id } } ?: bandsList.first().id
+
+                val rArr = obj.optJSONArray("recordingsMeta")
+                val rList = mutableListOf<RecordingMetadata>()
+                if (rArr != null) {
+                    for (i in 0 until rArr.length()) {
+                        rArr.optJSONObject(i)?.let { rList.add(RecordingMetadata.fromJson(it)) }
+                    }
+                }
+
+                StageWorkspace(
+                    profile = profile,
+                    bands = bandsList,
+                    activeBandId = activeId,
+                    activeSongId = obj.optString("activeSongId", "").ifBlank { null },
+                    recordingsMeta = rList
                 )
+            } catch (_: Exception) {
+                createDefault()
             }
+        }
+
+        fun createDefault(): StageWorkspace {
+            val defaultSong = SetlistSong(
+                title = "Torre de Paineira",
+                artist = "Pietá Noir",
+                bpm = 112f,
+                timeSigNum = 4,
+                timeSigDen = 4,
+                keySignature = "Em",
+                lyricsAndChords = "[Intro - Bateria & Teclado]\nEm  C  G  D\n\n[Verso 1]\nNas raízes antigas onde o vento soprou...\nCada galho guarda a história que o tempo deixou.\n\n[Refrão]\nEm cada folha, uma alma reina!\nEcos do vale chamam pelo nome!"
+            )
+            val pieta = BandProfile(
+                name = "Pietá Noir",
+                songs = listOf(defaultSong)
+            )
+            return StageWorkspace(
+                profile = MusicianProfile(),
+                bands = listOf(pieta),
+                activeBandId = pieta.id,
+                activeSongId = defaultSong.id
+            )
         }
     }
 }
