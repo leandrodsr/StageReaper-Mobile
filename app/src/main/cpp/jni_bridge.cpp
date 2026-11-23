@@ -61,6 +61,18 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsOutputEnabled(
     return getEngine()->isOutputEnabled() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsOutputStreamActive(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isOutputStreamActive() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputStreamActive(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isInputStreamActive() ? JNI_TRUE : JNI_FALSE;
+}
+
 // Metrônomo
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronomePlaying(
@@ -229,9 +241,15 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedPitchHz(
 }
 
 JNIEXPORT jint JNICALL
-Java_com_stagereaper_console_NativeAudioBridge_nativeGetActualSampleRate(
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetOutputSampleRate(
         JNIEnv* /*env*/, jobject /*thiz*/) {
-    return getEngine()->getActualSampleRate();
+    return getEngine()->getOutputSampleRate();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputSampleRate(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getInputSampleRate();
 }
 
 JNIEXPORT jint JNICALL
