@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<paths>
-    <files-path name="recordings" path="." />
-    <external-files-path name="ext_recordings" path="." />
-    <cache-path name="cache_recordings" path="." />
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path
+        name="stage_music"
+        path="Music/" />
+    <external-files-path
+        name="stage_external_root"
+        path="." />
+    <files-path
+        name="stage_internal_files"
+        path="." />
+    <cache-path
+        name="stage_cache"
+        path="." />
 </paths>
