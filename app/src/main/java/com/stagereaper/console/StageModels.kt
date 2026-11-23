@@ -174,12 +174,17 @@ typealias SongItem = SetlistSong
 data class BandProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
+    val logoBase64: String? = null,
+    val spotifyPlaylistUrl: String = "",
     val songs: List<SetlistSong> = emptyList(),
     val vsLibrary: List<VsTrackItem> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
+        if (logoBase64 != null) put("logoBase64", logoBase64)
+        put("spotifyPlaylistUrl", spotifyPlaylistUrl)
+
         val sArr = JSONArray()
         songs.forEach { sArr.put(it.toJson()) }
         put("songs", sArr)
@@ -210,6 +215,8 @@ data class BandProfile(
             return BandProfile(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 name = obj.optString("name", ""),
+                logoBase64 = obj.optString("logoBase64", "").ifBlank { null },
+                spotifyPlaylistUrl = obj.optString("spotifyPlaylistUrl", ""),
                 songs = songsList,
                 vsLibrary = vsList
             )
@@ -225,7 +232,7 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 4)
+        put("version", 5)
         put("profile", profile.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
