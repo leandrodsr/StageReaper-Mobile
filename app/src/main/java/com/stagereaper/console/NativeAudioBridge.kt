@@ -15,7 +15,7 @@ object NativeAudioBridge {
 
     init {
         try {
-            System.loadLibrary("stagereaper")
+            System.loadLibrary("stagereaper_audio")
             isLoaded = true
             loadError = null
         } catch (t: Throwable) {
