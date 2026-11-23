@@ -13,6 +13,9 @@ data class MusicianProfile(
 )
 
 data class SongSection(
+    val label: String = "",
+    val timeSec: Int = 0,
+    val lineIndex: Int = 0,
     val name: String = "",
     val content: String = "",
     val bars: Int = 4
