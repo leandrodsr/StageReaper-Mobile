@@ -584,7 +584,7 @@ DataCallbackResult AudioEngine::processOutput(AudioStream *stream, float *out, i
 
             if (mBeepSamplesLeft > 0) {
                 float env = static_cast<float>(mBeepSamplesLeft) / static_cast<float>(sr * 0.045);
-                clkSample = static_cast<float>(std::sin(mBeepPhase)) * gBeepAmp * std::min(1.0f, env * 2.0f) * clickVol;
+                clkSample = static_cast<float>(std::sin(mBeepPhase)) * mBeepAmp * std::min(1.0f, env * 2.0f) * clickVol;
                 mBeepPhase += (2.0 * M_PI * mBeepFreq) / static_cast<double>(sr);
                 if (mBeepPhase > 2.0 * M_PI) mBeepPhase -= 2.0 * M_PI;
                 mBeepSamplesLeft--;
