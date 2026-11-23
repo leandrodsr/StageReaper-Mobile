@@ -5,9 +5,9 @@ import org.json.JSONObject
 import java.util.UUID
 
 data class MusicianProfile(
-    val name: String = "Leandro",
-    val instrument: String = "Bateria",
-    val tuningNotes: String = "Caixa G3 (196 Hz) • Bumbo 60 Hz • Surdo 85 Hz",
+    val name: String = "",
+    val instrument: String = "",
+    val tuningNotes: String = "",
     val photoBase64: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -21,9 +21,9 @@ data class MusicianProfile(
         fun fromJson(obj: JSONObject?): MusicianProfile {
             if (obj == null) return MusicianProfile()
             return MusicianProfile(
-                name = obj.optString("name", "Leandro").ifBlank { "Leandro" },
-                instrument = obj.optString("instrument", "Bateria").ifBlank { "Bateria" },
-                tuningNotes = obj.optString("tuningNotes", "Caixa G3 (196 Hz) • Bumbo 60 Hz"),
+                name = obj.optString("name", ""),
+                instrument = obj.optString("instrument", ""),
+                tuningNotes = obj.optString("tuningNotes", ""),
                 photoBase64 = obj.optString("photoBase64", "").ifBlank { null }
             )
         }
@@ -76,7 +76,7 @@ data class VsTrackItem(
         fun fromJson(obj: JSONObject): VsTrackItem {
             return VsTrackItem(
                 id = obj.optString("id", UUID.randomUUID().toString()),
-                title = obj.optString("title", "Faixa VS"),
+                title = obj.optString("title", ""),
                 filePath = obj.optString("filePath", ""),
                 durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
                 sampleRate = obj.optInt("sampleRate", 48000),
@@ -91,7 +91,7 @@ data class RecordingMetadata(
     val customTitle: String = "",
     val linkedSongId: String? = null,
     val linkedSongTitle: String = "",
-    val qualityLabel: String = "Show 16-bit"
+    val qualityLabel: String = "Estéreo 48 kHz"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("fileName", fileName)
@@ -108,7 +108,7 @@ data class RecordingMetadata(
                 customTitle = obj.optString("customTitle", ""),
                 linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
                 linkedSongTitle = obj.optString("linkedSongTitle", ""),
-                qualityLabel = obj.optString("qualityLabel", "Show 16-bit")
+                qualityLabel = obj.optString("qualityLabel", "Estéreo 48 kHz")
             )
         }
     }
@@ -154,7 +154,7 @@ data class SetlistSong(
             }
             return SetlistSong(
                 id = obj.optString("id", UUID.randomUUID().toString()),
-                title = obj.optString("title", "Música sem título"),
+                title = obj.optString("title", ""),
                 artist = obj.optString("artist", ""),
                 bpm = obj.optDouble("bpm", 120.0).toFloat(),
                 timeSigNum = obj.optInt("timeSigNum", 4),
@@ -209,7 +209,7 @@ data class BandProfile(
 
             return BandProfile(
                 id = obj.optString("id", UUID.randomUUID().toString()),
-                name = obj.optString("name", "Minha Banda"),
+                name = obj.optString("name", ""),
                 songs = songsList,
                 vsLibrary = vsList
             )
@@ -225,7 +225,7 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 3)
+        put("version", 4)
         put("profile", profile.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
@@ -240,7 +240,7 @@ data class StageWorkspace(
 
     companion object {
         fun fromJsonString(raw: String?): StageWorkspace {
-            if (raw.isNullOrBlank()) return createDefault()
+            if (raw.isNullOrBlank()) return createEmpty()
             return try {
                 val obj = JSONObject(raw)
                 val profile = MusicianProfile.fromJson(obj.optJSONObject("profile"))
@@ -251,10 +251,13 @@ data class StageWorkspace(
                         bArr.optJSONObject(i)?.let { bandsList.add(BandProfile.fromJson(it)) }
                     }
                 }
-                if (bandsList.isEmpty()) return createDefault()
 
-                val activeId = obj.optString("activeBandId", bandsList.first().id)
-                    .takeIf { id -> bandsList.any { it.id == id } } ?: bandsList.first().id
+                val validActiveId = if (bandsList.isEmpty()) {
+                    ""
+                } else {
+                    obj.optString("activeBandId", bandsList.first().id)
+                        .takeIf { id -> bandsList.any { it.id == id } } ?: bandsList.first().id
+                }
 
                 val rArr = obj.optJSONArray("recordingsMeta")
                 val rList = mutableListOf<RecordingMetadata>()
@@ -267,35 +270,15 @@ data class StageWorkspace(
                 StageWorkspace(
                     profile = profile,
                     bands = bandsList,
-                    activeBandId = activeId,
+                    activeBandId = validActiveId,
                     activeSongId = obj.optString("activeSongId", "").ifBlank { null },
                     recordingsMeta = rList
                 )
             } catch (_: Exception) {
-                createDefault()
+                createEmpty()
             }
         }
 
-        fun createDefault(): StageWorkspace {
-            val defaultSong = SetlistSong(
-                title = "Torre de Paineira",
-                artist = "Pietá Noir",
-                bpm = 112f,
-                timeSigNum = 4,
-                timeSigDen = 4,
-                keySignature = "Em",
-                lyricsAndChords = "[Intro - Bateria & Teclado]\nEm  C  G  D\n\n[Verso 1]\nNas raízes antigas onde o vento soprou...\nCada galho guarda a história que o tempo deixou.\n\n[Refrão]\nEm cada folha, uma alma reina!\nEcos do vale chamam pelo nome!"
-            )
-            val pieta = BandProfile(
-                name = "Pietá Noir",
-                songs = listOf(defaultSong)
-            )
-            return StageWorkspace(
-                profile = MusicianProfile(),
-                bands = listOf(pieta),
-                activeBandId = pieta.id,
-                activeSongId = defaultSong.id
-            )
-        }
+        fun createEmpty(): StageWorkspace = StageWorkspace()
     }
 }
