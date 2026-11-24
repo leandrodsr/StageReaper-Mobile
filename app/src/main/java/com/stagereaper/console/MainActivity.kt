@@ -3824,7 +3824,6 @@ private fun SetlistTab(
                             }
                         }
 
-                        // BALÕES PADRONIZADOS COM MESMA ALTURA E ALINHAMENTO
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
