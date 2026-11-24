@@ -92,6 +92,7 @@ private:
     void closeOutputStream();
     void closeInputStream();
 
+    void alignClickToVsPosition(double vsFrame48k);
     void renderOutputFrames(float* outStereo, int32_t numFrames);
     void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
     void updateBiquadCoefficients();
