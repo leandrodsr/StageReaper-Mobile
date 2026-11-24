@@ -3,8 +3,10 @@ package com.stagereaper.console
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.ExifInterface
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -50,11 +52,6 @@ data class LyricSearchCandidate(
     val plainLyrics: String,
     val syncedLines: List<SyncedLyricLine>,
     val hasSynced: Boolean
-)
-
-data class LyricSection(
-    val label: String,
-    val lineIndex: Int
 )
 
 data class PitchReadout(
@@ -286,18 +283,54 @@ object StageStudioExtensions {
 
     suspend fun encodeAvatarToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         try {
+            var orientation = ExifInterface.ORIENTATION_NORMAL
+            try {
+                context.contentResolver.openInputStream(uri)?.use { exifStream ->
+                    val exif = ExifInterface(exifStream)
+                    orientation = exif.getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }
+            } catch (_: Exception) {
+            }
+
             val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
-            val original = input.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+            val rawBitmap = input.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.preScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.preScale(-1f, 1f)
+                }
+            }
+
+            val oriented = if (!matrix.isIdentity) {
+                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+            } else {
+                rawBitmap
+            }
+
             val maxDim = 256
-            val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+            val ratio = minOf(maxDim.toFloat() / oriented.width, maxDim.toFloat() / oriented.height, 1f)
             val scaled = Bitmap.createScaledBitmap(
-                original,
-                (original.width * ratio).toInt().coerceAtLeast(1),
-                (original.height * ratio).toInt().coerceAtLeast(1),
+                oriented,
+                (oriented.width * ratio).toInt().coerceAtLeast(1),
+                (oriented.height * ratio).toInt().coerceAtLeast(1),
                 true
             )
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } catch (_: Exception) {
             null
@@ -401,12 +434,34 @@ object StageStudioExtensions {
         }
     }
 
-    suspend fun importAndConvertVs(context: Context, uri: Uri): VsImportResult =
+    fun deleteVsCacheFile(track: VsTrackItem) {
+        try {
+            if (track.filePath.isNotBlank()) {
+                val f = File(track.filePath)
+                if (f.exists()) f.delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun convertRecordingFileToVs(
+        context: Context,
+        wavFile: File,
+        customTitle: String
+    ): VsImportResult = withContext(Dispatchers.IO) {
+        importAndConvertVs(context, Uri.fromFile(wavFile), customTitle.takeIf { it.isNotBlank() })
+    }
+
+    suspend fun importAndConvertVs(
+        context: Context,
+        uri: Uri,
+        overrideTitle: String? = null
+    ): VsImportResult =
         withContext(Dispatchers.IO) {
             val extractor = MediaExtractor()
             var codec: MediaCodec? = null
             try {
-                val displayName = resolveDisplayName(context, uri)
+                val displayName = overrideTitle ?: resolveDisplayName(context, uri)
                 extractor.setDataSource(context, uri, null)
                 var audioTrackIdx = -1
                 var format: MediaFormat? = null
@@ -505,6 +560,7 @@ object StageStudioExtensions {
                         title = displayName,
                         filePath = outFile.absolutePath,
                         durationSec = durationSec,
+                        sampleRate = 48000,
                         formatInfo = "48 kHz Estéreo"
                     )
                 )
