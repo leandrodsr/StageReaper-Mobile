@@ -10,18 +10,20 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -34,38 +36,245 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.ln
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
-data class LyricSearchCandidate(
-    val id: Int,
+data class MusicianProfile(
+    val name: String = "",
+    val instrument: String = "",
+    val tuningNotes: String = "",
+    val photoBase64: String? = null
+)
+
+data class SyncedLyricLine(
+    val timeSec: Float,
+    val text: String
+)
+
+data class VsTrackItem(
+    val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val artist: String,
-    val album: String,
-    val durationSec: Int,
-    val plainLyrics: String,
-    val syncedLines: List<SyncedLyricLine>
+    val filePath: String,
+    val durationSec: Float,
+    val formatInfo: String = "48 kHz Estéreo"
+)
+
+data class SetlistSong(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val artist: String = "",
+    val bpm: Float = 120f,
+    val timeSigNum: Int = 4,
+    val timeSigDen: Int = 4,
+    val keySignature: String = "",
+    val spotifyUrl: String = "",
+    val vsTrackId: String? = null,
+    val lyricsAndChords: String = "",
+    val syncedLines: List<SyncedLyricLine> = emptyList()
+)
+
+data class BandProfile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val logoBase64: String? = null,
+    val spotifyPlaylistUrl: String = "",
+    val songs: List<SetlistSong> = emptyList(),
+    val vsLibrary: List<VsTrackItem> = emptyList()
+)
+
+data class StageWorkspace(
+    val profile: MusicianProfile = MusicianProfile(),
+    val bands: List<BandProfile> = emptyList(),
+    val activeBandId: String = "",
+    val activeSongId: String? = null
 ) {
-    val hasSynced: Boolean get() = syncedLines.isNotEmpty()
+    fun toJsonString(): String {
+        val root = JSONObject()
+        val profObj = JSONObject().apply {
+            put("name", profile.name)
+            put("instrument", profile.instrument)
+            put("tuningNotes", profile.tuningNotes)
+            put("photoBase64", profile.photoBase64 ?: JSONObject.NULL)
+        }
+        root.put("profile", profObj)
+        root.put("activeBandId", activeBandId)
+        root.put("activeSongId", activeSongId ?: JSONObject.NULL)
+
+        val bandsArr = JSONArray()
+        bands.forEach { b ->
+            val bObj = JSONObject().apply {
+                put("id", b.id)
+                put("name", b.name)
+                put("logoBase64", b.logoBase64 ?: JSONObject.NULL)
+                put("spotifyPlaylistUrl", b.spotifyPlaylistUrl)
+            }
+
+            val vsArr = JSONArray()
+            b.vsLibrary.forEach { v ->
+                vsArr.put(
+                    JSONObject().apply {
+                        put("id", v.id)
+                        put("title", v.title)
+                        put("filePath", v.filePath)
+                        put("durationSec", v.durationSec.toDouble())
+                        put("formatInfo", v.formatInfo)
+                    }
+                )
+            }
+            bObj.put("vsLibrary", vsArr)
+
+            val songsArr = JSONArray()
+            b.songs.forEach { s ->
+                val sObj = JSONObject().apply {
+                    put("id", s.id)
+                    put("title", s.title)
+                    put("artist", s.artist)
+                    put("bpm", s.bpm.toDouble())
+                    put("timeSigNum", s.timeSigNum)
+                    put("timeSigDen", s.timeSigDen)
+                    put("keySignature", s.keySignature)
+                    put("spotifyUrl", s.spotifyUrl)
+                    put("vsTrackId", s.vsTrackId ?: JSONObject.NULL)
+                    put("lyricsAndChords", s.lyricsAndChords)
+                }
+                val syncArr = JSONArray()
+                s.syncedLines.forEach { line ->
+                    syncArr.put(
+                        JSONObject().apply {
+                            put("timeSec", line.timeSec.toDouble())
+                            put("text", line.text)
+                        }
+                    )
+                }
+                sObj.put("syncedLines", syncArr)
+                songsArr.put(sObj)
+            }
+            bObj.put("songs", songsArr)
+            bandsArr.put(bObj)
+        }
+        root.put("bands", bandsArr)
+        return root.toString()
+    }
+
+    companion object {
+        fun fromJsonString(raw: String?): StageWorkspace {
+            if (raw.isNullOrBlank()) return StageWorkspace()
+            return try {
+                val root = JSONObject(raw)
+                val profObj = root.optJSONObject("profile")
+                val profile = if (profObj != null) {
+                    MusicianProfile(
+                        name = profObj.optString("name", ""),
+                        instrument = profObj.optString("instrument", ""),
+                        tuningNotes = profObj.optString("tuningNotes", ""),
+                        photoBase64 = if (profObj.isNull("photoBase64")) null else profObj.optString("photoBase64")
+                    )
+                } else {
+                    MusicianProfile()
+                }
+
+                val bandsList = mutableListOf<BandProfile>()
+                val bandsArr = root.optJSONArray("bands") ?: JSONArray()
+                for (i in 0 until bandsArr.length()) {
+                    val bObj = bandsArr.optJSONObject(i) ?: continue
+                    val vsList = mutableListOf<VsTrackItem>()
+                    val vsArr = bObj.optJSONArray("vsLibrary") ?: JSONArray()
+                    for (j in 0 until vsArr.length()) {
+                        val vObj = vsArr.optJSONObject(j) ?: continue
+                        vsList.add(
+                            VsTrackItem(
+                                id = vObj.optString("id", UUID.randomUUID().toString()),
+                                title = vObj.optString("title", "VS"),
+                                filePath = vObj.optString("filePath", ""),
+                                durationSec = vObj.optDouble("durationSec", 0.0).toFloat(),
+                                formatInfo = vObj.optString("formatInfo", "48 kHz Estéreo")
+                            )
+                        )
+                    }
+
+                    val songsList = mutableListOf<SetlistSong>()
+                    val songsArr = bObj.optJSONArray("songs") ?: JSONArray()
+                    for (j in 0 until songsArr.length()) {
+                        val sObj = songsArr.optJSONObject(j) ?: continue
+                        val syncList = mutableListOf<SyncedLyricLine>()
+                        val syncArr = sObj.optJSONArray("syncedLines") ?: JSONArray()
+                        for (k in 0 until syncArr.length()) {
+                            val lObj = syncArr.optJSONObject(k) ?: continue
+                            syncList.add(
+                                SyncedLyricLine(
+                                    timeSec = lObj.optDouble("timeSec", 0.0).toFloat(),
+                                    text = lObj.optString("text", "")
+                                )
+                            )
+                        }
+                        songsList.add(
+                            SetlistSong(
+                                id = sObj.optString("id", UUID.randomUUID().toString()),
+                                title = sObj.optString("title", ""),
+                                artist = sObj.optString("artist", ""),
+                                bpm = sObj.optDouble("bpm", 120.0).toFloat(),
+                                timeSigNum = sObj.optInt("timeSigNum", 4),
+                                timeSigDen = sObj.optInt("timeSigDen", 4),
+                                keySignature = sObj.optString("keySignature", ""),
+                                spotifyUrl = sObj.optString("spotifyUrl", ""),
+                                vsTrackId = if (sObj.isNull("vsTrackId")) null else sObj.optString("vsTrackId"),
+                                lyricsAndChords = sObj.optString("lyricsAndChords", ""),
+                                syncedLines = syncList
+                            )
+                        )
+                    }
+
+                    bandsList.add(
+                        BandProfile(
+                            id = bObj.optString("id", UUID.randomUUID().toString()),
+                            name = bObj.optString("name", "Banda"),
+                            logoBase64 = if (bObj.isNull("logoBase64")) null else bObj.optString("logoBase64"),
+                            spotifyPlaylistUrl = bObj.optString("spotifyPlaylistUrl", ""),
+                            songs = songsList,
+                            vsLibrary = vsList
+                        )
+                    )
+                }
+
+                StageWorkspace(
+                    profile = profile,
+                    bands = bandsList,
+                    activeBandId = root.optString("activeBandId", bandsList.firstOrNull()?.id ?: ""),
+                    activeSongId = if (root.isNull("activeSongId")) null else root.optString("activeSongId")
+                )
+            } catch (_: Exception) {
+                StageWorkspace()
+            }
+        }
+    }
 }
 
 data class HardwareRouteStatus(
     val isUsbConnected: Boolean,
     val usbName: String,
-    val isWiredHeadset: Boolean,
-    val isBluetooth: Boolean,
     val inputLabel: String,
     val outputLabel: String
+)
+
+data class LyricSearchCandidate(
+    val title: String,
+    val artist: String,
+    val plainLyrics: String,
+    val syncedLines: List<SyncedLyricLine>,
+    val hasSynced: Boolean
+)
+
+data class LyricSection(
+    val label: String,
+    val lineIndex: Int
 )
 
 data class PitchReadout(
     val noteName: String,
     val octave: Int,
-    val cents: Float,
-    val targetHz: Float
+    val cents: Float
 )
 
-data class TunerTargetPreset(
+data class TunerPreset(
     val label: String,
     val noteLabel: String,
     val freqHz: Float
@@ -76,584 +285,63 @@ sealed class VsImportResult {
     data class Error(val message: String) : VsImportResult()
 }
 
-object StageStudioExtensions {
+object StageParsers {
+    private val sectionRegex = Regex("^\\[(.+?)]$")
 
-    val GUITAR_TARGETS = listOf(
-        TunerTargetPreset("6ª E", "E2", 82.41f),
-        TunerTargetPreset("5ª A", "A2", 110.00f),
-        TunerTargetPreset("4ª D", "D3", 146.83f),
-        TunerTargetPreset("3ª G", "G3", 196.00f),
-        TunerTargetPreset("2ª B", "B3", 246.94f),
-        TunerTargetPreset("1ª e", "E4", 329.63f)
-    )
-
-    val DRUM_TARGETS = listOf(
-        TunerTargetPreset("Bumbo", "B1 • 60 Hz", 60.0f),
-        TunerTargetPreset("Surdo", "F2 • 85 Hz", 85.0f),
-        TunerTargetPreset("Tom 2", "A2 • 110 Hz", 110.0f),
-        TunerTargetPreset("Tom 1", "D3 • 145 Hz", 145.0f),
-        TunerTargetPreset("Caixa", "G3 • 196 Hz", 196.0f)
-    )
-
-    private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
-    fun analyzePitch(freqHz: Float): PitchReadout? {
-        if (freqHz < 35f || freqHz > 1200f) return null
-        val midiFloat = 69.0 + 12.0 * (ln(freqHz / 440.0) / ln(2.0))
-        val midiNearest = midiFloat.roundToInt()
-        val cents = ((midiFloat - midiNearest) * 100.0).toFloat().coerceIn(-50f, 50f)
-        val noteIdx = ((midiNearest % 12) + 12) % 12
-        val octave = (midiNearest / 12) - 1
-        val targetHz = (440.0 * 2.0.pow((midiNearest - 69) / 12.0)).toFloat()
-        return PitchReadout(
-            noteName = NOTE_NAMES[noteIdx],
-            octave = octave,
-            cents = cents,
-            targetHz = targetHz
-        )
+    fun extractSections(lyrics: String): List<LyricSection> {
+        if (lyrics.isBlank()) return emptyList()
+        val result = mutableListOf<LyricSection>()
+        lyrics.lines().forEachIndexed { idx, rawLine ->
+            val trimmed = rawLine.trim()
+            val match = sectionRegex.matchEntire(trimmed)
+            if (match != null) {
+                result.add(LyricSection(label = match.groupValues[1], lineIndex = idx))
+            }
+        }
+        return result
     }
 
-    fun inspectHardware(context: Context): HardwareRouteStatus {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        var usbOutName: String? = null
-        var usbInName: String? = null
-        var wired = false
-        var bt = false
-
-        if (am != null) {
-            val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            for (dev in outputs) {
-                when (dev.type) {
-                    AudioDeviceInfo.TYPE_USB_DEVICE,
-                    AudioDeviceInfo.TYPE_USB_HEADSET,
-                    AudioDeviceInfo.TYPE_USB_ACCESSORY -> {
-                        usbOutName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Momix"
-                    }
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> wired = true
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> bt = true
-                }
-            }
-            val inputs = am.getDevices(AudioManager.GET_DEVICES_INPUTS)
-            for (dev in inputs) {
-                if (dev.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    dev.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    dev.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
-                ) {
-                    usbInName = dev.productName?.toString()?.takeIf { it.isNotBlank() } ?: "USB Momix"
-                }
-            }
-        }
-
-        val usbConnected = usbOutName != null || usbInName != null
-        val cleanUsb = (usbOutName ?: usbInName ?: "USB Momix").trim()
-        val shortUsbTag = if (cleanUsb.contains("momix", ignoreCase = true)) {
-            "USB Momix"
-        } else {
-            "Áudio USB"
-        }
-        val inLabel = if (usbConnected) shortUsbTag else "Mic S25"
-        val outLabel = when {
-            usbConnected -> shortUsbTag
-            wired -> "Fone P2/USB-C"
-            bt -> "Bluetooth"
-            else -> "Falante S25"
-        }
-
-        return HardwareRouteStatus(
-            isUsbConnected = usbConnected,
-            usbName = cleanUsb,
-            isWiredHeadset = wired,
-            isBluetooth = bt,
-            inputLabel = inLabel,
-            outputLabel = outLabel
-        )
-    }
-
-    // Converte link do Spotify (incluindo /intl-pt/ e spotify:track:) para URL Embed
-    fun toSpotifyEmbedUrl(rawUrl: String): String? {
-        val trimmed = rawUrl.trim()
-        if (trimmed.isBlank()) return null
-
-        if (trimmed.startsWith("spotify:", ignoreCase = true)) {
-            val parts = trimmed.split(":")
-            if (parts.size >= 3) {
-                val type = parts[1].lowercase(Locale.US)
-                val id = parts[2].substringBefore("?")
-                if (type in listOf("track", "album", "playlist", "episode") && id.isNotBlank()) {
-                    return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
-                }
-            }
-            return null
-        }
-
-        val cleanNoLocale = trimmed.replace(Regex("""open\.spotify\.com/intl-[a-zA-Z-]+/"""), "open.spotify.com/")
-        val regex = Regex("""open\.spotify\.com/(embed/)?(track|album|playlist|episode)/([a-zA-Z0-9]+)""")
-        val match = regex.find(cleanNoLocale) ?: return null
-        val type = match.groupValues[2].lowercase(Locale.US)
-        val id = match.groupValues[3]
-        return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
-    }
-
-    // Foto de Perfil -> Base64 compacta (256x256 JPEG)
-    suspend fun encodeAvatarToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-        try {
-            val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@withContext null
-            val original = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: return@withContext null
-            val maxDim = 256
-            val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
-            val w = maxOf(1, (original.width * ratio).roundToInt())
-            val h = maxOf(1, (original.height * ratio).roundToInt())
-            val scaled = Bitmap.createScaledBitmap(original, w, h, true)
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun decodeBase64ToImageBitmap(base64: String?): ImageBitmap? {
-        if (base64.isNullOrBlank()) return null
-        return try {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    // Busca inteligente em 2 etapas na API LRCLIB (Título+Artista -> fallback só Título)
-    suspend fun searchLyricsOnline(titleRaw: String, artistRaw: String): List<LyricSearchCandidate> =
-        withContext(Dispatchers.IO) {
-            val title = titleRaw.trim()
-            val artist = artistRaw.trim()
-            if (title.isBlank()) return@withContext emptyList()
-
-            val primary = if (artist.isNotBlank()) {
-                queryLrclib(trackName = title, artistName = artist)
-            } else {
-                emptyList()
-            }
-
-            val results = primary.ifEmpty {
-                queryLrclib(trackName = title, artistName = null)
-            }
-
-            results.distinctBy { "${it.title.lowercase()}|${it.artist.lowercase()}|${it.hasSynced}" }
-        }
-
-    private fun queryLrclib(trackName: String, artistName: String?): List<LyricSearchCandidate> {
-        return try {
-            val encTrack = URLEncoder.encode(trackName, "UTF-8")
-            val urlStr = if (!artistName.isNullOrBlank()) {
-                val encArtist = URLEncoder.encode(artistName, "UTF-8")
-                "https://lrclib.net/api/search?track_name=$encTrack&artist_name=$encArtist"
-            } else {
-                "https://lrclib.net/api/search?q=$encTrack"
-            }
-
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 7000
-                readTimeout = 7000
-                setRequestProperty("User-Agent", "StageReaper-Android/1.0")
-            }
-
-            if (conn.responseCode != 200) return emptyList()
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val arr = JSONArray(body)
-            val list = mutableListOf<LyricSearchCandidate>()
-
-            for (i in 0 until minOf(arr.length(), 15)) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val tName = obj.optString("trackName", "").trim()
-                val aName = obj.optString("artistName", "").trim()
-                val album = obj.optString("albumName", "").trim()
-                val dur = obj.optDouble("duration", 0.0).toInt()
-                val syncedRaw = obj.optString("syncedLyrics", "").takeIf { it != "null" } ?: ""
-                val plainRaw = obj.optString("plainLyrics", "").takeIf { it != "null" } ?: ""
-
-                val parsedSynced = parseLrcLines(syncedRaw)
-                val cleanPlain = plainRaw.ifBlank {
-                    parsedSynced.joinToString("\n") { it.text }
-                }.trim()
-
-                if (tName.isNotBlank() && (cleanPlain.isNotBlank() || parsedSynced.isNotEmpty())) {
-                    list.add(
-                        LyricSearchCandidate(
-                            id = obj.optInt("id", i),
-                            title = tName,
-                            artist = aName,
-                            album = album,
-                            durationSec = dur,
-                            plainLyrics = cleanPlain,
-                            syncedLines = parsedSynced
-                        )
-                    )
-                }
-            }
-            list.sortedByDescending { it.hasSynced }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    fun parseLrcLines(lrcText: String): List<SyncedLyricLine> {
-        if (lrcText.isBlank()) return emptyList()
-        val regex = Regex("""\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?](.*)""")
-        val lines = mutableListOf<SyncedLyricLine>()
-
-        for (raw in lrcText.lines()) {
-            val match = regex.find(raw.trim()) ?: continue
-            val min = match.groupValues[1].toFloatOrNull() ?: 0f
-            val sec = match.groupValues[2].toFloatOrNull() ?: 0f
+    fun parseLrc(lrcContent: String): List<SyncedLyricLine> {
+        if (lrcContent.isBlank()) return emptyList()
+        val lineRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?](.*)")
+        val parsed = mutableListOf<SyncedLyricLine>()
+        for (raw in lrcContent.lines()) {
+            val match = lineRegex.find(raw.trim()) ?: continue
+            val min = match.groupValues[1].toIntOrNull() ?: 0
+            val sec = match.groupValues[2].toIntOrNull() ?: 0
             val fracStr = match.groupValues[3]
-            val frac = when (fracStr.length) {
-                1 -> (fracStr.toFloatOrNull() ?: 0f) / 10f
-                2 -> (fracStr.toFloatOrNull() ?: 0f) / 100f
-                3 -> (fracStr.toFloatOrNull() ?: 0f) / 1000f
-                else -> 0f
+            val fracSec = when (fracStr.length) {
+                0 -> 0f
+                1 -> (fracStr.toIntOrNull() ?: 0) / 10f
+                2 -> (fracStr.toIntOrNull() ?: 0) / 100f
+                else -> (fracStr.take(3).toIntOrNull() ?: 0) / 1000f
             }
-            val lyric = match.groupValues[4].trim()
-            if (lyric.isNotBlank()) {
-                lines.add(SyncedLyricLine(timeSec = min * 60f + sec + frac, text = lyric))
-            }
-        }
-        return lines.sortedBy { it.timeSec }
-    }
-
-    // Importa áudio (MP3/WAV/M4A/OGG/OPUS), decodifica e salva em 48kHz Estéreo PCM
-    suspend fun importAndConvertVs(context: Context, uri: Uri): VsImportResult =
-        withContext(Dispatchers.IO) {
-            val extractor = MediaExtractor()
-            var codec: MediaCodec? = null
-            try {
-                extractor.setDataSource(context, uri, null)
-                var audioTrackIndex = -1
-                var inputFormat: MediaFormat? = null
-                for (i in 0 until extractor.trackCount) {
-                    val fmt = extractor.getTrackFormat(i)
-                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
-                    if (mime.startsWith("audio/")) {
-                        audioTrackIndex = i
-                        inputFormat = fmt
-                        break
-                    }
-                }
-                if (audioTrackIndex < 0 || inputFormat == null) {
-                    return@withContext VsImportResult.Error("Nenhuma faixa de áudio encontrada no arquivo.")
-                }
-
-                extractor.selectTrack(audioTrackIndex)
-                val mime = inputFormat.getString(MediaFormat.KEY_MIME)
-                    ?: return@withContext VsImportResult.Error("Formato de áudio não reconhecido.")
-
-                var srcSampleRate = if (inputFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                    inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                } else 44100
-
-                var srcChannels = if (inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                    inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                } else 2
-
-                codec = MediaCodec.createDecoderByType(mime)
-                codec.configure(inputFormat, null, null, 0)
-                codec.start()
-
-                val pcmOut = ByteArrayOutputStream()
-                val bufferInfo = MediaCodec.BufferInfo()
-                var sawInputEos = false
-                var sawOutputEos = false
-
-                while (!sawOutputEos) {
-                    if (!sawInputEos) {
-                        val inIdx = codec.dequeueInputBuffer(10_000)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)
-                            if (inBuf != null) {
-                                val sampleSize = extractor.readSampleData(inBuf, 0)
-                                if (sampleSize < 0) {
-                                    codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                    sawInputEos = true
-                                } else {
-                                    codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                    extractor.advance()
-                                }
-                            }
-                        }
-                    }
-
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000)
-                    if (outIdx >= 0) {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            val chunk = ByteArray(bufferInfo.size)
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.get(chunk)
-                            pcmOut.write(chunk)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            sawOutputEos = true
-                        }
-                    } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        val newFmt = codec.outputFormat
-                        if (newFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            srcSampleRate = newFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        }
-                        if (newFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            srcChannels = newFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        }
-                    }
-                }
-
-                val rawBytes = pcmOut.toByteArray()
-                val totalShorts = rawBytes.size / 2
-                if (totalShorts <= 0) {
-                    return@withContext VsImportResult.Error("O arquivo selecionado está vazio ou sem dados PCM.")
-                }
-
-                val rawShorts = ShortArray(totalShorts)
-                ByteBuffer.wrap(rawBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(rawShorts)
-
-                val safeChannels = maxOf(1, srcChannels)
-                val safeRate = maxOf(8000, srcSampleRate)
-                val srcFrames = totalShorts / safeChannels
-                if (srcFrames <= 0) {
-                    return@withContext VsImportResult.Error("Falha ao calcular quadros do áudio.")
-                }
-
-                // Padroniza para Estéreo 48.000 Hz
-                val targetRate = 48000
-                val dstFrames = ((srcFrames.toLong() * targetRate) / safeRate).toInt()
-                val stereo48k = ShortArray(dstFrames * 2)
-                val ratio = srcFrames.toDouble() / maxOf(1, dstFrames).toDouble()
-
-                for (i in 0 until dstFrames) {
-                    val pos = i * ratio
-                    val idx0 = pos.toInt().coerceIn(0, srcFrames - 1)
-                    val idx1 = (idx0 + 1).coerceIn(0, srcFrames - 1)
-                    val frac = (pos - idx0).toFloat()
-
-                    val l0 = rawShorts[idx0 * safeChannels].toFloat()
-                    val l1 = rawShorts[idx1 * safeChannels].toFloat()
-                    val r0 = if (safeChannels > 1) rawShorts[idx0 * safeChannels + 1].toFloat() else l0
-                    val r1 = if (safeChannels > 1) rawShorts[idx1 * safeChannels + 1].toFloat() else l1
-
-                    stereo48k[i * 2] = (l0 + (l1 - l0) * frac).toInt().coerceIn(-32768, 32767).toShort()
-                    stereo48k[i * 2 + 1] = (r0 + (r1 - r0) * frac).toInt().coerceIn(-32768, 32767).toShort()
-                }
-
-                val vsDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
-                val id = UUID.randomUUID().toString()
-                val outFile = File(vsDir, "$id.pcm")
-                val outByteBuffer = ByteBuffer.allocate(stereo48k.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                outByteBuffer.asShortBuffer().put(stereo48k)
-                FileOutputStream(outFile).use { it.write(outByteBuffer.array()) }
-
-                val displayName = resolveDisplayName(context, uri)
-                    .substringBeforeLast('.')
-                    .ifBlank { "Faixa VS" }
-                val durationSec = dstFrames.toFloat() / targetRate.toFloat()
-
-                VsImportResult.Success(
-                    VsTrackItem(
-                        id = id,
-                        title = displayName,
-                        filePath = outFile.absolutePath,
-                        durationSec = durationSec,
-                        sampleRate = targetRate,
-                        formatInfo = "48 kHz Estéreo"
-                    )
-                )
-            } catch (e: Exception) {
-                VsImportResult.Error("Erro ao decodificar áudio: ${e.message ?: "formato incompatível"}")
-            } finally {
-                try {
-                    codec?.stop()
-                    codec?.release()
-                } catch (_: Exception) {
-                }
-                try {
-                    extractor.release()
-                } catch (_: Exception) {
-                }
+            val text = match.groupValues[4].trim()
+            if (text.isNotEmpty()) {
+                parsed.add(SyncedLyricLine(timeSec = min * 60f + sec + fracSec, text = text))
             }
         }
-
-    suspend fun loadCachedVsToEngine(track: VsTrackItem?): Boolean = withContext(Dispatchers.IO) {
-        if (track == null) {
-            NativeAudioBridge.unloadVsTrack()
-            return@withContext false
-        }
-        val file = File(track.filePath)
-        if (!file.exists() || file.length() <= 0L) {
-            NativeAudioBridge.unloadVsTrack()
-            return@withContext false
-        }
-        return@withContext try {
-            val bytes = file.readBytes()
-            val shorts = ShortArray(bytes.size / 2)
-            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
-            val frames = shorts.size / 2
-            NativeAudioBridge.loadVsTrack(shorts, frames, 2)
-            true
-        } catch (_: Exception) {
-            false
-        }
+        return parsed.sortedBy { it.timeSec }
     }
-
-    private fun resolveDisplayName(context: Context, uri: Uri): String {
-        if (uri.scheme == "content") {
-            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0 && cursor.moveToFirst()) {
-                    return cursor.getString(nameIdx) ?: "Faixa VS"
-                }
-            }
-        }
-        return uri.lastPathSegment ?: "Faixa VS"
-    }
-
-    // Gravação WAV em background drenando o RingBuffer do C++ na taxa real da entrada
-    suspend fun recordAudioLoop(
-        context: Context,
-        stereo: Boolean,
-        sampleRate: Int,
-        onElapsedSec: (Int) -> Unit
-    ): File? = withContext(Dispatchers.IO) {
-        val recDir = File(context.filesDir, "recordings").apply { mkdirs() }
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val wavFile = File(recDir, "REC_$stamp.wav")
-        val channels = if (stereo) 2 else 1
-        val safeRate = maxOf(8000, sampleRate)
-
-        var totalDataBytes = 0L
-        val tempBuf = ShortArray(4096)
-        val byteBuf = ByteBuffer.allocate(tempBuf.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-        val startTime = System.currentTimeMillis()
-        var lastReportedSec = -1
-
-        try {
-            FileOutputStream(wavFile).use { fos ->
-                fos.write(ByteArray(44))
-
-                while (currentCoroutineContext().isActive && NativeAudioBridge.isRecording()) {
-                    val count = NativeAudioBridge.drainRecordingBuffer(tempBuf, tempBuf.size)
-                    if (count > 0) {
-                        byteBuf.clear()
-                        for (i in 0 until count) {
-                            byteBuf.putShort(tempBuf[i])
-                        }
-                        val bytesWritten = count * 2
-                        fos.write(byteBuf.array(), 0, bytesWritten)
-                        totalDataBytes += bytesWritten
-                    } else {
-                        delay(15)
-                    }
-
-                    val elapsed = ((System.currentTimeMillis() - startTime) / 1000L).toInt()
-                    if (elapsed != lastReportedSec) {
-                        lastReportedSec = elapsed
-                        withContext(Dispatchers.Main) { onElapsedSec(elapsed) }
-                    }
-                }
-
-                while (true) {
-                    val count = NativeAudioBridge.drainRecordingBuffer(tempBuf, tempBuf.size)
-                    if (count <= 0) break
-                    byteBuf.clear()
-                    for (i in 0 until count) byteBuf.putShort(tempBuf[i])
-                    val bytesWritten = count * 2
-                    fos.write(byteBuf.array(), 0, bytesWritten)
-                    totalDataBytes += bytesWritten
-                }
-            }
-
-            writeWavHeader(wavFile, totalDataBytes, safeRate, channels, 16)
-            wavFile
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun writeWavHeader(
-        file: File,
-        totalAudioLen: Long,
-        sampleRate: Int,
-        channels: Int,
-        bitsPerSample: Int
-    ) {
-        val totalDataLen = totalAudioLen + 36
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val blockAlign = channels * bitsPerSample / 8
-
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(totalDataLen.toInt())
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16)
-            putShort(1)
-            putShort(channels.toShort())
-            putInt(sampleRate)
-            putInt(byteRate)
-            putShort(blockAlign.toShort())
-            putShort(bitsPerSample.toShort())
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(totalAudioLen.toInt())
-        }
-
-        RandomAccessFile(file, "rw").use { raf ->
-            raf.seek(0)
-            raf.write(header.array())
-        }
-    }
-
-    fun listRecordings(context: Context): List<File> {
-        val recDir = File(context.filesDir, "recordings")
-        if (!recDir.exists()) return emptyList()
-        return recDir.listFiles { f -> f.isFile && f.extension.equals("wav", ignoreCase = true) }
-            ?.sortedByDescending { it.lastModified() }
-            ?: emptyList()
-    }
-
-    fun formatDuration(seconds: Float): String {
-        val total = maxOf(0, seconds.toInt())
-        val m = total / 60
-        val s = total % 60
-        return String.format(Locale.US, "%02d:%02d", m, s)
-    }
-
-    fun formatDurationMs(ms: Int): String = formatDuration(ms / 1000f)
 }
 
 class RecordingTimelinePlayer {
     private var mediaPlayer: MediaPlayer? = null
-    var activeFilePath: String? = null
-        private set
 
-    fun playFile(file: File, onCompleted: () -> Unit) {
-        if (activeFilePath == file.absolutePath && mediaPlayer != null) {
-            mediaPlayer?.start()
-            return
-        }
+    fun playFile(file: File, onFinished: () -> Unit) {
         stop()
         try {
-            val mp = MediaPlayer().apply {
+            mediaPlayer = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
                 prepare()
                 setOnCompletionListener {
-                    onCompleted()
+                    onFinished()
                 }
                 start()
             }
-            mediaPlayer = mp
-            activeFilePath = file.absolutePath
         } catch (_: Exception) {
             stop()
+            onFinished()
         }
     }
 
@@ -673,25 +361,6 @@ class RecordingTimelinePlayer {
         } catch (_: Exception) {
         }
         mediaPlayer = null
-        activeFilePath = null
-    }
-
-    fun isPlaying(): Boolean = try {
-        mediaPlayer?.isPlaying == true
-    } catch (_: Exception) {
-        false
-    }
-
-    fun getCurrentMs(): Int = try {
-        mediaPlayer?.currentPosition ?: 0
-    } catch (_: Exception) {
-        0
-    }
-
-    fun getDurationMs(): Int = try {
-        mediaPlayer?.duration ?: 0
-    } catch (_: Exception) {
-        0
     }
 
     fun seekToMs(ms: Int) {
@@ -706,5 +375,523 @@ class RecordingTimelinePlayer {
 
     fun skipByMs(deltaMs: Int) {
         seekToMs(getCurrentMs() + deltaMs)
+    }
+
+    fun getCurrentMs(): Int = try {
+        mediaPlayer?.currentPosition ?: 0
+    } catch (_: Exception) {
+        0
+    }
+
+    fun getDurationMs(): Int = try {
+        mediaPlayer?.duration ?: 0
+    } catch (_: Exception) {
+        0
+    }
+
+    fun isPlaying(): Boolean = try {
+        mediaPlayer?.isPlaying == true
+    } catch (_: Exception) {
+        false
+    }
+}
+
+object StageStudioExtensions {
+
+    val GUITAR_TARGETS = listOf(
+        TunerPreset("Cromático", "A4 = 440Hz", 440.0f),
+        TunerPreset("6ª E2", "Mi Grave", 82.41f),
+        TunerPreset("5ª A2", "Lá", 110.00f),
+        TunerPreset("4ª D3", "Ré", 146.83f),
+        TunerPreset("3ª G3", "Sol", 196.00f),
+        TunerPreset("2ª B3", "Si", 246.94f),
+        TunerPreset("1ª E4", "Mi Aguda", 329.63f),
+        TunerPreset("Drop D", "D2 Grave", 73.42f)
+    )
+
+    val DRUM_TARGETS = listOf(
+        TunerPreset("Bumbo 22\"", "60 Hz (B1)", 60.0f),
+        TunerPreset("Surdo 16\"", "82 Hz (E2)", 82.4f),
+        TunerPreset("Surdo 14\"", "98 Hz (G2)", 98.0f),
+        TunerPreset("Tom 12\"", "130 Hz (C3)", 130.8f),
+        TunerPreset("Tom 10\"", "165 Hz (E3)", 164.8f),
+        TunerPreset("Caixa 14\"", "196 Hz (G3)", 196.0f)
+    )
+
+    private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+    fun analyzePitch(freqHz: Float): PitchReadout? {
+        if (freqHz < 27.5f || freqHz > 4200f) return null
+        val midiExact = 69.0 + 12.0 * (ln(freqHz.toDouble() / 440.0) / ln(2.0))
+        val midiRound = midiExact.roundToInt()
+        val cents = ((midiExact - midiRound) * 100.0).toFloat()
+        val noteIndex = ((midiRound % 12) + 12) % 12
+        val octave = (midiRound / 12) - 1
+        return PitchReadout(
+            noteName = NOTE_NAMES[noteIndex],
+            octave = octave,
+            cents = cents
+        )
+    }
+
+    fun inspectHardware(context: Context): HardwareRouteStatus {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val inputs = am?.getDevices(AudioManager.GET_DEVICES_INPUTS) ?: emptyArray()
+        val outputs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS) ?: emptyArray()
+
+        val usbIn = inputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        }
+        val usbOut = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        }
+
+        val wiredOut = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+        }
+
+        val isUsb = usbIn != null || usbOut != null
+        val rawUsbName = (usbIn?.productName ?: usbOut?.productName)?.toString()?.trim().orEmpty()
+        val cleanUsbName = when {
+            rawUsbName.isBlank() || rawUsbName.equals("SM-S931B", ignoreCase = true) -> "Interface USB"
+            else -> rawUsbName
+        }
+
+        val inLabel = if (usbIn != null) "USB Momix" else "Mic S25"
+        val outLabel = when {
+            usbOut != null -> "Saída USB"
+            wiredOut != null -> "Fone P2"
+            else -> "Alto-falante"
+        }
+
+        return HardwareRouteStatus(
+            isUsbConnected = isUsb,
+            usbName = cleanUsbName,
+            inputLabel = inLabel,
+            outputLabel = outLabel
+        )
+    }
+
+    fun formatDuration(sec: Float): String {
+        val total = sec.toInt().coerceAtLeast(0)
+        val mins = total / 60
+        val secs = total % 60
+        return String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+
+    fun formatDurationMs(ms: Int): String {
+        val totalSec = (ms / 1000).coerceAtLeast(0)
+        val mins = totalSec / 60
+        val secs = totalSec % 60
+        return String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+
+    fun toSpotifyEmbedUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+
+        val uriRegex = Regex("^spotify:(track|album|playlist|episode|show):([a-zA-Z0-9]+)")
+        uriRegex.find(trimmed)?.let { m ->
+            val type = m.groupValues[1]
+            val id = m.groupValues[2]
+            return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
+        }
+
+        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
+        webRegex.find(trimmed)?.let { m ->
+            val type = m.groupValues[1]
+            val id = m.groupValues[2]
+            return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
+        }
+
+        return null
+    }
+
+    fun toSpotifyNativeUri(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("spotify:")) return trimmed
+
+        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
+        webRegex.find(trimmed)?.let { m ->
+            val type = m.groupValues[1]
+            val id = m.groupValues[2]
+            return "spotify:$type:$id"
+        }
+        return null
+    }
+
+    fun decodeBase64ToImageBitmap(base64: String?): ImageBitmap? {
+        if (base64.isNullOrBlank()) return null
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun encodeAvatarToBase64(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        try {
+            val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+            val original = input.use { BitmapFactory.decodeStream(it) } ?: return@withContext null
+            val maxDim = 256
+            val ratio = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+            val scaled = Bitmap.createScaledBitmap(
+                original,
+                (original.width * ratio).toInt().coerceAtLeast(1),
+                (original.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun searchLyricsOnline(title: String, artist: String): List<LyricSearchCandidate> =
+        withContext(Dispatchers.IO) {
+            val results = mutableListOf<LyricSearchCandidate>()
+            try {
+                val qTitle = URLEncoder.encode(title.trim(), "UTF-8")
+                val qArtist = URLEncoder.encode(artist.trim(), "UTF-8")
+                val urlStr = if (artist.isNotBlank()) {
+                    "https://lrclib.net/api/search?track_name=$qTitle&artist_name=$qArtist"
+                } else {
+                    "https://lrclib.net/api/search?q=$qTitle"
+                }
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "StageReaperConsole/1.0")
+                }
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(body)
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val trackName = obj.optString("trackName", title)
+                        val artistName = obj.optString("artistName", "")
+                        val plain = obj.optString("plainLyrics", "")
+                        val syncedRaw = obj.optString("syncedLyrics", "")
+                        val synced = StageParsers.parseLrc(syncedRaw)
+                        val effectivePlain = plain.ifBlank {
+                            synced.joinToString("\n") { it.text }
+                        }
+                        if (effectivePlain.isNotBlank()) {
+                            results.add(
+                                LyricSearchCandidate(
+                                    title = trackName,
+                                    artist = artistName,
+                                    plainLyrics = effectivePlain,
+                                    syncedLines = synced,
+                                    hasSynced = synced.isNotEmpty()
+                                )
+                            )
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            results
+        }
+
+    suspend fun loadCachedVsToEngine(track: VsTrackItem?): Boolean = withContext(Dispatchers.IO) {
+        if (track == null || track.filePath.isBlank()) {
+            NativeAudioBridge.unloadVsTrack()
+            return@withContext false
+        }
+        val file = File(track.filePath)
+        if (!file.exists()) {
+            NativeAudioBridge.unloadVsTrack()
+            return@withContext false
+        }
+        try {
+            val totalShorts = (file.length() / 2L).toInt()
+            if (totalShorts <= 0) return@withContext false
+            val bytes = FileInputStream(file).use { it.readBytes() }
+            val shorts = ShortArray(bytes.size / 2)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+            val numFrames = shorts.size / 2
+            NativeAudioBridge.loadVsTrack(shorts, numFrames, 2)
+            true
+        } catch (_: Exception) {
+            NativeAudioBridge.unloadVsTrack()
+            false
+        }
+    }
+
+    suspend fun importAndConvertVs(context: Context, uri: Uri): VsImportResult =
+        withContext(Dispatchers.IO) {
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                val displayName = resolveDisplayName(context, uri)
+                extractor.setDataSource(context, uri, null)
+                var audioTrackIdx = -1
+                var format: MediaFormat? = null
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("audio/")) {
+                        audioTrackIdx = i
+                        format = fmt
+                        break
+                    }
+                }
+                if (audioTrackIdx < 0 || format == null) {
+                    return@withContext VsImportResult.Error("Nenhuma faixa de áudio encontrada neste arquivo.")
+                }
+
+                extractor.selectTrack(audioTrackIdx)
+                val mime = format.getString(MediaFormat.KEY_MIME)!!
+                val srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+                codec = MediaCodec.createDecoderByType(mime).apply {
+                    configure(format, null, null, 0)
+                    start()
+                }
+
+                val pcmChunks = mutableListOf<ShortArray>()
+                var totalDecodedShorts = 0
+                val bufferInfo = MediaCodec.BufferInfo()
+                var sawInputEos = false
+                var sawOutputEos = false
+
+                while (!sawOutputEos) {
+                    if (!sawInputEos) {
+                        val inIdx = codec.dequeueInputBuffer(10_000L)
+                        if (inIdx >= 0) {
+                            val inBuf = codec.getInputBuffer(inIdx)!!
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                sawInputEos = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                    if (outIdx >= 0) {
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val shortCount = bufferInfo.size / 2
+                            val chunk = ShortArray(shortCount)
+                            outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(chunk)
+                            pcmChunks.add(chunk)
+                            totalDecodedShorts += shortCount
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            sawOutputEos = true
+                        }
+                    }
+                }
+
+                if (totalDecodedShorts == 0) {
+                    return@withContext VsImportResult.Error("Falha ao decodificar o áudio selecionado.")
+                }
+
+                val rawInterleaved = ShortArray(totalDecodedShorts)
+                var offset = 0
+                for (c in pcmChunks) {
+                    c.copyInto(rawInterleaved, offset)
+                    offset += c.size
+                }
+
+                val stereo48k = convertToStereo48k(rawInterleaved, srcChannels, srcSampleRate)
+                val outFrames = stereo48k.size / 2
+                val durationSec = outFrames / 48000f
+
+                val vsDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
+                val trackId = UUID.randomUUID().toString()
+                val outFile = File(vsDir, "$trackId.pcm")
+
+                val byteBuf = ByteBuffer.allocate(stereo48k.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+                byteBuf.asShortBuffer().put(stereo48k)
+                FileOutputStream(outFile).use { it.write(byteBuf.array()) }
+
+                NativeAudioBridge.loadVsTrack(stereo48k, outFrames, 2)
+
+                VsImportResult.Success(
+                    VsTrackItem(
+                        id = trackId,
+                        title = displayName,
+                        filePath = outFile.absolutePath,
+                        durationSec = durationSec,
+                        formatInfo = "48 kHz Estéreo"
+                    )
+                )
+            } catch (e: Exception) {
+                VsImportResult.Error("Erro ao importar VS: ${e.message ?: "formato não suportado"}")
+            } finally {
+                try {
+                    codec?.stop()
+                    codec?.release()
+                } catch (_: Exception) {
+                }
+                try {
+                    extractor.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+    private fun convertToStereo48k(input: ShortArray, srcChannels: Int, srcRate: Int): ShortArray {
+        val ch = srcChannels.coerceAtLeast(1)
+        val srcFrames = input.size / ch
+        if (srcFrames <= 0) return ShortArray(0)
+
+        val targetRate = 48000
+        val outFrames = ((srcFrames.toLong() * targetRate) / srcRate.coerceAtLeast(8000)).toInt().coerceAtLeast(1)
+        val output = ShortArray(outFrames * 2)
+
+        for (i in 0 until outFrames) {
+            val srcPos = (i.toDouble() * srcRate) / targetRate
+            val idx0 = srcPos.toInt().coerceIn(0, srcFrames - 1)
+            val idx1 = (idx0 + 1).coerceIn(0, srcFrames - 1)
+            val frac = (srcPos - idx0).toFloat()
+
+            val l0 = input[idx0 * ch].toFloat()
+            val l1 = input[idx1 * ch].toFloat()
+            val r0 = if (ch > 1) input[idx0 * ch + 1].toFloat() else l0
+            val r1 = if (ch > 1) input[idx1 * ch + 1].toFloat() else l1
+
+            val lVal = (l0 + (l1 - l0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
+            val rVal = (r0 + (r1 - r0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
+
+            output[i * 2] = lVal
+            output[i * 2 + 1] = rVal
+        }
+        return output
+    }
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String {
+        var name: String? = null
+        try {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) {
+                    name = cursor.getString(idx)
+                }
+            }
+        } catch (_: Exception) {
+        }
+        val raw = name ?: uri.lastPathSegment ?: "Backing Track"
+        return raw.substringBeforeLast('.')
+    }
+
+    fun listRecordings(context: Context): List<File> {
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings")
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f -> f.isFile && f.extension.equals("wav", ignoreCase = true) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+    }
+
+    suspend fun recordAudioLoop(
+        context: Context,
+        stereo: Boolean,
+        sampleRate: Int,
+        onElapsedSec: (Int) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val outFile = File(dir, "StageRec_$stamp.wav")
+        val channels = if (stereo) 2 else 1
+        val safeRate = sampleRate.coerceIn(8000, 96000)
+
+        var totalDataBytes = 0L
+        val drainBuf = ShortArray(4096)
+        val startMs = System.currentTimeMillis()
+        var lastReportedSec = -1
+
+        FileOutputStream(outFile).use { fos ->
+            writeWavHeader(fos, safeRate, channels, 0L)
+
+            while (isActive && (NativeAudioBridge.isRecording() || true)) {
+                val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
+                if (pulled > 0) {
+                    val byteBuf = ByteBuffer.allocate(pulled * 2).order(ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until pulled) {
+                        byteBuf.putShort(drainBuf[i])
+                    }
+                    fos.write(byteBuf.array())
+                    totalDataBytes += pulled * 2L
+                } else {
+                    if (!NativeAudioBridge.isRecording()) break
+                    delay(15L)
+                }
+
+                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                if (elapsedSec != lastReportedSec) {
+                    lastReportedSec = elapsedSec
+                    withContext(Dispatchers.Main) {
+                        onElapsedSec(elapsedSec)
+                    }
+                }
+            }
+            fos.flush()
+        }
+
+        try {
+            RandomAccessFile(outFile, "rw").use { raf ->
+                val byteRate = safeRate.toLong() * channels * 2L
+                val blockAlign = (channels * 2).toShort()
+                val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                    put("RIFF".toByteArray(Charsets.US_ASCII))
+                    putInt((36L + totalDataBytes).toInt())
+                    put("WAVE".toByteArray(Charsets.US_ASCII))
+                    put("fmt ".toByteArray(Charsets.US_ASCII))
+                    putInt(16)
+                    putShort(1)
+                    putShort(channels.toShort())
+                    putInt(safeRate)
+                    putInt(byteRate.toInt())
+                    putShort(blockAlign)
+                    putShort(16)
+                    put("data".toByteArray(Charsets.US_ASCII))
+                    putInt(totalDataBytes.toInt())
+                }
+                raf.seek(0L)
+                raf.write(header.array())
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun writeWavHeader(fos: FileOutputStream, sampleRate: Int, channels: Int, dataLen: Long) {
+        val byteRate = sampleRate.toLong() * channels * 2L
+        val blockAlign = (channels * 2).toShort()
+        val buf = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt((36L + dataLen).toInt())
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1)
+            putShort(channels.toShort())
+            putInt(sampleRate)
+            putInt(byteRate.toInt())
+            putShort(blockAlign)
+            putShort(16)
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataLen.toInt())
+        }
+        fos.write(buf.array())
     }
 }
