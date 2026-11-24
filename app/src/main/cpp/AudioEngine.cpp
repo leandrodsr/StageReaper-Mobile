@@ -161,11 +161,42 @@ void AudioEngine::setOutputEnabled(bool enabled) {
     mOutputEnabled.store(enabled);
 }
 
+void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
+    const double sr = static_cast<double>(std::max(8000, mOutputSampleRate.load()));
+    const double bpm = static_cast<double>(mBpm.load());
+    const int num = mTimeSigNumerator.load();
+    const int den = mTimeSigDenominator.load();
+    const double rate = static_cast<double>(mVsPlaybackRate.load());
+
+    const double effectiveBpm = std::max(15.0, bpm * rate);
+    const double samplesPerBeat = (60.0 / effectiveBpm) * (4.0 / static_cast<double>(den)) * sr;
+    if (samplesPerBeat <= 1.0) return;
+
+    const double posSec = std::max(0.0, vsFrame48k / 48000.0);
+    const double outSamplesAtPos = (posSec / std::max(0.1, rate)) * sr;
+    const double totalBeats = outSamplesAtPos / samplesPerBeat;
+    const long long wholeBeats = static_cast<long long>(std::floor(totalBeats + 1e-6));
+    const double fracBeat = totalBeats - static_cast<double>(wholeBeats);
+
+    if (fracBeat < 0.015) {
+        mCurrentBeat.store(static_cast<int>(wholeBeats % num));
+        mClickSampleCounter = 0.0;
+    } else {
+        mCurrentBeat.store(static_cast<int>((wholeBeats % num) + 1));
+        mClickSampleCounter = (1.0 - fracBeat) * samplesPerBeat;
+    }
+    mClickBeepRemaining = 0;
+}
+
 void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
     if (playing && !wasPlaying) {
-        mClickSampleCounter = 0.0;
-        mCurrentBeat.store(0);
+        if (mVsPlaying.load() && mVsTotalFrames > 0) {
+            alignClickToVsPosition(mVsPlayheadFrame.load());
+        } else {
+            mClickSampleCounter = 0.0;
+            mCurrentBeat.store(0);
+        }
     } else if (!playing) {
         mCurrentBeat.store(0);
         mClickBeepRemaining = 0;
@@ -174,11 +205,17 @@ void AudioEngine::setMetronomePlaying(bool playing) {
 
 void AudioEngine::setBpm(float bpm) {
     mBpm.store(clampf(bpm, 30.0f, 300.0f));
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
+        alignClickToVsPosition(mVsPlayheadFrame.load());
+    }
 }
 
 void AudioEngine::setTimeSignature(int numerator, int denominator) {
     mTimeSigNumerator.store(std::max(1, std::min(16, numerator)));
     mTimeSigDenominator.store(denominator == 8 ? 8 : 4);
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
+        alignClickToVsPosition(mVsPlayheadFrame.load());
+    }
 }
 
 void AudioEngine::setAccentFirstBeat(bool enabled) {
@@ -218,12 +255,18 @@ void AudioEngine::unloadVsTrack() {
 }
 
 void AudioEngine::setVsPlaying(bool playing) {
-    mVsPlaying.store(playing);
+    bool wasPlaying = mVsPlaying.exchange(playing);
+    if (playing && !wasPlaying && mMetronomePlaying.load()) {
+        alignClickToVsPosition(mVsPlayheadFrame.load());
+    }
 }
 
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
     mVsPlayheadFrame.store(targetFrame);
+    if (mMetronomePlaying.load()) {
+        alignClickToVsPosition(targetFrame);
+    }
 }
 
 void AudioEngine::setVsVolume(float volume) {
@@ -236,6 +279,9 @@ void AudioEngine::setVsRouting(int mode) {
 
 void AudioEngine::setVsPlaybackRate(float rate) {
     mVsPlaybackRate.store(clampf(rate, 0.5f, 1.5f));
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
+        alignClickToVsPosition(mVsPlayheadFrame.load());
+    }
 }
 
 void AudioEngine::setVsLoop(bool enabled, float startSec, float endSec) {
@@ -361,7 +407,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool accentFirst = mAccentFirstBeat.load();
     const float clickVol = mClickVolume.load();
     const int clickRoute = mClickRouting.load();
-    const double samplesPerBeat = (60.0 / static_cast<double>(bpm)) * (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
 
     const bool vsOn = mVsPlaying.load();
     const float vsVol = mVsVolume.load();
@@ -376,6 +421,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool hasVsData = vsLock.owns_lock() && vsOn && mVsTotalFrames > 0 && !mVsBuffer.empty();
     double playhead = mVsPlayheadFrame.load();
 
+    // Quando o VS está tocando junto com o Click, o BPM acompanha a velocidade do VS (0.85x - 1.0x)
+    const double effectiveBpm = hasVsData ? (static_cast<double>(bpm) * static_cast<double>(vsRate)) : static_cast<double>(bpm);
+    const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
+
     float lastMixL = 0.0f;
     float lastMixR = 0.0f;
 
@@ -383,42 +432,22 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         float mixL = 0.0f;
         float mixR = 0.0f;
 
-        // 1. Metrônomo
-        if (clickOn) {
-            if (mClickSampleCounter <= 0.0) {
-                int prevBeat = mCurrentBeat.load();
-                int nextBeat = (prevBeat % num) + 1;
-                mCurrentBeat.store(nextBeat);
-                bool isAccentedBeat = (nextBeat == 1) && accentFirst;
-                mClickFreq = isAccentedBeat ? 1500.0f : 1000.0f;
-                mClickBeepTotal = static_cast<int>(sr * (isAccentedBeat ? 0.042f : 0.032f));
-                mClickBeepRemaining = mClickBeepTotal;
-                mClickPhase = 0.0f;
-                mClickSampleCounter += samplesPerBeat;
-            }
-            mClickSampleCounter -= 1.0;
-
-            if (mClickBeepRemaining > 0) {
-                float progress = 1.0f - (static_cast<float>(mClickBeepRemaining) / static_cast<float>(std::max(1, mClickBeepTotal)));
-                float env = std::exp(-progress * 5.5f);
-                float clickSample = std::sin(mClickPhase) * env * clickVol * 0.75f;
-                mClickPhase += (kTwoPi * mClickFreq) / sr;
-                if (mClickPhase > kTwoPi) mClickPhase -= kTwoPi;
-                --mClickBeepRemaining;
-
-                if (clickRoute == ROUTE_L || clickRoute == ROUTE_LR) mixL += clickSample;
-                if (clickRoute == ROUTE_R || clickRoute == ROUTE_LR) mixR += clickSample;
-            }
-        }
-
-        // 2. Backing Track / VS
+        // 1. Backing Track / VS (avança primeiro para manter referência sample-accurate)
         if (hasVsData) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
+                if (clickOn) {
+                    alignClickToVsPosition(playhead);
+                }
             }
             if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
                 mVsPlaying.store(false);
                 mVsPlayheadFrame.store(0.0);
+                if (clickOn) {
+                    mMetronomePlaying.store(false);
+                    mCurrentBeat.store(0);
+                    mClickBeepRemaining = 0;
+                }
             } else {
                 int idx0 = static_cast<int>(playhead);
                 int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
@@ -452,6 +481,34 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
 
                 playhead += vsStep;
                 mVsPlayheadFrame.store(playhead);
+            }
+        }
+
+        // 2. Metrônomo (sincronizado ao sample exato)
+        if (mMetronomePlaying.load()) {
+            if (mClickSampleCounter <= 0.0) {
+                int prevBeat = mCurrentBeat.load();
+                int nextBeat = (prevBeat % num) + 1;
+                mCurrentBeat.store(nextBeat);
+                bool isAccentedBeat = (nextBeat == 1) && accentFirst;
+                mClickFreq = isAccentedBeat ? 1500.0f : 1000.0f;
+                mClickBeepTotal = static_cast<int>(sr * (isAccentedBeat ? 0.042f : 0.032f));
+                mClickBeepRemaining = mClickBeepTotal;
+                mClickPhase = 0.0f;
+                mClickSampleCounter += samplesPerBeat;
+            }
+            mClickSampleCounter -= 1.0;
+
+            if (mClickBeepRemaining > 0) {
+                float progress = 1.0f - (static_cast<float>(mClickBeepRemaining) / static_cast<float>(std::max(1, mClickBeepTotal)));
+                float env = std::exp(-progress * 5.5f);
+                float clickSample = std::sin(mClickPhase) * env * clickVol * 0.75f;
+                mClickPhase += (kTwoPi * mClickFreq) / sr;
+                if (mClickPhase > kTwoPi) mClickPhase -= kTwoPi;
+                --mClickBeepRemaining;
+
+                if (clickRoute == ROUTE_L || clickRoute == ROUTE_LR) mixL += clickSample;
+                if (clickRoute == ROUTE_R || clickRoute == ROUTE_LR) mixR += clickSample;
             }
         }
 
