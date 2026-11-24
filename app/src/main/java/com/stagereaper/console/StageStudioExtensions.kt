@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -37,216 +36,6 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.roundToInt
-
-data class MusicianProfile(
-    val name: String = "",
-    val instrument: String = "",
-    val tuningNotes: String = "",
-    val photoBase64: String? = null
-)
-
-data class SyncedLyricLine(
-    val timeSec: Float,
-    val text: String
-)
-
-data class VsTrackItem(
-    val id: String = UUID.randomUUID().toString(),
-    val title: String,
-    val filePath: String,
-    val durationSec: Float,
-    val formatInfo: String = "48 kHz Estéreo"
-)
-
-data class SetlistSong(
-    val id: String = UUID.randomUUID().toString(),
-    val title: String,
-    val artist: String = "",
-    val bpm: Float = 120f,
-    val timeSigNum: Int = 4,
-    val timeSigDen: Int = 4,
-    val keySignature: String = "",
-    val spotifyUrl: String = "",
-    val vsTrackId: String? = null,
-    val lyricsAndChords: String = "",
-    val syncedLines: List<SyncedLyricLine> = emptyList()
-)
-
-data class BandProfile(
-    val id: String = UUID.randomUUID().toString(),
-    val name: String,
-    val logoBase64: String? = null,
-    val spotifyPlaylistUrl: String = "",
-    val songs: List<SetlistSong> = emptyList(),
-    val vsLibrary: List<VsTrackItem> = emptyList()
-)
-
-data class StageWorkspace(
-    val profile: MusicianProfile = MusicianProfile(),
-    val bands: List<BandProfile> = emptyList(),
-    val activeBandId: String = "",
-    val activeSongId: String? = null
-) {
-    fun toJsonString(): String {
-        val root = JSONObject()
-        val profObj = JSONObject().apply {
-            put("name", profile.name)
-            put("instrument", profile.instrument)
-            put("tuningNotes", profile.tuningNotes)
-            put("photoBase64", profile.photoBase64 ?: JSONObject.NULL)
-        }
-        root.put("profile", profObj)
-        root.put("activeBandId", activeBandId)
-        root.put("activeSongId", activeSongId ?: JSONObject.NULL)
-
-        val bandsArr = JSONArray()
-        bands.forEach { b ->
-            val bObj = JSONObject().apply {
-                put("id", b.id)
-                put("name", b.name)
-                put("logoBase64", b.logoBase64 ?: JSONObject.NULL)
-                put("spotifyPlaylistUrl", b.spotifyPlaylistUrl)
-            }
-
-            val vsArr = JSONArray()
-            b.vsLibrary.forEach { v ->
-                vsArr.put(
-                    JSONObject().apply {
-                        put("id", v.id)
-                        put("title", v.title)
-                        put("filePath", v.filePath)
-                        put("durationSec", v.durationSec.toDouble())
-                        put("formatInfo", v.formatInfo)
-                    }
-                )
-            }
-            bObj.put("vsLibrary", vsArr)
-
-            val songsArr = JSONArray()
-            b.songs.forEach { s ->
-                val sObj = JSONObject().apply {
-                    put("id", s.id)
-                    put("title", s.title)
-                    put("artist", s.artist)
-                    put("bpm", s.bpm.toDouble())
-                    put("timeSigNum", s.timeSigNum)
-                    put("timeSigDen", s.timeSigDen)
-                    put("keySignature", s.keySignature)
-                    put("spotifyUrl", s.spotifyUrl)
-                    put("vsTrackId", s.vsTrackId ?: JSONObject.NULL)
-                    put("lyricsAndChords", s.lyricsAndChords)
-                }
-                val syncArr = JSONArray()
-                s.syncedLines.forEach { line ->
-                    syncArr.put(
-                        JSONObject().apply {
-                            put("timeSec", line.timeSec.toDouble())
-                            put("text", line.text)
-                        }
-                    )
-                }
-                sObj.put("syncedLines", syncArr)
-                songsArr.put(sObj)
-            }
-            bObj.put("songs", songsArr)
-            bandsArr.put(bObj)
-        }
-        root.put("bands", bandsArr)
-        return root.toString()
-    }
-
-    companion object {
-        fun fromJsonString(raw: String?): StageWorkspace {
-            if (raw.isNullOrBlank()) return StageWorkspace()
-            return try {
-                val root = JSONObject(raw)
-                val profObj = root.optJSONObject("profile")
-                val profile = if (profObj != null) {
-                    MusicianProfile(
-                        name = profObj.optString("name", ""),
-                        instrument = profObj.optString("instrument", ""),
-                        tuningNotes = profObj.optString("tuningNotes", ""),
-                        photoBase64 = if (profObj.isNull("photoBase64")) null else profObj.optString("photoBase64")
-                    )
-                } else {
-                    MusicianProfile()
-                }
-
-                val bandsList = mutableListOf<BandProfile>()
-                val bandsArr = root.optJSONArray("bands") ?: JSONArray()
-                for (i in 0 until bandsArr.length()) {
-                    val bObj = bandsArr.optJSONObject(i) ?: continue
-                    val vsList = mutableListOf<VsTrackItem>()
-                    val vsArr = bObj.optJSONArray("vsLibrary") ?: JSONArray()
-                    for (j in 0 until vsArr.length()) {
-                        val vObj = vsArr.optJSONObject(j) ?: continue
-                        vsList.add(
-                            VsTrackItem(
-                                id = vObj.optString("id", UUID.randomUUID().toString()),
-                                title = vObj.optString("title", "VS"),
-                                filePath = vObj.optString("filePath", ""),
-                                durationSec = vObj.optDouble("durationSec", 0.0).toFloat(),
-                                formatInfo = vObj.optString("formatInfo", "48 kHz Estéreo")
-                            )
-                        )
-                    }
-
-                    val songsList = mutableListOf<SetlistSong>()
-                    val songsArr = bObj.optJSONArray("songs") ?: JSONArray()
-                    for (j in 0 until songsArr.length()) {
-                        val sObj = songsArr.optJSONObject(j) ?: continue
-                        val syncList = mutableListOf<SyncedLyricLine>()
-                        val syncArr = sObj.optJSONArray("syncedLines") ?: JSONArray()
-                        for (k in 0 until syncArr.length()) {
-                            val lObj = syncArr.optJSONObject(k) ?: continue
-                            syncList.add(
-                                SyncedLyricLine(
-                                    timeSec = lObj.optDouble("timeSec", 0.0).toFloat(),
-                                    text = lObj.optString("text", "")
-                                )
-                            )
-                        }
-                        songsList.add(
-                            SetlistSong(
-                                id = sObj.optString("id", UUID.randomUUID().toString()),
-                                title = sObj.optString("title", ""),
-                                artist = sObj.optString("artist", ""),
-                                bpm = sObj.optDouble("bpm", 120.0).toFloat(),
-                                timeSigNum = sObj.optInt("timeSigNum", 4),
-                                timeSigDen = sObj.optInt("timeSigDen", 4),
-                                keySignature = sObj.optString("keySignature", ""),
-                                spotifyUrl = sObj.optString("spotifyUrl", ""),
-                                vsTrackId = if (sObj.isNull("vsTrackId")) null else sObj.optString("vsTrackId"),
-                                lyricsAndChords = sObj.optString("lyricsAndChords", ""),
-                                syncedLines = syncList
-                            )
-                        )
-                    }
-
-                    bandsList.add(
-                        BandProfile(
-                            id = bObj.optString("id", UUID.randomUUID().toString()),
-                            name = bObj.optString("name", "Banda"),
-                            logoBase64 = if (bObj.isNull("logoBase64")) null else bObj.optString("logoBase64"),
-                            spotifyPlaylistUrl = bObj.optString("spotifyPlaylistUrl", ""),
-                            songs = songsList,
-                            vsLibrary = vsList
-                        )
-                    )
-                }
-
-                StageWorkspace(
-                    profile = profile,
-                    bands = bandsList,
-                    activeBandId = root.optString("activeBandId", bandsList.firstOrNull()?.id ?: ""),
-                    activeSongId = if (root.isNull("activeSongId")) null else root.optString("activeSongId")
-                )
-            } catch (_: Exception) {
-                StageWorkspace()
-            }
-        }
-    }
-}
 
 data class HardwareRouteStatus(
     val isUsbConnected: Boolean,
@@ -283,46 +72,6 @@ data class TunerPreset(
 sealed class VsImportResult {
     data class Success(val track: VsTrackItem) : VsImportResult()
     data class Error(val message: String) : VsImportResult()
-}
-
-object StageParsers {
-    private val sectionRegex = Regex("^\\[(.+?)]$")
-
-    fun extractSections(lyrics: String): List<LyricSection> {
-        if (lyrics.isBlank()) return emptyList()
-        val result = mutableListOf<LyricSection>()
-        lyrics.lines().forEachIndexed { idx, rawLine ->
-            val trimmed = rawLine.trim()
-            val match = sectionRegex.matchEntire(trimmed)
-            if (match != null) {
-                result.add(LyricSection(label = match.groupValues[1], lineIndex = idx))
-            }
-        }
-        return result
-    }
-
-    fun parseLrc(lrcContent: String): List<SyncedLyricLine> {
-        if (lrcContent.isBlank()) return emptyList()
-        val lineRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?](.*)")
-        val parsed = mutableListOf<SyncedLyricLine>()
-        for (raw in lrcContent.lines()) {
-            val match = lineRegex.find(raw.trim()) ?: continue
-            val min = match.groupValues[1].toIntOrNull() ?: 0
-            val sec = match.groupValues[2].toIntOrNull() ?: 0
-            val fracStr = match.groupValues[3]
-            val fracSec = when (fracStr.length) {
-                0 -> 0f
-                1 -> (fracStr.toIntOrNull() ?: 0) / 10f
-                2 -> (fracStr.toIntOrNull() ?: 0) / 100f
-                else -> (fracStr.take(3).toIntOrNull() ?: 0) / 1000f
-            }
-            val text = match.groupValues[4].trim()
-            if (text.isNotEmpty()) {
-                parsed.add(SyncedLyricLine(timeSec = min * 60f + sec + fracSec, text = text))
-            }
-        }
-        return parsed.sortedBy { it.timeSec }
-    }
 }
 
 class RecordingTimelinePlayer {
@@ -555,6 +304,29 @@ object StageStudioExtensions {
         }
     }
 
+    private fun parseLrcInternal(lrcContent: String): List<SyncedLyricLine> {
+        if (lrcContent.isBlank()) return emptyList()
+        val lineRegex = Regex("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?](.*)")
+        val parsed = mutableListOf<SyncedLyricLine>()
+        for (raw in lrcContent.lines()) {
+            val match = lineRegex.find(raw.trim()) ?: continue
+            val min = match.groupValues[1].toIntOrNull() ?: 0
+            val sec = match.groupValues[2].toIntOrNull() ?: 0
+            val fracStr = match.groupValues[3]
+            val fracSec = when (fracStr.length) {
+                0 -> 0f
+                1 -> (fracStr.toIntOrNull() ?: 0) / 10f
+                2 -> (fracStr.toIntOrNull() ?: 0) / 100f
+                else -> (fracStr.take(3).toIntOrNull() ?: 0) / 1000f
+            }
+            val text = match.groupValues[4].trim()
+            if (text.isNotEmpty()) {
+                parsed.add(SyncedLyricLine(timeSec = min * 60f + sec + fracSec, text = text))
+            }
+        }
+        return parsed.sortedBy { it.timeSec }
+    }
+
     suspend fun searchLyricsOnline(title: String, artist: String): List<LyricSearchCandidate> =
         withContext(Dispatchers.IO) {
             val results = mutableListOf<LyricSearchCandidate>()
@@ -581,7 +353,7 @@ object StageStudioExtensions {
                         val artistName = obj.optString("artistName", "")
                         val plain = obj.optString("plainLyrics", "")
                         val syncedRaw = obj.optString("syncedLyrics", "")
-                        val synced = StageParsers.parseLrc(syncedRaw)
+                        val synced = parseLrcInternal(syncedRaw)
                         val effectivePlain = plain.ifBlank {
                             synced.joinToString("\n") { it.text }
                         }
