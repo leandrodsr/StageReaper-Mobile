@@ -21,6 +21,7 @@ public:
     bool startEngine(bool enableInput, bool enableOutput);
     void stopEngine();
     void restartOnDeviceChange();
+    void setPreferredDevices(int inputDeviceId, int outputDeviceId);
 
     void setInputEnabled(bool enabled);
     void setOutputEnabled(bool enabled);
@@ -70,8 +71,8 @@ public:
     // Tom de Referência do Afinador
     void playReferenceTone(float freqHz, float durationSec);
 
-    // Gravação WAV Lock-Free (RingBuffer)
-    void startRecording(bool includeVs, bool includeClick, bool stereo);
+    // Gravação WAV Lock-Free (Matriz: Entrada + VS + Click)
+    void startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo);
     void stopRecording();
     bool isRecording() const { return mIsRecording.load(); }
     int drainRecordingBuffer(int16_t* outBuffer, int maxSamples);
@@ -97,6 +98,8 @@ private:
     void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
     void updateBiquadCoefficients();
     void pushRecordSamples(const int16_t* samples, int count);
+    void pushOutTapStereo(float l, float r);
+    bool popOutTapStereo(float& l, float& r);
 
     struct BiquadState {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
@@ -114,7 +117,9 @@ private:
     std::shared_ptr<oboe::AudioStream> mOutputStream;
     std::shared_ptr<oboe::AudioStream> mInputStream;
 
-    std::atomic<bool> mInputEnabled{true};
+    std::atomic<int> mPreferredInputDeviceId{0};
+    std::atomic<int> mPreferredOutputDeviceId{0};
+    std::atomic<bool> mInputEnabled{false};
     std::atomic<bool> mOutputEnabled{true};
     std::atomic<int> mOutputSampleRate{48000};
     std::atomic<int> mInputSampleRate{48000};
@@ -166,6 +171,8 @@ private:
     std::atomic<bool> mCompEnabled{false};
     std::atomic<bool> mLimiterEnabled{true};
 
+    float mDcPrevIn[2] = {0.0f, 0.0f};
+    float mDcPrevOut[2] = {0.0f, 0.0f};
     BiquadState mHpfFilter[2];
     BiquadState mLowShelf[2];
     BiquadState mMidPeak[2];
@@ -185,10 +192,14 @@ private:
     std::atomic<size_t> mRecWriteIdx{0};
     std::atomic<size_t> mRecReadIdx{0};
     std::atomic<bool> mIsRecording{false};
+    std::atomic<bool> mRecIncludeInput{true};
     std::atomic<bool> mRecIncludeVs{true};
     std::atomic<bool> mRecIncludeClick{false};
     std::atomic<bool> mRecStereo{true};
 
-    std::atomic<float> mLastOutMixL{0.0f};
-    std::atomic<float> mLastOutMixR{0.0f};
+    // Fila circular sample-accurate para monitoração VS/Click -> Gravação (32.768 frames estéreo)
+    static constexpr size_t kOutTapRingSize = 65536;
+    std::vector<float> mOutTapRing;
+    std::atomic<size_t> mOutTapWriteIdx{0};
+    std::atomic<size_t> mOutTapReadIdx{0};
 };
