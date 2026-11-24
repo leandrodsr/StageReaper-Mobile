@@ -2,10 +2,10 @@ package com.stagereaper.console
 
 object NativeAudioBridge {
 
-    const val ROUTE_LR = 0
+    const val ROUTE_MUTE = 0
     const val ROUTE_L = 1
     const val ROUTE_R = 2
-    const val ROUTE_MUTE = 3
+    const val ROUTE_LR = 3
 
     var isLoaded: Boolean = false
         private set
@@ -15,18 +15,18 @@ object NativeAudioBridge {
 
     init {
         try {
-            System.loadLibrary("stagereaper_audio")
+            System.loadLibrary("stagereaper")
             isLoaded = true
-            loadError = null
         } catch (t: Throwable) {
             isLoaded = false
-            loadError = t.message ?: "Falha ao carregar biblioteca nativa"
+            loadError = t.message ?: t.toString()
         }
     }
 
-    // Ciclo de vida e chaves rápidas IN / OUT
-    fun startEngine(enableInput: Boolean = true, enableOutput: Boolean = true): Boolean =
-        if (isLoaded) nativeStartEngine(enableInput, enableOutput) else false
+    fun startEngine(enableInput: Boolean, enableOutput: Boolean): Boolean {
+        if (!isLoaded) return false
+        return nativeStartEngine(enableInput, enableOutput)
+    }
 
     fun stopEngine() {
         if (isLoaded) nativeStopEngine()
@@ -44,19 +44,12 @@ object NativeAudioBridge {
         if (isLoaded) nativeSetOutputEnabled(enabled)
     }
 
-    fun isInputEnabled(): Boolean =
-        if (isLoaded) nativeIsInputEnabled() else false
+    fun isInputEnabled(): Boolean = isLoaded && nativeIsInputEnabled()
+    fun isOutputEnabled(): Boolean = isLoaded && nativeIsOutputEnabled()
+    fun isOutputStreamActive(): Boolean = isLoaded && nativeIsOutputStreamActive()
+    fun isInputStreamActive(): Boolean = isLoaded && nativeIsInputStreamActive()
 
-    fun isOutputEnabled(): Boolean =
-        if (isLoaded) nativeIsOutputEnabled() else false
-
-    fun isOutputStreamActive(): Boolean =
-        if (isLoaded) nativeIsOutputStreamActive() else false
-
-    fun isInputStreamActive(): Boolean =
-        if (isLoaded) nativeIsInputStreamActive() else false
-
-    // Metrônomo (Click)
+    // Metrônomo
     fun setMetronomePlaying(playing: Boolean) {
         if (isLoaded) nativeSetMetronomePlaying(playing)
     }
@@ -69,6 +62,12 @@ object NativeAudioBridge {
         if (isLoaded) nativeSetTimeSignature(numerator, denominator)
     }
 
+    fun setAccentFirstBeat(enabled: Boolean) {
+        if (isLoaded) nativeSetAccentFirstBeat(enabled)
+    }
+
+    fun isAccentFirstBeat(): Boolean = if (isLoaded) nativeIsAccentFirstBeat() else true
+
     fun setClickVolume(volume: Float) {
         if (isLoaded) nativeSetClickVolume(volume)
     }
@@ -77,11 +76,8 @@ object NativeAudioBridge {
         if (isLoaded) nativeSetClickRouting(mode)
     }
 
-    fun getCurrentBeat(): Int =
-        if (isLoaded) nativeGetCurrentBeat() else 0
-
-    fun isMetronomePlaying(): Boolean =
-        if (isLoaded) nativeIsMetronomePlaying() else false
+    fun getCurrentBeat(): Int = if (isLoaded) nativeGetCurrentBeat() else 0
+    fun isMetronomePlaying(): Boolean = isLoaded && nativeIsMetronomePlaying()
 
     // Backing Track / VS
     fun loadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int) {
@@ -116,16 +112,11 @@ object NativeAudioBridge {
         if (isLoaded) nativeSetVsLoop(enabled, startSec, endSec)
     }
 
-    fun getVsPositionSec(): Float =
-        if (isLoaded) nativeGetVsPositionSec() else 0f
+    fun getVsPositionSec(): Float = if (isLoaded) nativeGetVsPositionSec() else 0f
+    fun getVsDurationSec(): Float = if (isLoaded) nativeGetVsDurationSec() else 0f
+    fun isVsPlaying(): Boolean = isLoaded && nativeIsVsPlaying()
 
-    fun getVsDurationSec(): Float =
-        if (isLoaded) nativeGetVsDurationSec() else 0f
-
-    fun isVsPlaying(): Boolean =
-        if (isLoaded) nativeIsVsPlaying() else false
-
-    // Master e DSP da Entrada (VU, Afinador e Gravação)
+    // Master e DSP da Entrada
     fun setMasterVolume(volume: Float) {
         if (isLoaded) nativeSetMasterVolume(volume)
     }
@@ -143,23 +134,12 @@ object NativeAudioBridge {
     }
 
     // Telemetria e Afinador
-    fun getInputLevelDb(): Float =
-        if (isLoaded) nativeGetInputLevelDb() else -96f
-
-    fun getCompressorGrDb(): Float =
-        if (isLoaded) nativeGetCompressorGrDb() else 0f
-
-    fun getDetectedPitchHz(): Float =
-        if (isLoaded) nativeGetDetectedPitchHz() else 0f
-
-    fun getOutputSampleRate(): Int =
-        if (isLoaded) nativeGetOutputSampleRate() else 48000
-
-    fun getInputSampleRate(): Int =
-        if (isLoaded) nativeGetInputSampleRate() else 48000
-
-    fun getInputChannelCount(): Int =
-        if (isLoaded) nativeGetInputChannelCount() else 1
+    fun getInputLevelDb(): Float = if (isLoaded) nativeGetInputLevelDb() else -96f
+    fun getCompressorGrDb(): Float = if (isLoaded) nativeGetCompressorGrDb() else 0f
+    fun getDetectedPitchHz(): Float = if (isLoaded) nativeGetDetectedPitchHz() else 0f
+    fun getOutputSampleRate(): Int = if (isLoaded) nativeGetOutputSampleRate() else 48000
+    fun getInputSampleRate(): Int = if (isLoaded) nativeGetInputSampleRate() else 48000
+    fun getInputChannelCount(): Int = if (isLoaded) nativeGetInputChannelCount() else 2
 
     fun playReferenceTone(freqHz: Float, durationSec: Float = 1.5f) {
         if (isLoaded) nativePlayReferenceTone(freqHz, durationSec)
@@ -174,13 +154,13 @@ object NativeAudioBridge {
         if (isLoaded) nativeStopRecording()
     }
 
-    fun isRecording(): Boolean =
-        if (isLoaded) nativeIsRecording() else false
+    fun isRecording(): Boolean = isLoaded && nativeIsRecording()
 
-    fun drainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int =
-        if (isLoaded) nativeDrainRecordingBuffer(outBuffer, maxSamples) else 0
+    fun drainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int {
+        if (!isLoaded) return 0
+        return nativeDrainRecordingBuffer(outBuffer, maxSamples)
+    }
 
-    // Declarações JNI
     private external fun nativeStartEngine(enableInput: Boolean, enableOutput: Boolean): Boolean
     private external fun nativeStopEngine()
     private external fun nativeRestartOnDeviceChange()
@@ -194,6 +174,8 @@ object NativeAudioBridge {
     private external fun nativeSetMetronomePlaying(playing: Boolean)
     private external fun nativeSetBpm(bpm: Float)
     private external fun nativeSetTimeSignature(numerator: Int, denominator: Int)
+    private external fun nativeSetAccentFirstBeat(enabled: Boolean)
+    private external fun nativeIsAccentFirstBeat(): Boolean
     private external fun nativeSetClickVolume(volume: Float)
     private external fun nativeSetClickRouting(mode: Int)
     private external fun nativeGetCurrentBeat(): Int
