@@ -148,9 +148,14 @@ object StageStudioExtensions {
 
         val usbConnected = usbOutName != null || usbInName != null
         val cleanUsb = (usbOutName ?: usbInName ?: "USB Momix").trim()
-        val inLabel = if (usbConnected) "USB ($cleanUsb)" else "Mic S25"
+        val shortUsbTag = if (cleanUsb.contains("momix", ignoreCase = true)) {
+            "USB Momix"
+        } else {
+            "Áudio USB"
+        }
+        val inLabel = if (usbConnected) shortUsbTag else "Mic S25"
         val outLabel = when {
-            usbConnected -> "USB ($cleanUsb)"
+            usbConnected -> shortUsbTag
             wired -> "Fone P2/USB-C"
             bt -> "Bluetooth"
             else -> "Falante S25"
@@ -171,7 +176,6 @@ object StageStudioExtensions {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return null
 
-        // Formato URI: spotify:track:4cOdK2wGLETKBW3PvgPWqT
         if (trimmed.startsWith("spotify:", ignoreCase = true)) {
             val parts = trimmed.split(":")
             if (parts.size >= 3) {
@@ -184,7 +188,6 @@ object StageStudioExtensions {
             return null
         }
 
-        // Formato Web: https://open.spotify.com/intl-pt/track/...
         val cleanNoLocale = trimmed.replace(Regex("""open\.spotify\.com/intl-[a-zA-Z-]+/"""), "open.spotify.com/")
         val regex = Regex("""open\.spotify\.com/(embed/)?(track|album|playlist|episode)/([a-zA-Z0-9]+)""")
         val match = regex.find(cleanNoLocale) ?: return null
