@@ -693,7 +693,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         isInStreamActive = NativeAudioBridge.isInputStreamActive()
     }
 
-    // Funções unificadas de Start/Pause com suporte a Link VS+Click e Individual
+    // Funções unificadas de Start/Pause com suporte a Link Sincronizado e Individual
     fun startVsWithOptionalCountIn() {
         if (activeVsTrack == null) return
         countInJob?.cancel()
