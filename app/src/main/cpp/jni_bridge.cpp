@@ -93,6 +93,18 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetTimeSignature(
 }
 
 JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetAccentFirstBeat(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+    getEngine()->setAccentFirstBeat(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsAccentFirstBeat(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isAccentFirstBeat() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickVolume(
         JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
     getEngine()->setClickVolume(volume);
