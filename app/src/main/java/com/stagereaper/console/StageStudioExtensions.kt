@@ -42,8 +42,14 @@ import kotlin.math.roundToInt
 data class HardwareRouteStatus(
     val isUsbConnected: Boolean,
     val usbName: String,
+    val usbInputDeviceId: Int,
+    val usbOutputDeviceId: Int,
+    val builtInMicDeviceId: Int,
+    val preferredOutputDeviceId: Int,
+    val outputModeBadge: String,
     val inputLabel: String,
-    val outputLabel: String
+    val outputLabel: String,
+    val bluetoothName: String
 )
 
 data class LyricSearchCandidate(
@@ -190,6 +196,10 @@ object StageStudioExtensions {
                     it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                     (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
         }
+        val builtInMic = inputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC
+        }
+
         val usbOut = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
                     it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
@@ -200,6 +210,18 @@ object StageStudioExtensions {
             it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
         }
 
+        val btOut = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            (it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                                    it.type == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+        }
+
+        val speakerOut = outputs.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        }
+
         val isUsb = usbIn != null || usbOut != null
         val rawUsbName = (usbIn?.productName ?: usbOut?.productName)?.toString()?.trim().orEmpty()
         val cleanUsbName = when {
@@ -207,18 +229,55 @@ object StageStudioExtensions {
             else -> rawUsbName
         }
 
-        val inLabel = if (usbIn != null) "USB Momix" else "Mic S25"
-        val outLabel = when {
-            usbOut != null -> "Saída USB"
-            wiredOut != null -> "Fone P2"
-            else -> "Alto-falante"
+        val rawBtName = btOut?.productName?.toString()?.trim().orEmpty()
+        val cleanBtName = when {
+            rawBtName.isBlank() || rawBtName.equals("SM-S931B", ignoreCase = true) -> "Fone Bluetooth"
+            else -> rawBtName
+        }
+
+        val inLabel = when {
+            usbIn != null -> "USB ($cleanUsbName)"
+            else -> "Desligada (Blindada)"
+        }
+
+        val outBadge: String
+        val outLabel: String
+        val preferredOutId: Int
+
+        when {
+            usbOut != null -> {
+                outBadge = "USB"
+                outLabel = "Saída USB ($cleanUsbName)"
+                preferredOutId = usbOut.id
+            }
+            wiredOut != null -> {
+                outBadge = "Fone"
+                outLabel = "Fone com Fio (P2)"
+                preferredOutId = wiredOut.id
+            }
+            btOut != null -> {
+                outBadge = "BT"
+                outLabel = "Bluetooth ($cleanBtName)"
+                preferredOutId = btOut.id
+            }
+            else -> {
+                outBadge = "S25"
+                outLabel = "Alto-falante S25"
+                preferredOutId = speakerOut?.id ?: 0
+            }
         }
 
         return HardwareRouteStatus(
             isUsbConnected = isUsb,
             usbName = cleanUsbName,
+            usbInputDeviceId = usbIn?.id ?: 0,
+            usbOutputDeviceId = usbOut?.id ?: 0,
+            builtInMicDeviceId = builtInMic?.id ?: 0,
+            preferredOutputDeviceId = preferredOutId,
+            outputModeBadge = outBadge,
             inputLabel = inLabel,
-            outputLabel = outLabel
+            outputLabel = outLabel,
+            bluetoothName = cleanBtName
         )
     }
 
@@ -651,7 +710,7 @@ object StageStudioExtensions {
         FileOutputStream(outFile).use { fos ->
             writeWavHeader(fos, safeRate, channels, 0L)
 
-            while (isActive && (NativeAudioBridge.isRecording() || true)) {
+            while (isActive) {
                 val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
                 if (pulled > 0) {
                     val byteBuf = ByteBuffer.allocate(pulled * 2).order(ByteOrder.LITTLE_ENDIAN)
@@ -662,7 +721,7 @@ object StageStudioExtensions {
                     totalDataBytes += pulled * 2L
                 } else {
                     if (!NativeAudioBridge.isRecording()) break
-                    delay(15L)
+                    delay(12L)
                 }
 
                 val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
