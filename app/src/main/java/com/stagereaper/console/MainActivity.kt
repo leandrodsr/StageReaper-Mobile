@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -21,6 +22,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -32,6 +38,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +60,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -89,6 +98,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -96,7 +106,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,9 +206,36 @@ private fun saveWorkspaceToPrefs(context: Context, ws: StageWorkspace) {
     prefs.edit().putString("workspace_json", ws.toJsonString()).apply()
 }
 
+private fun openSpotifyInApp(context: Context, rawUrl: String) {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isBlank()) return
+    val nativeUri = StageStudioExtensions.toSpotifyNativeUri(trimmed)
+    if (nativeUri != null) {
+        try {
+            val appIntent = Intent(Intent.ACTION_VIEW, Uri.parse(nativeUri)).apply {
+                setPackage("com.spotify.music")
+            }
+            context.startActivity(appIntent)
+            return
+        } catch (_: Exception) {
+        }
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(nativeUri)))
+            return
+        } catch (_: Exception) {
+        }
+    }
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)))
+    } catch (_: Exception) {
+    }
+}
+
 @Composable
 fun StageReaperApp(onExitApp: () -> Unit) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
 
     var workspace by remember { mutableStateOf(loadWorkspaceFromPrefs(context)) }
@@ -232,6 +271,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: 120f) }
     var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: 4) }
     var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: 4) }
+    var accentFirstBeat by remember { mutableStateOf(true) }
     var currentBeat by remember { mutableIntStateOf(0) }
     var clickVolume by remember { mutableFloatStateOf(0.85f) }
     var clickRouting by remember { mutableIntStateOf(NativeAudioBridge.ROUTE_LR) }
@@ -286,6 +326,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 PackageManager.PERMISSION_GRANTED
         inputEnabled = hasMic
         NativeAudioBridge.startEngine(enableInput = hasMic, enableOutput = true)
+        NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
         NativeAudioBridge.setClickRouting(clickRouting)
         NativeAudioBridge.setVsRouting(vsRouting)
         NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
@@ -476,219 +517,250 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     .background(CardDark)
                     .statusBarsPadding()
             ) {
-                // CABEÇALHO HIERÁRQUICO: BANDA À ESQUERDA | PERFIL DO MÚSICO + HW + SAIR À DIREITA
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // BLOCO ESQUERDO: LOGO E NOME DA BANDA
+                if (isLandscape) {
+                    // MODO DEITADO (PAISAGEM): CABEÇALHO ULTRA-COMPACTO EM 1 LINHA PARA LIBERAR A TELA
+                    LandscapeCompactHeader(
+                        activeBand = activeBand,
+                        bandLogoBitmap = bandLogoBitmap,
+                        profileName = workspace.profile.name,
+                        avatarBitmap = avatarBitmap,
+                        hwStatus = hwStatus,
+                        inputEnabled = inputEnabled,
+                        outputEnabled = outputEnabled,
+                        isInStreamActive = isInStreamActive,
+                        isOutStreamActive = isOutStreamActive,
+                        inputLevelDb = inputLevelDb,
+                        onOpenBands = { showBandsDialog = true },
+                        onOpenProfile = { showProfileDialog = true },
+                        onOpenHardware = { showHardwareDialog = true },
+                        onToggleInput = {
+                            val next = !inputEnabled
+                            inputEnabled = next
+                            NativeAudioBridge.setInputEnabled(next)
+                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                        },
+                        onToggleOutput = {
+                            val next = !outputEnabled
+                            outputEnabled = next
+                            NativeAudioBridge.setOutputEnabled(next)
+                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                        },
+                        onExitApp = onExitApp
+                    )
+                } else {
+                    // MODO RETRATO: CABEÇALHO HIERÁRQUICO + BARRA DE MONITORAMENTO COMPLETA
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showBandsDialog = true }
-                            .padding(end = 6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(CardElevated)
-                                .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (bandLogoBitmap != null) {
-                                Image(
-                                    bitmap = bandLogoBitmap,
-                                    contentDescription = "Logo da banda",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                val bandTag = (activeBand?.name ?: "SR")
-                                    .trim()
-                                    .split(" ")
-                                    .filter { it.isNotBlank() }
-                                    .take(2)
-                                    .joinToString("") { it.take(1).uppercase() }
-                                    .ifBlank { "SR" }
-                                Text(
-                                    text = bandTag,
-                                    color = AccentGreen,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(8.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = null,
-                                    tint = AccentGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                text = "Minhas Bandas",
-                                color = TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // BLOCO DIREITO: PÍLULA DO MÚSICO + HARDWARE + SAIR
-                    Row(
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        val firstName = workspace.profile.name.trim()
-                            .substringBefore(" ")
-                            .ifBlank { "Perfil" }
-                        val initials = workspace.profile.name.trim()
-                            .split(" ")
-                            .filter { it.isNotBlank() }
-                            .take(2)
-                            .joinToString("") { it.take(1).uppercase() }
-                            .ifBlank { "+" }
-
-                        Surface(
-                            onClick = { showProfileDialog = true },
-                            shape = RoundedCornerShape(20.dp),
-                            color = CardElevated,
-                            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showBandsDialog = true }
+                                .padding(end = 6.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 3.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CardElevated)
+                                    .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .background(CardDark),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (avatarBitmap != null) {
-                                        Image(
-                                            bitmap = avatarBitmap,
-                                            contentDescription = "Perfil",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = initials,
-                                            color = AccentCyan,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp
-                                        )
-                                    }
+                                if (bandLogoBitmap != null) {
+                                    Image(
+                                        bitmap = bandLogoBitmap,
+                                        contentDescription = "Logo da banda",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    val bandTag = (activeBand?.name ?: "SR")
+                                        .trim()
+                                        .split(" ")
+                                        .filter { it.isNotBlank() }
+                                        .take(2)
+                                        .joinToString("") { it.take(1).uppercase() }
+                                        .ifBlank { "SR" }
+                                    Text(
+                                        text = bandTag,
+                                        color = AccentGreen,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp
+                                    )
                                 }
-                                Spacer(modifier = Modifier.width(5.dp))
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = AccentGreen,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Text(
-                                    text = firstName,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
+                                    text = "Minhas Bandas",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
 
-                        Surface(
-                            onClick = { showHardwareDialog = true },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (hwStatus.isUsbConnected) AccentGreen.copy(alpha = 0.18f) else CardElevated,
-                            border = BorderStroke(
-                                1.dp,
-                                if (hwStatus.isUsbConnected) AccentGreen else BorderSubtle
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = if (hwStatus.isUsbConnected) "USB" else "S25",
-                                color = if (hwStatus.isUsbConnected) AccentGreen else TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
-                        }
+                            val firstName = workspace.profile.name.trim()
+                                .substringBefore(" ")
+                                .ifBlank { "Perfil" }
+                            val initials = workspace.profile.name.trim()
+                                .split(" ")
+                                .filter { it.isNotBlank() }
+                                .take(2)
+                                .joinToString("") { it.take(1).uppercase() }
+                                .ifBlank { "+" }
 
-                        Surface(
-                            onClick = onExitApp,
-                            shape = RoundedCornerShape(8.dp),
-                            color = AccentRed.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = "Sair",
-                                color = AccentRed,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                            )
+                            Surface(
+                                onClick = { showProfileDialog = true },
+                                shape = RoundedCornerShape(20.dp),
+                                color = CardElevated,
+                                border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 3.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(CardDark),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (avatarBitmap != null) {
+                                            Image(
+                                                bitmap = avatarBitmap,
+                                                contentDescription = "Perfil",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = initials,
+                                                color = AccentCyan,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = firstName,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showHardwareDialog = true },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (hwStatus.isUsbConnected) AccentGreen.copy(alpha = 0.18f) else CardElevated,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hwStatus.isUsbConnected) AccentGreen else BorderSubtle
+                                )
+                            ) {
+                                Text(
+                                    text = if (hwStatus.isUsbConnected) "USB" else "S25",
+                                    color = if (hwStatus.isUsbConnected) AccentGreen else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
+
+                            Surface(
+                                onClick = onExitApp,
+                                shape = RoundedCornerShape(8.dp),
+                                color = AccentRed.copy(alpha = 0.15f),
+                                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "Sair",
+                                    color = AccentRed,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
-                }
 
-                // BARRA FIXA DE MONITORAMENTO GLOBAL (VU METER LARGO MESMO EM RETRATO)
-                GlobalMonitoringBar(
-                    hwStatus = hwStatus,
-                    inputEnabled = inputEnabled,
-                    outputEnabled = outputEnabled,
-                    isInStreamActive = isInStreamActive,
-                    isOutStreamActive = isOutStreamActive,
-                    inputLevelDb = inputLevelDb,
-                    onToggleInput = {
-                        val next = !inputEnabled
-                        inputEnabled = next
-                        NativeAudioBridge.setInputEnabled(next)
-                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
-                    },
-                    onToggleOutput = {
-                        val next = !outputEnabled
-                        outputEnabled = next
-                        NativeAudioBridge.setOutputEnabled(next)
-                        isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                    },
-                    onOpenHardware = { showHardwareDialog = true }
-                )
+                    GlobalMonitoringBar(
+                        hwStatus = hwStatus,
+                        inputEnabled = inputEnabled,
+                        outputEnabled = outputEnabled,
+                        isInStreamActive = isInStreamActive,
+                        isOutStreamActive = isOutStreamActive,
+                        inputLevelDb = inputLevelDb,
+                        onToggleInput = {
+                            val next = !inputEnabled
+                            inputEnabled = next
+                            NativeAudioBridge.setInputEnabled(next)
+                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                        },
+                        onToggleOutput = {
+                            val next = !outputEnabled
+                            outputEnabled = next
+                            NativeAudioBridge.setOutputEnabled(next)
+                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                        },
+                        onOpenHardware = { showHardwareDialog = true }
+                    )
+                }
 
                 if (!NativeAudioBridge.isLoaded) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(AccentRed.copy(alpha = 0.22f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "Erro no motor de áudio C++: ${NativeAudioBridge.loadError ?: "biblioteca não carregada"}",
+                            text = "Erro motor C++: ${NativeAudioBridge.loadError ?: "biblioteca não carregada"}",
                             color = AccentRed,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 } else if (statusToastBanner != null) {
@@ -696,13 +768,15 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(AccentCyan.copy(alpha = 0.16f))
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = statusToastBanner!!,
                             color = AccentCyan,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -713,6 +787,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         bottomBar = {
             StageBottomNavBar(
                 selectedIndex = currentTab,
+                compact = isLandscape,
                 onSelectTab = { currentTab = it }
             )
         }
@@ -739,6 +814,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         bpm = bpm,
                         timeSigNum = timeSigNum,
                         timeSigDen = timeSigDen,
+                        accentFirstBeat = accentFirstBeat,
                         currentBeat = currentBeat,
                         clickVolume = clickVolume,
                         clickRouting = clickRouting,
@@ -757,6 +833,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             val next = !isMetronomePlaying
                             isMetronomePlaying = next
                             NativeAudioBridge.setMetronomePlaying(next)
+                        },
+                        onToggleAccentFirstBeat = {
+                            val next = !accentFirstBeat
+                            accentFirstBeat = next
+                            NativeAudioBridge.setAccentFirstBeat(next)
                         },
                         onChangeBpm = { newBpm ->
                             val clamped = newBpm.coerceIn(30f, 300f)
@@ -942,6 +1023,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             updateWorkspace(workspace.copy(activeSongId = song.id))
                             currentTab = 0
                         },
+                        onQuickLoadVs = { song ->
+                            updateWorkspace(workspace.copy(activeSongId = song.id))
+                            currentTab = 0
+                            statusToastBanner = "Carregado no Palco: ${song.title}"
+                        },
+                        onQuickOpenSpotify = { song ->
+                            val targetUrl = song.spotifyUrl.takeIf { it.isNotBlank() }
+                                ?: activeBand?.spotifyPlaylistUrl.orEmpty()
+                            if (targetUrl.isNotBlank()) {
+                                openSpotifyInApp(context, targetUrl)
+                            }
+                        },
                         onNewSong = {
                             isCreatingNewSong = true
                             editingSong = SetlistSong(title = "", artist = "")
@@ -965,6 +1058,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
                     4 -> GravarTab(
                         hwStatus = hwStatus,
+                        inputEnabled = inputEnabled,
+                        isInStreamActive = isInStreamActive,
+                        inputLevelDb = inputLevelDb,
                         isRecording = isRecording,
                         recElapsedSec = recElapsedSec,
                         recIncludeVs = recIncludeVs,
@@ -981,6 +1077,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 scope.launch {
                                     recordingJob?.join()
                                     recordingsList = StageStudioExtensions.listRecordings(context)
+                                    statusToastBanner = "Gravação salva na cabine!"
                                 }
                             } else {
                                 if (!inputEnabled) {
@@ -1201,6 +1298,211 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 }
 
 @Composable
+private fun LandscapeCompactHeader(
+    activeBand: BandProfile?,
+    bandLogoBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    profileName: String,
+    avatarBitmap: androidx.compose.ui.graphics.ImageBitmap?,
+    hwStatus: HardwareRouteStatus,
+    inputEnabled: Boolean,
+    outputEnabled: Boolean,
+    isInStreamActive: Boolean,
+    isOutStreamActive: Boolean,
+    inputLevelDb: Float,
+    onOpenBands: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenHardware: () -> Unit,
+    onToggleInput: () -> Unit,
+    onToggleOutput: () -> Unit,
+    onExitApp: () -> Unit
+) {
+    val normLevel = ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f)
+    val barColor = when {
+        !inputEnabled || !isInStreamActive -> TextSecondary.copy(alpha = 0.3f)
+        inputLevelDb > -3f -> AccentRed
+        inputLevelDb > -12f -> AccentAmber
+        else -> AccentGreen
+    }
+    val inButtonColor = when {
+        !inputEnabled -> TextSecondary
+        isInStreamActive -> AccentCyan
+        else -> AccentAmber
+    }
+    val outButtonColor = when {
+        !outputEnabled -> AccentRed
+        isOutStreamActive -> AccentGreen
+        else -> AccentAmber
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Banda compacta
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { onOpenBands() }
+                .padding(end = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(CardElevated)
+                    .border(1.dp, AccentGreen, RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bandLogoBitmap != null) {
+                    Image(
+                        bitmap = bandLogoBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = (activeBand?.name ?: "SR").take(2).uppercase(),
+                        color = AccentGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = activeBand?.name?.ifBlank { "Banda" } ?: "Banda",
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = AccentGreen,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        // IN + VU compactos no meio
+        Surface(
+            onClick = onToggleInput,
+            shape = RoundedCornerShape(6.dp),
+            color = if (inputEnabled) inButtonColor.copy(alpha = 0.16f) else CardElevated,
+            border = BorderStroke(1.dp, if (inputEnabled) inButtonColor else BorderSubtle)
+        ) {
+            Text(
+                text = if (!inputEnabled) "IN:OFF" else if (!isInStreamActive) "IN:Erro" else "IN",
+                color = inButtonColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(CardElevated)
+                .clickable { onOpenHardware() }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
+                    .fillMaxHeight()
+                    .background(barColor)
+            )
+        }
+
+        Surface(
+            onClick = onToggleOutput,
+            shape = RoundedCornerShape(6.dp),
+            color = outButtonColor.copy(alpha = 0.18f),
+            border = BorderStroke(1.dp, outButtonColor)
+        ) {
+            Text(
+                text = if (!outputEnabled) "MUDO" else if (!isOutStreamActive) "OUT:OFF" else "OUT",
+                color = outButtonColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        // Perfil + HW + Sair compactos
+        Surface(
+            onClick = onOpenProfile,
+            shape = RoundedCornerShape(14.dp),
+            color = CardElevated,
+            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.6f))
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                if (avatarBitmap != null) {
+                    Image(
+                        bitmap = avatarBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = profileName.trim().substringBefore(" ").ifBlank { "Perfil" },
+                    color = TextPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+
+        Surface(
+            onClick = onOpenHardware,
+            shape = RoundedCornerShape(6.dp),
+            color = if (hwStatus.isUsbConnected) AccentGreen.copy(alpha = 0.18f) else CardElevated,
+            border = BorderStroke(1.dp, if (hwStatus.isUsbConnected) AccentGreen else BorderSubtle)
+        ) {
+            Text(
+                text = if (hwStatus.isUsbConnected) "USB" else "S25",
+                color = if (hwStatus.isUsbConnected) AccentGreen else TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        Surface(
+            onClick = onExitApp,
+            shape = RoundedCornerShape(6.dp),
+            color = AccentRed.copy(alpha = 0.15f),
+            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+        ) {
+            Text(
+                text = "Sair",
+                color = AccentRed,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun GlobalMonitoringBar(
     hwStatus: HardwareRouteStatus,
     inputEnabled: Boolean,
@@ -1387,6 +1689,7 @@ private fun EmptyWorkspaceWelcome(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PalcoTab(
     activeBand: BandProfile?,
@@ -1397,6 +1700,7 @@ private fun PalcoTab(
     bpm: Float,
     timeSigNum: Int,
     timeSigDen: Int,
+    accentFirstBeat: Boolean,
     currentBeat: Int,
     clickVolume: Float,
     clickRouting: Int,
@@ -1412,6 +1716,7 @@ private fun PalcoTab(
     loopStartSec: Float,
     loopEndSec: Float,
     onToggleMetronome: () -> Unit,
+    onToggleAccentFirstBeat: () -> Unit,
     onChangeBpm: (Float) -> Unit,
     onChangeTimeSig: (Int, Int) -> Unit,
     onChangeClickVolume: (Float) -> Unit,
@@ -1430,6 +1735,7 @@ private fun PalcoTab(
 ) {
     var tapTimes by remember { mutableStateOf(listOf<Long>()) }
     var karaokeMode by remember { mutableStateOf(true) }
+    var showTimeSigSubmenu by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     val effectiveSpotifyUrl = activeSong?.spotifyUrl?.takeIf { it.isNotBlank() }
@@ -1448,7 +1754,7 @@ private fun PalcoTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // CARD 1: METRÔNOMO & ROTEAMENTO CLICK
+        // CARD 1: METRÔNOMO COM ACENTO 1 ON/OFF E SUBMENU DE COMPASSOS SIMPLES/COMPOSTOS
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1462,29 +1768,131 @@ private fun PalcoTab(
                     fontSize = 12.sp,
                     maxLines = 1
                 )
-                Spacer(modifier = Modifier.width(8.dp))
-                val sigs = listOf(4 to 4, 3 to 4, 6 to 8, 5 to 4, 7 to 8)
+
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    sigs.forEach { (n, d) ->
-                        val selected = timeSigNum == n && timeSigDen == d
-                        Surface(
-                            onClick = { onChangeTimeSig(n, d) },
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                    // Chave Acento Tempo 1 ON/OFF
+                    Surface(
+                        onClick = onToggleAccentFirstBeat,
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (accentFirstBeat) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (accentFirstBeat) AccentAmber else BorderSubtle)
+                    ) {
+                        Text(
+                            text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
+                            color = if (accentFirstBeat) AccentAmber else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    // Botão Submenu de Compassos
+                    Surface(
+                        onClick = { showTimeSigSubmenu = !showTimeSigSubmenu },
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (showTimeSigSubmenu) AccentCyan else AccentCyan.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, AccentCyan)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "$n/$d",
-                                color = if (selected) AccentCyan else TextSecondary,
+                                text = "Compasso: $timeSigNum/$timeSigDen",
+                                color = if (showTimeSigSubmenu) Color.Black else AccentCyan,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                maxLines = 1
                             )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = if (showTimeSigSubmenu) Color.Black else AccentCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showTimeSigSubmenu) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0B1115))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Compassos Simples",
+                        color = AccentCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val simpleSigs = listOf(2 to 4, 3 to 4, 4 to 4, 5 to 4, 7 to 4)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        simpleSigs.forEach { (n, d) ->
+                            val selected = timeSigNum == n && timeSigDen == d
+                            Surface(
+                                onClick = {
+                                    onChangeTimeSig(n, d)
+                                    showTimeSigSubmenu = false
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) AccentCyan else CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                            ) {
+                                Text(
+                                    text = "$n/$d",
+                                    color = if (selected) Color.Black else TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Compassos Compostos & Ímpares",
+                        color = AccentGreen,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val compoundSigs = listOf(6 to 8, 9 to 8, 12 to 8, 5 to 8, 7 to 8)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        compoundSigs.forEach { (n, d) ->
+                            val selected = timeSigNum == n && timeSigDen == d
+                            Surface(
+                                onClick = {
+                                    onChangeTimeSig(n, d)
+                                    showTimeSigSubmenu = false
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) AccentGreen else CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                            ) {
+                                Text(
+                                    text = "$n/$d",
+                                    color = if (selected) Color.Black else TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1501,8 +1909,9 @@ private fun PalcoTab(
             ) {
                 for (b in 1..timeSigNum) {
                     val active = isMetronomePlaying && currentBeat == b
+                    val isAccentedBeat1 = b == 1 && accentFirstBeat
                     val ledColor = when {
-                        active && b == 1 -> AccentAmber
+                        active && isAccentedBeat1 -> AccentAmber
                         active -> AccentGreen
                         else -> CardElevated
                     }
@@ -1514,7 +1923,7 @@ private fun PalcoTab(
                             .background(ledColor)
                             .border(
                                 1.5.dp,
-                                if (b == 1) AccentAmber.copy(alpha = 0.6f) else BorderSubtle,
+                                if (isAccentedBeat1) AccentAmber.copy(alpha = 0.7f) else BorderSubtle,
                                 CircleShape
                             ),
                         contentAlignment = Alignment.Center
@@ -1728,7 +2137,7 @@ private fun PalcoTab(
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.95f)
                 ) {
                     Text(
                         text = "Count-In",
@@ -1748,12 +2157,17 @@ private fun PalcoTab(
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1.15f)
                 ) {
+                    val loopLabel = if (loopEnabled) {
+                        "${StageStudioExtensions.formatDuration(loopStartSec)}-${StageStudioExtensions.formatDuration(loopEndSec)}"
+                    } else {
+                        "Loop A-B"
+                    }
                     Text(
-                        text = if (loopEnabled) "Loop ON" else "Loop A-B",
+                        text = loopLabel,
                         color = if (loopEnabled) AccentAmber else TextPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1
                     )
@@ -1818,7 +2232,7 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 3: WIDGET OFICIAL DO SPOTIFY (ALTURA COMPACTA SEM FAIXA PRETA)
+        // CARD 3: WIDGET SPOTIFY + ABERTURA DIRETA NO APP OFICIAL
         SpotifyReferenceCard(
             spotifyUrl = effectiveSpotifyUrl,
             sourceLabel = spotifySourceLabel,
@@ -1984,7 +2398,7 @@ private fun SpotifyReferenceCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "WIDGET SPOTIFY",
+                    text = "SPOTIFY REFERÊNCIA",
                     color = AccentGreen,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
@@ -2018,34 +2432,28 @@ private fun SpotifyReferenceCard(
                     Surface(
                         onClick = { playerExpanded = !playerExpanded },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else AccentGreen,
-                        border = if (playerExpanded) BorderStroke(1.dp, AccentRed) else null
+                        color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else CardElevated,
+                        border = BorderStroke(1.dp, if (playerExpanded) AccentRed else BorderSubtle)
                     ) {
                         Text(
-                            text = if (playerExpanded) "Ocultar" else "Widget",
-                            color = if (playerExpanded) AccentRed else Color.Black,
+                            text = if (playerExpanded) "Ocultar" else "Prévia",
+                            color = if (playerExpanded) AccentRed else TextPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                         )
                     }
                 }
 
                 if (spotifyUrl.isNotBlank()) {
                     Surface(
-                        onClick = {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUrl)))
-                            } catch (_: Exception) {
-                            }
-                        },
+                        onClick = { openSpotifyInApp(context, spotifyUrl) },
                         shape = RoundedCornerShape(8.dp),
-                        color = CardElevated,
-                        border = BorderStroke(1.dp, BorderSubtle)
+                        color = AccentGreen
                     ) {
                         Text(
-                            text = "App",
-                            color = TextPrimary,
+                            text = "Abrir Completo",
+                            color = Color.Black,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
@@ -2355,140 +2763,235 @@ private fun SetlistTab(
     band: BandProfile?,
     activeSongId: String?,
     onSelectSong: (SetlistSong) -> Unit,
+    onQuickLoadVs: (SetlistSong) -> Unit,
+    onQuickOpenSpotify: (SetlistSong) -> Unit,
     onNewSong: () -> Unit,
     onEditSong: (SetlistSong) -> Unit,
     onImportVs: () -> Unit
 ) {
     if (band == null) return
+    var searchQuery by remember { mutableStateOf("") }
 
-    Column(
+    val filteredSongs = remember(band.songs, searchQuery) {
+        if (searchQuery.isBlank()) {
+            band.songs
+        } else {
+            val q = searchQuery.trim().lowercase(Locale.getDefault())
+            band.songs.filter {
+                it.title.lowercase(Locale.getDefault()).contains(q) ||
+                        it.artist.lowercase(Locale.getDefault()).contains(q)
+            }
+        }
+    }
+
+    // TUDO DENTRO DO LAZYCOLUMN PARA ROLAR LIVREMENTE EM RETRATO E PAISAGEM SEM CORTAR
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(horizontal = 12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "SETLIST • ${band.name.uppercase()}",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "Toque na música para carregar no Palco",
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-            }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "SETLIST • ${band.name.uppercase()} (${band.songs.size})",
+                            color = AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Toque na música para abrir no Palco ou use os atalhos",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
 
-            Button(
-                onClick = onNewSong,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Música", fontWeight = FontWeight.Bold)
+                    Button(
+                        onClick = onNewSong,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Música", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (band.songs.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                "Buscar música ou artista no setlist...",
+                                color = TextSecondary.copy(alpha = 0.7f),
+                                fontSize = 13.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentCyan,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
         if (band.songs.isEmpty()) {
-            ConsoleCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Nenhuma música neste setlist ainda.",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Adicione as músicas do show com BPM, tom, Spotify, letra online e VS.",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
-                        onClick = onImportVs,
-                        border = BorderStroke(1.dp, AccentCyan),
-                        shape = RoundedCornerShape(10.dp)
+            item {
+                ConsoleCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Importar Backing Track (.MP3 / .WAV)", color = AccentCyan)
+                        Text(
+                            text = "Nenhuma música neste setlist ainda.",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Adicione as músicas do show com BPM, tom, Spotify, letra online e VS.",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onImportVs,
+                            border = BorderStroke(1.dp, AccentCyan),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Importar Backing Track (.MP3 / .WAV)", color = AccentCyan)
+                        }
                     }
                 }
             }
+        } else if (filteredSongs.isEmpty()) {
+            item {
+                ConsoleCard {
+                    Text(
+                        text = "Nenhuma música encontrada para \"$searchQuery\".",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(band.songs, key = { it.id }) { song ->
-                    val isSelected = song.id == activeSongId
-                    val linkedVs = band.vsLibrary.firstOrNull { it.id == song.vsTrackId }
-                    Surface(
-                        onClick = { onSelectSong(song) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) CardElevated else CardDark,
-                        border = BorderStroke(1.5.dp, if (isSelected) AccentGreen else BorderSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title.ifBlank { "Sem título" },
-                                    color = if (isSelected) AccentGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                val meta = listOfNotNull(
-                                    song.artist.takeIf { it.isNotBlank() },
-                                    "${song.bpm.toInt()} BPM",
-                                    "${song.timeSigNum}/${song.timeSigDen}",
-                                    song.keySignature.takeIf { it.isNotBlank() }
-                                ).joinToString(" • ")
-                                Text(text = meta, color = TextSecondary, fontSize = 12.sp)
+            items(filteredSongs, key = { it.id }) { song ->
+                val isSelected = song.id == activeSongId
+                val linkedVs = band.vsLibrary.firstOrNull { it.id == song.vsTrackId }
+                val hasSpotify = song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()
 
-                                Row(
-                                    modifier = Modifier
-                                        .padding(top = 6.dp)
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (linkedVs != null) {
-                                        BadgePill("VS: ${linkedVs.title}", AccentCyan)
-                                    }
-                                    if (song.spotifyUrl.isNotBlank()) {
-                                        BadgePill("Spotify", AccentGreen)
-                                    }
-                                    if (song.syncedLines.isNotEmpty()) {
-                                        BadgePill("Karaokê", AccentAmber)
-                                    } else if (song.lyricsAndChords.isNotBlank()) {
-                                        BadgePill("Letra", TextSecondary)
+                Surface(
+                    onClick = { onSelectSong(song) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) CardElevated else CardDark,
+                    border = BorderStroke(1.5.dp, if (isSelected) AccentGreen else BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = song.title.ifBlank { "Sem título" },
+                                color = if (isSelected) AccentGreen else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val meta = listOfNotNull(
+                                song.artist.takeIf { it.isNotBlank() },
+                                "${song.bpm.toInt()} BPM",
+                                "${song.timeSigNum}/${song.timeSigDen}",
+                                song.keySignature.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ")
+                            Text(text = meta, color = TextSecondary, fontSize = 12.sp)
+
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (linkedVs != null) {
+                                    Surface(
+                                        onClick = { onQuickLoadVs(song) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = AccentCyan.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, AccentCyan)
+                                    ) {
+                                        Text(
+                                            text = "▶ VS: ${linkedVs.title}",
+                                            color = AccentCyan,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
                                 }
+                                if (hasSpotify) {
+                                    Surface(
+                                        onClick = { onQuickOpenSpotify(song) },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = AccentGreen.copy(alpha = 0.2f),
+                                        border = BorderStroke(1.dp, AccentGreen)
+                                    ) {
+                                        Text(
+                                            text = "Spotify",
+                                            color = AccentGreen,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (song.syncedLines.isNotEmpty()) {
+                                    BadgePill("Karaokê", AccentAmber)
+                                } else if (song.lyricsAndChords.isNotBlank()) {
+                                    BadgePill("Letra", TextSecondary)
+                                }
                             }
+                        }
 
-                            IconButton(onClick = { onEditSong(song) }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Editar", tint = TextSecondary)
-                            }
+                        IconButton(onClick = { onEditSong(song) }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Editar", tint = TextSecondary)
                         }
                     }
                 }
@@ -2749,6 +3252,9 @@ private fun AfinadorTab(
 @Composable
 private fun GravarTab(
     hwStatus: HardwareRouteStatus,
+    inputEnabled: Boolean,
+    isInStreamActive: Boolean,
+    inputLevelDb: Float,
     isRecording: Boolean,
     recElapsedSec: Int,
     recIncludeVs: Boolean,
@@ -2767,6 +3273,30 @@ private fun GravarTab(
     var isPlayerPlaying by remember { mutableStateOf(false) }
     var playerPosMs by remember { mutableIntStateOf(0) }
     var playerDurMs by remember { mutableIntStateOf(0) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "tally_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "rec_alpha"
+    )
+
+    val normLevel = ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f)
+    val meterColor = when {
+        !inputEnabled || !isInStreamActive -> TextSecondary.copy(alpha = 0.3f)
+        inputLevelDb > -3f -> AccentRed
+        inputLevelDb > -12f -> AccentAmber
+        else -> AccentGreen
+    }
+
+    val hours = recElapsedSec / 3600
+    val mins = (recElapsedSec % 3600) / 60
+    val secs = recElapsedSec % 60
+    val studioClock = String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
 
     DisposableEffect(Unit) {
         onDispose { player.stop() }
@@ -2788,37 +3318,157 @@ private fun GravarTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ConsoleCard {
-            Text(
-                text = "GRAVADOR WAV",
-                color = AccentCyan,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
-            )
-            Text(
-                text = "Origem principal: ${hwStatus.inputLabel} (sem retorno duplicado no fone)",
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // CABINE DE GRAVAÇÃO INTERATIVA
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardDark,
+            border = BorderStroke(
+                width = if (isRecording) 2.dp else 1.dp,
+                color = if (isRecording) AccentRed else BorderSubtle
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                listOf(true to "Estéreo (Mantém L/R)", false to "Rascunho Mono").forEach { (st, label) ->
-                    val selected = recStereo == st
+                // TALLY LIGHT ("NO AR / REC") + STATUS
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .alpha(if (isRecording) pulseAlpha else 0.4f)
+                                .clip(CircleShape)
+                                .background(if (isRecording) AccentRed else TextSecondary)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isRecording) "NO AR • GRAVANDO" else "CABINE PRONTA",
+                            color = if (isRecording) AccentRed else AccentCyan,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    BadgePill(
+                        text = "${hwStatus.inputLabel} • ${if (recStereo) "ESTÉREO" else "MONO"}",
+                        color = if (isRecording) AccentRed else AccentGreen
+                    )
+                }
+
+                // VISOR DIGITAL DE ESTÚDIO + MEDIDOR DE SINAL AO VIVO
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF080C0F))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = studioClock,
+                        color = if (isRecording) AccentRed else TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 34.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("NÍVEL DE CAPTURA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (inputEnabled && isInStreamActive) {
+                                String.format(Locale.US, "%.1f dB", inputLevelDb)
+                            } else "SEM SINAL",
+                            color = meterColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(CardElevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
+                                .fillMaxHeight()
+                                .background(meterColor)
+                        )
+                    }
+                }
+
+                // CHAVES DE ROTEAMENTO DA GRAVAÇÃO
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(true to "Estéreo (L/R)", false to "Rascunho Mono").forEach { (st, label) ->
+                        val selected = recStereo == st
+                        Surface(
+                            onClick = { if (!isRecording) onToggleStereo(st) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) AccentCyan else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Surface(
-                        onClick = { if (!isRecording) onToggleStereo(st) },
+                        onClick = { if (!isRecording) onToggleIncludeVs() },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                        border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
+                        color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = label,
-                            color = if (selected) AccentCyan else TextPrimary,
+                            text = if (recIncludeVs) "✓ Gravar + VS" else "+ Incluir VS",
+                            color = if (recIncludeVs) AccentGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { if (!isRecording) onToggleIncludeClick() },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (recIncludeClick) "✓ Gravar + Click" else "+ Incluir Click",
+                            color = if (recIncludeClick) AccentAmber else TextSecondary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
@@ -2826,71 +3476,37 @@ private fun GravarTab(
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                // BOTÃO DE TRANSPORTE INTERATIVO ESTILO CONSOLE
                 Surface(
-                    onClick = { if (!isRecording) onToggleIncludeVs() },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                    border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
-                    modifier = Modifier.weight(1f)
+                    onClick = onToggleRecord,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isRecording) AccentRed else AccentGreen,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
                 ) {
-                    Text(
-                        text = if (recIncludeVs) "✓ Gravar + VS" else "+ Incluir VS",
-                        color = if (recIncludeVs) AccentGreen else TextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .alpha(if (isRecording) pulseAlpha else 1f)
+                                .clip(if (isRecording) RoundedCornerShape(3.dp) else CircleShape)
+                                .background(Color.Black)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (isRecording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
+                            color = Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                    }
                 }
-
-                Surface(
-                    onClick = { if (!isRecording) onToggleIncludeClick() },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
-                    border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = if (recIncludeClick) "✓ Gravar + Click" else "+ Incluir Click",
-                        color = if (recIncludeClick) AccentAmber else TextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Button(
-                onClick = onToggleRecord,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRecording) AccentRed else AccentGreen,
-                    contentColor = Color.Black
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-            ) {
-                Text(
-                    text = if (isRecording) {
-                        "PARAR GRAVAÇÃO  •  ${StageStudioExtensions.formatDuration(recElapsedSec.toFloat())}"
-                    } else {
-                        "INICIAR GRAVAÇÃO"
-                    },
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp
-                )
             }
         }
 
@@ -4246,6 +4862,7 @@ private fun StageTextField(
 @Composable
 private fun StageBottomNavBar(
     selectedIndex: Int,
+    compact: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
     val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar")
@@ -4257,84 +4874,102 @@ private fun StageBottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
+                .padding(vertical = if (compact) 3.dp else 6.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEachIndexed { idx, label ->
                 val selected = selectedIndex == idx
                 val tint = if (selected) AccentCyan else TextSecondary
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelectTab(idx) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Box(
+                if (compact) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        contentAlignment = Alignment.Center
+                            .clickable { onSelectTab(idx) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            when (idx) {
-                                0 -> {
-                                    val path = androidx.compose.ui.graphics.Path().apply {
-                                        moveTo(size.width * 0.25f, size.height * 0.15f)
-                                        lineTo(size.width * 0.85f, size.height * 0.5f)
-                                        lineTo(size.width * 0.25f, size.height * 0.85f)
-                                        close()
+                        Text(
+                            text = label,
+                            color = tint,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelectTab(idx) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                when (idx) {
+                                    0 -> {
+                                        val path = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.25f, size.height * 0.15f)
+                                            lineTo(size.width * 0.85f, size.height * 0.5f)
+                                            lineTo(size.width * 0.25f, size.height * 0.85f)
+                                            close()
+                                        }
+                                        drawPath(path, color = tint)
                                     }
-                                    drawPath(path, color = tint)
-                                }
-                                1 -> {
-                                    val xs = listOf(0.25f, 0.5f, 0.75f)
-                                    val knobs = listOf(0.35f, 0.7f, 0.45f)
-                                    xs.forEachIndexed { i, xFrac ->
-                                        val x = size.width * xFrac
-                                        drawLine(tint, Offset(x, size.height * 0.15f), Offset(x, size.height * 0.85f), strokeWidth = 2.dp.toPx())
-                                        drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, size.height * knobs[i]))
+                                    1 -> {
+                                        val xs = listOf(0.25f, 0.5f, 0.75f)
+                                        val knobs = listOf(0.35f, 0.7f, 0.45f)
+                                        xs.forEachIndexed { i, xFrac ->
+                                            val x = size.width * xFrac
+                                            drawLine(tint, Offset(x, size.height * 0.15f), Offset(x, size.height * 0.85f), strokeWidth = 2.dp.toPx())
+                                            drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, size.height * knobs[i]))
+                                        }
                                     }
-                                }
-                                2 -> {
-                                    listOf(0.28f, 0.5f, 0.72f).forEach { yFrac ->
-                                        val y = size.height * yFrac
-                                        drawLine(tint, Offset(size.width * 0.2f, y), Offset(size.width * 0.85f, y), strokeWidth = 2.dp.toPx())
+                                    2 -> {
+                                        listOf(0.28f, 0.5f, 0.72f).forEach { yFrac ->
+                                            val y = size.height * yFrac
+                                            drawLine(tint, Offset(size.width * 0.2f, y), Offset(size.width * 0.85f, y), strokeWidth = 2.dp.toPx())
+                                        }
                                     }
-                                }
-                                3 -> {
-                                    drawArc(
-                                        color = tint,
-                                        startAngle = 180f,
-                                        sweepAngle = 180f,
-                                        useCenter = false,
-                                        style = Stroke(width = 2.dp.toPx())
-                                    )
-                                    drawLine(
-                                        tint,
-                                        Offset(size.width * 0.5f, size.height * 0.75f),
-                                        Offset(size.width * 0.65f, size.height * 0.3f),
-                                        strokeWidth = 2.dp.toPx()
-                                    )
-                                }
-                                4 -> {
-                                    drawCircle(
-                                        color = if (selected) AccentRed else tint,
-                                        radius = size.minDimension * 0.32f
-                                    )
+                                    3 -> {
+                                        drawArc(
+                                            color = tint,
+                                            startAngle = 180f,
+                                            sweepAngle = 180f,
+                                            useCenter = false,
+                                            style = Stroke(width = 2.dp.toPx())
+                                        )
+                                        drawLine(
+                                            tint,
+                                            Offset(size.width * 0.5f, size.height * 0.75f),
+                                            Offset(size.width * 0.65f, size.height * 0.3f),
+                                            strokeWidth = 2.dp.toPx()
+                                        )
+                                    }
+                                    4 -> {
+                                        drawCircle(
+                                            color = if (selected) AccentRed else tint,
+                                            radius = size.minDimension * 0.32f
+                                        )
+                                    }
                                 }
                             }
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            color = tint,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = label,
-                        color = tint,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                    )
                 }
             }
         }
