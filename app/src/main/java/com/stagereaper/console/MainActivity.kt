@@ -159,11 +159,8 @@ class MainActivity : ComponentActivity() {
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val micGranted = grants[Manifest.permission.RECORD_AUDIO] == true
-        if (micGranted) {
-            NativeAudioBridge.setInputEnabled(true)
-        }
+    ) { _ ->
+        // Mantém IN:OFF no início por segurança; o músico ativa quando precisar
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -284,9 +281,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var isCreatingNewSong by remember { mutableStateOf(false) }
     var statusToastBanner by remember { mutableStateOf<String?>(null) }
 
-    // Estado de Hardware & Motor de Áudio
+    // Estado de Hardware & Motor de Áudio (IN:OFF no início para evitar microfonia/chiado)
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
-    var inputEnabled by remember { mutableStateOf(true) }
+    var inputEnabled by remember { mutableStateOf(false) }
     var outputEnabled by remember { mutableStateOf(true) }
     var isOutStreamActive by remember { mutableStateOf(false) }
     var isInStreamActive by remember { mutableStateOf(false) }
@@ -349,10 +346,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        val hasMic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
-        inputEnabled = hasMic
-        NativeAudioBridge.startEngine(enableInput = hasMic, enableOutput = true)
+        inputEnabled = false
+        NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
         NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
         NativeAudioBridge.setClickRouting(clickRouting)
         NativeAudioBridge.setVsRouting(vsRouting)
@@ -367,10 +362,25 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         var pendingRunnable: Runnable? = null
 
         val callback = object : AudioDeviceCallback() {
-            private fun scheduleRefresh() {
+            private fun scheduleRefresh(wasRemoved: Boolean) {
                 pendingRunnable?.let { handler.removeCallbacks(it) }
                 val r = Runnable {
-                    hwStatus = StageStudioExtensions.inspectHardware(context)
+                    val prevUsb = hwStatus.isUsbConnected
+                    val nextStatus = StageStudioExtensions.inspectHardware(context)
+                    hwStatus = nextStatus
+
+                    if (wasRemoved && (prevUsb && !nextStatus.isUsbConnected)) {
+                        countInJob?.cancel()
+                        countInRemaining = 0
+                        NativeAudioBridge.setVsPlaying(false)
+                        NativeAudioBridge.setMetronomePlaying(false)
+                        isVsPlaying = false
+                        isMetronomePlaying = false
+                        statusToastBanner = "USB desconectado — VS e Click pausados por segurança"
+                    } else if (!prevUsb && nextStatus.isUsbConnected) {
+                        statusToastBanner = "Interface USB conectada: ${nextStatus.usbName}"
+                    }
+
                     NativeAudioBridge.restartOnDeviceChange()
                     isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                     isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -380,11 +390,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             }
 
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                scheduleRefresh()
+                scheduleRefresh(wasRemoved = false)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                scheduleRefresh()
+                scheduleRefresh(wasRemoved = true)
             }
         }
 
@@ -541,9 +551,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         countInJob?.cancel()
         if (countInEnabled) {
             countInJob = scope.launch {
+                val effectiveBpm = (bpm * vsRate).coerceIn(30f, 300f)
+                NativeAudioBridge.setBpm(effectiveBpm)
                 NativeAudioBridge.setMetronomePlaying(true)
                 isMetronomePlaying = true
-                val effectiveBpm = bpm * vsRate
                 val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong()
                 for (c in timeSigNum downTo 1) {
                     countInRemaining = c
@@ -551,8 +562,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 }
                 countInRemaining = 0
                 if (!syncLinkEnabled) {
-                    // Se estava deslinkado e só usou count-in, mantém click se já estava ligado ou desliga se prefere só VS
+                    NativeAudioBridge.setMetronomePlaying(false)
+                    isMetronomePlaying = false
                 }
+                NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setVsPlaying(true)
                 isVsPlaying = true
             }
@@ -2985,7 +2998,7 @@ private fun SpotifyReferenceCard(
 ) {
     val context = LocalContext.current
     val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
-    var playerExpanded by remember(spotifyUrl) { mutableStateOf(embedUrl != null) }
+    var playerExpanded by remember(spotifyUrl) { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf(false) }
     var draftUrl by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
 
