@@ -17,6 +17,7 @@
 
     <application
         android:allowBackup="true"
+        android:largeHeap="true"
         android:icon="@drawable/ic_stagereaper"
         android:roundIcon="@drawable/ic_stagereaper"
         android:label="StageReaper"
