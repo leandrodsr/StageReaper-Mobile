@@ -20,7 +20,8 @@ namespace {
 
 AudioEngine::AudioEngine()
     : mPitchWindow(kPitchBufferSize, 0.0f),
-      mRecordRing(kRecordRingSize, 0) {}
+      mRecordRing(kRecordRingSize, 0),
+      mOutBusRing(kOutBusRingFrames * 2, 0.0f) {}
 
 AudioEngine::~AudioEngine() {
     stopEngine();
@@ -328,9 +329,22 @@ void AudioEngine::playReferenceTone(float freqHz, float durationSec) {
     mRefToneSamplesRemaining.store(static_cast<int>(sr * clampf(durationSec, 0.1f, 5.0f)));
 }
 
-void AudioEngine::startRecording(bool includeVs, bool includeClick, bool stereo) {
+void AudioEngine::playStartupRockRiff() {
+    float sr = static_cast<float>(std::max(8000, mOutputSampleRate.load()));
+    mRiffPhase1 = 0.0f;
+    mRiffPhase2 = 0.0f;
+    mRiffPhase3 = 0.0f;
+    mRiffKickPhase = 0.0f;
+    mStartupRiffTotalSamples = std::max(1, static_cast<int>(sr * 1.15f));
+    mStartupRiffSamplesRemaining.store(mStartupRiffTotalSamples);
+}
+
+void AudioEngine::startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo) {
     mRecWriteIdx.store(0);
     mRecReadIdx.store(0);
+    mOutBusWriteIdx.store(0);
+    mOutBusReadIdx.store(0);
+    mRecIncludeInput.store(includeInput);
     mRecIncludeVs.store(includeVs);
     mRecIncludeClick.store(includeClick);
     mRecStereo.store(stereo);
@@ -366,6 +380,33 @@ void AudioEngine::pushRecordSamples(const int16_t* samples, int count) {
         mRecordRing[(writeIdx + i) % kRecordRingSize] = samples[i];
     }
     mRecWriteIdx.store(writeIdx + toWrite, std::memory_order_release);
+}
+
+void AudioEngine::pushOutBusFrame(float left, float right) {
+    size_t w = mOutBusWriteIdx.load(std::memory_order_relaxed);
+    size_t r = mOutBusReadIdx.load(std::memory_order_acquire);
+    if ((w - r) >= kOutBusRingFrames) {
+        mOutBusReadIdx.store(r + 1, std::memory_order_release);
+    }
+    size_t slot = (w % kOutBusRingFrames) * 2;
+    mOutBusRing[slot] = left;
+    mOutBusRing[slot + 1] = right;
+    mOutBusWriteIdx.store(w + 1, std::memory_order_release);
+}
+
+bool AudioEngine::popOutBusFrame(float& outLeft, float& outRight) {
+    size_t w = mOutBusWriteIdx.load(std::memory_order_acquire);
+    size_t r = mOutBusReadIdx.load(std::memory_order_relaxed);
+    if (w == r) {
+        outLeft = 0.0f;
+        outRight = 0.0f;
+        return false;
+    }
+    size_t slot = (r % kOutBusRingFrames) * 2;
+    outLeft = mOutBusRing[slot];
+    outRight = mOutBusRing[slot + 1];
+    mOutBusReadIdx.store(r + 1, std::memory_order_release);
+    return true;
 }
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(
@@ -417,22 +458,34 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const double loopEndFrame = static_cast<double>(mVsLoopEndSec.load()) * 48000.0;
     const double vsStep = (48000.0 / static_cast<double>(sr)) * static_cast<double>(vsRate);
 
+    const bool recording = mIsRecording.load(std::memory_order_relaxed);
+    const bool recIn = mRecIncludeInput.load(std::memory_order_relaxed);
+    const bool recVs = mRecIncludeVs.load(std::memory_order_relaxed);
+    const bool recClick = mRecIncludeClick.load(std::memory_order_relaxed);
+    const bool recStereo = mRecStereo.load(std::memory_order_relaxed);
+    const bool inputStreamActive = mInputEnabled.load(std::memory_order_relaxed) && isInputStreamActive();
+
     std::unique_lock<std::mutex> vsLock(mVsLock, std::try_to_lock);
     const bool hasVsData = vsLock.owns_lock() && vsOn && mVsTotalFrames > 0 && !mVsBuffer.empty();
     double playhead = mVsPlayheadFrame.load();
 
-    // Quando o VS está tocando junto com o Click, o BPM acompanha a velocidade do VS (0.85x - 1.0x)
     const double effectiveBpm = hasVsData ? (static_cast<double>(bpm) * static_cast<double>(vsRate)) : static_cast<double>(bpm);
     const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
 
-    float lastMixL = 0.0f;
-    float lastMixR = 0.0f;
+    int16_t directRecBuf[512];
+    int directRecCount = 0;
 
     for (int32_t i = 0; i < numFrames; ++i) {
         float mixL = 0.0f;
         float mixR = 0.0f;
 
-        // 1. Backing Track / VS (avança primeiro para manter referência sample-accurate)
+        // Barramentos isolados para gravação sem vazamento
+        float isolatedVsL = 0.0f;
+        float isolatedVsR = 0.0f;
+        float isolatedClickL = 0.0f;
+        float isolatedClickR = 0.0f;
+
+        // 1. Backing Track / VS
         if (hasVsData) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
@@ -471,12 +524,22 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 sR *= vsVol;
 
                 if (vsRoute == ROUTE_L) {
-                    mixL += 0.5f * (sL + sR);
+                    float monoVs = 0.5f * (sL + sR);
+                    mixL += monoVs;
+                    isolatedVsL = monoVs;
                 } else if (vsRoute == ROUTE_R) {
-                    mixR += 0.5f * (sL + sR);
+                    float monoVs = 0.5f * (sL + sR);
+                    mixR += monoVs;
+                    isolatedVsR = monoVs;
                 } else if (vsRoute == ROUTE_LR) {
                     mixL += sL;
                     mixR += sR;
+                    isolatedVsL = sL;
+                    isolatedVsR = sR;
+                } else {
+                    // Mesmo se VS estiver mutado no PA, grava se o usuário marcou REC VS
+                    isolatedVsL = sL;
+                    isolatedVsR = sR;
                 }
 
                 playhead += vsStep;
@@ -484,7 +547,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
-        // 2. Metrônomo (sincronizado ao sample exato)
+        // 2. Metrônomo
         if (mMetronomePlaying.load()) {
             if (mClickSampleCounter <= 0.0) {
                 int prevBeat = mCurrentBeat.load();
@@ -507,8 +570,18 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 if (mClickPhase > kTwoPi) mClickPhase -= kTwoPi;
                 --mClickBeepRemaining;
 
-                if (clickRoute == ROUTE_L || clickRoute == ROUTE_LR) mixL += clickSample;
-                if (clickRoute == ROUTE_R || clickRoute == ROUTE_LR) mixR += clickSample;
+                if (clickRoute == ROUTE_L || clickRoute == ROUTE_LR) {
+                    mixL += clickSample;
+                    isolatedClickL = clickSample;
+                }
+                if (clickRoute == ROUTE_R || clickRoute == ROUTE_LR) {
+                    mixR += clickSample;
+                    isolatedClickR = clickSample;
+                }
+                if (clickRoute == ROUTE_MUTE) {
+                    isolatedClickL = clickSample;
+                    isolatedClickR = clickSample;
+                }
             }
         }
 
@@ -523,24 +596,69 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mixR += refSample;
         }
 
-        float recMixL = 0.0f;
-        float recMixR = 0.0f;
-        if (mRecIncludeVs.load() && hasVsData) {
-            recMixL += mixL;
-            recMixR += mixR;
-        } else if (mRecIncludeClick.load() && clickOn) {
-            recMixL += mixL;
-            recMixR += mixR;
+        // 4. Vinheta Rock de Abertura (Power Chord E5 + Bumbo Punch)
+        int riffRem = mStartupRiffSamplesRemaining.load();
+        if (riffRem > 0) {
+            float elapsed = 1.0f - (static_cast<float>(riffRem) / static_cast<float>(mStartupRiffTotalSamples));
+            // Dois ataques rápidos (palm-mute + acorde aberto sustentado)
+            bool secondHit = elapsed >= 0.22f;
+            float localT = secondHit ? (elapsed - 0.22f) / 0.78f : (elapsed / 0.22f);
+            float env = secondHit ? std::exp(-localT * 2.8f) : std::exp(-localT * 6.5f);
+
+            // Power chord E5 (E2 82.41Hz + B2 123.47Hz + E3 164.81Hz) com saturação de válvula
+            float rawChord = 0.50f * std::sin(mRiffPhase1)
+                           + 0.35f * std::sin(mRiffPhase2)
+                           + 0.25f * std::sin(mRiffPhase3);
+            float driven = std::tanh(rawChord * 3.4f) * 0.28f * env;
+
+            // Bumbo rápido no início de cada ataque
+            float kickFreq = 135.0f * std::exp(-localT * 18.0f) + 48.0f;
+            float kick = std::sin(mRiffKickPhase) * std::exp(-localT * 14.0f) * 0.24f;
+
+            mRiffPhase1 += (kTwoPi * 82.41f) / sr;
+            mRiffPhase2 += (kTwoPi * 123.47f) / sr;
+            mRiffPhase3 += (kTwoPi * 164.81f) / sr;
+            mRiffKickPhase += (kTwoPi * kickFreq) / sr;
+            if (mRiffPhase1 > kTwoPi) mRiffPhase1 -= kTwoPi;
+            if (mRiffPhase2 > kTwoPi) mRiffPhase2 -= kTwoPi;
+            if (mRiffPhase3 > kTwoPi) mRiffPhase3 -= kTwoPi;
+            if (mRiffKickPhase > kTwoPi) mRiffKickPhase -= kTwoPi;
+
+            mStartupRiffSamplesRemaining.store(riffRem - 1);
+            mixL += driven * 0.92f + kick;
+            mixR += driven * 1.00f + kick;
         }
-        lastMixL = recMixL;
-        lastMixR = recMixR;
+
+        // 5. Alimenta barramento de gravação de acordo com a matriz de 3 fontes
+        if (recording) {
+            float busL = (recVs ? isolatedVsL : 0.0f) + (recClick ? isolatedClickL : 0.0f);
+            float busR = (recVs ? isolatedVsR : 0.0f) + (recClick ? isolatedClickR : 0.0f);
+
+            if (recIn && inputStreamActive) {
+                // O stream de entrada fará a soma sample-a-sample com a microfonação
+                pushOutBusFrame(busL, busR);
+            } else {
+                // Grava diretamente pelo stream de saída (funciona mesmo com IN:OFF!)
+                if (recStereo) {
+                    directRecBuf[directRecCount++] = floatToInt16(busL);
+                    directRecBuf[directRecCount++] = floatToInt16(busR);
+                } else {
+                    directRecBuf[directRecCount++] = floatToInt16(0.5f * (busL + busR));
+                }
+                if (directRecCount >= 510) {
+                    pushRecordSamples(directRecBuf, directRecCount);
+                    directRecCount = 0;
+                }
+            }
+        }
 
         outStereo[i * 2] = clampf(mixL * masterVol, -1.0f, 1.0f);
         outStereo[i * 2 + 1] = clampf(mixR * masterVol, -1.0f, 1.0f);
     }
 
-    mLastOutMixL.store(lastMixL);
-    mLastOutMixR.store(lastMixR);
+    if (directRecCount > 0) {
+        pushRecordSamples(directRecBuf, directRecCount);
+    }
 }
 
 void AudioEngine::updateBiquadCoefficients() {
@@ -627,9 +745,8 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     const bool compOn = mCompEnabled.load();
     const bool limiterOn = mLimiterEnabled.load();
     const bool recording = mIsRecording.load();
+    const bool recIn = mRecIncludeInput.load();
     const bool recStereo = mRecStereo.load();
-    const float outAddL = mLastOutMixL.load();
-    const float outAddR = mLastOutMixR.load();
 
     float sumSq = 0.0f;
     float maxGrDb = 0.0f;
@@ -684,9 +801,13 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
         mPitchWindow[mPitchWritePos] = mono;
         mPitchWritePos = (mPitchWritePos + 1) % kPitchBufferSize;
 
-        if (recording) {
-            float recL = clampf(inL + outAddL, -1.0f, 1.0f);
-            float recR = clampf(inR + outAddR, -1.0f, 1.0f);
+        if (recording && recIn) {
+            float busL = 0.0f;
+            float busR = 0.0f;
+            popOutBusFrame(busL, busR);
+
+            float recL = clampf(inL + busL, -1.0f, 1.0f);
+            float recR = clampf(inR + busR, -1.0f, 1.0f);
             if (recStereo) {
                 localRecBuf[localRecCount++] = floatToInt16(recL);
                 localRecBuf[localRecCount++] = floatToInt16(recR);
