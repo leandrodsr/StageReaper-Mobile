@@ -698,8 +698,8 @@ object StageStudioExtensions {
 
                 extractor.selectTrack(audioTrackIdx)
                 val mime = format.getString(MediaFormat.KEY_MIME)!!
-                val srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                val srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                var srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                var srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
 
                 codec = MediaCodec.createDecoderByType(mime).apply {
                     configure(format, null, null, 0)
@@ -729,7 +729,15 @@ object StageStudioExtensions {
                     }
 
                     val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
-                    if (outIdx >= 0) {
+                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val outFmt = codec.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                    } else if (outIdx >= 0) {
                         val outBuf = codec.getOutputBuffer(outIdx)
                         if (outBuf != null && bufferInfo.size > 0) {
                             outBuf.position(bufferInfo.offset)
