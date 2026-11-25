@@ -125,7 +125,8 @@ data class SetlistSong(
     val spotifyUrl: String = "",
     val lyricsAndChords: String = "",
     val vsTrackId: String? = null,
-    val syncedLines: List<SyncedLyricLine> = emptyList()
+    val syncedLines: List<SyncedLyricLine> = emptyList(),
+    val lyricOffsetSec: Float = 0f
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -141,6 +142,7 @@ data class SetlistSong(
         val arr = JSONArray()
         syncedLines.forEach { arr.put(it.toJson()) }
         put("syncedLines", arr)
+        put("lyricOffsetSec", lyricOffsetSec.toDouble())
     }
 
     companion object {
@@ -163,7 +165,8 @@ data class SetlistSong(
                 spotifyUrl = obj.optString("spotifyUrl", ""),
                 lyricsAndChords = obj.optString("lyricsAndChords", ""),
                 vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
-                syncedLines = synced
+                syncedLines = synced,
+                lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f)
             )
         }
     }
@@ -232,7 +235,7 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 5)
+        put("version", 6)
         put("profile", profile.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
