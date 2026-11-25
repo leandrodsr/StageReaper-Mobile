@@ -1,0 +1,1654 @@
+package com.stagereaper.console
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private val VidBgDark = Color(0xFF0A0F14)
+private val VidCardDark = Color(0xCC111921)
+private val VidHudPill = Color(0xB80D141B)
+private val VidBorder = Color(0xFF22303C)
+private val VidCyan = Color(0xFF00E5FF)
+private val VidGreen = Color(0xFF00E676)
+private val VidRed = Color(0xFFFF2A44)
+private val VidAmber = Color(0xFFFFB300)
+private val VidTextPrimary = Color(0xFFF2F6FA)
+private val VidTextSecondary = Color(0xFF93A4B5)
+
+private enum class FramingGuideMode(val label: String) {
+    NONE("Sem Guia"),
+    THIRDS("Grade 3x3"),
+    REELS_9_16("Guia 9:16")
+}
+
+@Composable
+fun VideoTabScreen(
+    isAudioOnlyRecording: Boolean,
+    defaultIncludeInput: Boolean = true,
+    defaultIncludeVs: Boolean = true,
+    defaultIncludeClick: Boolean = false,
+    defaultStereo: Boolean = true,
+    onVideoRecordingStateChanged: (Boolean) -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+
+    if (!hasCameraPermission) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(VidBgDark)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Videocam,
+                    contentDescription = null,
+                    tint = VidCyan,
+                    modifier = Modifier.size(54.dp)
+                )
+                Text(
+                    text = "Modo Câmera de Palco",
+                    color = VidTextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Libere o acesso à câmera para gravar vídeos em até 4K 60fps usando o áudio processado da Joyo Momix / XR12 e o VS do StageReaper.",
+                    color = VidTextSecondary,
+                    fontSize = 13.sp
+                )
+                Button(
+                    onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    colors = ButtonDefaults.buttonColors(containerColor = VidCyan, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Autorizar Câmera", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        return
+    }
+
+    val hardwareProfile = remember { CameraHardwareInspector.inspectAllCameras(context) }
+    val videoController = remember { StageVideoController(context) }
+
+    var selectedLens by remember {
+        mutableStateOf(hardwareProfile.defaultBackLens() ?: hardwareProfile.lenses.firstOrNull())
+    }
+    var selectedResolution by remember(selectedLens) {
+        mutableStateOf(
+            selectedLens?.bestDefaultResolution()
+                ?: VideoResolutionOption(1920, 1080, "1080p Full HD", "1080p", listOf(30))
+        )
+    }
+    var selectedFps by remember(selectedResolution) {
+        mutableIntStateOf(
+            if (selectedResolution.supportedFps.contains(30)) 30
+            else selectedResolution.supportedFps.firstOrNull() ?: 30
+        )
+    }
+    var useHevcCodec by remember { mutableStateOf(hardwareProfile.supportsHevcEncoder) }
+    var stabilizationEnabled by remember { mutableStateOf(true) }
+
+    // Controles de câmera ao vivo
+    var zoomRatio by remember { mutableFloatStateOf(1.0f) }
+    var evStep by remember { mutableIntStateOf(0) }
+    var showEvSlider by remember { mutableStateOf(false) }
+    var aeAfLocked by remember { mutableStateOf(false) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var framingGuide by remember { mutableStateOf(FramingGuideMode.NONE) }
+    var hideHud by remember { mutableStateOf(false) }
+    var stageDimmerMode by remember { mutableStateOf(false) }
+    var tallyCornerOnly by remember { mutableStateOf(false) }
+
+    // Retículo de toque para foco
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+
+    // Fontes de áudio do StageReaper
+    var includeInput by remember { mutableStateOf(defaultIncludeInput) }
+    var includeVs by remember { mutableStateOf(defaultIncludeVs) }
+    var includeClick by remember { mutableStateOf(defaultIncludeClick) }
+    var stereoAudio by remember { mutableStateOf(defaultStereo) }
+    var saveSeparateWav by remember { mutableStateOf(false) }
+
+    // Estado da gravação e telemetria
+    var isRecording by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableIntStateOf(0) }
+    var statusBanner by remember { mutableStateOf<String?>(null) }
+    var liveInputDb by remember { mutableFloatStateOf(-96f) }
+
+    // Preview TextureView e dimensões do sensor
+    var activeTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
+    var previewBufferW by remember { mutableIntStateOf(1280) }
+    var previewBufferH by remember { mutableIntStateOf(720) }
+
+    // Galeria e Mini Player
+    var savedVideos by remember { mutableStateOf<List<StageVideoItem>>(emptyList()) }
+    var latestThumb by remember { mutableStateOf<ImageBitmap?>(null) }
+    var showLibraryDrawer by remember { mutableStateOf(false) }
+    var activePlayerVideo by remember { mutableStateOf<StageVideoItem?>(null) }
+    var isMiniPlayerFullscreen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<StageVideoItem?>(null) }
+    var renameInputText by remember { mutableStateOf("") }
+
+    // Carrega lista inicial de vídeos e miniatura mais recente
+    LaunchedEffect(Unit) {
+        val list = StageVideoLibraryHelper.listSavedVideos(context)
+        savedVideos = list
+        list.firstOrNull()?.let { first ->
+            latestThumb = StageVideoLibraryHelper.extractVideoThumbnail(context, first)
+        }
+    }
+
+    // Medidor VU ao vivo
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            liveInputDb = NativeAudioBridge.getInputLevelDb()
+            delay(65L)
+        }
+    }
+
+    // Esconde retículo de foco após 1.6s
+    LaunchedEffect(focusTapOffset) {
+        if (focusTapOffset != null) {
+            delay(1600L)
+            focusTapOffset = null
+        }
+    }
+
+    // Callbacks do controlador de câmera
+    DisposableEffect(videoController) {
+        videoController.onPreviewReady = { w, h, _, _ ->
+            previewBufferW = w
+            previewBufferH = h
+        }
+        videoController.onError = { msg ->
+            statusBanner = msg
+        }
+        onDispose {
+            if (videoController.isRecording()) {
+                onVideoRecordingStateChanged(false)
+            }
+            videoController.releaseAll()
+        }
+    }
+
+    // Abre ou reconfigura câmera sempre que lente, resolução, FPS ou estabilização mudarem
+    LaunchedEffect(selectedLens, selectedResolution, selectedFps, stabilizationEnabled, activeTexture) {
+        val lens = selectedLens ?: return@LaunchedEffect
+        val tex = activeTexture ?: return@LaunchedEffect
+        if (!isRecording) {
+            zoomRatio = 1.0f.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
+            evStep = 0
+            aeAfLocked = false
+            torchEnabled = false
+            videoController.openCamera(
+                lens = lens,
+                surfaceTexture = tex,
+                desiredWidth = selectedResolution.width,
+                desiredHeight = selectedResolution.height,
+                fps = selectedFps,
+                stabilization = stabilizationEnabled
+            )
+        }
+    }
+
+    // Animação da borda Tally vermelha ao gravar
+    val infiniteTransition = rememberInfiniteTransition(label = "tallyPulse")
+    val tallyAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.30f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 680),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "tallyAlpha"
+    )
+
+    fun toggleRecordVideo() {
+        if (isRecording) {
+            videoController.stopRecording {
+                scope.launch {
+                    isRecording = false
+                    onVideoRecordingStateChanged(false)
+                    elapsedSec = 0
+                    val updated = StageVideoLibraryHelper.listSavedVideos(context)
+                    savedVideos = updated
+                    updated.firstOrNull()?.let { first ->
+                        latestThumb = StageVideoLibraryHelper.extractVideoThumbnail(context, first)
+                    }
+                    statusBanner = "Vídeo salvo em Movies/StageReaper!"
+                }
+            }
+        } else {
+            if (isAudioOnlyRecording || NativeAudioBridge.isRecording()) {
+                statusBanner = "Pare a gravação de áudio na aba Gravar antes de gravar vídeo."
+                return
+            }
+            // Pausa o Mini Player se estiver tocando para não vazar áudio
+            activePlayerVideo = null
+            isMiniPlayerFullscreen = false
+
+            val displayDeg = context.findActivity()?.windowManager?.defaultDisplay?.rotation?.let { rot ->
+                when (rot) {
+                    Surface.ROTATION_90 -> 90
+                    Surface.ROTATION_180 -> 180
+                    Surface.ROTATION_270 -> 270
+                    else -> 0
+                }
+            } ?: 0
+
+            val cfg = VideoRecordingConfig(
+                width = selectedResolution.width,
+                height = selectedResolution.height,
+                fps = selectedFps,
+                useHevc = useHevcCodec && hardwareProfile.supportsHevcEncoder,
+                includeInput = includeInput,
+                includeVs = includeVs,
+                includeClick = includeClick,
+                stereo = stereoAudio,
+                saveSeparateWav = saveSeparateWav,
+                stabilizationEnabled = stabilizationEnabled
+            )
+
+            val started = videoController.startRecording(
+                config = cfg,
+                displayRotationDegrees = displayDeg,
+                onElapsedSec = { sec -> elapsedSec = sec }
+            )
+            if (started) {
+                isRecording = true
+                onVideoRecordingStateChanged(true)
+                statusBanner = null
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        val currentLensObj = selectedLens
+
+        // 1. VISOR DA CÂMERA (COM PINÇA PARA ZOOM E TOQUE PARA FOCO)
+        if (currentLensObj != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(currentLensObj.cameraId) {
+                        detectTransformGestures { _, _, zoomChange, _ ->
+                            if (zoomChange != 1f) {
+                                val nextZoom = (zoomRatio * zoomChange)
+                                    .coerceIn(currentLensObj.minZoomRatio, currentLensObj.maxZoomRatio)
+                                zoomRatio = nextZoom
+                                videoController.setZoomRatio(nextZoom)
+                            }
+                        }
+                    }
+                    .pointerInput(currentLensObj.cameraId) {
+                        detectTapGestures { tapOffset ->
+                            focusTapOffset = tapOffset
+                            val normX = (tapOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val normY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            videoController.triggerTapFocus(normX, normY)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val previewRatio = (previewBufferH.toFloat() / maxOf(1, previewBufferW).toFloat())
+                    .coerceIn(0.45f, 2.2f)
+
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    activeTexture = surface
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                }
+
+                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                    if (activeTexture == surface) {
+                                        activeTexture = null
+                                    }
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(previewRatio)
+                        .graphicsLayer {
+                            // Espelha apenas o preview da frontal (o vídeo gravado sai na orientação real)
+                            scaleX = if (currentLensObj.isFront) -1f else 1f
+                        }
+                )
+            }
+        }
+
+        // 2. GUIAS DE ENQUADRAMENTO (GRADE 3x3 OU GUIA VERTICAL 9:16 REELS)
+        if (framingGuide != FramingGuideMode.NONE) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val guideColor = Color.White.copy(alpha = 0.34f)
+                when (framingGuide) {
+                    FramingGuideMode.THIRDS -> {
+                        val w3 = size.width / 3f
+                        val h3 = size.height / 3f
+                        drawLine(guideColor, Offset(w3, 0f), Offset(w3, size.height), strokeWidth = 1.5f)
+                        drawLine(guideColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), strokeWidth = 1.5f)
+                        drawLine(guideColor, Offset(0f, h3), Offset(size.width, h3), strokeWidth = 1.5f)
+                        drawLine(guideColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), strokeWidth = 1.5f)
+                    }
+                    FramingGuideMode.REELS_9_16 -> {
+                        val targetW = (size.height * (9f / 16f)).coerceAtMost(size.width * 0.92f)
+                        val left = (size.width - targetW) / 2f
+                        drawRect(
+                            color = VidCyan.copy(alpha = 0.55f),
+                            topLeft = Offset(left, 16f),
+                            size = Size(targetW, size.height - 32f),
+                            style = Stroke(width = 2.5f)
+                        )
+                    }
+                    FramingGuideMode.NONE -> Unit
+                }
+            }
+        }
+
+        // 3. RETÍCULO DE TOQUE PARA FOCO
+        focusTapOffset?.let { pt ->
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((pt.x - 36f).roundToInt(), (pt.y - 36f).roundToInt()) }
+                    .size(72.dp)
+                    .border(2.dp, VidAmber, CircleShape)
+            )
+        }
+
+        // 4. MODO TELA PALCO (ESCURECE O VISOR DURANTE GRAVAÇÕES LONGAS)
+        if (stageDimmerMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.88f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (isRecording) "GRAVANDO EM MODO ECONOMIA" else "TELA PALCO ATIVA",
+                        color = if (isRecording) VidRed else VidTextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = formatVideoTimer(elapsedSec),
+                        color = VidTextPrimary,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    OutlinedButton(
+                        onClick = { stageDimmerMode = false },
+                        border = BorderStroke(1.dp, VidCyan)
+                    ) {
+                        Text("Restaurar Visor", color = VidCyan)
+                    }
+                }
+            }
+        }
+
+        // 5. HUD DE STREAMING / CINEMA (OCULTÁVEL PELO BOTÃO OLHO)
+        if (!hideHud && !stageDimmerMode) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                // --- TOPO DO HUD: RESOLUÇÃO, FPS, CODEC, TIMER E VU ---
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Pílula de Resolução + FPS + Codec
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            // Alterna Resolução
+                            Text(
+                                text = selectedResolution.shortBadge,
+                                color = VidCyan,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable(enabled = !isRecording) {
+                                    val list = currentLensObj?.resolutions.orEmpty()
+                                    if (list.isNotEmpty()) {
+                                        val idx = list.indexOfFirst { it.shortBadge == selectedResolution.shortBadge }
+                                        selectedResolution = list[(idx + 1) % list.size]
+                                    }
+                                }
+                            )
+                            Text("•", color = VidTextSecondary, fontSize = 11.sp)
+                            // Alterna FPS
+                            Text(
+                                text = "${selectedFps}FPS",
+                                color = VidTextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.clickable(enabled = !isRecording) {
+                                    val fpsOpts = selectedResolution.supportedFps
+                                    if (fpsOpts.isNotEmpty()) {
+                                        val idx = fpsOpts.indexOf(selectedFps)
+                                        selectedFps = fpsOpts[(idx + 1) % fpsOpts.size]
+                                    }
+                                }
+                            )
+                            if (hardwareProfile.supportsHevcEncoder) {
+                                Text("•", color = VidTextSecondary, fontSize = 11.sp)
+                                Text(
+                                    text = if (useHevcCodec) "HEVC" else "H.264",
+                                    color = if (useHevcCodec) VidGreen else VidTextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.clickable(enabled = !isRecording) {
+                                        useHevcCodec = !useHevcCodec
+                                    }
+                                )
+                            }
+                        }
+
+                        // Cronômetro REC Central
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isRecording) VidRed.copy(alpha = 0.88f) else VidHudPill)
+                                .border(1.dp, if (isRecording) VidRed else VidBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isRecording) Color.White else VidTextSecondary)
+                            )
+                            Text(
+                                text = formatVideoTimer(elapsedSec),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        // Botões Rápidos: Tela Palco + Ocultar HUD
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                color = VidHudPill,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, VidBorder),
+                                modifier = Modifier.clickable { stageDimmerMode = true }
+                            ) {
+                                Text(
+                                    text = "Palco",
+                                    color = VidTextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                )
+                            }
+                            Surface(
+                                color = VidHudPill,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, VidBorder),
+                                modifier = Modifier.clickable { hideHud = true }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VisibilityOff,
+                                    contentDescription = "Limpar HUD",
+                                    tint = VidTextPrimary,
+                                    modifier = Modifier
+                                        .padding(6.dp)
+                                        .size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Segunda linha do topo: Medidor VU de Áudio + Ferramentas de Imagem
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Mini VU Bar Estilo Streaming
+                        val vuNorm = ((liveInputDb + 60f) / 60f).coerceIn(0f, 1f)
+                        val vuColor = when {
+                            liveInputDb > -3f -> VidRed
+                            liveInputDb > -12f -> VidAmber
+                            else -> VidGreen
+                        }
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("ÁUDIO", color = VidCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Box(
+                                modifier = Modifier
+                                    .width(74.dp)
+                                    .height(7.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF1C2733))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(vuNorm)
+                                        .background(vuColor)
+                                )
+                            }
+                            Text(
+                                text = if (liveInputDb <= -90f) "-∞" else "${liveInputDb.roundToInt()}dB",
+                                color = VidTextSecondary,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+
+                        // Ferramentas de Palco: AE/AF Lock, EV, Guia, Estabilização, Lanterna
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            HudIconPill(
+                                active = aeAfLocked,
+                                activeColor = VidAmber,
+                                onClick = {
+                                    aeAfLocked = !aeAfLocked
+                                    videoController.setAeAfLocked(aeAfLocked)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = if (aeAfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                    contentDescription = "Travar Luz/Foco",
+                                    tint = if (aeAfLocked) VidAmber else VidTextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            HudTextPill(
+                                text = if (evStep == 0) "EV" else String.format(Locale.US, "%+d", evStep),
+                                active = showEvSlider || evStep != 0,
+                                activeColor = VidCyan,
+                                onClick = { showEvSlider = !showEvSlider }
+                            )
+
+                            HudIconPill(
+                                active = framingGuide != FramingGuideMode.NONE,
+                                activeColor = VidCyan,
+                                onClick = {
+                                    val next = (framingGuide.ordinal + 1) % FramingGuideMode.entries.size
+                                    framingGuide = FramingGuideMode.entries[next]
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.GridOn,
+                                    contentDescription = "Guias",
+                                    tint = if (framingGuide != FramingGuideMode.NONE) VidCyan else VidTextPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            HudTextPill(
+                                text = "OIS",
+                                active = stabilizationEnabled,
+                                activeColor = VidGreen,
+                                enabled = !isRecording,
+                                onClick = { stabilizationEnabled = !stabilizationEnabled }
+                            )
+
+                            if (currentLensObj?.hasFlash == true && !currentLensObj.isFront) {
+                                HudIconPill(
+                                    active = torchEnabled,
+                                    activeColor = VidAmber,
+                                    onClick = {
+                                        torchEnabled = !torchEnabled
+                                        videoController.setTorchEnabled(torchEnabled)
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                        contentDescription = "Lanterna",
+                                        tint = if (torchEnabled) VidAmber else VidTextPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Slider de Exposição (EV) expansível
+                    AnimatedVisibility(visible = showEvSlider && currentLensObj != null) {
+                        val lens = currentLensObj!!
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("Brilho EV", color = VidTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Slider(
+                                value = evStep.toFloat(),
+                                onValueChange = {
+                                    evStep = it.roundToInt()
+                                    videoController.setEvStep(evStep)
+                                },
+                                valueRange = lens.minEvStep.toFloat()..lens.maxEvStep.toFloat(),
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = VidCyan,
+                                    activeTrackColor = VidCyan
+                                )
+                            )
+                            Text(
+                                text = "Reset",
+                                color = VidAmber,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable {
+                                    evStep = 0
+                                    videoController.setEvStep(0)
+                                }
+                            )
+                        }
+                    }
+
+                    // Banner de status/aviso se houver
+                    statusBanner?.let { msg ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(VidCardDark)
+                                .border(1.dp, VidAmber, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(msg, color = VidTextPrimary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Fechar",
+                                tint = VidTextSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { statusBanner = null }
+                            )
+                        }
+                    }
+                }
+
+                // --- BASE DO HUD: ZOOM, LENTES, FONTES DE ÁUDIO E BOTÃO REC ---
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Botões Rápidos de Zoom (0.6x, 1x, 2x, 3x...)
+                    if (currentLensObj != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, CircleShape)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            currentLensObj.quickZoomStops.forEach { stop ->
+                                val isSelected = kotlin.math.abs(zoomRatio - stop) < 0.08f
+                                val label = if (stop == stop.roundToInt().toFloat()) {
+                                    "${stop.roundToInt()}x"
+                                } else {
+                                    String.format(Locale.US, "%.1fx", stop)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) VidCyan else Color.Transparent)
+                                        .clickable {
+                                            zoomRatio = stop
+                                            videoController.setZoomRatio(stop)
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (isSelected) {
+                                            String.format(Locale.US, "%.1fx", zoomRatio)
+                                        } else {
+                                            label
+                                        },
+                                        color = if (isSelected) Color.Black else VidTextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Seletor de Lentes Físicas (Auto, 0.6x, 1x, 3x, Frontal)
+                    if (hardwareProfile.lenses.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                hardwareProfile.lenses.forEach { lens ->
+                                    val active = lens.cameraId == currentLensObj?.cameraId
+                                    HudTextPill(
+                                        text = lens.shortLabel,
+                                        active = active,
+                                        activeColor = VidCyan,
+                                        enabled = !isRecording,
+                                        onClick = { selectedLens = lens }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Matriz de Fontes de Áudio do StageReaper (Entrada / VS / Click / Estéreo / +WAV)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            HudTextPill(
+                                text = if (includeInput) "✓ Entrada" else "Entrada",
+                                active = includeInput,
+                                activeColor = VidGreen,
+                                enabled = !isRecording,
+                                onClick = { includeInput = !includeInput }
+                            )
+                            HudTextPill(
+                                text = if (includeVs) "✓ VS" else "VS",
+                                active = includeVs,
+                                activeColor = VidCyan,
+                                enabled = !isRecording,
+                                onClick = { includeVs = !includeVs }
+                            )
+                            HudTextPill(
+                                text = if (includeClick) "✓ Click" else "Click",
+                                active = includeClick,
+                                activeColor = VidAmber,
+                                enabled = !isRecording,
+                                onClick = { includeClick = !includeClick }
+                            )
+                            HudTextPill(
+                                text = if (stereoAudio) "Estéreo" else "Mono",
+                                active = stereoAudio,
+                                activeColor = VidCyan,
+                                enabled = !isRecording,
+                                onClick = { stereoAudio = !stereoAudio }
+                            )
+                            HudTextPill(
+                                text = if (saveSeparateWav) "+WAV" else "Só MP4",
+                                active = saveSeparateWav,
+                                activeColor = VidGreen,
+                                enabled = !isRecording,
+                                onClick = { saveSeparateWav = !saveSeparateWav }
+                            )
+                        }
+                    }
+
+                    // Barra Principal de Disparo: [Miniatura/Galeria] --- [BOTÃO REC] --- [Trocar Câmera / Estilo Tally]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Botão Galeria / Mini Player
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(VidHudPill)
+                                .border(1.5.dp, VidBorder, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    scope.launch {
+                                        savedVideos = StageVideoLibraryHelper.listSavedVideos(context)
+                                    }
+                                    showLibraryDrawer = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (latestThumb != null) {
+                                Image(
+                                    bitmap = latestThumb!!,
+                                    contentDescription = "Vídeos Gravados",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = "Vídeos Gravados",
+                                    tint = VidTextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            if (savedVideos.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .background(Color.Black.copy(alpha = 0.78f))
+                                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "${savedVideos.size}",
+                                        color = VidCyan,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Botão Central REC / STOP
+                        Box(
+                            modifier = Modifier
+                                .size(74.dp)
+                                .clip(CircleShape)
+                                .border(4.dp, Color.White, CircleShape)
+                                .padding(6.dp)
+                                .clickable { toggleRecordVideo() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isRecording) 28.dp else 56.dp)
+                                    .clip(if (isRecording) RoundedCornerShape(6.dp) else CircleShape)
+                                    .background(VidRed)
+                            )
+                        }
+
+                        // Botão Alternar Frontal / Traseira + Estilo de Borda Tally
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(CircleShape)
+                                    .background(VidHudPill)
+                                    .border(1.5.dp, VidBorder, CircleShape)
+                                    .clickable(enabled = !isRecording) {
+                                        val isCurrentlyFront = currentLensObj?.isFront == true
+                                        val nextLens = if (isCurrentlyFront) {
+                                            hardwareProfile.defaultBackLens()
+                                        } else {
+                                            hardwareProfile.defaultFrontLens()
+                                        }
+                                        if (nextLens != null) {
+                                            selectedLens = nextLens
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Cameraswitch,
+                                    contentDescription = "Alternar Frontal/Traseira",
+                                    tint = if (isRecording) VidTextSecondary else VidTextPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Text(
+                                text = if (tallyCornerOnly) "Cantos" else "Borda",
+                                color = VidTextSecondary,
+                                fontSize = 9.sp,
+                                modifier = Modifier.clickable { tallyCornerOnly = !tallyCornerOnly }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Botão Flutuante para Restaurar HUD quando oculto
+        if (hideHud && !stageDimmerMode) {
+            Surface(
+                color = VidHudPill,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, VidBorder),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clickable { hideHud = false }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Visibility,
+                    contentDescription = "Mostrar HUD",
+                    tint = VidCyan,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(18.dp)
+                )
+            }
+        }
+
+        // 6. BORDA TALLY VERMELHA PULSANTE AO REDOR DA TELA INTEIRA DURANTE O REC
+        if (isRecording) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokePx = 4.dp.toPx()
+                val half = strokePx / 2f
+                val tallyColor = VidRed.copy(alpha = tallyAlpha)
+
+                if (!tallyCornerOnly) {
+                    // Linha contínua contornando os 4 lados do celular
+                    drawRect(
+                        color = tallyColor,
+                        topLeft = Offset(half, half),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        style = Stroke(width = strokePx)
+                    )
+                } else {
+                    // Cantoneiras estilo visor de cinema
+                    val cornerLen = 36.dp.toPx()
+                    // Superior Esquerdo
+                    drawLine(tallyColor, Offset(half, half), Offset(cornerLen, half), strokePx)
+                    drawLine(tallyColor, Offset(half, half), Offset(half, cornerLen), strokePx)
+                    // Superior Direito
+                    drawLine(tallyColor, Offset(size.width - cornerLen, half), Offset(size.width - half, half), strokePx)
+                    drawLine(tallyColor, Offset(size.width - half, half), Offset(size.width - half, cornerLen), strokePx)
+                    // Inferior Esquerdo
+                    drawLine(tallyColor, Offset(half, size.height - half), Offset(cornerLen, size.height - half), strokePx)
+                    drawLine(tallyColor, Offset(half, size.height - cornerLen), Offset(half, size.height - half), strokePx)
+                    // Inferior Direito
+                    drawLine(tallyColor, Offset(size.width - cornerLen, size.height - half), Offset(size.width - half, size.height - half), strokePx)
+                    drawLine(tallyColor, Offset(size.width - half, size.height - cornerLen), Offset(size.width - half, size.height - half), strokePx)
+                }
+            }
+        }
+
+        // 7. GAVETA DA GALERIA + MINI PLAYER INTEGRADO
+        if (showLibraryDrawer) {
+            VideoLibraryAndMiniPlayerOverlay(
+                videos = savedVideos,
+                activePlayerVideo = activePlayerVideo,
+                isFullscreen = isMiniPlayerFullscreen,
+                onSelectVideo = { item ->
+                    activePlayerVideo = item
+                },
+                onToggleFullscreen = {
+                    isMiniPlayerFullscreen = !isMiniPlayerFullscreen
+                },
+                onClosePlayer = {
+                    activePlayerVideo = null
+                    isMiniPlayerFullscreen = false
+                },
+                onShareVideo = { item ->
+                    StageVideoLibraryHelper.shareVideo(context, item)
+                },
+                onRequestRename = { item ->
+                    renameTarget = item
+                    renameInputText = item.displayName
+                },
+                onDeleteVideo = { item ->
+                    if (activePlayerVideo?.uri == item.uri) {
+                        activePlayerVideo = null
+                        isMiniPlayerFullscreen = false
+                    }
+                    if (StageVideoLibraryHelper.deleteVideo(context, item)) {
+                        scope.launch {
+                            savedVideos = StageVideoLibraryHelper.listSavedVideos(context)
+                            latestThumb = savedVideos.firstOrNull()?.let {
+                                StageVideoLibraryHelper.extractVideoThumbnail(context, it)
+                            }
+                        }
+                    }
+                },
+                onDismissDrawer = {
+                    activePlayerVideo = null
+                    isMiniPlayerFullscreen = false
+                    showLibraryDrawer = false
+                }
+            )
+        }
+
+        // Diálogo para renomear vídeo
+        renameTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { renameTarget = null },
+                containerColor = Color(0xFF131B24),
+                title = { Text("Renomear Vídeo", color = VidTextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = renameInputText,
+                        onValueChange = { renameInputText = it },
+                        singleLine = true,
+                        label = { Text("Nome do arquivo") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (StageVideoLibraryHelper.renameVideo(context, target, renameInputText)) {
+                                scope.launch {
+                                    savedVideos = StageVideoLibraryHelper.listSavedVideos(context)
+                                }
+                            }
+                            renameTarget = null
+                        }
+                    ) {
+                        Text("Salvar", color = VidCyan, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameTarget = null }) {
+                        Text("Cancelar", color = VidTextSecondary)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoLibraryAndMiniPlayerOverlay(
+    videos: List<StageVideoItem>,
+    activePlayerVideo: StageVideoItem?,
+    isFullscreen: Boolean,
+    onSelectVideo: (StageVideoItem) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onClosePlayer: () -> Unit,
+    onShareVideo: (StageVideoItem) -> Unit,
+    onRequestRename: (StageVideoItem) -> Unit,
+    onDeleteVideo: (StageVideoItem) -> Unit,
+    onDismissDrawer: () -> Unit
+) {
+    val context = LocalContext.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.92f))
+            .padding(if (isFullscreen) 0.dp else 12.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Cabeçalho da Gaveta
+            if (!isFullscreen) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Vídeos Gravados (${videos.size})",
+                            color = VidTextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        )
+                        Text(
+                            text = "Pasta: Movies/StageReaper",
+                            color = VidTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    IconButton(onClick = onDismissDrawer) {
+                        Icon(Icons.Default.Close, contentDescription = "Fechar", tint = VidTextPrimary)
+                    }
+                }
+            }
+
+            // MINI PLAYER EMBUTIDO
+            if (activePlayerVideo != null) {
+                EmbeddedStageMiniPlayer(
+                    item = activePlayerVideo,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onClose = onClosePlayer,
+                    onShare = { onShareVideo(activePlayerVideo) },
+                    modifier = if (isFullscreen) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                    }
+                )
+            }
+
+            // Lista de vídeos salvos
+            if (!isFullscreen) {
+                if (videos.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Nenhum vídeo gravado ainda. Aperte REC na câmera!",
+                            color = VidTextSecondary,
+                            fontSize = 13.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp)
+                    ) {
+                        items(videos, key = { it.uri.toString() }) { item ->
+                            var thumb by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
+                            LaunchedEffect(item.uri) {
+                                thumb = StageVideoLibraryHelper.extractVideoThumbnail(context, item)
+                            }
+
+                            val isSelected = activePlayerVideo?.uri == item.uri
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF131C26))
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (isSelected) VidCyan else VidBorder,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectVideo(item) }
+                                    .padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 76.dp, height = 52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb!!,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.PlayArrow,
+                                        contentDescription = "Assistir",
+                                        tint = Color.White,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                                            .padding(3.dp)
+                                    )
+                                }
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.displayName,
+                                        color = VidTextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sizeMb = item.sizeBytes / (1024f * 1024f)
+                                    val durStr = if (item.durationMs > 0L) {
+                                        StageStudioExtensions.formatDurationMs(item.durationMs.toInt())
+                                    } else {
+                                        "MP4"
+                                    }
+                                    Text(
+                                        text = String.format(Locale.US, "%s • %.1f MB", durStr, sizeMb),
+                                        color = VidTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+
+                                IconButton(onClick = { onRequestRename(item) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Renomear", tint = VidTextSecondary, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onShareVideo(item) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onDeleteVideo(item) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = VidRed, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmbeddedStageMiniPlayer(
+    item: StageVideoItem,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onClose: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var isPlaying by remember(item.uri) { mutableStateOf(true) }
+    var currentPosMs by remember(item.uri) { mutableIntStateOf(0) }
+    var durationMs by remember(item.uri) { mutableIntStateOf(item.durationMs.toInt().coerceAtLeast(1)) }
+
+    LaunchedEffect(item.uri, isPlaying) {
+        while (isActive) {
+            val vv = videoViewRef
+            if (vv != null) {
+                runCatching {
+                    val d = vv.duration
+                    if (d > 0) durationMs = d
+                    currentPosMs = vv.currentPosition
+                    isPlaying = vv.isPlaying
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(if (isFullscreen) 0.dp else 14.dp))
+            .background(Color(0xFF0C1219))
+            .border(1.dp, VidCyan.copy(alpha = 0.6f), RoundedCornerShape(if (isFullscreen) 0.dp else 14.dp))
+    ) {
+        Box(
+            modifier = if (isFullscreen) {
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setVideoURI(item.uri)
+                        setOnPreparedListener { mp ->
+                            durationMs = mp.duration.coerceAtLeast(1)
+                            start()
+                            isPlaying = true
+                        }
+                        setOnCompletionListener {
+                            isPlaying = false
+                        }
+                    }.also { videoViewRef = it }
+                },
+                update = { vv ->
+                    videoViewRef = vv
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Barra superior do Mini Player
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = item.displayName,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    IconButton(onClick = onShare, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = "Tela Cheia",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Fechar Player", tint = VidRed, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+
+        // Controles de Transporte do Mini Player
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Slider(
+                value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                onValueChange = { target ->
+                    currentPosMs = target.roundToInt()
+                    runCatching { videoViewRef?.seekTo(currentPosMs) }
+                },
+                valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                modifier = Modifier.height(26.dp),
+                colors = SliderDefaults.colors(
+                    thumbColor = VidCyan,
+                    activeTrackColor = VidCyan
+                )
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${StageStudioExtensions.formatDurationMs(currentPosMs)} / ${StageStudioExtensions.formatDurationMs(durationMs)}",
+                    color = VidTextSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = (currentPosMs - 10_000).coerceAtLeast(0)
+                            runCatching { videoViewRef?.seekTo(next) }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = VidTextPrimary)
+                    }
+                    IconButton(
+                        onClick = {
+                            val vv = videoViewRef ?: return@IconButton
+                            if (vv.isPlaying) {
+                                vv.pause()
+                                isPlaying = false
+                            } else {
+                                vv.start()
+                                isPlaying = true
+                            }
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(VidCyan, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = Color.Black
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = (currentPosMs + 10_000).coerceAtMost(durationMs)
+                            runCatching { videoViewRef?.seekTo(next) }
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = VidTextPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudTextPill(
+    text: String,
+    active: Boolean,
+    activeColor: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (active) activeColor.copy(alpha = 0.22f) else VidHudPill,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, if (active) activeColor else VidBorder),
+        modifier = Modifier.clickable(enabled = enabled) { onClick() }
+    ) {
+        Text(
+            text = text,
+            color = when {
+                !enabled -> VidTextSecondary.copy(alpha = 0.5f)
+                active -> activeColor
+                else -> VidTextPrimary
+            },
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun HudIconPill(
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        color = if (active) activeColor.copy(alpha = 0.22f) else VidHudPill,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, if (active) activeColor else VidBorder),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Box(modifier = Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+private fun formatVideoTimer(totalSec: Int): String {
+    val safe = totalSec.coerceAtLeast(0)
+    val h = safe / 3600
+    val m = (safe % 3600) / 60
+    val s = safe % 60
+    return if (h > 0) {
+        String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
