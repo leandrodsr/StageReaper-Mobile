@@ -125,6 +125,7 @@ data class SetlistSong(
     val spotifyUrl: String = "",
     val lyricsAndChords: String = "",
     val vsTrackId: String? = null,
+    val linkedRecordingFileName: String? = null,
     val syncedLines: List<SyncedLyricLine> = emptyList(),
     val lyricOffsetSec: Float = 0f
 ) {
@@ -139,6 +140,7 @@ data class SetlistSong(
         put("spotifyUrl", spotifyUrl)
         put("lyricsAndChords", lyricsAndChords)
         if (vsTrackId != null) put("vsTrackId", vsTrackId)
+        if (linkedRecordingFileName != null) put("linkedRecordingFileName", linkedRecordingFileName)
         val arr = JSONArray()
         syncedLines.forEach { arr.put(it.toJson()) }
         put("syncedLines", arr)
@@ -165,6 +167,7 @@ data class SetlistSong(
                 spotifyUrl = obj.optString("spotifyUrl", ""),
                 lyricsAndChords = obj.optString("lyricsAndChords", ""),
                 vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
+                linkedRecordingFileName = obj.optString("linkedRecordingFileName", "").ifBlank { null },
                 syncedLines = synced,
                 lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f)
             )
@@ -179,6 +182,17 @@ data class BandProfile(
     val name: String,
     val logoBase64: String? = null,
     val spotifyPlaylistUrl: String = "",
+    // Configurações salvas individualmente por perfil de banda
+    val accentFirstBeat: Boolean = false,
+    val defaultBpm: Float = 120f,
+    val defaultTimeSigNum: Int = 4,
+    val defaultTimeSigDen: Int = 4,
+    val clickVolume: Float = 0.85f,
+    val clickRouting: Int = 2, // ROUTE_LR
+    val vsVolume: Float = 0.85f,
+    val vsRouting: Int = 2,    // ROUTE_LR
+    val syncLinkEnabled: Boolean = true,
+    val countInEnabled: Boolean = false,
     val songs: List<SetlistSong> = emptyList(),
     val vsLibrary: List<VsTrackItem> = emptyList()
 ) {
@@ -187,6 +201,17 @@ data class BandProfile(
         put("name", name)
         if (logoBase64 != null) put("logoBase64", logoBase64)
         put("spotifyPlaylistUrl", spotifyPlaylistUrl)
+
+        put("accentFirstBeat", accentFirstBeat)
+        put("defaultBpm", defaultBpm.toDouble())
+        put("defaultTimeSigNum", defaultTimeSigNum)
+        put("defaultTimeSigDen", defaultTimeSigDen)
+        put("clickVolume", clickVolume.toDouble())
+        put("clickRouting", clickRouting)
+        put("vsVolume", vsVolume.toDouble())
+        put("vsRouting", vsRouting)
+        put("syncLinkEnabled", syncLinkEnabled)
+        put("countInEnabled", countInEnabled)
 
         val sArr = JSONArray()
         songs.forEach { sArr.put(it.toJson()) }
@@ -220,6 +245,16 @@ data class BandProfile(
                 name = obj.optString("name", ""),
                 logoBase64 = obj.optString("logoBase64", "").ifBlank { null },
                 spotifyPlaylistUrl = obj.optString("spotifyPlaylistUrl", ""),
+                accentFirstBeat = obj.optBoolean("accentFirstBeat", false),
+                defaultBpm = obj.optDouble("defaultBpm", 120.0).toFloat().coerceIn(30f, 300f),
+                defaultTimeSigNum = obj.optInt("defaultTimeSigNum", 4),
+                defaultTimeSigDen = obj.optInt("defaultTimeSigDen", 4),
+                clickVolume = obj.optDouble("clickVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
+                clickRouting = obj.optInt("clickRouting", 2),
+                vsVolume = obj.optDouble("vsVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
+                vsRouting = obj.optInt("vsRouting", 2),
+                syncLinkEnabled = obj.optBoolean("syncLinkEnabled", true),
+                countInEnabled = obj.optBoolean("countInEnabled", false),
                 songs = songsList,
                 vsLibrary = vsList
             )
@@ -235,7 +270,7 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 6)
+        put("version", 7)
         put("profile", profile.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
