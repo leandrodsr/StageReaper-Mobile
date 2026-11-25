@@ -62,6 +62,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.media:media:1.7.0")
     implementation("com.google.oboe:oboe:1.8.1")
 }
-
