@@ -72,14 +72,14 @@ class StageAudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        refreshForegroundNotification()
+
         when (intent?.action) {
             ACTION_TOGGLE_PLAY -> {
                 onSystemPlayPause?.invoke()
-                return START_STICKY
             }
             ACTION_STOP_RECORDING -> {
                 onSystemStopRecording?.invoke()
-                return START_STICKY
             }
             ACTION_EXIT_APP -> {
                 onSystemExitApp?.invoke()
@@ -88,7 +88,6 @@ class StageAudioService : Service() {
             }
         }
 
-        refreshForegroundNotification()
         return START_STICKY
     }
 
@@ -320,11 +319,12 @@ class StageAudioService : Service() {
                 activeService.refreshForegroundNotification()
             } else {
                 try {
-                    val intent = Intent(context, StageAudioService::class.java)
+                    val appCtx = context.applicationContext
+                    val intent = Intent(appCtx, StageAudioService::class.java)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(intent)
+                        appCtx.startForegroundService(intent)
                     } else {
-                        context.startService(intent)
+                        appCtx.startService(intent)
                     }
                 } catch (_: Exception) {
                 }
@@ -333,7 +333,8 @@ class StageAudioService : Service() {
 
         fun shutdownService(context: Context) {
             try {
-                context.stopService(Intent(context, StageAudioService::class.java))
+                val appCtx = context.applicationContext
+                appCtx.stopService(Intent(appCtx, StageAudioService::class.java))
             } catch (_: Exception) {
             }
         }
