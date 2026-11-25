@@ -136,11 +136,14 @@ private enum class FramingGuideMode(val label: String) {
 
 @Composable
 fun VideoTabScreen(
-    isAudioOnlyRecording: Boolean,
+    isAudioOnlyRecording: Boolean = false,
+    activeSongTitle: String? = null,
     defaultIncludeInput: Boolean = true,
     defaultIncludeVs: Boolean = true,
     defaultIncludeClick: Boolean = false,
     defaultStereo: Boolean = true,
+    onEnableInput: () -> Unit = {},
+    onStatusMessage: (String) -> Unit = {},
     onVideoRecordingStateChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -270,10 +273,12 @@ fun VideoTabScreen(
         }
     }
 
-    // Medidor VU ao vivo
+    // Medidor VU ao vivo blindado
     LaunchedEffect(Unit) {
         while (isActive) {
-            liveInputDb = NativeAudioBridge.getInputLevelDb()
+            runCatching {
+                liveInputDb = NativeAudioBridge.getInputLevelDb()
+            }
             delay(65L)
         }
     }
@@ -294,6 +299,7 @@ fun VideoTabScreen(
         }
         videoController.onError = { msg ->
             statusBanner = msg
+            onStatusMessage(msg)
         }
         onDispose {
             if (videoController.isRecording()) {
@@ -347,14 +353,29 @@ fun VideoTabScreen(
                     updated.firstOrNull()?.let { first ->
                         latestThumb = StageVideoLibraryHelper.extractVideoThumbnail(context, first)
                     }
-                    statusBanner = "Vídeo salvo em Movies/StageReaper!"
+                    val okMsg = "Vídeo salvo em Movies/StageReaper!"
+                    statusBanner = okMsg
+                    onStatusMessage(okMsg)
                 }
             }
         } else {
-            if (isAudioOnlyRecording || NativeAudioBridge.isRecording()) {
-                statusBanner = "Pare a gravação de áudio na aba Gravar antes de gravar vídeo."
+            if (isAudioOnlyRecording || runCatching { NativeAudioBridge.isRecording() }.getOrDefault(false)) {
+                val warn = "Pare a gravação de áudio na aba Gravar antes de gravar vídeo."
+                statusBanner = warn
+                onStatusMessage(warn)
                 return
             }
+            if (!StageStudioExtensions.hasEnoughStorage(context, 100L * 1024L * 1024L)) {
+                val warn = "Espaço insuficiente no celular para gravar vídeo (mínimo 100 MB livres)."
+                statusBanner = warn
+                onStatusMessage(warn)
+                return
+            }
+
+            if (includeInput) {
+                onEnableInput()
+            }
+
             // Pausa o Mini Player se estiver tocando para não vazar áudio
             activePlayerVideo = null
             isMiniPlayerFullscreen = false
@@ -390,6 +411,10 @@ fun VideoTabScreen(
                 isRecording = true
                 onVideoRecordingStateChanged(true)
                 statusBanner = null
+            } else {
+                val errMsg = "Falha ao iniciar gravação de vídeo."
+                statusBanner = errMsg
+                onStatusMessage(errMsg)
             }
         }
     }
@@ -474,7 +499,6 @@ fun VideoTabScreen(
                 )
             }
         }
-
         // 2. GUIAS DE ENQUADRAMENTO (GRADE 3x3 OU GUIA VERTICAL 9:16 REELS)
         if (framingGuide != FramingGuideMode.NONE) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -572,7 +596,6 @@ fun VideoTabScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            // Alterna Resolução
                             Text(
                                 text = selectedResolution.shortBadge,
                                 color = VidCyan,
@@ -587,7 +610,6 @@ fun VideoTabScreen(
                                 }
                             )
                             Text("•", color = VidTextSecondary, fontSize = 11.sp)
-                            // Alterna FPS
                             Text(
                                 text = "${selectedFps}FPS",
                                 color = VidTextPrimary,
@@ -674,13 +696,34 @@ fun VideoTabScreen(
                         }
                     }
 
+                    // Música ativa do Setlist no HUD (se houver)
+                    if (!activeSongTitle.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text("SETLIST:", color = VidCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = activeSongTitle,
+                                color = VidTextPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
                     // Segunda linha do topo: Medidor VU de Áudio + Ferramentas de Imagem
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Mini VU Bar Estilo Streaming
                         val vuNorm = ((liveInputDb + 60f) / 60f).coerceIn(0f, 1f)
                         val vuColor = when {
                             liveInputDb > -3f -> VidRed
@@ -719,7 +762,6 @@ fun VideoTabScreen(
                             )
                         }
 
-                        // Ferramentas de Palco: AE/AF Lock, EV, Guia, Estabilização, Lanterna
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             HudIconPill(
                                 active = aeAfLocked,
@@ -790,40 +832,41 @@ fun VideoTabScreen(
 
                     // Slider de Exposição (EV) expansível
                     AnimatedVisibility(visible = showEvSlider && currentLensObj != null) {
-                        val lens = currentLensObj!!
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(VidHudPill)
-                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("Brilho EV", color = VidTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Slider(
-                                value = evStep.toFloat(),
-                                onValueChange = {
-                                    evStep = it.roundToInt()
-                                    videoController.setEvStep(evStep)
-                                },
-                                valueRange = lens.minEvStep.toFloat()..lens.maxEvStep.toFloat(),
-                                modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = VidCyan,
-                                    activeTrackColor = VidCyan
+                        currentLensObj?.let { lens ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(VidHudPill)
+                                    .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("Brilho EV", color = VidTextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Slider(
+                                    value = evStep.toFloat(),
+                                    onValueChange = {
+                                        evStep = it.roundToInt()
+                                        videoController.setEvStep(evStep)
+                                    },
+                                    valueRange = lens.minEvStep.toFloat()..lens.maxEvStep.toFloat(),
+                                    modifier = Modifier.weight(1f),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = VidCyan,
+                                        activeTrackColor = VidCyan
+                                    )
                                 )
-                            )
-                            Text(
-                                text = "Reset",
-                                color = VidAmber,
-                                fontSize = 11.sp,
-                                modifier = Modifier.clickable {
-                                    evStep = 0
-                                    videoController.setEvStep(0)
-                                }
-                            )
+                                Text(
+                                    text = "Reset",
+                                    color = VidAmber,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.clickable {
+                                        evStep = 0
+                                        videoController.setEvStep(0)
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -857,7 +900,6 @@ fun VideoTabScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Botões Rápidos de Zoom (0.6x, 1x, 2x, 3x...)
                     if (currentLensObj != null) {
                         Row(
                             modifier = Modifier
@@ -901,7 +943,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Seletor de Lentes Físicas (Auto, 0.6x, 1x, 3x, Frontal)
                     if (hardwareProfile.lenses.size > 1) {
                         Row(
                             modifier = Modifier
@@ -924,7 +965,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Matriz de Fontes de Áudio do StageReaper (Entrada / VS / Click / Estéreo / +WAV)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -970,7 +1010,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Barra Principal de Disparo: [Miniatura/Galeria] --- [BOTÃO REC] --- [Trocar Câmera / Estilo Tally]
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -978,7 +1017,6 @@ fun VideoTabScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Botão Galeria / Mini Player
                         Box(
                             modifier = Modifier
                                 .size(50.dp)
@@ -993,9 +1031,10 @@ fun VideoTabScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (latestThumb != null) {
+                            val thumbBmp = latestThumb
+                            if (thumbBmp != null) {
                                 Image(
-                                    bitmap = latestThumb!!,
+                                    bitmap = thumbBmp,
                                     contentDescription = "Vídeos Gravados",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -1025,7 +1064,6 @@ fun VideoTabScreen(
                             }
                         }
 
-                        // Botão Central REC / STOP
                         Box(
                             modifier = Modifier
                                 .size(74.dp)
@@ -1043,7 +1081,6 @@ fun VideoTabScreen(
                             )
                         }
 
-                        // Botão Alternar Frontal / Traseira + Estilo de Borda Tally
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1086,7 +1123,6 @@ fun VideoTabScreen(
             }
         }
 
-        // Botão Flutuante para Restaurar HUD quando oculto
         if (hideHud && !stageDimmerMode) {
             Surface(
                 color = VidHudPill,
@@ -1108,7 +1144,6 @@ fun VideoTabScreen(
             }
         }
 
-        // 6. BORDA TALLY VERMELHA PULSANTE AO REDOR DA TELA INTEIRA DURANTE O REC
         if (isRecording) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokePx = 4.dp.toPx()
@@ -1116,7 +1151,6 @@ fun VideoTabScreen(
                 val tallyColor = VidRed.copy(alpha = tallyAlpha)
 
                 if (!tallyCornerOnly) {
-                    // Linha contínua contornando os 4 lados do celular
                     drawRect(
                         color = tallyColor,
                         topLeft = Offset(half, half),
@@ -1124,25 +1158,19 @@ fun VideoTabScreen(
                         style = Stroke(width = strokePx)
                     )
                 } else {
-                    // Cantoneiras estilo visor de cinema
                     val cornerLen = 36.dp.toPx()
-                    // Superior Esquerdo
                     drawLine(tallyColor, Offset(half, half), Offset(cornerLen, half), strokePx)
                     drawLine(tallyColor, Offset(half, half), Offset(half, cornerLen), strokePx)
-                    // Superior Direito
                     drawLine(tallyColor, Offset(size.width - cornerLen, half), Offset(size.width - half, half), strokePx)
                     drawLine(tallyColor, Offset(size.width - half, half), Offset(size.width - half, cornerLen), strokePx)
-                    // Inferior Esquerdo
                     drawLine(tallyColor, Offset(half, size.height - half), Offset(cornerLen, size.height - half), strokePx)
                     drawLine(tallyColor, Offset(half, size.height - cornerLen), Offset(half, size.height - half), strokePx)
-                    // Inferior Direito
                     drawLine(tallyColor, Offset(size.width - cornerLen, size.height - half), Offset(size.width - half, size.height - half), strokePx)
                     drawLine(tallyColor, Offset(size.width - half, size.height - cornerLen), Offset(size.width - half, size.height - half), strokePx)
                 }
             }
         }
 
-        // 7. GAVETA DA GALERIA + MINI PLAYER INTEGRADO
         if (showLibraryDrawer) {
             VideoLibraryAndMiniPlayerOverlay(
                 videos = savedVideos,
@@ -1187,7 +1215,6 @@ fun VideoTabScreen(
             )
         }
 
-        // Diálogo para renomear vídeo
         renameTarget?.let { target ->
             AlertDialog(
                 onDismissRequest = { renameTarget = null },
@@ -1247,7 +1274,6 @@ private fun VideoLibraryAndMiniPlayerOverlay(
             .padding(if (isFullscreen) 0.dp else 12.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Cabeçalho da Gaveta
             if (!isFullscreen) {
                 Row(
                     modifier = Modifier
@@ -1275,7 +1301,6 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                 }
             }
 
-            // MINI PLAYER EMBUTIDO
             if (activePlayerVideo != null) {
                 EmbeddedStageMiniPlayer(
                     item = activePlayerVideo,
@@ -1293,7 +1318,6 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                 )
             }
 
-            // Lista de vídeos salvos
             if (!isFullscreen) {
                 if (videos.isEmpty()) {
                     Box(
@@ -1341,9 +1365,10 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                                         .background(Color.Black),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (thumb != null) {
+                                    val itemThumb = thumb
+                                    if (itemThumb != null) {
                                         Image(
-                                            bitmap = thumb!!,
+                                            bitmap = itemThumb,
                                             contentDescription = null,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
@@ -1471,7 +1496,6 @@ private fun EmbeddedStageMiniPlayer(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Barra superior do Mini Player
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1509,7 +1533,6 @@ private fun EmbeddedStageMiniPlayer(
             }
         }
 
-        // Controles de Transporte do Mini Player
         Column(
             modifier = Modifier
                 .fillMaxWidth()
