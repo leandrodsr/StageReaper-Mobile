@@ -145,9 +145,13 @@ object NativeAudioBridge {
         if (isLoaded) nativePlayReferenceTone(freqHz, durationSec)
     }
 
-    // Gravação WAV
-    fun startRecording(includeVs: Boolean, includeClick: Boolean, stereo: Boolean) {
-        if (isLoaded) nativeStartRecording(includeVs, includeClick, stereo)
+    fun playStartupRockRiff() {
+        if (isLoaded) nativePlayStartupRockRiff()
+    }
+
+    // Gravação WAV (Matriz 3 Fontes Independentes: Entrada / VS / Click)
+    fun startRecording(includeInput: Boolean, includeVs: Boolean, includeClick: Boolean, stereo: Boolean) {
+        if (isLoaded) nativeStartRecording(includeInput, includeVs, includeClick, stereo)
     }
 
     fun stopRecording() {
@@ -205,8 +209,9 @@ object NativeAudioBridge {
     private external fun nativeGetInputSampleRate(): Int
     private external fun nativeGetInputChannelCount(): Int
     private external fun nativePlayReferenceTone(freqHz: Float, durationSec: Float)
+    private external fun nativePlayStartupRockRiff()
 
-    private external fun nativeStartRecording(includeVs: Boolean, includeClick: Boolean, stereo: Boolean)
+    private external fun nativeStartRecording(includeInput: Boolean, includeVs: Boolean, includeClick: Boolean, stereo: Boolean)
     private external fun nativeStopRecording()
     private external fun nativeIsRecording(): Boolean
     private external fun nativeDrainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int
