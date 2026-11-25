@@ -11,8 +11,8 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         externalNativeBuild {
             cmake {
@@ -64,4 +64,12 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.media:media:1.7.0")
     implementation("com.google.oboe:oboe:1.8.1")
+
+    // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
+    val cameraxVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-video:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 }
