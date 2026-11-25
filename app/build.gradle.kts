@@ -11,8 +11,8 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
 
         externalNativeBuild {
             cmake {
@@ -22,9 +22,31 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
-        release {
+        getByName("debug") {
+            val releaseSign = signingConfigs.findByName("release")
+            if (releaseSign?.storeFile != null) {
+                signingConfig = releaseSign
+            }
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            val releaseSign = signingConfigs.findByName("release")
+            if (releaseSign?.storeFile != null) {
+                signingConfig = releaseSign
+            }
         }
     }
 
@@ -40,6 +62,7 @@ android {
     buildFeatures {
         compose = true
         prefab = true
+        buildConfig = true
     }
 
     composeOptions {
