@@ -24,11 +24,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -103,8 +107,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -112,6 +118,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -131,6 +138,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.system.exitProcess
 
 // Paleta Console Dark StageReaper
 private val BgDark = Color(0xFF0A0F12)
@@ -170,12 +178,33 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = StageColorScheme) {
                 StageReaperApp(onExitApp = {
-                    NativeAudioBridge.stopEngine()
-                    stopService(Intent(this, StageAudioService::class.java))
-                    finish()
+                    performCompleteShutdown()
                 })
             }
         }
+    }
+
+    private fun performCompleteShutdown() {
+        try {
+            if (NativeAudioBridge.isLoaded) {
+                if (NativeAudioBridge.isRecording()) {
+                    NativeAudioBridge.stopRecording()
+                }
+                NativeAudioBridge.setMetronomePlaying(false)
+                NativeAudioBridge.setVsPlaying(false)
+                NativeAudioBridge.stopEngine()
+            }
+        } catch (_: Exception) {
+        }
+        StageAudioService.shutdownService(this)
+        try {
+            finishAndRemoveTask()
+        } catch (_: Exception) {
+            finish()
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            exitProcess(0)
+        }, 120L)
     }
 
     private fun ensurePermissions() {
@@ -205,6 +234,16 @@ private fun loadWorkspaceFromPrefs(context: Context): StageWorkspace {
 private fun saveWorkspaceToPrefs(context: Context, ws: StageWorkspace) {
     val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
     prefs.edit().putString("workspace_json", ws.toJsonString()).apply()
+}
+
+private fun isSplashEnabledInPrefs(context: Context): Boolean {
+    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
+    return prefs.getBoolean("splash_enabled", true)
+}
+
+private fun setSplashEnabledInPrefs(context: Context, enabled: Boolean) {
+    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("splash_enabled", enabled).apply()
 }
 
 private fun openSpotifyInApp(context: Context, rawUrl: String) {
@@ -251,6 +290,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         workspace = newWs
         saveWorkspaceToPrefs(context, newWs)
     }
+
+    var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
+    var showSplashOverlay by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
 
     val activeBand = workspace.bands.firstOrNull { it.id == workspace.activeBandId }
         ?: workspace.bands.firstOrNull()
@@ -329,14 +371,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var compGrDb by remember { mutableFloatStateOf(0f) }
     var detectedPitchHz by remember { mutableFloatStateOf(0f) }
 
-    // Gravação WAV
+    // Gravação WAV (Matriz 3 Fontes Independentes: Entrada / VS / Click)
     var isRecording by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
+    var recIncludeInput by remember { mutableStateOf(true) }
     var recIncludeVs by remember { mutableStateOf(true) }
     var recIncludeClick by remember { mutableStateOf(false) }
     var recStereo by remember { mutableStateOf(true) }
     var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
     var recordingJob by remember { mutableStateOf<Job?>(null) }
+
+    // Estado do Player de Gravações Salvas (para sincronizar com o Widget do Sistema)
+    var activeRecPlaybackTitle by remember { mutableStateOf<String?>(null) }
+    var isRecPlaybackPlaying by remember { mutableStateOf(false) }
 
     LaunchedEffect(statusToastBanner) {
         if (statusToastBanner != null) {
@@ -347,13 +394,22 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     LaunchedEffect(Unit) {
         inputEnabled = false
-        NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
+        val started = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
         NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
         NativeAudioBridge.setClickRouting(clickRouting)
         NativeAudioBridge.setVsRouting(vsRouting)
         NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
         isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
         isInStreamActive = NativeAudioBridge.isInputStreamActive()
+
+        if (showSplashOverlay) {
+            if (started) {
+                delay(120L)
+                NativeAudioBridge.playStartupRockRiff()
+            }
+            delay(1550L)
+            showSplashOverlay = false
+        }
     }
 
     DisposableEffect(context) {
@@ -405,17 +461,173 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    LaunchedEffect(isMetronomePlaying, isVsPlaying, isRecording) {
-        val active = isMetronomePlaying || isVsPlaying || isRecording
-        val intent = Intent(context, StageAudioService::class.java)
-        if (active) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+    // Funções unificadas de Start/Pause com suporte a Link VS+Click e Individual
+    fun startVsWithOptionalCountIn() {
+        if (activeVsTrack == null) return
+        countInJob?.cancel()
+        if (countInEnabled) {
+            countInJob = scope.launch {
+                val effectiveBpm = (bpm * vsRate).coerceIn(30f, 300f)
+                NativeAudioBridge.setBpm(effectiveBpm)
+                NativeAudioBridge.setMetronomePlaying(true)
+                isMetronomePlaying = true
+                val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong()
+                for (c in timeSigNum downTo 1) {
+                    countInRemaining = c
+                    delay(beatMs)
+                }
+                countInRemaining = 0
+                if (!syncLinkEnabled) {
+                    NativeAudioBridge.setMetronomePlaying(false)
+                    isMetronomePlaying = false
+                }
+                NativeAudioBridge.setBpm(bpm)
+                NativeAudioBridge.setVsPlaying(true)
+                isVsPlaying = true
             }
         } else {
-            context.stopService(intent)
+            if (syncLinkEnabled) {
+                NativeAudioBridge.setMetronomePlaying(true)
+                isMetronomePlaying = true
+            }
+            NativeAudioBridge.setVsPlaying(true)
+            isVsPlaying = true
+        }
+    }
+
+    fun handleToggleMetronome() {
+        val next = !isMetronomePlaying
+        countInJob?.cancel()
+        countInRemaining = 0
+        if (next) {
+            if (syncLinkEnabled && activeVsTrack != null) {
+                startVsWithOptionalCountIn()
+            } else {
+                isMetronomePlaying = true
+                NativeAudioBridge.setMetronomePlaying(true)
+            }
+        } else {
+            isMetronomePlaying = false
+            NativeAudioBridge.setMetronomePlaying(false)
+            if (syncLinkEnabled && isVsPlaying) {
+                isVsPlaying = false
+                NativeAudioBridge.setVsPlaying(false)
+            }
+        }
+    }
+
+    fun handleToggleVsPlay() {
+        countInJob?.cancel()
+        countInRemaining = 0
+        if (isVsPlaying) {
+            isVsPlaying = false
+            NativeAudioBridge.setVsPlaying(false)
+            if (syncLinkEnabled && isMetronomePlaying) {
+                isMetronomePlaying = false
+                NativeAudioBridge.setMetronomePlaying(false)
+            }
+        } else if (activeVsTrack != null) {
+            startVsWithOptionalCountIn()
+        }
+    }
+
+    fun stopAndSaveRecordingNow() {
+        if (!isRecording) return
+        NativeAudioBridge.stopRecording()
+        isRecording = false
+        scope.launch {
+            recordingJob?.join()
+            recordingsList = StageStudioExtensions.listRecordings(context)
+            statusToastBanner = "Gravação salva na cabine!"
+        }
+    }
+
+    // Conecta os comandos da Barra de Sistema / Tela de Bloqueio ao estado vivo do app
+    DisposableEffect(activeVsTrack?.id, isVsPlaying, isMetronomePlaying, isRecording) {
+        StageAudioService.onSystemPlayPause = {
+            if (activeVsTrack != null) {
+                handleToggleVsPlay()
+            } else {
+                handleToggleMetronome()
+            }
+        }
+        StageAudioService.onSystemStopRecording = {
+            stopAndSaveRecordingNow()
+        }
+        StageAudioService.onSystemSeekTo = { posMs ->
+            if (activeVsTrack != null) {
+                val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
+                vsPosSec = targetSec
+                NativeAudioBridge.seekVs(targetSec)
+            }
+        }
+        StageAudioService.onSystemExitApp = {
+            onExitApp()
+        }
+        onDispose { }
+    }
+
+    // Sincroniza o Widget de Mídia na Barra de Sistema e Tela de Bloqueio
+    LaunchedEffect(
+        isMetronomePlaying,
+        isVsPlaying,
+        isRecording,
+        recElapsedSec,
+        inputEnabled,
+        activeSong?.id,
+        activeVsTrack?.id,
+        bpm,
+        timeSigNum,
+        timeSigDen,
+        activeRecPlaybackTitle,
+        isRecPlaybackPlaying
+    ) {
+        val anyActive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying
+        if (anyActive) {
+            val title = when {
+                isRecPlaybackPlaying && !activeRecPlaybackTitle.isNullOrBlank() ->
+                    "Ouvindo: $activeRecPlaybackTitle"
+                activeVsTrack != null ->
+                    activeSong?.title?.takeIf { it.isNotBlank() } ?: activeVsTrack.title
+                activeSong != null ->
+                    activeSong.title
+                else ->
+                    "Metrônomo ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen)"
+            }
+            val subtitle = when {
+                isRecording -> {
+                    val fontes = buildList {
+                        if (recIncludeInput) add("Entrada")
+                        if (recIncludeVs) add("VS")
+                        if (recIncludeClick) add("Click")
+                    }.joinToString(" + ")
+                    "Gravando: $fontes • ${if (recStereo) "Estéreo" else "Mono"}"
+                }
+                isVsPlaying && isMetronomePlaying ->
+                    "VS + Click (${bpm.toInt()} BPM) • ${activeBand?.name ?: "StageReaper"}"
+                isVsPlaying ->
+                    "VS Tocando • ${activeBand?.name ?: "StageReaper"}"
+                isMetronomePlaying ->
+                    "Click ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen) • ${activeBand?.name ?: "StageReaper"}"
+                else ->
+                    activeBand?.name ?: "StageReaper Console"
+            }
+
+            StageAudioService.updateSnapshot(
+                context,
+                StageTransportSnapshot(
+                    title = title,
+                    subtitle = subtitle,
+                    isPlaying = isVsPlaying || isMetronomePlaying || isRecPlaybackPlaying,
+                    isRecording = isRecording,
+                    recordingElapsedSec = recElapsedSec,
+                    inputActive = inputEnabled,
+                    positionMs = (vsPosSec * 1000f).toLong(),
+                    durationMs = (vsDurSec * 1000f).toLong()
+                )
+            )
+        } else {
+            StageAudioService.shutdownService(context)
         }
     }
 
@@ -545,729 +757,682 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         StageStudioExtensions.decodeBase64ToImageBitmap(activeBand?.logoBase64)
     }
 
-    // Funções unificadas de Start/Pause com suporte a Link VS+Click e Individual
-    fun startVsWithOptionalCountIn() {
-        if (activeVsTrack == null) return
-        countInJob?.cancel()
-        if (countInEnabled) {
-            countInJob = scope.launch {
-                val effectiveBpm = (bpm * vsRate).coerceIn(30f, 300f)
-                NativeAudioBridge.setBpm(effectiveBpm)
-                NativeAudioBridge.setMetronomePlaying(true)
-                isMetronomePlaying = true
-                val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong()
-                for (c in timeSigNum downTo 1) {
-                    countInRemaining = c
-                    delay(beatMs)
-                }
-                countInRemaining = 0
-                if (!syncLinkEnabled) {
-                    NativeAudioBridge.setMetronomePlaying(false)
-                    isMetronomePlaying = false
-                }
-                NativeAudioBridge.setBpm(bpm)
-                NativeAudioBridge.setVsPlaying(true)
-                isVsPlaying = true
-            }
-        } else {
-            if (syncLinkEnabled) {
-                NativeAudioBridge.setMetronomePlaying(true)
-                isMetronomePlaying = true
-            }
-            NativeAudioBridge.setVsPlaying(true)
-            isVsPlaying = true
-        }
-    }
-
-    fun handleToggleMetronome() {
-        val next = !isMetronomePlaying
-        countInJob?.cancel()
-        countInRemaining = 0
-        if (next) {
-            if (syncLinkEnabled && activeVsTrack != null) {
-                startVsWithOptionalCountIn()
-            } else {
-                isMetronomePlaying = true
-                NativeAudioBridge.setMetronomePlaying(true)
-            }
-        } else {
-            isMetronomePlaying = false
-            NativeAudioBridge.setMetronomePlaying(false)
-            if (syncLinkEnabled && isVsPlaying) {
-                isVsPlaying = false
-                NativeAudioBridge.setVsPlaying(false)
-            }
-        }
-    }
-
-    fun handleToggleVsPlay() {
-        countInJob?.cancel()
-        countInRemaining = 0
-        if (isVsPlaying) {
-            isVsPlaying = false
-            NativeAudioBridge.setVsPlaying(false)
-            if (syncLinkEnabled && isMetronomePlaying) {
-                isMetronomePlaying = false
-                NativeAudioBridge.setMetronomePlaying(false)
-            }
-        } else if (activeVsTrack != null) {
-            startVsWithOptionalCountIn()
-        }
-    }
-
-    Scaffold(
-        containerColor = BgDark,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CardDark)
-                    .statusBarsPadding()
-            ) {
-                if (isLandscape) {
-                    LandscapeCompactHeader(
-                        activeBand = activeBand,
-                        bandLogoBitmap = bandLogoBitmap,
-                        profileName = workspace.profile.name,
-                        avatarBitmap = avatarBitmap,
-                        hwStatus = hwStatus,
-                        keepScreenOn = keepScreenOn,
-                        inputEnabled = inputEnabled,
-                        outputEnabled = outputEnabled,
-                        isInStreamActive = isInStreamActive,
-                        isOutStreamActive = isOutStreamActive,
-                        inputLevelDb = inputLevelDb,
-                        onOpenBands = { showBandsDialog = true },
-                        onOpenProfile = { showProfileDialog = true },
-                        onOpenHardware = { showHardwareDialog = true },
-                        onToggleKeepScreenOn = {
-                            keepScreenOn = !keepScreenOn
-                            statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
-                        },
-                        onToggleInput = {
-                            val next = !inputEnabled
-                            inputEnabled = next
-                            NativeAudioBridge.setInputEnabled(next)
-                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
-                        },
-                        onToggleOutput = {
-                            val next = !outputEnabled
-                            outputEnabled = next
-                            NativeAudioBridge.setOutputEnabled(next)
-                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                        },
-                        onExitApp = onExitApp
-                    )
-                } else {
-                    // MODO EM PÉ: NOME DA BANDA RESPIRA LIVRE NA LINHA 1 + AVATAR COMPACTO DO MÚSICO
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = BgDark,
+            topBar = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(CardDark)
+                        .statusBarsPadding()
+                ) {
+                    if (isLandscape) {
+                        LandscapeCompactHeader(
+                            activeBand = activeBand,
+                            bandLogoBitmap = bandLogoBitmap,
+                            profileName = workspace.profile.name,
+                            avatarBitmap = avatarBitmap,
+                            hwStatus = hwStatus,
+                            keepScreenOn = keepScreenOn,
+                            inputEnabled = inputEnabled,
+                            outputEnabled = outputEnabled,
+                            isInStreamActive = isInStreamActive,
+                            isOutStreamActive = isOutStreamActive,
+                            inputLevelDb = inputLevelDb,
+                            onOpenBands = { showBandsDialog = true },
+                            onOpenProfile = { showProfileDialog = true },
+                            onOpenHardware = { showHardwareDialog = true },
+                            onToggleKeepScreenOn = {
+                                keepScreenOn = !keepScreenOn
+                                statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
+                            },
+                            onToggleInput = {
+                                val next = !inputEnabled
+                                inputEnabled = next
+                                NativeAudioBridge.setInputEnabled(next)
+                                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                            },
+                            onToggleOutput = {
+                                val next = !outputEnabled
+                                outputEnabled = next
+                                NativeAudioBridge.setOutputEnabled(next)
+                                isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                            },
+                            onExitApp = onExitApp
+                        )
+                    } else {
+                        // MODO EM PÉ: NOME DA BANDA RESPIRA LIVRE NA LINHA 1 + AVATAR COMPACTO DO MÚSICO
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showBandsDialog = true }
-                                .padding(end = 8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(CardElevated)
-                                    .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (bandLogoBitmap != null) {
-                                    Image(
-                                        bitmap = bandLogoBitmap,
-                                        contentDescription = "Logo da banda",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    val bandTag = (activeBand?.name ?: "SR")
-                                        .trim()
-                                        .split(" ")
-                                        .filter { it.isNotBlank() }
-                                        .take(2)
-                                        .joinToString("") { it.take(1).uppercase() }
-                                        .ifBlank { "SR" }
-                                    Text(
-                                        text = bandTag,
-                                        color = AccentGreen,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = AccentGreen,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    text = workspace.profile.name.trim().ifBlank { "Minhas Bandas" },
-                                    color = TextSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        Row(
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val initials = workspace.profile.name.trim()
-                                .split(" ")
-                                .filter { it.isNotBlank() }
-                                .take(2)
-                                .joinToString("") { it.take(1).uppercase() }
-                                .ifBlank { "+" }
-
-                            Surface(
-                                onClick = { showProfileDialog = true },
-                                shape = CircleShape,
-                                color = CardElevated,
-                                border = BorderStroke(1.5.dp, AccentCyan)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showBandsDialog = true }
+                                    .padding(end = 8.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(34.dp),
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CardElevated)
+                                        .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (avatarBitmap != null) {
+                                    if (bandLogoBitmap != null) {
                                         Image(
-                                            bitmap = avatarBitmap,
-                                            contentDescription = "Perfil",
+                                            bitmap = bandLogoBitmap,
+                                            contentDescription = "Logo da banda",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     } else {
+                                        val bandTag = (activeBand?.name ?: "SR")
+                                            .trim()
+                                            .split(" ")
+                                            .filter { it.isNotBlank() }
+                                            .take(2)
+                                            .joinToString("") { it.take(1).uppercase() }
+                                            .ifBlank { "SR" }
                                         Text(
-                                            text = initials,
-                                            color = AccentCyan,
+                                            text = bandTag,
+                                            color = AccentGreen,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
+                                            color = TextPrimary,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
+                                            fontSize = 16.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = null,
+                                            tint = AccentGreen,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
+                                    Text(
+                                        text = workspace.profile.name.trim().ifBlank { "Minhas Bandas" },
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
-                            Surface(
-                                onClick = onExitApp,
-                                shape = RoundedCornerShape(8.dp),
-                                color = AccentRed.copy(alpha = 0.15f),
-                                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = "Sair",
-                                    color = AccentRed,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    }
+                                val initials = workspace.profile.name.trim()
+                                    .split(" ")
+                                    .filter { it.isNotBlank() }
+                                    .take(2)
+                                    .joinToString("") { it.take(1).uppercase() }
+                                    .ifBlank { "+" }
 
-                    GlobalMonitoringBar(
-                        hwStatus = hwStatus,
-                        keepScreenOn = keepScreenOn,
-                        inputEnabled = inputEnabled,
-                        outputEnabled = outputEnabled,
-                        isInStreamActive = isInStreamActive,
-                        isOutStreamActive = isOutStreamActive,
-                        inputLevelDb = inputLevelDb,
-                        onToggleKeepScreenOn = {
-                            keepScreenOn = !keepScreenOn
-                            statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
-                        },
-                        onToggleInput = {
-                            val next = !inputEnabled
-                            inputEnabled = next
-                            NativeAudioBridge.setInputEnabled(next)
-                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
-                        },
-                        onToggleOutput = {
-                            val next = !outputEnabled
-                            outputEnabled = next
-                            NativeAudioBridge.setOutputEnabled(next)
-                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                        },
-                        onOpenHardware = { showHardwareDialog = true }
-                    )
-                }
-
-                if (!NativeAudioBridge.isLoaded) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AccentRed.copy(alpha = 0.22f))
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "Erro motor C++: ${NativeAudioBridge.loadError ?: "biblioteca não carregada"}",
-                            color = AccentRed,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                } else if (statusToastBanner != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(AccentCyan.copy(alpha = 0.16f))
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = statusToastBanner!!,
-                            color = AccentCyan,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
-            }
-        },
-        bottomBar = {
-            StageBottomNavBar(
-                selectedIndex = currentTab,
-                compact = isLandscape,
-                onSelectTab = { currentTab = it }
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(BgDark)
-        ) {
-            if (workspace.bands.isEmpty()) {
-                EmptyWorkspaceWelcome(
-                    onCreateFirstBand = { showBandsDialog = true },
-                    onRestoreBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
-                )
-            } else {
-                when (currentTab) {
-                    0 -> PalcoTab(
-                        isLandscape = isLandscape,
-                        activeBand = activeBand,
-                        activeSong = activeSong,
-                        activeVsTrack = activeVsTrack,
-                        vsLibrary = activeBand?.vsLibrary ?: emptyList(),
-                        syncLinkEnabled = syncLinkEnabled,
-                        isMetronomePlaying = isMetronomePlaying,
-                        bpm = bpm,
-                        timeSigNum = timeSigNum,
-                        timeSigDen = timeSigDen,
-                        accentFirstBeat = accentFirstBeat,
-                        currentBeat = currentBeat,
-                        clickVolume = clickVolume,
-                        clickRouting = clickRouting,
-                        isVsPlaying = isVsPlaying,
-                        vsPosSec = vsPosSec,
-                        vsDurSec = vsDurSec,
-                        vsVolume = vsVolume,
-                        vsRouting = vsRouting,
-                        vsRate = vsRate,
-                        countInEnabled = countInEnabled,
-                        countInRemaining = countInRemaining,
-                        loopEnabled = loopEnabled,
-                        loopStartSec = loopStartSec,
-                        loopEndSec = loopEndSec,
-                        onToggleSyncLink = {
-                            syncLinkEnabled = !syncLinkEnabled
-                            statusToastBanner = if (syncLinkEnabled) {
-                                "Link VS + Click ativado (iniciam e pausam juntos)"
-                            } else {
-                                "Modo Individual (VS e Click independentes)"
-                            }
-                        },
-                        onToggleMetronome = { handleToggleMetronome() },
-                        onToggleAccentFirstBeat = {
-                            val next = !accentFirstBeat
-                            accentFirstBeat = next
-                            NativeAudioBridge.setAccentFirstBeat(next)
-                        },
-                        onChangeBpm = { newBpm ->
-                            val clamped = newBpm.coerceIn(30f, 300f)
-                            bpm = clamped
-                            NativeAudioBridge.setBpm(clamped)
-                        },
-                        onChangeTimeSig = { n, d ->
-                            timeSigNum = n
-                            timeSigDen = d
-                            NativeAudioBridge.setTimeSignature(n, d)
-                        },
-                        onChangeClickVolume = {
-                            clickVolume = it
-                            NativeAudioBridge.setClickVolume(it)
-                        },
-                        onChangeClickRouting = {
-                            clickRouting = it
-                            NativeAudioBridge.setClickRouting(it)
-                        },
-                        onToggleVsPlay = { handleToggleVsPlay() },
-                        onSeekVs = { sec ->
-                            vsPosSec = sec
-                            NativeAudioBridge.seekVs(sec)
-                        },
-                        onNotifyNoVsForLyricJump = {
-                            statusToastBanner = "Vincule um VS a esta música para pular pelo toque na letra"
-                        },
-                        onToggleCountIn = { countInEnabled = !countInEnabled },
-                        onToggleLoop = {
-                            if (!loopEnabled) {
-                                loopStartSec = vsPosSec
-                                loopEndSec = (vsPosSec + 16f).coerceAtMost(maxOf(vsPosSec + 2f, vsDurSec))
-                                loopEnabled = true
-                                NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
-                            } else {
-                                loopEnabled = false
-                                NativeAudioBridge.setVsLoop(false, 0f, 0f)
-                            }
-                        },
-                        onChangeVsRouting = {
-                            vsRouting = it
-                            NativeAudioBridge.setVsRouting(it)
-                        },
-                        onChangeVsRate = {
-                            vsRate = it
-                            NativeAudioBridge.setVsPlaybackRate(it)
-                        },
-                        onChangeVsVolume = {
-                            vsVolume = it
-                            NativeAudioBridge.setVsVolume(it)
-                        },
-                        onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
-                        onSelectVsFromLibrary = { chosenVs ->
-                            if (activeBand != null) {
-                                if (activeSong != null) {
-                                    val updatedBands = workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) {
-                                            b.copy(songs = b.songs.map { s ->
-                                                if (s.id == activeSong.id) s.copy(vsTrackId = chosenVs.id) else s
-                                            })
-                                        } else b
-                                    }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
-                                } else {
-                                    val autoSong = SetlistSong(
-                                        title = chosenVs.title,
-                                        bpm = bpm,
-                                        timeSigNum = timeSigNum,
-                                        timeSigDen = timeSigDen,
-                                        vsTrackId = chosenVs.id
-                                    )
-                                    val updatedBands = workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) b.copy(songs = b.songs + autoSong) else b
-                                    }
-                                    updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = autoSong.id))
-                                }
-                                statusToastBanner = "VS carregado: ${chosenVs.title}"
-                            }
-                        },
-                        onRenameVsTrack = { trackId, newTitle ->
-                            val clean = newTitle.trim()
-                            if (activeBand != null && clean.isNotBlank()) {
-                                val updatedBands = workspace.bands.map { b ->
-                                    if (b.id == activeBand.id) {
-                                        b.copy(vsLibrary = b.vsLibrary.map { v ->
-                                            if (v.id == trackId) v.copy(title = clean) else v
-                                        })
-                                    } else b
-                                }
-                                updateWorkspace(workspace.copy(bands = updatedBands))
-                                statusToastBanner = "VS renomeado para $clean"
-                            }
-                        },
-                        onLinkVsToSong = { trackId, songId ->
-                            if (activeBand != null) {
-                                val updatedBands = workspace.bands.map { b ->
-                                    if (b.id == activeBand.id) {
-                                        b.copy(songs = b.songs.map { s ->
-                                            if (s.id == songId) s.copy(vsTrackId = trackId) else s
-                                        })
-                                    } else b
-                                }
-                                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = songId))
-                                statusToastBanner = "VS vinculado à música!"
-                            }
-                        },
-                        onDeleteVsTrack = { track ->
-                            if (activeBand != null) {
-                                StageStudioExtensions.deleteVsCacheFile(track)
-                                if (activeSong?.vsTrackId == track.id) {
-                                    NativeAudioBridge.unloadVsTrack()
-                                    isVsPlaying = false
-                                    vsPosSec = 0f
-                                    vsDurSec = 0f
-                                }
-                                val updatedBands = workspace.bands.map { b ->
-                                    if (b.id == activeBand.id) {
-                                        b.copy(
-                                            vsLibrary = b.vsLibrary.filterNot { it.id == track.id },
-                                            songs = b.songs.map { s ->
-                                                if (s.vsTrackId == track.id) s.copy(vsTrackId = null) else s
-                                            }
-                                        )
-                                    } else b
-                                }
-                                updateWorkspace(workspace.copy(bands = updatedBands))
-                                statusToastBanner = "VS removido do armazenamento"
-                            }
-                        },
-                        onSaveSpotifyUrl = { newUrl ->
-                            if (activeBand != null) {
-                                if (activeSong != null) {
-                                    val updatedBands = workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) {
-                                            b.copy(songs = b.songs.map { s ->
-                                                if (s.id == activeSong.id) s.copy(spotifyUrl = newUrl.trim()) else s
-                                            })
-                                        } else b
-                                    }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
-                                } else {
-                                    val updatedBands = workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = newUrl.trim()) else b
-                                    }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
-                                }
-                                statusToastBanner = "Link do Spotify salvo!"
-                            }
-                        },
-                        onGoToSetlist = { currentTab = 2 }
-                    )
-
-                    1 -> MixerTab(
-                        hwStatus = hwStatus,
-                        compGrDb = compGrDb,
-                        masterVolume = masterVolume,
-                        vsVolume = vsVolume,
-                        vsRouting = vsRouting,
-                        clickVolume = clickVolume,
-                        clickRouting = clickRouting,
-                        activePreset = activePreset,
-                        inputGainDb = inputGainDb,
-                        eqLowDb = eqLowDb,
-                        eqMidDb = eqMidDb,
-                        eqHighDb = eqHighDb,
-                        hpfEnabled = hpfEnabled,
-                        gateEnabled = gateEnabled,
-                        compEnabled = compEnabled,
-                        limiterEnabled = limiterEnabled,
-                        onChangeMasterVolume = {
-                            masterVolume = it
-                            NativeAudioBridge.setMasterVolume(it)
-                        },
-                        onChangeVsVolume = {
-                            vsVolume = it
-                            NativeAudioBridge.setVsVolume(it)
-                        },
-                        onChangeVsRouting = {
-                            vsRouting = it
-                            NativeAudioBridge.setVsRouting(it)
-                        },
-                        onChangeClickVolume = {
-                            clickVolume = it
-                            NativeAudioBridge.setClickVolume(it)
-                        },
-                        onChangeClickRouting = {
-                            clickRouting = it
-                            NativeAudioBridge.setClickRouting(it)
-                        },
-                        onSelectPreset = { presetName ->
-                            activePreset = presetName
-                            when (presetName) {
-                                "Direto Momix" -> {
-                                    inputGainDb = 0f; eqLowDb = 0f; eqMidDb = 0f; eqHighDb = 0f
-                                    hpfEnabled = false; gateEnabled = false; compEnabled = false; limiterEnabled = true
-                                }
-                                "Show In-Ear" -> {
-                                    inputGainDb = 0f; eqLowDb = -1.5f; eqMidDb = 1.5f; eqHighDb = 1.0f
-                                    hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
-                                }
-                                "Mic S25" -> {
-                                    inputGainDb = 3f; eqLowDb = -3.0f; eqMidDb = 1.0f; eqHighDb = 2.0f
-                                    hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
-                                }
-                                "Bateria Kit" -> {
-                                    inputGainDb = -2f; eqLowDb = 2.5f; eqMidDb = -2.0f; eqHighDb = 3.0f
-                                    hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
-                                }
-                            }
-                            NativeAudioBridge.setInputGainDb(inputGainDb)
-                            NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
-                            NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
-                        },
-                        onChangeInputGain = {
-                            inputGainDb = it
-                            NativeAudioBridge.setInputGainDb(it)
-                        },
-                        onChangeEq = { l, m, h ->
-                            eqLowDb = l; eqMidDb = m; eqHighDb = h
-                            NativeAudioBridge.setEqBandsDb(l, m, h)
-                        },
-                        onChangeDynamics = { hpf, gate, comp, lim ->
-                            hpfEnabled = hpf; gateEnabled = gate; compEnabled = comp; limiterEnabled = lim
-                            NativeAudioBridge.setDynamics(hpf, gate, comp, lim)
-                        }
-                    )
-
-                    2 -> SetlistTab(
-                        band = activeBand,
-                        activeSongId = activeSong?.id,
-                        onSelectSong = { song ->
-                            updateWorkspace(workspace.copy(activeSongId = song.id))
-                            currentTab = 0
-                        },
-                        onQuickLoadVs = { song ->
-                            updateWorkspace(workspace.copy(activeSongId = song.id))
-                            currentTab = 0
-                            statusToastBanner = "Carregado no Palco: ${song.title}"
-                        },
-                        onQuickOpenSpotify = { song ->
-                            val targetUrl = song.spotifyUrl.takeIf { it.isNotBlank() }
-                                ?: activeBand?.spotifyPlaylistUrl.orEmpty()
-                            if (targetUrl.isNotBlank()) {
-                                openSpotifyInApp(context, targetUrl)
-                            }
-                        },
-                        onNewSong = {
-                            isCreatingNewSong = true
-                            editingSong = SetlistSong(title = "", artist = "")
-                        },
-                        onOpenOnlineSearch = { showOnlineSongDialog = true },
-                        onEditSong = { song ->
-                            isCreatingNewSong = false
-                            editingSong = song
-                        },
-                        onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) }
-                    )
-
-                    3 -> AfinadorTab(
-                        detectedPitchHz = detectedPitchHz,
-                        inputEnabled = inputEnabled,
-                        tuningNotes = workspace.profile.tuningNotes,
-                        onEnableInput = {
-                            inputEnabled = true
-                            NativeAudioBridge.setInputEnabled(true)
-                        }
-                    )
-
-                    4 -> GravarTab(
-                        hwStatus = hwStatus,
-                        inputEnabled = inputEnabled,
-                        isInStreamActive = isInStreamActive,
-                        inputLevelDb = inputLevelDb,
-                        isRecording = isRecording,
-                        recElapsedSec = recElapsedSec,
-                        recIncludeVs = recIncludeVs,
-                        recIncludeClick = recIncludeClick,
-                        recStereo = recStereo,
-                        recordings = recordingsList,
-                        recordingsMeta = workspace.recordingsMeta,
-                        bandSongs = activeBand?.songs ?: emptyList(),
-                        onToggleIncludeVs = { recIncludeVs = !recIncludeVs },
-                        onToggleIncludeClick = { recIncludeClick = !recIncludeClick },
-                        onToggleStereo = { recStereo = it },
-                        onToggleRecord = {
-                            if (isRecording) {
-                                NativeAudioBridge.stopRecording()
-                                isRecording = false
-                                scope.launch {
-                                    recordingJob?.join()
-                                    recordingsList = StageStudioExtensions.listRecordings(context)
-                                    statusToastBanner = "Gravação salva na cabine!"
-                                }
-                            } else {
-                                if (!inputEnabled) {
-                                    inputEnabled = true
-                                    NativeAudioBridge.setInputEnabled(true)
-                                }
-                                recElapsedSec = 0
-                                val realInRate = NativeAudioBridge.getInputSampleRate()
-                                NativeAudioBridge.startRecording(recIncludeVs, recIncludeClick, recStereo)
-                                isRecording = true
-                                recordingJob = scope.launch {
-                                    StageStudioExtensions.recordAudioLoop(
-                                        context = context,
-                                        stereo = recStereo,
-                                        sampleRate = realInRate,
-                                        onElapsedSec = { sec -> recElapsedSec = sec }
-                                    )
-                                    recordingsList = StageStudioExtensions.listRecordings(context)
-                                }
-                            }
-                        },
-                        onSaveRecordingMeta = { meta ->
-                            val filtered = workspace.recordingsMeta.filterNot { it.fileName == meta.fileName }
-                            updateWorkspace(workspace.copy(recordingsMeta = filtered + meta))
-                            statusToastBanner = "Informações da gravação salvas!"
-                        },
-                        onPromoteRecordingToVs = { file, title ->
-                            if (activeBand != null) {
-                                statusToastBanner = "Convertendo gravação para VS..."
-                                scope.launch {
-                                    when (val res = StageStudioExtensions.convertRecordingFileToVs(context, file, title)) {
-                                        is VsImportResult.Error -> statusToastBanner = res.message
-                                        is VsImportResult.Success -> {
-                                            val imported = res.track
-                                            val updatedBands = workspace.bands.map { b ->
-                                                if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
-                                            }
-                                            updateWorkspace(workspace.copy(bands = updatedBands))
-                                            statusToastBanner = "Gravação adicionada ao VS: ${imported.title}"
+                                Surface(
+                                    onClick = { showProfileDialog = true },
+                                    shape = CircleShape,
+                                    color = CardElevated,
+                                    border = BorderStroke(1.5.dp, AccentCyan)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(34.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (avatarBitmap != null) {
+                                            Image(
+                                                bitmap = avatarBitmap,
+                                                contentDescription = "Perfil",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
+                                            Text(
+                                                text = initials,
+                                                color = AccentCyan,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
                                         }
                                     }
                                 }
+
+                                Surface(
+                                    onClick = onExitApp,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = AccentRed.copy(alpha = 0.15f),
+                                    border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = "Sair",
+                                        color = AccentRed,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
                             }
-                        },
-                        onOpenLinkedSongOnStage = { songId ->
-                            updateWorkspace(workspace.copy(activeSongId = songId))
-                            currentTab = 0
-                        },
-                        onDeleteRecording = { file ->
-                            if (file.exists()) file.delete()
-                            val filtered = workspace.recordingsMeta.filterNot { it.fileName == file.name }
-                            updateWorkspace(workspace.copy(recordingsMeta = filtered))
-                            recordingsList = StageStudioExtensions.listRecordings(context)
                         }
+
+                        GlobalMonitoringBar(
+                            hwStatus = hwStatus,
+                            keepScreenOn = keepScreenOn,
+                            inputEnabled = inputEnabled,
+                            outputEnabled = outputEnabled,
+                            isInStreamActive = isInStreamActive,
+                            isOutStreamActive = isOutStreamActive,
+                            inputLevelDb = inputLevelDb,
+                            onToggleKeepScreenOn = {
+                                keepScreenOn = !keepScreenOn
+                                statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
+                            },
+                            onToggleInput = {
+                                val next = !inputEnabled
+                                inputEnabled = next
+                                NativeAudioBridge.setInputEnabled(next)
+                                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                            },
+                            onToggleOutput = {
+                                val next = !outputEnabled
+                                outputEnabled = next
+                                NativeAudioBridge.setOutputEnabled(next)
+                                isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                            },
+                            onOpenHardware = { showHardwareDialog = true }
+                        )
+                    }
+
+                    if (!NativeAudioBridge.isLoaded) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AccentRed.copy(alpha = 0.22f))
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Erro motor C++: ${NativeAudioBridge.loadError ?: "biblioteca não carregada"}",
+                                color = AccentRed,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else if (statusToastBanner != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(AccentCyan.copy(alpha = 0.16f))
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = statusToastBanner!!,
+                                color = AccentCyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+                }
+            },
+            bottomBar = {
+                StageBottomNavBar(
+                    selectedIndex = currentTab,
+                    compact = isLandscape,
+                    onSelectTab = { currentTab = it }
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .background(BgDark)
+            ) {
+                if (workspace.bands.isEmpty()) {
+                    EmptyWorkspaceWelcome(
+                        onCreateFirstBand = { showBandsDialog = true },
+                        onRestoreBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
                     )
+                } else {
+                    when (currentTab) {
+                        0 -> PalcoTab(
+                            isLandscape = isLandscape,
+                            activeBand = activeBand,
+                            activeSong = activeSong,
+                            activeVsTrack = activeVsTrack,
+                            vsLibrary = activeBand?.vsLibrary ?: emptyList(),
+                            syncLinkEnabled = syncLinkEnabled,
+                            isMetronomePlaying = isMetronomePlaying,
+                            bpm = bpm,
+                            timeSigNum = timeSigNum,
+                            timeSigDen = timeSigDen,
+                            accentFirstBeat = accentFirstBeat,
+                            currentBeat = currentBeat,
+                            clickVolume = clickVolume,
+                            clickRouting = clickRouting,
+                            isVsPlaying = isVsPlaying,
+                            vsPosSec = vsPosSec,
+                            vsDurSec = vsDurSec,
+                            vsVolume = vsVolume,
+                            vsRouting = vsRouting,
+                            vsRate = vsRate,
+                            countInEnabled = countInEnabled,
+                            countInRemaining = countInRemaining,
+                            loopEnabled = loopEnabled,
+                            loopStartSec = loopStartSec,
+                            loopEndSec = loopEndSec,
+                            onToggleSyncLink = {
+                                syncLinkEnabled = !syncLinkEnabled
+                                statusToastBanner = if (syncLinkEnabled) {
+                                    "Link VS + Click ativado (iniciam e pausam juntos)"
+                                } else {
+                                    "Modo Individual (VS e Click independentes)"
+                                }
+                            },
+                            onToggleMetronome = { handleToggleMetronome() },
+                            onToggleAccentFirstBeat = {
+                                val next = !accentFirstBeat
+                                accentFirstBeat = next
+                                NativeAudioBridge.setAccentFirstBeat(next)
+                            },
+                            onChangeBpm = { newBpm ->
+                                val clamped = newBpm.coerceIn(30f, 300f)
+                                bpm = clamped
+                                NativeAudioBridge.setBpm(clamped)
+                            },
+                            onChangeTimeSig = { n, d ->
+                                timeSigNum = n
+                                timeSigDen = d
+                                NativeAudioBridge.setTimeSignature(n, d)
+                            },
+                            onChangeClickVolume = {
+                                clickVolume = it
+                                NativeAudioBridge.setClickVolume(it)
+                            },
+                            onChangeClickRouting = {
+                                clickRouting = it
+                                NativeAudioBridge.setClickRouting(it)
+                            },
+                            onToggleVsPlay = { handleToggleVsPlay() },
+                            onSeekVs = { sec ->
+                                vsPosSec = sec
+                                NativeAudioBridge.seekVs(sec)
+                            },
+                            onNotifyNoVsForLyricJump = {
+                                statusToastBanner = "Vincule um VS a esta música para pular pelo toque na letra"
+                            },
+                            onToggleCountIn = { countInEnabled = !countInEnabled },
+                            onToggleLoop = {
+                                if (!loopEnabled) {
+                                    loopStartSec = vsPosSec
+                                    loopEndSec = (vsPosSec + 16f).coerceAtMost(maxOf(vsPosSec + 2f, vsDurSec))
+                                    loopEnabled = true
+                                    NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
+                                } else {
+                                    loopEnabled = false
+                                    NativeAudioBridge.setVsLoop(false, 0f, 0f)
+                                }
+                            },
+                            onChangeVsRouting = {
+                                vsRouting = it
+                                NativeAudioBridge.setVsRouting(it)
+                            },
+                            onChangeVsRate = {
+                                vsRate = it
+                                NativeAudioBridge.setVsPlaybackRate(it)
+                            },
+                            onChangeVsVolume = {
+                                vsVolume = it
+                                NativeAudioBridge.setVsVolume(it)
+                            },
+                            onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
+                            onSelectVsFromLibrary = { chosenVs ->
+                                if (activeBand != null) {
+                                    if (activeSong != null) {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) {
+                                                b.copy(songs = b.songs.map { s ->
+                                                    if (s.id == activeSong.id) s.copy(vsTrackId = chosenVs.id) else s
+                                                })
+                                            } else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                    } else {
+                                        val autoSong = SetlistSong(
+                                            title = chosenVs.title,
+                                            bpm = bpm,
+                                            timeSigNum = timeSigNum,
+                                            timeSigDen = timeSigDen,
+                                            vsTrackId = chosenVs.id
+                                        )
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) b.copy(songs = b.songs + autoSong) else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = autoSong.id))
+                                    }
+                                    statusToastBanner = "VS carregado: ${chosenVs.title}"
+                                }
+                            },
+                            onRenameVsTrack = { trackId, newTitle ->
+                                val clean = newTitle.trim()
+                                if (activeBand != null && clean.isNotBlank()) {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(vsLibrary = b.vsLibrary.map { v ->
+                                                if (v.id == trackId) v.copy(title = clean) else v
+                                            })
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                    statusToastBanner = "VS renomeado para $clean"
+                                }
+                            },
+                            onLinkVsToSong = { trackId, songId ->
+                                if (activeBand != null) {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(songs = b.songs.map { s ->
+                                                if (s.id == songId) s.copy(vsTrackId = trackId) else s
+                                            })
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = songId))
+                                    statusToastBanner = "VS vinculado à música!"
+                                }
+                            },
+                            onDeleteVsTrack = { track ->
+                                if (activeBand != null) {
+                                    StageStudioExtensions.deleteVsCacheFile(track)
+                                    if (activeSong?.vsTrackId == track.id) {
+                                        NativeAudioBridge.unloadVsTrack()
+                                        isVsPlaying = false
+                                        vsPosSec = 0f
+                                        vsDurSec = 0f
+                                    }
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(
+                                                vsLibrary = b.vsLibrary.filterNot { it.id == track.id },
+                                                songs = b.songs.map { s ->
+                                                    if (s.vsTrackId == track.id) s.copy(vsTrackId = null) else s
+                                                }
+                                            )
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                    statusToastBanner = "VS removido do armazenamento"
+                                }
+                            },
+                            onSaveSpotifyUrl = { newUrl ->
+                                if (activeBand != null) {
+                                    if (activeSong != null) {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) {
+                                                b.copy(songs = b.songs.map { s ->
+                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = newUrl.trim()) else s
+                                                })
+                                            } else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                    } else {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = newUrl.trim()) else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                    }
+                                    statusToastBanner = "Link do Spotify salvo!"
+                                }
+                            },
+                            onGoToSetlist = { currentTab = 2 }
+                        )
+
+                        1 -> MixerTab(
+                            hwStatus = hwStatus,
+                            compGrDb = compGrDb,
+                            masterVolume = masterVolume,
+                            vsVolume = vsVolume,
+                            vsRouting = vsRouting,
+                            clickVolume = clickVolume,
+                            clickRouting = clickRouting,
+                            activePreset = activePreset,
+                            inputGainDb = inputGainDb,
+                            eqLowDb = eqLowDb,
+                            eqMidDb = eqMidDb,
+                            eqHighDb = eqHighDb,
+                            hpfEnabled = hpfEnabled,
+                            gateEnabled = gateEnabled,
+                            compEnabled = compEnabled,
+                            limiterEnabled = limiterEnabled,
+                            onChangeMasterVolume = {
+                                masterVolume = it
+                                NativeAudioBridge.setMasterVolume(it)
+                            },
+                            onChangeVsVolume = {
+                                vsVolume = it
+                                NativeAudioBridge.setVsVolume(it)
+                            },
+                            onChangeVsRouting = {
+                                vsRouting = it
+                                NativeAudioBridge.setVsRouting(it)
+                            },
+                            onChangeClickVolume = {
+                                clickVolume = it
+                                NativeAudioBridge.setClickVolume(it)
+                            },
+                            onChangeClickRouting = {
+                                clickRouting = it
+                                NativeAudioBridge.setClickRouting(it)
+                            },
+                            onSelectPreset = { presetName ->
+                                activePreset = presetName
+                                when (presetName) {
+                                    "Direto Momix" -> {
+                                        inputGainDb = 0f; eqLowDb = 0f; eqMidDb = 0f; eqHighDb = 0f
+                                        hpfEnabled = false; gateEnabled = false; compEnabled = false; limiterEnabled = true
+                                    }
+                                    "Show In-Ear" -> {
+                                        inputGainDb = 0f; eqLowDb = -1.5f; eqMidDb = 1.5f; eqHighDb = 1.0f
+                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                    }
+                                    "Mic S25" -> {
+                                        inputGainDb = 3f; eqLowDb = -3.0f; eqMidDb = 1.0f; eqHighDb = 2.0f
+                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                    }
+                                    "Bateria Kit" -> {
+                                        inputGainDb = -2f; eqLowDb = 2.5f; eqMidDb = -2.0f; eqHighDb = 3.0f
+                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                    }
+                                }
+                                NativeAudioBridge.setInputGainDb(inputGainDb)
+                                NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
+                                NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+                            },
+                            onChangeInputGain = {
+                                inputGainDb = it
+                                NativeAudioBridge.setInputGainDb(it)
+                            },
+                            onChangeEq = { l, m, h ->
+                                eqLowDb = l; eqMidDb = m; eqHighDb = h
+                                NativeAudioBridge.setEqBandsDb(l, m, h)
+                            },
+                            onChangeDynamics = { hpf, gate, comp, lim ->
+                                hpfEnabled = hpf; gateEnabled = gate; compEnabled = comp; limiterEnabled = lim
+                                NativeAudioBridge.setDynamics(hpf, gate, comp, lim)
+                            }
+                        )
+
+                        2 -> SetlistTab(
+                            band = activeBand,
+                            activeSongId = activeSong?.id,
+                            onSelectSong = { song ->
+                                updateWorkspace(workspace.copy(activeSongId = song.id))
+                                currentTab = 0
+                            },
+                            onQuickLoadVs = { song ->
+                                updateWorkspace(workspace.copy(activeSongId = song.id))
+                                currentTab = 0
+                                statusToastBanner = "Carregado no Palco: ${song.title}"
+                            },
+                            onQuickOpenSpotify = { song ->
+                                val targetUrl = song.spotifyUrl.takeIf { it.isNotBlank() }
+                                    ?: activeBand?.spotifyPlaylistUrl.orEmpty()
+                                if (targetUrl.isNotBlank()) {
+                                    openSpotifyInApp(context, targetUrl)
+                                }
+                            },
+                            onNewSong = {
+                                isCreatingNewSong = true
+                                editingSong = SetlistSong(title = "", artist = "")
+                            },
+                            onOpenOnlineSearch = { showOnlineSongDialog = true },
+                            onEditSong = { song ->
+                                isCreatingNewSong = false
+                                editingSong = song
+                            },
+                            onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) }
+                        )
+
+                        3 -> AfinadorTab(
+                            detectedPitchHz = detectedPitchHz,
+                            inputEnabled = inputEnabled,
+                            tuningNotes = workspace.profile.tuningNotes,
+                            onEnableInput = {
+                                inputEnabled = true
+                                NativeAudioBridge.setInputEnabled(true)
+                            }
+                        )
+
+                        4 -> GravarTab(
+                            hwStatus = hwStatus,
+                            inputEnabled = inputEnabled,
+                            isInStreamActive = isInStreamActive,
+                            inputLevelDb = inputLevelDb,
+                            isRecording = isRecording,
+                            recElapsedSec = recElapsedSec,
+                            recIncludeInput = recIncludeInput,
+                            recIncludeVs = recIncludeVs,
+                            recIncludeClick = recIncludeClick,
+                            recStereo = recStereo,
+                            recordings = recordingsList,
+                            recordingsMeta = workspace.recordingsMeta,
+                            bandSongs = activeBand?.songs ?: emptyList(),
+                            onToggleIncludeInput = { recIncludeInput = !recIncludeInput },
+                            onToggleIncludeVs = { recIncludeVs = !recIncludeVs },
+                            onToggleIncludeClick = { recIncludeClick = !recIncludeClick },
+                            onToggleStereo = { recStereo = it },
+                            onPlaybackStateChanged = { title, playing ->
+                                activeRecPlaybackTitle = title
+                                isRecPlaybackPlaying = playing
+                            },
+                            onToggleRecord = {
+                                if (isRecording) {
+                                    stopAndSaveRecordingNow()
+                                } else {
+                                    if (!recIncludeInput && !recIncludeVs && !recIncludeClick) {
+                                        statusToastBanner = "Ative pelo menos 1 fonte: Entrada, VS ou Click"
+                                    } else {
+                                        if (recIncludeInput && !inputEnabled) {
+                                            inputEnabled = true
+                                            NativeAudioBridge.setInputEnabled(true)
+                                        }
+                                        recElapsedSec = 0
+                                        val captureRate = if (recIncludeInput) {
+                                            NativeAudioBridge.getInputSampleRate()
+                                        } else {
+                                            NativeAudioBridge.getOutputSampleRate()
+                                        }
+                                        NativeAudioBridge.startRecording(
+                                            includeInput = recIncludeInput,
+                                            includeVs = recIncludeVs,
+                                            includeClick = recIncludeClick,
+                                            stereo = recStereo
+                                        )
+                                        isRecording = true
+                                        recordingJob = scope.launch {
+                                            StageStudioExtensions.recordAudioLoop(
+                                                context = context,
+                                                stereo = recStereo,
+                                                sampleRate = captureRate,
+                                                onElapsedSec = { sec -> recElapsedSec = sec }
+                                            )
+                                            recordingsList = StageStudioExtensions.listRecordings(context)
+                                        }
+                                    }
+                                }
+                            },
+                            onSaveRecordingMeta = { meta ->
+                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == meta.fileName }
+                                updateWorkspace(workspace.copy(recordingsMeta = filtered + meta))
+                                statusToastBanner = "Informações da gravação salvas!"
+                            },
+                            onPromoteRecordingToVs = { file, title ->
+                                if (activeBand != null) {
+                                    statusToastBanner = "Convertendo gravação para VS..."
+                                    scope.launch {
+                                        when (val res = StageStudioExtensions.convertRecordingFileToVs(context, file, title)) {
+                                            is VsImportResult.Error -> statusToastBanner = res.message
+                                            is VsImportResult.Success -> {
+                                                val imported = res.track
+                                                val updatedBands = workspace.bands.map { b ->
+                                                    if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
+                                                }
+                                                updateWorkspace(workspace.copy(bands = updatedBands))
+                                                statusToastBanner = "Gravação adicionada ao VS: ${imported.title}"
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onOpenLinkedSongOnStage = { songId ->
+                                updateWorkspace(workspace.copy(activeSongId = songId))
+                                currentTab = 0
+                            },
+                            onDeleteRecording = { file ->
+                                if (file.exists()) file.delete()
+                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == file.name }
+                                updateWorkspace(workspace.copy(recordingsMeta = filtered))
+                                recordingsList = StageStudioExtensions.listRecordings(context)
+                            }
+                        )
+                    }
                 }
             }
+        }
+
+        // TELA DE ABERTURA ANIMADA COM RIFF ROCK (PULÁVEL COM 1 TOQUE)
+        AnimatedVisibility(
+            visible = showSplashOverlay,
+            exit = fadeOut(animationSpec = tween(350))
+        ) {
+            StageSplashOverlay(onSkip = { showSplashOverlay = false })
         }
     }
 
@@ -1288,6 +1453,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     if (showProfileDialog) {
         ProfileAndBackupDialog(
             profile = workspace.profile,
+            splashEnabled = splashEnabled,
+            onToggleSplash = { enabled ->
+                splashEnabled = enabled
+                setSplashEnabledInPrefs(context, enabled)
+            },
             onDismiss = { showProfileDialog = false },
             onSave = { updatedProfile ->
                 updateWorkspace(workspace.copy(profile = updatedProfile))
@@ -1432,6 +1602,114 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 editingSong = null
             }
         )
+    }
+}
+
+@Composable
+private fun StageSplashOverlay(onSkip: () -> Unit) {
+    var startAnim by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { startAnim = true }
+
+    val logoScale by animateFloatAsState(
+        targetValue = if (startAnim) 1f else 0.72f,
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "splash_scale"
+    )
+    val logoAlpha by animateFloatAsState(
+        targetValue = if (startAnim) 1f else 0f,
+        animationSpec = tween(durationMillis = 450),
+        label = "splash_alpha"
+    )
+
+    val waveTransition = rememberInfiniteTransition(label = "splash_wave")
+    val wavePhase by waveTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.283f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF060A0D), BgDark, Color(0xFF081217))
+                )
+            )
+            .clickable { onSkip() },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .scale(logoScale)
+                .alpha(logoAlpha)
+                .padding(24.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(CardElevated)
+                    .border(2.dp, AccentCyan, RoundedCornerShape(26.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_stagereaper),
+                    contentDescription = "StageReaper",
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "STAGEREAPER",
+                    color = TextPrimary,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 2.sp
+                )
+                Text(
+                    text = "LIVE CONSOLE • 48 kHz OBOE",
+                    color = AccentCyan,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.5.sp
+                )
+            }
+
+            // Barras de espectro animadas acompanhando o riff rock
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.height(34.dp)
+            ) {
+                for (bar in 0 until 11) {
+                    val hFrac = (0.25f + 0.75f * abs(sin(wavePhase + bar * 0.65f))).coerceIn(0.2f, 1f)
+                    val barColor = if (bar % 2 == 0) AccentCyan else AccentGreen
+                    Box(
+                        modifier = Modifier
+                            .width(5.dp)
+                            .fillMaxHeight(hFrac)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(barColor)
+                    )
+                }
+            }
+
+            Text(
+                text = "Toque para entrar direto",
+                color = TextSecondary.copy(alpha = 0.75f),
+                fontSize = 11.sp
+            )
+        }
     }
 }
 
@@ -3912,15 +4190,18 @@ private fun GravarTab(
     inputLevelDb: Float,
     isRecording: Boolean,
     recElapsedSec: Int,
+    recIncludeInput: Boolean,
     recIncludeVs: Boolean,
     recIncludeClick: Boolean,
     recStereo: Boolean,
     recordings: List<File>,
     recordingsMeta: List<RecordingMetadata>,
     bandSongs: List<SetlistSong>,
+    onToggleIncludeInput: () -> Unit,
     onToggleIncludeVs: () -> Unit,
     onToggleIncludeClick: () -> Unit,
     onToggleStereo: (Boolean) -> Unit,
+    onPlaybackStateChanged: (String?, Boolean) -> Unit,
     onToggleRecord: () -> Unit,
     onSaveRecordingMeta: (RecordingMetadata) -> Unit,
     onPromoteRecordingToVs: (File, String) -> Unit,
@@ -3930,6 +4211,7 @@ private fun GravarTab(
     val context = LocalContext.current
     val player = remember { RecordingTimelinePlayer() }
     var playingPath by remember { mutableStateOf<String?>(null) }
+    var playingTitle by remember { mutableStateOf<String?>(null) }
     var isPlayerPlaying by remember { mutableStateOf(false) }
     var playerPosMs by remember { mutableIntStateOf(0) }
     var playerDurMs by remember { mutableIntStateOf(0) }
@@ -3964,7 +4246,14 @@ private fun GravarTab(
     val studioClock = String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
 
     DisposableEffect(Unit) {
-        onDispose { player.stop() }
+        onDispose {
+            player.stop()
+            onPlaybackStateChanged(null, false)
+        }
+    }
+
+    LaunchedEffect(playingTitle, isPlayerPlaying) {
+        onPlaybackStateChanged(playingTitle, isPlayerPlaying)
     }
 
     LaunchedEffect(playingPath, isPlayerPlaying) {
@@ -4047,11 +4336,11 @@ private fun GravarTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("NÍVEL DE CAPTURA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text = if (inputEnabled && isInStreamActive) {
                                 String.format(Locale.US, "%.1f dB", inputLevelDb)
-                            } else "SEM SINAL",
+                            } else "ENTRADA OFF",
                             color = meterColor,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -4099,42 +4388,68 @@ private fun GravarTab(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = { if (!isRecording) onToggleIncludeVs() },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                        border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
-                        modifier = Modifier.weight(1f)
+                // MATRIZ DE 3 FONTES INDEPENDENTES (ENTRADA / VS / CLICK)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = if (recIncludeVs) "✓ Gravar + VS" else "+ Incluir VS",
-                            color = if (recIncludeVs) AccentGreen else TextSecondary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
-                    }
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeInput() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeInput) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeInput) AccentCyan else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeInput) "✓ Entrada" else "Entrada",
+                                color = if (recIncludeInput) AccentCyan else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
 
-                    Surface(
-                        onClick = { if (!isRecording) onToggleIncludeClick() },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
-                        border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = if (recIncludeClick) "✓ Gravar + Click" else "+ Incluir Click",
-                            color = if (recIncludeClick) AccentAmber else TextSecondary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        )
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeVs() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeVs) "✓ VS" else "VS",
+                                color = if (recIncludeVs) AccentGreen else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeClick() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeClick) "✓ Click" else "Click",
+                                color = if (recIncludeClick) AccentAmber else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
                     }
                 }
 
@@ -4258,6 +4573,7 @@ private fun GravarTab(
                                 if (isThisFile) {
                                     player.stop()
                                     playingPath = null
+                                    playingTitle = null
                                     isPlayerPlaying = false
                                 }
                                 onDeleteRecording(file)
@@ -4430,6 +4746,7 @@ private fun GravarTab(
                                     playerPosMs = 0
                                 }
                                 playingPath = file.absolutePath
+                                playingTitle = displayTitle
                                 isPlayerPlaying = true
                             }
                             player.seekToMs(targetMs.toInt())
@@ -4475,6 +4792,7 @@ private fun GravarTab(
                                             playerPosMs = 0
                                         }
                                         playingPath = file.absolutePath
+                                        playingTitle = displayTitle
                                         playerDurMs = player.getDurationMs()
                                         isPlayerPlaying = true
                                     }
@@ -4959,6 +5277,8 @@ private fun SongEditorDialog(
 @Composable
 private fun ProfileAndBackupDialog(
     profile: MusicianProfile,
+    splashEnabled: Boolean,
+    onToggleSplash: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSave: (MusicianProfile) -> Unit,
     onExportJson: () -> Unit,
@@ -5067,6 +5387,39 @@ private fun ProfileAndBackupDialog(
                     singleLine = false,
                     minLines = 2
                 )
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Abertura Animada + Riff Rock",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Exibe vinheta rápida ao abrir o app",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = splashEnabled,
+                            onCheckedChange = onToggleSplash,
+                            colors = SwitchDefaults.colors(checkedTrackColor = AccentCyan)
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
