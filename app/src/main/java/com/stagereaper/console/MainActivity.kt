@@ -102,6 +102,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -226,6 +227,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun hasRecordAudioPermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
 private fun loadWorkspaceFromPrefs(context: Context): StageWorkspace {
     val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
     return StageWorkspace.fromJsonString(prefs.getString("workspace_json", null))
@@ -330,6 +338,36 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var isOutStreamActive by remember { mutableStateOf(false) }
     var isInStreamActive by remember { mutableStateOf(false) }
 
+    // Launcher sob demanda para permissão de microfone ao tentar ativar IN
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            inputEnabled = true
+            NativeAudioBridge.setInputEnabled(true)
+            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+            statusToastBanner = "Entrada de áudio ativada!"
+        } else {
+            inputEnabled = false
+            statusToastBanner = "Permissão de microfone negada nas configurações do aparelho"
+        }
+    }
+
+    fun requestEnableInputSafe(): Boolean {
+        if (!NativeAudioBridge.isLoaded) {
+            statusToastBanner = "Motor de áudio C++ não carregado"
+            return false
+        }
+        if (!hasRecordAudioPermission(context)) {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return false
+        }
+        inputEnabled = true
+        NativeAudioBridge.setInputEnabled(true)
+        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+        return true
+    }
+
     // Metrônomo & VS + Modo Link Sincronizado
     var syncLinkEnabled by remember { mutableStateOf(true) }
     var isMetronomePlaying by remember { mutableStateOf(false) }
@@ -394,13 +432,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     LaunchedEffect(Unit) {
         inputEnabled = false
-        val started = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
-        NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
-        NativeAudioBridge.setClickRouting(clickRouting)
-        NativeAudioBridge.setVsRouting(vsRouting)
-        NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
-        isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+        val started = if (NativeAudioBridge.isLoaded) {
+            val ok = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
+            NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
+            NativeAudioBridge.setClickRouting(clickRouting)
+            NativeAudioBridge.setVsRouting(vsRouting)
+            NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+            ok
+        } else {
+            false
+        }
 
         if (showSplashOverlay) {
             if (started) {
@@ -437,9 +480,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         statusToastBanner = "Interface USB conectada: ${nextStatus.usbName}"
                     }
 
-                    NativeAudioBridge.restartOnDeviceChange()
-                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                    if (NativeAudioBridge.isLoaded) {
+                        NativeAudioBridge.restartOnDeviceChange()
+                        isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                    }
                 }
                 pendingRunnable = r
                 handler.postDelayed(r, 350L)
@@ -471,7 +516,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 NativeAudioBridge.setBpm(effectiveBpm)
                 NativeAudioBridge.setMetronomePlaying(true)
                 isMetronomePlaying = true
-                val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong()
+                val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong().coerceAtLeast(80L)
                 for (c in timeSigNum downTo 1) {
                     countInRemaining = c
                     delay(beatMs)
@@ -542,32 +587,49 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Conecta os comandos da Barra de Sistema / Tela de Bloqueio ao estado vivo do app
-    DisposableEffect(activeVsTrack?.id, isVsPlaying, isMetronomePlaying, isRecording) {
+    // Referências sempre atualizadas para callbacks da Barra de Sistema / Tela de Bloqueio
+    val latestSystemPlayPause by rememberUpdatedState {
+        if (activeVsTrack != null) {
+            handleToggleVsPlay()
+        } else {
+            handleToggleMetronome()
+        }
+    }
+    val latestSystemStopRec by rememberUpdatedState {
+        stopAndSaveRecordingNow()
+    }
+    val latestSystemSeekTo by rememberUpdatedState { posMs: Long ->
+        if (activeVsTrack != null) {
+            val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
+            vsPosSec = targetSec
+            NativeAudioBridge.seekVs(targetSec)
+        }
+    }
+    val latestExitApp by rememberUpdatedState(onExitApp)
+
+    DisposableEffect(Unit) {
+        val mainHandler = Handler(Looper.getMainLooper())
         StageAudioService.onSystemPlayPause = {
-            if (activeVsTrack != null) {
-                handleToggleVsPlay()
-            } else {
-                handleToggleMetronome()
-            }
+            mainHandler.post { latestSystemPlayPause() }
         }
         StageAudioService.onSystemStopRecording = {
-            stopAndSaveRecordingNow()
+            mainHandler.post { latestSystemStopRec() }
         }
         StageAudioService.onSystemSeekTo = { posMs ->
-            if (activeVsTrack != null) {
-                val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
-                vsPosSec = targetSec
-                NativeAudioBridge.seekVs(targetSec)
-            }
+            mainHandler.post { latestSystemSeekTo(posMs) }
         }
         StageAudioService.onSystemExitApp = {
-            onExitApp()
+            mainHandler.post { latestExitApp() }
         }
-        onDispose { }
+        onDispose {
+            StageAudioService.onSystemPlayPause = null
+            StageAudioService.onSystemStopRecording = null
+            StageAudioService.onSystemSeekTo = null
+            StageAudioService.onSystemExitApp = null
+        }
     }
 
-    // Sincroniza o Widget de Mídia na Barra de Sistema e Tela de Bloqueio
+    // Sincroniza o Widget de Mídia na Barra de Sistema e Tela de Bloqueio (mantém pausado quando há VS carregado)
     LaunchedEffect(
         isMetronomePlaying,
         isVsPlaying,
@@ -582,8 +644,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         activeRecPlaybackTitle,
         isRecPlaybackPlaying
     ) {
-        val anyActive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying
-        if (anyActive) {
+        val keepNotificationAlive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying || activeVsTrack != null
+        if (keepNotificationAlive) {
             val title = when {
                 isRecPlaybackPlaying && !activeRecPlaybackTitle.isNullOrBlank() ->
                     "Ouvindo: $activeRecPlaybackTitle"
@@ -609,6 +671,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     "VS Tocando • ${activeBand?.name ?: "StageReaper"}"
                 isMetronomePlaying ->
                     "Click ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen) • ${activeBand?.name ?: "StageReaper"}"
+                activeVsTrack != null ->
+                    "VS Pronto (Pausado) • ${activeBand?.name ?: "StageReaper"}"
                 else ->
                     activeBand?.name ?: "StageReaper Console"
             }
@@ -632,6 +696,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
 
     LaunchedEffect(activeSong?.id, activeSong?.vsTrackId) {
+        countInJob?.cancel()
+        countInRemaining = 0
+
         if (activeSong != null) {
             bpm = activeSong.bpm
             timeSigNum = activeSong.timeSigNum
@@ -651,16 +718,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     LaunchedEffect(Unit) {
         while (true) {
-            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-            isInStreamActive = NativeAudioBridge.isInputStreamActive()
-            inputLevelDb = NativeAudioBridge.getInputLevelDb()
-            compGrDb = NativeAudioBridge.getCompressorGrDb()
-            detectedPitchHz = NativeAudioBridge.getDetectedPitchHz()
-            currentBeat = NativeAudioBridge.getCurrentBeat()
-            isMetronomePlaying = NativeAudioBridge.isMetronomePlaying()
-            isVsPlaying = NativeAudioBridge.isVsPlaying()
-            vsPosSec = NativeAudioBridge.getVsPositionSec()
-            vsDurSec = NativeAudioBridge.getVsDurationSec()
+            if (NativeAudioBridge.isLoaded) {
+                isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                inputLevelDb = NativeAudioBridge.getInputLevelDb()
+                compGrDb = NativeAudioBridge.getCompressorGrDb()
+                detectedPitchHz = NativeAudioBridge.getDetectedPitchHz()
+                currentBeat = NativeAudioBridge.getCurrentBeat()
+                isMetronomePlaying = NativeAudioBridge.isMetronomePlaying()
+                isVsPlaying = NativeAudioBridge.isVsPlaying()
+                vsPosSec = NativeAudioBridge.getVsPositionSec()
+                vsDurSec = NativeAudioBridge.getVsDurationSec()
+            }
             delay(40L)
         }
     }
@@ -788,10 +857,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
                             },
                             onToggleInput = {
-                                val next = !inputEnabled
-                                inputEnabled = next
-                                NativeAudioBridge.setInputEnabled(next)
-                                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                if (inputEnabled) {
+                                    inputEnabled = false
+                                    NativeAudioBridge.setInputEnabled(false)
+                                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                } else {
+                                    requestEnableInputSafe()
+                                }
                             },
                             onToggleOutput = {
                                 val next = !outputEnabled
@@ -950,10 +1022,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
                             },
                             onToggleInput = {
-                                val next = !inputEnabled
-                                inputEnabled = next
-                                NativeAudioBridge.setInputEnabled(next)
-                                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                if (inputEnabled) {
+                                    inputEnabled = false
+                                    NativeAudioBridge.setInputEnabled(false)
+                                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                } else {
+                                    requestEnableInputSafe()
+                                }
                             },
                             onToggleOutput = {
                                 val next = !outputEnabled
@@ -1325,8 +1400,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             inputEnabled = inputEnabled,
                             tuningNotes = workspace.profile.tuningNotes,
                             onEnableInput = {
-                                inputEnabled = true
-                                NativeAudioBridge.setInputEnabled(true)
+                                requestEnableInputSafe()
                             }
                         )
 
@@ -1356,19 +1430,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 if (isRecording) {
                                     stopAndSaveRecordingNow()
                                 } else {
-                                    if (!recIncludeInput && !recIncludeVs && !recIncludeClick) {
+                                    if (!NativeAudioBridge.isLoaded) {
+                                        statusToastBanner = "Motor de áudio C++ não carregado"
+                                    } else if (!recIncludeInput && !recIncludeVs && !recIncludeClick) {
                                         statusToastBanner = "Ative pelo menos 1 fonte: Entrada, VS ou Click"
                                     } else {
                                         if (recIncludeInput && !inputEnabled) {
-                                            inputEnabled = true
-                                            NativeAudioBridge.setInputEnabled(true)
+                                            if (!requestEnableInputSafe()) return@GravarTab
                                         }
                                         recElapsedSec = 0
-                                        val captureRate = if (recIncludeInput) {
+                                        val rawRate = if (recIncludeInput) {
                                             NativeAudioBridge.getInputSampleRate()
                                         } else {
                                             NativeAudioBridge.getOutputSampleRate()
                                         }
+                                        val safeRate = if (rawRate > 8000) rawRate else 48000
                                         NativeAudioBridge.startRecording(
                                             includeInput = recIncludeInput,
                                             includeVs = recIncludeVs,
@@ -1380,7 +1456,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             StageStudioExtensions.recordAudioLoop(
                                                 context = context,
                                                 stereo = recStereo,
-                                                sampleRate = captureRate,
+                                                sampleRate = safeRate,
                                                 onElapsedSec = { sec -> recElapsedSec = sec }
                                             )
                                             recordingsList = StageStudioExtensions.listRecordings(context)
@@ -1539,10 +1615,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             clickRouting = clickRouting,
             vsRouting = vsRouting,
             onToggleInput = {
-                val next = !inputEnabled
-                inputEnabled = next
-                NativeAudioBridge.setInputEnabled(next)
-                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                if (inputEnabled) {
+                    inputEnabled = false
+                    NativeAudioBridge.setInputEnabled(false)
+                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                } else {
+                    requestEnableInputSafe()
+                }
             },
             onToggleOutput = {
                 val next = !outputEnabled
@@ -1552,9 +1631,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             },
             onRescan = {
                 hwStatus = StageStudioExtensions.inspectHardware(context)
-                NativeAudioBridge.restartOnDeviceChange()
-                isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                if (NativeAudioBridge.isLoaded) {
+                    NativeAudioBridge.restartOnDeviceChange()
+                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                }
             },
             onDismiss = { showHardwareDialog = false }
         )
@@ -3414,6 +3495,14 @@ private fun SpotifyReferenceCard(
                     update = { webView ->
                         if (webView.url != embedUrl) {
                             webView.loadUrl(embedUrl)
+                        }
+                    },
+                    onRelease = { webView ->
+                        try {
+                            webView.stopLoading()
+                            webView.loadUrl("about:blank")
+                            webView.destroy()
+                        } catch (_: Exception) {
                         }
                     },
                     modifier = Modifier.fillMaxSize()
