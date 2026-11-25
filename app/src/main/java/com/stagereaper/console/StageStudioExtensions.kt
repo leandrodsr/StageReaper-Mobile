@@ -18,6 +18,7 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -89,6 +90,14 @@ sealed class VsImportResult {
     data class Success(val track: VsTrackItem) : VsImportResult()
     data class Error(val message: String) : VsImportResult()
 }
+
+data class AppUpdateInfo(
+    val tagName: String,
+    val versionName: String,
+    val releaseNotes: String,
+    val apkDownloadUrl: String,
+    val htmlUrl: String
+)
 
 class RecordingTimelinePlayer {
     private var mediaPlayer: MediaPlayer? = null
@@ -163,6 +172,10 @@ class RecordingTimelinePlayer {
 
 object StageStudioExtensions {
 
+    const val GITHUB_OWNER = "leandrodsr"
+    const val GITHUB_REPO = "StageReaper-Mobile"
+    const val GITHUB_REPO_URL = "https://github.com/leandrodsr/StageReaper-Mobile"
+
     val GUITAR_TARGETS = listOf(
         TunerPreset("Cromático", "A4 = 440Hz", 440.0f),
         TunerPreset("6ª E2", "Mi Grave", 82.41f),
@@ -206,19 +219,13 @@ object StageStudioExtensions {
     fun normalizeTitleForMatch(raw: String): String {
         if (raw.isBlank()) return ""
         var text = raw.lowercase(Locale.getDefault())
-        // Remove extensão de áudio se existir
         text = text.replace(Regex("\\.(wav|mp3|m4a|aac|ogg|flac|pcm)$"), "")
-        // Remove prefixos de gravação do app ou números de faixa (ex: "01 - ", "1. ", "stagerec_2026...")
         text = text.replace(Regex("^stagerec[_\\s-]*\\d*[_\\s-]*"), "")
         text = text.replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "")
-        // Remove tags entre parênteses ou colchetes: (VS), (Ao Vivo), [Click], etc.
         text = text.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
-        // Remove sufixos soltos comuns de ensaio/VS
         text = text.replace(Regex("\\b(vs|click|backing\\s*track|playback|master|ensaio|gravacao|demo|instrumental)\\b"), " ")
-        // Remove acentos
         text = Normalizer.normalize(text, Normalizer.Form.NFD)
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        // Mantém apenas letras e números
         text = text.replace(Regex("[^a-z0-9\\s]"), " ")
         return text.trim().replace(Regex("\\s+"), " ")
     }
@@ -472,7 +479,6 @@ object StageStudioExtensions {
                 val seenUrls = mutableSetOf<String>()
                 var playlistTitle = "Playlist Spotify"
 
-                // Camada 1: Varredura estruturada em qualquer tag <script type="application/json">
                 val scriptJsonRegex = Regex("""<script[^>]*type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
                 for (scriptMatch in scriptJsonRegex.findAll(html)) {
                     try {
@@ -513,7 +519,6 @@ object StageStudioExtensions {
                     }
                 }
 
-                // Camada 2: Fallback por blocos de faixa no JSON bruto (independente da ordem das chaves)
                 if (tracks.isEmpty()) {
                     val itemBlockRegex = Regex("""\{[^{}]*"uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)"[^{}]*\}""")
                     val titleFieldRegex = Regex(""""(?:title|name)"\s*:\s*"([^"]+)"""")
@@ -1093,5 +1098,161 @@ object StageStudioExtensions {
             putInt(dataLen.toInt())
         }
         fos.write(buf.array())
+    }
+
+    // =========================================================================
+    // SISTEMA NATIVO DE AUTO-UPDATE VIA GITHUB RELEASES (leandrodsr)
+    // =========================================================================
+
+    fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean {
+        val remoteParts = remoteVersion.trim().removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+")).filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
+        val currentParts = currentVersion.trim().removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+")).filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
+
+        if (remoteParts.isEmpty()) return false
+        val maxLen = maxOf(remoteParts.size, currentParts.size)
+        for (i in 0 until maxLen) {
+            val r = remoteParts.getOrElse(i) { 0 }
+            val c = currentParts.getOrElse(i) { 0 }
+            if (r > c) return true
+            if (r < c) return false
+        }
+        return false
+    }
+
+    suspend fun checkForAppUpdate(currentVersionName: String): AppUpdateInfo? =
+        withContext(Dispatchers.IO) {
+            try {
+                val apiUrl = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6500
+                    readTimeout = 6500
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "StageReaper-Android")
+                }
+
+                if (conn.responseCode != 200) {
+                    conn.disconnect()
+                    return@withContext null
+                }
+
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                if (json.optBoolean("draft", false)) return@withContext null
+
+                val tagName = json.optString("tag_name", "").trim()
+                val cleanVersion = tagName.removePrefix("v").removePrefix("V").ifBlank { tagName }
+                if (cleanVersion.isBlank() || !isNewerVersion(cleanVersion, currentVersionName)) {
+                    return@withContext null
+                }
+
+                val assets = json.optJSONArray("assets") ?: JSONArray()
+                var apkUrl = ""
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = asset.optString("browser_download_url", "")
+                        if (apkUrl.isNotBlank()) break
+                    }
+                }
+
+                if (apkUrl.isBlank()) return@withContext null
+
+                val releaseNotes = json.optString("body", "")
+                    .trim()
+                    .ifBlank { "Melhorias de estabilidade, áudio e novos recursos no StageReaper." }
+                val htmlUrl = json.optString("html_url", GITHUB_REPO_URL)
+
+                AppUpdateInfo(
+                    tagName = tagName,
+                    versionName = cleanVersion,
+                    releaseNotes = releaseNotes,
+                    apkDownloadUrl = apkUrl,
+                    htmlUrl = htmlUrl
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    suspend fun downloadAndInstallAppUpdate(
+        context: Context,
+        apkUrl: String,
+        versionTag: String,
+        onProgress: (Int) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+
+            val safeTag = versionTag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val apkFile = File(updatesDir, "StageReaper_$safeTag.apk")
+
+            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 15000
+                readTimeout = 25000
+                setRequestProperty("User-Agent", "StageReaper-Android")
+            }
+
+            if (conn.responseCode !in 200..299) {
+                val code = conn.responseCode
+                conn.disconnect()
+                return@withContext Result.failure(Exception("Servidor retornou erro $code"))
+            }
+
+            val totalBytes = conn.contentLengthLong
+            var downloadedBytes = 0L
+            var lastPct = -1
+
+            conn.inputStream.use { input ->
+                FileOutputStream(apkFile).use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        downloadedBytes += read
+                        if (totalBytes > 0L) {
+                            val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) { onProgress(pct) }
+                            }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            conn.disconnect()
+
+            if (!apkFile.exists() || apkFile.length() < 100_000L) {
+                return@withContext Result.failure(Exception("Arquivo APK incompleto"))
+            }
+
+            withContext(Dispatchers.Main) {
+                onProgress(100)
+                val apkUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+            }
+
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }
