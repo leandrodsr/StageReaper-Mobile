@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -36,6 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
@@ -53,6 +55,21 @@ data class LyricSearchCandidate(
     val syncedLines: List<SyncedLyricLine>,
     val hasSynced: Boolean
 )
+
+data class SpotifyImportedTrack(
+    val title: String,
+    val artist: String,
+    val trackUrl: String
+)
+
+sealed class SpotifyPlaylistImportResult {
+    data class Success(
+        val playlistTitle: String,
+        val tracks: List<SpotifyImportedTrack>
+    ) : SpotifyPlaylistImportResult()
+
+    data class Error(val message: String) : SpotifyPlaylistImportResult()
+}
 
 data class PitchReadout(
     val noteName: String,
@@ -269,6 +286,207 @@ object StageStudioExtensions {
             return "spotify:$type:$id"
         }
         return null
+    }
+
+    private fun extractSpotifyId(rawUrl: String, expectedType: String): String? {
+        val trimmed = rawUrl.trim()
+        Regex("^spotify:$expectedType:([a-zA-Z0-9]+)").find(trimmed)?.let {
+            return it.groupValues[1]
+        }
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?$expectedType/([a-zA-Z0-9]+)").find(trimmed)?.let {
+            return it.groupValues[1]
+        }
+        return null
+    }
+
+    private fun decodeHtmlEntities(raw: String): String {
+        return raw
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .trim()
+    }
+
+    suspend fun importSpotifyPlaylist(rawUrl: String): SpotifyPlaylistImportResult =
+        withContext(Dispatchers.IO) {
+            val trimmed = rawUrl.trim()
+            if (trimmed.isBlank()) {
+                return@withContext SpotifyPlaylistImportResult.Error("Cole o link de uma playlist pública do Spotify.")
+            }
+
+            var resolvedUrl = trimmed
+            if (resolvedUrl.contains("spotify.link") || resolvedUrl.contains("spoti.fi")) {
+                try {
+                    val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    }
+                    conn.responseCode
+                    resolvedUrl = conn.url.toString()
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+
+            val playlistId = extractSpotifyId(resolvedUrl, "playlist")
+                ?: return@withContext SpotifyPlaylistImportResult.Error("Link inválido. Use o link de uma playlist do Spotify (ex: open.spotify.com/playlist/...).")
+
+            try {
+                val embedUrl = "https://open.spotify.com/embed/playlist/$playlistId?utm_source=generator"
+                val conn = (URL(embedUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 10000
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8")
+                }
+
+                if (conn.responseCode != 200) {
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    return@withContext SpotifyPlaylistImportResult.Error("Spotify retornou código $code. Verifique se a playlist está pública.")
+                }
+
+                val html = conn.inputStream.bufferedReader().use { it.readText() }
+                conn.disconnect()
+
+                val tracks = mutableListOf<SpotifyImportedTrack>()
+                val seenUrls = mutableSetOf<String>()
+                var playlistTitle = "Playlist Spotify"
+
+                val nextDataRegex = Regex("""<script id="__NEXT_DATA__" type="application/json">(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                val nextMatch = nextDataRegex.find(html)
+                if (nextMatch != null) {
+                    try {
+                        val root = JSONObject(nextMatch.groupValues[1])
+                        val entity = root.optJSONObject("props")
+                            ?.optJSONObject("pageProps")
+                            ?.optJSONObject("state")
+                            ?.optJSONObject("data")
+                            ?.optJSONObject("entity")
+
+                        if (entity != null) {
+                            val pName = entity.optString("name", "").ifBlank { entity.optString("title", "") }
+                            if (pName.isNotBlank()) playlistTitle = pName
+
+                            val trackList = entity.optJSONArray("trackList") ?: JSONArray()
+                            for (i in 0 until trackList.length()) {
+                                val item = trackList.optJSONObject(i) ?: continue
+                                val title = decodeHtmlEntities(item.optString("title", "").ifBlank { item.optString("name", "") })
+                                val artist = decodeHtmlEntities(item.optString("subtitle", "").ifBlank { item.optString("artist", "") })
+                                val uri = item.optString("uri", "")
+                                val trackId = extractSpotifyId(uri, "track")
+                                    ?: item.optString("uid", "").takeIf { it.length >= 15 }
+                                if (title.isNotBlank() && !trackId.isNullOrBlank()) {
+                                    val fullTrackUrl = "https://open.spotify.com/track/$trackId"
+                                    if (seenUrls.add(fullTrackUrl)) {
+                                        tracks.add(
+                                            SpotifyImportedTrack(
+                                                title = title,
+                                                artist = artist,
+                                                trackUrl = fullTrackUrl
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                if (tracks.isEmpty()) {
+                    val pairRegex = Regex(""""uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)".*?"title"\s*:\s*"([^"]+)".*?"subtitle"\s*:\s*"([^"]*)"""", RegexOption.DOT_MATCHES_ALL)
+                    for (m in pairRegex.findAll(html)) {
+                        val id = m.groupValues[1]
+                        val title = decodeHtmlEntities(m.groupValues[2])
+                        val artist = decodeHtmlEntities(m.groupValues[3])
+                        val fullTrackUrl = "https://open.spotify.com/track/$id"
+                        if (title.isNotBlank() && seenUrls.add(fullTrackUrl)) {
+                            tracks.add(SpotifyImportedTrack(title = title, artist = artist, trackUrl = fullTrackUrl))
+                        }
+                    }
+                }
+
+                if (tracks.isEmpty()) {
+                    return@withContext SpotifyPlaylistImportResult.Error("Nenhuma música encontrada. Confira se a playlist é pública.")
+                }
+
+                SpotifyPlaylistImportResult.Success(
+                    playlistTitle = playlistTitle,
+                    tracks = tracks
+                )
+            } catch (e: Exception) {
+                SpotifyPlaylistImportResult.Error("Falha ao importar playlist: ${e.message ?: "verifique a internet"}")
+            }
+        }
+
+    suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
+        if (track == null || track.filePath.isBlank()) return@withContext null
+        val file = File(track.filePath)
+        if (!file.exists()) return@withContext null
+        try {
+            val bytes = FileInputStream(file).use { it.readBytes() }
+            val totalShorts = bytes.size / 2
+            val totalFrames = totalShorts / 2
+            if (totalFrames < 48000 * 6) return@withContext null
+
+            val sBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            val sampleRate = 48000
+            val hop = 480
+            val envRate = sampleRate / hop // 100 Hz
+            val maxFrames = minOf(totalFrames, sampleRate * 45)
+            val envLen = maxFrames / hop
+            val env = FloatArray(envLen)
+
+            for (i in 0 until envLen) {
+                var sum = 0f
+                val base = i * hop * 2
+                var k = 0
+                while (k < hop * 2 && base + k + 1 < totalShorts) {
+                    val mono = (abs(sBuf.get(base + k).toInt()) + abs(sBuf.get(base + k + 1).toInt())) * 0.5f
+                    sum += mono
+                    k += 8
+                }
+                env[i] = sum
+            }
+
+            val onset = FloatArray(envLen)
+            for (i in 1 until envLen) {
+                val diff = env[i] - env[i - 1]
+                onset[i] = if (diff > 0f) diff else 0f
+            }
+
+            val minLag = (envRate * 60f / 195f).roundToInt().coerceAtLeast(1)
+            val maxLag = (envRate * 60f / 68f).roundToInt().coerceAtMost(envLen / 2)
+
+            var bestLag = 0
+            var bestScore = -1f
+            for (lag in minLag..maxLag) {
+                var corr = 0f
+                val limit = envLen - lag
+                for (i in 0 until limit) {
+                    corr += onset[i] * onset[i + lag]
+                }
+                if (corr > bestScore) {
+                    bestScore = corr
+                    bestLag = lag
+                }
+            }
+
+            if (bestLag <= 0) return@withContext null
+            var detected = (60f * envRate) / bestLag.toFloat()
+            while (detected < 75f) detected *= 2f
+            while (detected > 185f) detected *= 0.5f
+            detected.roundToInt().toFloat()
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun decodeBase64ToImageBitmap(base64: String?): ImageBitmap? {
