@@ -1,6 +1,7 @@
 package com.stagereaper.console
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -33,6 +34,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -197,6 +199,81 @@ object StageStudioExtensions {
         )
     }
 
+    // =========================================================================
+    // NORMALIZAÇÃO E SIMILARIDADE ESTRITA (>= 85%) PARA AUTO-LINK SEGURO
+    // =========================================================================
+
+    fun normalizeTitleForMatch(raw: String): String {
+        if (raw.isBlank()) return ""
+        var text = raw.lowercase(Locale.getDefault())
+        // Remove extensão de áudio se existir
+        text = text.replace(Regex("\\.(wav|mp3|m4a|aac|ogg|flac|pcm)$"), "")
+        // Remove prefixos de gravação do app ou números de faixa (ex: "01 - ", "1. ", "stagerec_2026...")
+        text = text.replace(Regex("^stagerec[_\\s-]*\\d*[_\\s-]*"), "")
+        text = text.replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "")
+        // Remove tags entre parênteses ou colchetes: (VS), (Ao Vivo), [Click], etc.
+        text = text.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+        // Remove sufixos soltos comuns de ensaio/VS
+        text = text.replace(Regex("\\b(vs|click|backing\\s*track|playback|master|ensaio|gravacao|demo|instrumental)\\b"), " ")
+        // Remove acentos
+        text = Normalizer.normalize(text, Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        // Mantém apenas letras e números
+        text = text.replace(Regex("[^a-z0-9\\s]"), " ")
+        return text.trim().replace(Regex("\\s+"), " ")
+    }
+
+    fun computeTitleSimilarity(a: String, b: String): Float {
+        val normA = normalizeTitleForMatch(a)
+        val normB = normalizeTitleForMatch(b)
+        if (normA.length < 3 || normB.length < 3) return 0f
+        if (normA == normB) return 1.0f
+
+        val maxLen = maxOf(normA.length, normB.length)
+        val dist = levenshteinDistance(normA, normB)
+        return (1.0f - (dist.toFloat() / maxLen.toFloat())).coerceIn(0f, 1f)
+    }
+
+    fun <T> findBestStrictMatch(
+        queryTitle: String,
+        candidates: List<T>,
+        titleSelector: (T) -> String,
+        minSimilarity: Float = 0.85f
+    ): T? {
+        if (queryTitle.isBlank() || candidates.isEmpty()) return null
+        var bestItem: T? = null
+        var bestScore = 0f
+        for (item in candidates) {
+            val score = computeTitleSimilarity(queryTitle, titleSelector(item))
+            if (score >= minSimilarity && score > bestScore) {
+                bestScore = score
+                bestItem = item
+            }
+        }
+        return bestItem
+    }
+
+    private fun levenshteinDistance(s1: String, s2: String): Int {
+        val m = s1.length
+        val n = s2.length
+        val dp = IntArray(n + 1) { it }
+        for (i in 1..m) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..n) {
+                val temp = dp[j]
+                val cost = if (s1[i - 1] == s2[j - 1]) 0 else 1
+                dp[j] = minOf(
+                    dp[j] + 1,
+                    dp[j - 1] + 1,
+                    prev + cost
+                )
+                prev = temp
+            }
+        }
+        return dp[n]
+    }
+
     fun inspectHardware(context: Context): HardwareRouteStatus {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val inputs = am?.getDevices(AudioManager.GET_DEVICES_INPUTS) ?: emptyArray()
@@ -288,12 +365,23 @@ object StageStudioExtensions {
         return null
     }
 
-    private fun extractSpotifyId(rawUrl: String, expectedType: String): String? {
+    private fun extractSpotifyIdAndType(rawUrl: String): Pair<String, String>? {
         val trimmed = rawUrl.trim()
-        Regex("^spotify:$expectedType:([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("^spotify:(playlist|album):([a-zA-Z0-9]+)").find(trimmed)?.let {
+            return it.groupValues[1] to it.groupValues[2]
+        }
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(playlist|album)/([a-zA-Z0-9]+)").find(trimmed)?.let {
+            return it.groupValues[1] to it.groupValues[2]
+        }
+        return null
+    }
+
+    private fun extractSpotifyTrackId(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        Regex("^spotify:track:([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1]
         }
-        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?$expectedType/([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?track/([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1]
         }
         return null
@@ -307,7 +395,32 @@ object StageStudioExtensions {
             .replace("&#x27;", "'")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
+            .replace("\\u0026", "&")
+            .replace("\\/", "/")
             .trim()
+    }
+
+    private fun findEntityObjectRecursive(node: Any?): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                if (node.has("trackList") && node.optJSONArray("trackList") != null) {
+                    return node
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val found = findEntityObjectRecursive(node.opt(key))
+                    if (found != null) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findEntityObjectRecursive(node.opt(i))
+                    if (found != null) return found
+                }
+            }
+        }
+        return null
     }
 
     suspend fun importSpotifyPlaylist(rawUrl: String): SpotifyPlaylistImportResult =
@@ -333,11 +446,11 @@ object StageStudioExtensions {
                 }
             }
 
-            val playlistId = extractSpotifyId(resolvedUrl, "playlist")
-                ?: return@withContext SpotifyPlaylistImportResult.Error("Link inválido. Use o link de uma playlist do Spotify (ex: open.spotify.com/playlist/...).")
+            val (collectionType, collectionId) = extractSpotifyIdAndType(resolvedUrl)
+                ?: return@withContext SpotifyPlaylistImportResult.Error("Link inválido. Cole o link de uma playlist ou álbum do Spotify.")
 
             try {
-                val embedUrl = "https://open.spotify.com/embed/playlist/$playlistId?utm_source=generator"
+                val embedUrl = "https://open.spotify.com/embed/$collectionType/$collectionId?utm_source=generator"
                 val conn = (URL(embedUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10000
@@ -359,53 +472,58 @@ object StageStudioExtensions {
                 val seenUrls = mutableSetOf<String>()
                 var playlistTitle = "Playlist Spotify"
 
-                val nextDataRegex = Regex("""<script id="__NEXT_DATA__" type="application/json">(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
-                val nextMatch = nextDataRegex.find(html)
-                if (nextMatch != null) {
+                // Camada 1: Varredura estruturada em qualquer tag <script type="application/json">
+                val scriptJsonRegex = Regex("""<script[^>]*type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+                for (scriptMatch in scriptJsonRegex.findAll(html)) {
                     try {
-                        val root = JSONObject(nextMatch.groupValues[1])
-                        val entity = root.optJSONObject("props")
-                            ?.optJSONObject("pageProps")
-                            ?.optJSONObject("state")
-                            ?.optJSONObject("data")
-                            ?.optJSONObject("entity")
+                        val root = JSONObject(scriptMatch.groupValues[1])
+                        val entity = findEntityObjectRecursive(root) ?: continue
+                        val pName = decodeHtmlEntities(entity.optString("name", "").ifBlank { entity.optString("title", "") })
+                        if (pName.isNotBlank()) playlistTitle = pName
 
-                        if (entity != null) {
-                            val pName = entity.optString("name", "").ifBlank { entity.optString("title", "") }
-                            if (pName.isNotBlank()) playlistTitle = pName
-
-                            val trackList = entity.optJSONArray("trackList") ?: JSONArray()
-                            for (i in 0 until trackList.length()) {
-                                val item = trackList.optJSONObject(i) ?: continue
-                                val title = decodeHtmlEntities(item.optString("title", "").ifBlank { item.optString("name", "") })
-                                val artist = decodeHtmlEntities(item.optString("subtitle", "").ifBlank { item.optString("artist", "") })
-                                val uri = item.optString("uri", "")
-                                val trackId = extractSpotifyId(uri, "track")
-                                    ?: item.optString("uid", "").takeIf { it.length >= 15 }
-                                if (title.isNotBlank() && !trackId.isNullOrBlank()) {
-                                    val fullTrackUrl = "https://open.spotify.com/track/$trackId"
-                                    if (seenUrls.add(fullTrackUrl)) {
-                                        tracks.add(
-                                            SpotifyImportedTrack(
-                                                title = title,
-                                                artist = artist,
-                                                trackUrl = fullTrackUrl
-                                            )
+                        val trackList = entity.optJSONArray("trackList") ?: JSONArray()
+                        for (i in 0 until trackList.length()) {
+                            val item = trackList.optJSONObject(i) ?: continue
+                            val title = decodeHtmlEntities(item.optString("title", "").ifBlank { item.optString("name", "") })
+                            val artist = decodeHtmlEntities(item.optString("subtitle", "").ifBlank { item.optString("artist", "") })
+                            val uri = item.optString("uri", "")
+                            val trackId = extractSpotifyTrackId(uri)
+                                ?: item.optString("uid", "").takeIf { it.length >= 15 }
+                                ?: item.optString("id", "").takeIf { it.length >= 15 }
+                            if (title.isNotBlank()) {
+                                val fullTrackUrl = if (!trackId.isNullOrBlank()) {
+                                    "https://open.spotify.com/track/$trackId"
+                                } else {
+                                    "https://open.spotify.com/$collectionType/$collectionId"
+                                }
+                                val uniqueKey = "$title|$artist|$fullTrackUrl"
+                                if (seenUrls.add(uniqueKey)) {
+                                    tracks.add(
+                                        SpotifyImportedTrack(
+                                            title = title,
+                                            artist = artist,
+                                            trackUrl = fullTrackUrl
                                         )
-                                    }
+                                    )
                                 }
                             }
                         }
+                        if (tracks.isNotEmpty()) break
                     } catch (_: Exception) {
                     }
                 }
 
+                // Camada 2: Fallback por blocos de faixa no JSON bruto (independente da ordem das chaves)
                 if (tracks.isEmpty()) {
-                    val pairRegex = Regex(""""uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)".*?"title"\s*:\s*"([^"]+)".*?"subtitle"\s*:\s*"([^"]*)"""", RegexOption.DOT_MATCHES_ALL)
-                    for (m in pairRegex.findAll(html)) {
-                        val id = m.groupValues[1]
-                        val title = decodeHtmlEntities(m.groupValues[2])
-                        val artist = decodeHtmlEntities(m.groupValues[3])
+                    val itemBlockRegex = Regex("""\{[^{}]*"uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)"[^{}]*\}""")
+                    val titleFieldRegex = Regex(""""(?:title|name)"\s*:\s*"([^"]+)"""")
+                    val subtitleFieldRegex = Regex(""""(?:subtitle|artist)"\s*:\s*"([^"]*)"""")
+
+                    for (blockMatch in itemBlockRegex.findAll(html)) {
+                        val block = blockMatch.value
+                        val id = blockMatch.groupValues[1]
+                        val title = titleFieldRegex.find(block)?.groupValues?.get(1)?.let { decodeHtmlEntities(it) }.orEmpty()
+                        val artist = subtitleFieldRegex.find(block)?.groupValues?.get(1)?.let { decodeHtmlEntities(it) }.orEmpty()
                         val fullTrackUrl = "https://open.spotify.com/track/$id"
                         if (title.isNotBlank() && seenUrls.add(fullTrackUrl)) {
                             tracks.add(SpotifyImportedTrack(title = title, artist = artist, trackUrl = fullTrackUrl))
@@ -439,7 +557,7 @@ object StageStudioExtensions {
             val sBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
             val sampleRate = 48000
             val hop = 480
-            val envRate = sampleRate / hop // 100 Hz
+            val envRate = sampleRate / hop
             val maxFrames = minOf(totalFrames, sampleRate * 45)
             val envLen = maxFrames / hop
             val env = FloatArray(envLen)
@@ -652,6 +770,22 @@ object StageStudioExtensions {
         }
     }
 
+    suspend fun loadRecordingFileToEngine(context: Context, wavFile: File?): Boolean =
+        withContext(Dispatchers.IO) {
+            if (wavFile == null || !wavFile.exists()) {
+                NativeAudioBridge.unloadVsTrack()
+                return@withContext false
+            }
+            val decoded = decodeUriToStereo48k(context, Uri.fromFile(wavFile))
+            if (decoded == null || decoded.isEmpty()) {
+                NativeAudioBridge.unloadVsTrack()
+                return@withContext false
+            }
+            val frames = decoded.size / 2
+            NativeAudioBridge.loadVsTrack(decoded, frames, 2)
+            true
+        }
+
     fun deleteVsCacheFile(track: VsTrackItem) {
         try {
             if (track.filePath.isNotBlank()) {
@@ -676,97 +810,17 @@ object StageStudioExtensions {
         overrideTitle: String? = null
     ): VsImportResult =
         withContext(Dispatchers.IO) {
-            val extractor = MediaExtractor()
-            var codec: MediaCodec? = null
             try {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
                 val displayName = overrideTitle ?: resolveDisplayName(context, uri)
-                extractor.setDataSource(context, uri, null)
-                var audioTrackIdx = -1
-                var format: MediaFormat? = null
-                for (i in 0 until extractor.trackCount) {
-                    val fmt = extractor.getTrackFormat(i)
-                    val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
-                    if (mime.startsWith("audio/")) {
-                        audioTrackIdx = i
-                        format = fmt
-                        break
-                    }
-                }
-                if (audioTrackIdx < 0 || format == null) {
-                    return@withContext VsImportResult.Error("Nenhuma faixa de áudio encontrada neste arquivo.")
-                }
+                val stereo48k = decodeUriToStereo48k(context, uri)
+                    ?: return@withContext VsImportResult.Error("Falha ao decodificar o áudio selecionado.")
 
-                extractor.selectTrack(audioTrackIdx)
-                val mime = format.getString(MediaFormat.KEY_MIME)!!
-                var srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                var srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-                codec = MediaCodec.createDecoderByType(mime).apply {
-                    configure(format, null, null, 0)
-                    start()
-                }
-
-                val pcmChunks = mutableListOf<ShortArray>()
-                var totalDecodedShorts = 0
-                val bufferInfo = MediaCodec.BufferInfo()
-                var sawInputEos = false
-                var sawOutputEos = false
-
-                while (!sawOutputEos) {
-                    if (!sawInputEos) {
-                        val inIdx = codec.dequeueInputBuffer(10_000L)
-                        if (inIdx >= 0) {
-                            val inBuf = codec.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                sawInputEos = true
-                            } else {
-                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
-                            }
-                        }
-                    }
-
-                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
-                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        val outFmt = codec.outputFormat
-                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        }
-                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        }
-                    } else if (outIdx >= 0) {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            val shortCount = bufferInfo.size / 2
-                            val chunk = ShortArray(shortCount)
-                            outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(chunk)
-                            pcmChunks.add(chunk)
-                            totalDecodedShorts += shortCount
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            sawOutputEos = true
-                        }
-                    }
-                }
-
-                if (totalDecodedShorts == 0) {
-                    return@withContext VsImportResult.Error("Falha ao decodificar o áudio selecionado.")
-                }
-
-                val rawInterleaved = ShortArray(totalDecodedShorts)
-                var offset = 0
-                for (c in pcmChunks) {
-                    c.copyInto(rawInterleaved, offset)
-                    offset += c.size
-                }
-
-                val stereo48k = convertToStereo48k(rawInterleaved, srcChannels, srcSampleRate)
                 val outFrames = stereo48k.size / 2
                 val durationSec = outFrames / 48000f
 
@@ -792,18 +846,110 @@ object StageStudioExtensions {
                 )
             } catch (e: Exception) {
                 VsImportResult.Error("Erro ao importar VS: ${e.message ?: "formato não suportado"}")
-            } finally {
-                try {
-                    codec?.stop()
-                    codec?.release()
-                } catch (_: Exception) {
-                }
-                try {
-                    extractor.release()
-                } catch (_: Exception) {
-                }
             }
         }
+
+    private fun decodeUriToStereo48k(context: Context, uri: Uri): ShortArray? {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        return try {
+            extractor.setDataSource(context, uri, null)
+            var audioTrackIdx = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    format = fmt
+                    break
+                }
+            }
+            if (audioTrackIdx < 0 || format == null) return null
+
+            extractor.selectTrack(audioTrackIdx)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return null
+            var srcSampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var srcChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+            codec = MediaCodec.createDecoderByType(mime).apply {
+                configure(format, null, null, 0)
+                start()
+            }
+
+            val pcmChunks = mutableListOf<ShortArray>()
+            var totalDecodedShorts = 0
+            val bufferInfo = MediaCodec.BufferInfo()
+            var sawInputEos = false
+            var sawOutputEos = false
+
+            while (!sawOutputEos) {
+                if (!sawInputEos) {
+                    val inIdx = codec.dequeueInputBuffer(10_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)!!
+                        val sampleSize = extractor.readSampleData(inBuf, 0)
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            sawInputEos = true
+                        } else {
+                            codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
+                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val outFmt = codec.outputFormat
+                    if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    }
+                    if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    }
+                } else if (outIdx >= 0) {
+                    val outBuf = codec.getOutputBuffer(outIdx)
+                    if (outBuf != null && bufferInfo.size > 0) {
+                        outBuf.position(bufferInfo.offset)
+                        outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                        val shortCount = bufferInfo.size / 2
+                        val chunk = ShortArray(shortCount)
+                        outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(chunk)
+                        pcmChunks.add(chunk)
+                        totalDecodedShorts += shortCount
+                    }
+                    codec.releaseOutputBuffer(outIdx, false)
+                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        sawOutputEos = true
+                    }
+                }
+            }
+
+            if (totalDecodedShorts == 0) return null
+
+            val rawInterleaved = ShortArray(totalDecodedShorts)
+            var offset = 0
+            for (c in pcmChunks) {
+                c.copyInto(rawInterleaved, offset)
+                offset += c.size
+            }
+
+            convertToStereo48k(rawInterleaved, srcChannels, srcSampleRate)
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                codec?.stop()
+                codec?.release()
+            } catch (_: Exception) {
+            }
+            try {
+                extractor.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private fun convertToStereo48k(input: ShortArray, srcChannels: Int, srcRate: Int): ShortArray {
         val ch = srcChannels.coerceAtLeast(1)
