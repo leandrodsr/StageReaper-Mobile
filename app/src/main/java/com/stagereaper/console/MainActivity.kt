@@ -80,6 +80,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -216,6 +217,11 @@ class MainActivity : ComponentActivity() {
         ) {
             needed.add(Manifest.permission.RECORD_AUDIO)
         }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.CAMERA)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -331,12 +337,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
     var showSplashOverlay by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
 
+    // Estado do Auto-Updater (GitHub Releases)
+    val installedVersionName = remember { StageAutoUpdater.getInstalledVersionName(context) }
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+
     val activeBand = workspace.bands.firstOrNull { it.id == workspace.activeBandId }
         ?: workspace.bands.firstOrNull()
     val activeSong = activeBand?.songs?.firstOrNull { it.id == workspace.activeSongId }
     val activeVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
 
-    // Lista de gravações WAV salvas
     var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
     val activeLinkedRecFile = remember(activeSong?.linkedRecordingFileName, recordingsList) {
         val fileName = activeSong?.linkedRecordingFileName
@@ -351,7 +364,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ?: activeLinkedRecMeta?.customTitle?.takeIf { it.isNotBlank() }
         ?: activeLinkedRecFile?.nameWithoutExtension
 
-    // Helper para persistir ajustes de metrônomo/VS diretamente no perfil da banda ativa
     fun updateActiveBandSettings(transform: (BandProfile) -> BandProfile) {
         val band = activeBand ?: return
         val updatedBands = workspace.bands.map { b ->
@@ -360,7 +372,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         updateWorkspace(workspace.copy(bands = updatedBands))
     }
 
-    // Controle de Tela Sempre Ligada
     var keepScreenOn by remember { mutableStateOf(false) }
     DisposableEffect(keepScreenOn) {
         val window = (context as? Activity)?.window
@@ -374,7 +385,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Navegação e Modais
+    // Navegação (0=Palco, 1=Mixer, 2=Setlist, 3=Afinador, 4=Gravar, 5=Vídeo) e Modais
     var currentTab by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showBandsDialog by remember { mutableStateOf(false) }
@@ -384,10 +395,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var isCreatingNewSong by remember { mutableStateOf(false) }
     var statusToastBanner by remember { mutableStateOf<String?>(null) }
 
-    // Estado persistente do player Spotify (não fecha ao trocar de aba)
     var spotifyPlayerExpanded by remember { mutableStateOf(false) }
 
-    // Estado de Hardware & Motor de Áudio
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
     var inputEnabled by remember { mutableStateOf(false) }
     var outputEnabled by remember { mutableStateOf(true) }
@@ -423,7 +432,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         return true
     }
 
-    // Metrônomo & VS + Configurações persistidas por Banda (Acento 1 desligado por padrão)
     var syncLinkEnabled by remember { mutableStateOf(activeBand?.syncLinkEnabled ?: true) }
     var isMetronomePlaying by remember { mutableStateOf(false) }
     var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: activeBand?.defaultBpm ?: 120f) }
@@ -447,7 +455,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var loopStartSec by remember { mutableFloatStateOf(0f) }
     var loopEndSec by remember { mutableFloatStateOf(15f) }
 
-    // Sincroniza parâmetros salvos sempre que o usuário troca de Banda ativa
     LaunchedEffect(activeBand?.id) {
         val band = activeBand ?: return@LaunchedEffect
         accentFirstBeat = band.accentFirstBeat
@@ -475,7 +482,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Mixer
     var masterVolume by remember { mutableFloatStateOf(1.0f) }
     var activePreset by remember { mutableStateOf("Direto Momix") }
     var inputGainDb by remember { mutableFloatStateOf(0f) }
@@ -487,12 +493,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var compEnabled by remember { mutableStateOf(false) }
     var limiterEnabled by remember { mutableStateOf(true) }
 
-    // Telemetria em tempo real
     var inputLevelDb by remember { mutableFloatStateOf(-96f) }
     var compGrDb by remember { mutableFloatStateOf(0f) }
     var detectedPitchHz by remember { mutableFloatStateOf(0f) }
 
-    // Gravação WAV
     var isRecording by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var recIncludeInput by remember { mutableStateOf(true) }
@@ -501,11 +505,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var recStereo by remember { mutableStateOf(true) }
     var recordingJob by remember { mutableStateOf<Job?>(null) }
 
-    // Estado do Player de Gravações Salvas
     var activeRecPlaybackTitle by remember { mutableStateOf<String?>(null) }
     var isRecPlaybackPlaying by remember { mutableStateOf(false) }
 
-    // Importador automático de Playlist/Álbum do Spotify para o Setlist da Banda
     fun syncSpotifyPlaylistToBand(bandId: String, playlistUrl: String) {
         val cleanUrl = playlistUrl.trim()
         if (cleanUrl.isBlank() || !isSpotifyCollectionUrl(cleanUrl)) return
@@ -594,6 +596,20 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             delay(1550L)
             showSplashOverlay = false
         }
+
+        // Checagem silenciosa de nova release no GitHub
+        when (val res = StageAutoUpdater.checkForUpdates(context)) {
+            is UpdateCheckResult.UpdateAvailable -> {
+                availableUpdate = res.release
+                updateStatusMessage = "Nova versão disponível: v${res.release.versionName}"
+            }
+            is UpdateCheckResult.UpToDate -> {
+                updateStatusMessage = "App atualizado (v${res.currentVersion})"
+            }
+            is UpdateCheckResult.Error -> {
+                updateStatusMessage = null
+            }
+        }
     }
 
     DisposableEffect(context) {
@@ -647,7 +663,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Funções unificadas de Start/Pause
     fun startVsWithOptionalCountIn() {
         if (!hasStageAudio) return
         countInJob?.cancel()
@@ -717,7 +732,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Stop Geral ao encerrar gravação: para gravação, VS, Click e Count-In juntos
     fun stopAndSaveRecordingNow() {
         if (!isRecording) return
         countInJob?.cancel()
@@ -844,7 +858,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Carrega no motor C++ o VS ou a Gravação vinculada à música ativa
     LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName) {
         countInJob?.cancel()
         countInRemaining = 0
@@ -899,7 +912,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Importação de VS com auto-link estrito (>= 85% de semelhança de título)
     val importVsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -921,7 +933,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             editingSong = editingSong?.copy(vsTrackId = imported.id)
                             statusToastBanner = "VS importado: ${imported.title}"
                         } else {
-                            // Só auto-linka se houver música com >= 85% de similaridade
                             val strictMatch = StageStudioExtensions.findBestStrictMatch(
                                 queryTitle = imported.title,
                                 candidates = activeBand.songs,
@@ -1697,7 +1708,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             },
                             onSaveRecordingMeta = { meta ->
                                 val songs = activeBand?.songs ?: emptyList()
-                                // Se não escolheu música manualmente, só auto-linka se >= 85% de similaridade
                                 val resolvedSong = if (!meta.linkedSongId.isNullOrBlank()) {
                                     songs.firstOrNull { it.id == meta.linkedSongId }
                                 } else if (meta.customTitle.isNotBlank()) {
@@ -1796,6 +1806,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 recordingsList = StageStudioExtensions.listRecordings(context)
                             }
                         )
+
+                        5 -> VideoTabScreen(
+                            hwStatus = hwStatus,
+                            inputEnabled = inputEnabled,
+                            isInStreamActive = isInStreamActive,
+                            inputLevelDb = inputLevelDb,
+                            activeSongTitle = activeSong?.title,
+                            onEnableInput = { requestEnableInputSafe() },
+                            onStatusMessage = { statusToastBanner = it }
+                        )
                     }
                 }
             }
@@ -1807,6 +1827,43 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ) {
             StageSplashOverlay(onSkip = { showSplashOverlay = false })
         }
+    }
+
+    if (availableUpdate != null) {
+        UpdateAvailableDialog(
+            release = availableUpdate!!,
+            currentVersion = installedVersionName,
+            isDownloading = isDownloadingUpdate,
+            downloadProgress = updateDownloadProgress,
+            onDismiss = {
+                if (!isDownloadingUpdate) {
+                    availableUpdate = null
+                }
+            },
+            onStartDownload = {
+                val targetRelease = availableUpdate ?: return@UpdateAvailableDialog
+                isDownloadingUpdate = true
+                updateDownloadProgress = 0
+                scope.launch {
+                    val result = StageAutoUpdater.downloadApk(
+                        context = context,
+                        release = targetRelease,
+                        onProgress = { pct -> updateDownloadProgress = pct }
+                    )
+                    isDownloadingUpdate = false
+                    result.onSuccess { apkFile ->
+                        val launched = StageAutoUpdater.installDownloadedApk(context, apkFile)
+                        if (launched) {
+                            availableUpdate = null
+                        } else {
+                            statusToastBanner = "Permita instalar apps desconhecidos e toque em Atualizar novamente"
+                        }
+                    }.onFailure { err ->
+                        statusToastBanner = "Falha ao baixar atualização: ${err.message ?: "erro"}"
+                    }
+                }
+            }
+        )
     }
 
     if (showOnlineSongDialog && activeBand != null) {
@@ -1832,6 +1889,29 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ProfileAndBackupDialog(
             profile = workspace.profile,
             splashEnabled = splashEnabled,
+            currentVersionName = installedVersionName,
+            isCheckingUpdate = isCheckingUpdate,
+            updateStatusMessage = updateStatusMessage,
+            onCheckForUpdates = {
+                isCheckingUpdate = true
+                updateStatusMessage = "Consultando GitHub Releases..."
+                scope.launch {
+                    when (val res = StageAutoUpdater.checkForUpdates(context)) {
+                        is UpdateCheckResult.UpdateAvailable -> {
+                            availableUpdate = res.release
+                            updateStatusMessage = "Nova versão encontrada: v${res.release.versionName}"
+                            showProfileDialog = false
+                        }
+                        is UpdateCheckResult.UpToDate -> {
+                            updateStatusMessage = "Você já está na última versão (v${res.currentVersion})"
+                        }
+                        is UpdateCheckResult.Error -> {
+                            updateStatusMessage = res.message
+                        }
+                    }
+                    isCheckingUpdate = false
+                }
+            },
             onToggleSplash = { enabled ->
                 splashEnabled = enabled
                 setSplashEnabledInPrefs(context, enabled)
@@ -2104,7 +2184,6 @@ private fun StageSplashOverlay(onSkip: () -> Unit) {
         }
     }
 }
-
 @Composable
 private fun LandscapeCompactHeader(
     activeBand: BandProfile?,
@@ -2618,7 +2697,6 @@ private fun PalcoTab(
         else -> "Cole um link de música ou playlist do Spotify"
     }
 
-    // Karaokê só é considerado elegível quando existe letra sincronizada E áudio carregado (VS ou gravação vinculada)
     val isKaraokeEligible = activeSong != null && activeSong.syncedLines.isNotEmpty() && hasStageAudio
 
     Column(
@@ -2628,7 +2706,6 @@ private fun PalcoTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // CARD 1: METRÔNOMO RESPONSIVO
         ConsoleCard {
             if (isLandscape) {
                 Row(
@@ -2998,7 +3075,6 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 2: BACKING TRACK / VS (OU GRAVAÇÃO VINCULADA À MÚSICA)
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3391,7 +3467,6 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 3: WIDGET SPOTIFY COM ESTADO PERSISTENTE ENTRE ABAS
         SpotifyReferenceCard(
             spotifyUrl = effectiveSpotifyUrl,
             sourceLabel = spotifySourceLabel,
@@ -3400,7 +3475,6 @@ private fun PalcoTab(
             onSaveSpotifyUrl = onSaveSpotifyUrl
         )
 
-        // CARD 4: LETRA, CIFRA & KARAOKÊ INTERATIVO (ATIVO SÓ COM VS/GRAVAÇÃO + LETRA SINCRONIZADA)
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -5286,6 +5360,102 @@ private fun GravarTab(
 // ============================================================================
 
 @Composable
+private fun UpdateAvailableDialog(
+    release: AppReleaseInfo,
+    currentVersion: String,
+    isDownloading: Boolean,
+    downloadProgress: Int,
+    onDismiss: () -> Unit,
+    onStartDownload: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardDark,
+            border = BorderStroke(1.5.dp, AccentCyan),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Atualização Disponível • v${release.versionName}",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    text = "Versão instalada: v$currentVersion",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(
+                        text = release.releaseNotes,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Baixando APK: $downloadProgress%",
+                            color = AccentGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        LinearProgressIndicator(
+                            progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                            color = AccentGreen,
+                            trackColor = CardElevated,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    if (!isDownloading) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Depois", color = TextSecondary)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Button(
+                        onClick = onStartDownload,
+                        enabled = !isDownloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "Baixando..." else "Atualizar Agora",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun QuickOnlineSongDialog(
     onDismiss: () -> Unit,
     onAddSong: (SetlistSong) -> Unit
@@ -5766,6 +5936,10 @@ private fun SongEditorDialog(
 private fun ProfileAndBackupDialog(
     profile: MusicianProfile,
     splashEnabled: Boolean,
+    currentVersionName: String,
+    isCheckingUpdate: Boolean,
+    updateStatusMessage: String?,
+    onCheckForUpdates: () -> Unit,
     onToggleSplash: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSave: (MusicianProfile) -> Unit,
@@ -5906,6 +6080,53 @@ private fun ProfileAndBackupDialog(
                             onCheckedChange = onToggleSplash,
                             colors = SwitchDefaults.colors(checkedTrackColor = AccentCyan)
                         )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Versão Instalada: v$currentVersionName",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = updateStatusMessage ?: "Atualizações diretas via GitHub Releases",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !isCheckingUpdate,
+                                border = BorderStroke(1.dp, AccentCyan),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isCheckingUpdate) "Buscando..." else "Verificar",
+                                    color = AccentCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -6629,7 +6850,7 @@ private fun StageBottomNavBar(
     compact: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
-    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar")
+    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo")
     Surface(
         color = CardDark,
         border = BorderStroke(1.dp, BorderSubtle)
@@ -6638,7 +6859,7 @@ private fun StageBottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(vertical = if (compact) 3.dp else 6.dp, horizontal = 4.dp),
+                .padding(vertical = if (compact) 3.dp else 6.dp, horizontal = 2.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -6652,7 +6873,7 @@ private fun StageBottomNavBar(
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable { onSelectTab(idx) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = label,
@@ -6667,13 +6888,13 @@ private fun StageBottomNavBar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectTab(idx) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Canvas(modifier = Modifier.size(18.dp)) {
@@ -6723,6 +6944,23 @@ private fun StageBottomNavBar(
                                             radius = size.minDimension * 0.32f
                                         )
                                     }
+                                    5 -> {
+                                        drawRoundRect(
+                                            color = tint,
+                                            topLeft = Offset(size.width * 0.1f, size.height * 0.25f),
+                                            size = Size(size.width * 0.55f, size.height * 0.5f),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
+                                            style = Stroke(width = 2.dp.toPx())
+                                        )
+                                        val lensPath = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.68f, size.height * 0.4f)
+                                            lineTo(size.width * 0.92f, size.height * 0.26f)
+                                            lineTo(size.width * 0.92f, size.height * 0.74f)
+                                            lineTo(size.width * 0.68f, size.height * 0.6f)
+                                            close()
+                                        }
+                                        drawPath(lensPath, color = tint)
+                                    }
                                 }
                             }
                         }
@@ -6730,8 +6968,9 @@ private fun StageBottomNavBar(
                         Text(
                             text = label,
                             color = tint,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1
                         )
                     }
                 }
