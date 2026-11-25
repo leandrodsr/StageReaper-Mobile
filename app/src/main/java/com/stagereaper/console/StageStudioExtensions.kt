@@ -2,6 +2,7 @@ package com.stagereaper.console
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -20,6 +21,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -197,6 +199,88 @@ object StageStudioExtensions {
     )
 
     private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+    fun getInstalledVersionName(context: Context): String {
+        return try {
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(0)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            }
+            pInfo.versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
+        }
+    }
+
+    fun hasEnoughStorage(context: Context, minRequiredBytes: Long = 50L * 1024L * 1024L): Boolean {
+        return try {
+            val targetDir = context.getExternalFilesDir(null) ?: context.filesDir
+            targetDir.usableSpace >= minRequiredBytes
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun readWavDurationMs(file: File): Int {
+        if (!file.exists() || file.length() <= 44L) return 0
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val riffHeader = ByteArray(12)
+                if (raf.read(riffHeader) < 12) return 0
+                val riffTag = String(riffHeader, 0, 4, Charsets.US_ASCII)
+                val waveTag = String(riffHeader, 8, 4, Charsets.US_ASCII)
+                if (riffTag != "RIFF" || waveTag != "WAVE") return 0
+
+                var byteRate = 0
+                var dataBytes = 0L
+                val fileLen = raf.length()
+                val chunkHeader = ByteArray(8)
+
+                while (raf.filePointer + 8L <= fileLen) {
+                    if (raf.read(chunkHeader) < 8) break
+                    val chunkId = String(chunkHeader, 0, 4, Charsets.US_ASCII)
+                    val chunkSize = ByteBuffer.wrap(chunkHeader, 4, 4)
+                        .order(ByteOrder.LITTLE_ENDIAN)
+                        .int
+                        .toLong() and 0xFFFFFFFFL
+
+                    if (chunkId == "fmt " && chunkSize >= 16L && raf.filePointer + 16L <= fileLen) {
+                        val fmtBytes = ByteArray(16)
+                        raf.readFully(fmtBytes)
+                        byteRate = ByteBuffer.wrap(fmtBytes, 8, 4)
+                            .order(ByteOrder.LITTLE_ENDIAN)
+                            .int
+                        val remaining = chunkSize - 16L
+                        if (remaining > 0L) {
+                            raf.seek((raf.filePointer + remaining).coerceAtMost(fileLen))
+                        }
+                    } else if (chunkId == "data") {
+                        val availableData = (fileLen - raf.filePointer).coerceAtLeast(0L)
+                        dataBytes = if (chunkSize in 1L..availableData) chunkSize else availableData
+                        break
+                    } else {
+                        val paddedSize = if (chunkSize % 2L == 1L) chunkSize + 1L else chunkSize
+                        val nextPos = raf.filePointer + paddedSize
+                        if (nextPos > fileLen || nextPos <= raf.filePointer) break
+                        raf.seek(nextPos)
+                    }
+                }
+
+                if (byteRate > 0 && dataBytes > 0L) {
+                    ((dataBytes * 1000L) / byteRate.toLong()).toInt()
+                } else {
+                    0
+                }
+            }
+        } catch (_: Exception) {
+            0
+        }
+    }
 
     fun analyzePitch(freqHz: Float): PitchReadout? {
         if (freqHz < 27.5f || freqHz > 4200f) return null
@@ -548,8 +632,7 @@ object StageStudioExtensions {
                 SpotifyPlaylistImportResult.Error("Falha ao importar playlist: ${e.message ?: "verifique a internet"}")
             }
         }
-
-    suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
+        suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
         if (track == null || track.filePath.isBlank()) return@withContext null
         val file = File(track.filePath)
         if (!file.exists()) return@withContext null
@@ -816,6 +899,10 @@ object StageStudioExtensions {
     ): VsImportResult =
         withContext(Dispatchers.IO) {
             try {
+                if (!hasEnoughStorage(context, 40L * 1024L * 1024L)) {
+                    return@withContext VsImportResult.Error("Espaço insuficiente no celular para importar o VS (mínimo 40 MB livres).")
+                }
+
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(
                         uri,
@@ -892,14 +979,19 @@ object StageStudioExtensions {
                 if (!sawInputEos) {
                     val inIdx = codec.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf == null) {
                             codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             sawInputEos = true
                         } else {
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                            extractor.advance()
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                sawInputEos = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                extractor.advance()
+                            }
                         }
                     }
                 }
@@ -1012,7 +1104,8 @@ object StageStudioExtensions {
         context: Context,
         stereo: Boolean,
         sampleRate: Int,
-        onElapsedSec: (Int) -> Unit
+        onElapsedSec: (Int) -> Unit,
+        onStorageLowWarning: (() -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -1024,38 +1117,58 @@ object StageStudioExtensions {
         val drainBuf = ShortArray(4096)
         val startMs = System.currentTimeMillis()
         var lastReportedSec = -1
-
-        FileOutputStream(outFile).use { fos ->
-            writeWavHeader(fos, safeRate, channels, 0L)
-
-            while (isActive && (NativeAudioBridge.isRecording() || true)) {
-                val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
-                if (pulled > 0) {
-                    val byteBuf = ByteBuffer.allocate(pulled * 2).order(ByteOrder.LITTLE_ENDIAN)
-                    for (i in 0 until pulled) {
-                        byteBuf.putShort(drainBuf[i])
-                    }
-                    fos.write(byteBuf.array())
-                    totalDataBytes += pulled * 2L
-                } else {
-                    if (!NativeAudioBridge.isRecording()) break
-                    delay(15L)
-                }
-
-                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
-                if (elapsedSec != lastReportedSec) {
-                    lastReportedSec = elapsedSec
-                    withContext(Dispatchers.Main) {
-                        onElapsedSec(elapsedSec)
-                    }
-                }
-            }
-            fos.flush()
-        }
+        var warnedLowSpace = false
 
         try {
+            FileOutputStream(outFile).use { fos ->
+                writeWavHeader(fos, safeRate, channels, 0L)
+
+                while (isActive) {
+                    val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
+                    if (pulled > 0) {
+                        val byteBuf = ByteBuffer.allocate(pulled * 2).order(ByteOrder.LITTLE_ENDIAN)
+                        for (i in 0 until pulled) {
+                            byteBuf.putShort(drainBuf[i])
+                        }
+                        fos.write(byteBuf.array())
+                        totalDataBytes += pulled * 2L
+                    } else {
+                        if (!NativeAudioBridge.isRecording()) break
+                        delay(15L)
+                    }
+
+                    val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                    if (elapsedSec != lastReportedSec) {
+                        lastReportedSec = elapsedSec
+                        if (!warnedLowSpace && elapsedSec % 15 == 0 && !hasEnoughStorage(context, 30L * 1024L * 1024L)) {
+                            warnedLowSpace = true
+                            withContext(Dispatchers.Main) {
+                                onStorageLowWarning?.invoke()
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            onElapsedSec(elapsedSec)
+                        }
+                    }
+                }
+                fos.flush()
+            }
+        } finally {
+            withContext(NonCancellable) {
+                finalizeWavHeaderSafe(outFile, safeRate, channels, totalDataBytes)
+            }
+        }
+    }
+
+    private fun finalizeWavHeaderSafe(outFile: File, sampleRate: Int, channels: Int, totalDataBytes: Long) {
+        if (!outFile.exists()) return
+        if (totalDataBytes <= 0L) {
+            runCatching { outFile.delete() }
+            return
+        }
+        try {
             RandomAccessFile(outFile, "rw").use { raf ->
-                val byteRate = safeRate.toLong() * channels * 2L
+                val byteRate = sampleRate.toLong() * channels * 2L
                 val blockAlign = (channels * 2).toShort()
                 val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
                     put("RIFF".toByteArray(Charsets.US_ASCII))
@@ -1065,7 +1178,7 @@ object StageStudioExtensions {
                     putInt(16)
                     putShort(1)
                     putShort(channels.toShort())
-                    putInt(safeRate)
+                    putInt(sampleRate)
                     putInt(byteRate.toInt())
                     putShort(blockAlign)
                     putShort(16)
