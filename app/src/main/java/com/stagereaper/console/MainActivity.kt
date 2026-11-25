@@ -135,6 +135,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -294,6 +295,24 @@ private fun routeShortLabel(mode: Int): String = when (mode) {
     NativeAudioBridge.ROUTE_R -> "R"
     NativeAudioBridge.ROUTE_LR -> "L+R"
     else -> "Mudo"
+}
+
+private fun estimateWavDurationMs(file: File): Int {
+    if (!file.exists() || file.length() <= 44L) return 0
+    return try {
+        RandomAccessFile(file, "r").use { raf ->
+            val header = ByteArray(44)
+            if (raf.read(header) < 44) return 0
+            val byteRate = ((header[31].toInt() and 0xFF) shl 24) or
+                ((header[30].toInt() and 0xFF) shl 16) or
+                ((header[29].toInt() and 0xFF) shl 8) or
+                (header[28].toInt() and 0xFF)
+            val dataBytes = (file.length() - 44L).coerceAtLeast(0L)
+            if (byteRate > 0) ((dataBytes * 1000L) / byteRate.toLong()).toInt() else 0
+        }
+    } catch (_: Exception) {
+        0
+    }
 }
 
 @Composable
@@ -5148,8 +5167,15 @@ private fun GravarTab(
                         }
                     }
 
+                    val estimatedMs = remember(file.absolutePath, file.length()) {
+                        estimateWavDurationMs(file)
+                    }
                     val curMs = if (isThisFile) playerPosMs else 0
-                    val durMs = if (isThisFile && playerDurMs > 0) playerDurMs else 1
+                    val durMs = when {
+                        isThisFile && playerDurMs > 0 -> playerDurMs
+                        estimatedMs > 0 -> estimatedMs
+                        else -> 1
+                    }
 
                     Slider(
                         value = curMs.toFloat().coerceIn(0f, durMs.toFloat()),
@@ -5161,6 +5187,7 @@ private fun GravarTab(
                                 }
                                 playingPath = file.absolutePath
                                 playingTitle = displayTitle
+                                playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
                                 isPlayerPlaying = true
                             }
                             player.seekToMs(targetMs.toInt())
@@ -5207,7 +5234,7 @@ private fun GravarTab(
                                         }
                                         playingPath = file.absolutePath
                                         playingTitle = displayTitle
-                                        playerDurMs = player.getDurationMs()
+                                        playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
                                         isPlayerPlaying = true
                                     }
                                 },
@@ -5239,10 +5266,10 @@ private fun GravarTab(
                         }
 
                         Text(
-                            text = if (isThisFile && playerDurMs > 0) {
-                                StageStudioExtensions.formatDurationMs(playerDurMs)
-                            } else {
-                                "--:--"
+                            text = when {
+                                isThisFile && playerDurMs > 0 -> StageStudioExtensions.formatDurationMs(playerDurMs)
+                                estimatedMs > 0 -> StageStudioExtensions.formatDurationMs(estimatedMs)
+                                else -> "--:--"
                             },
                             color = TextSecondary,
                             fontSize = 11.sp
