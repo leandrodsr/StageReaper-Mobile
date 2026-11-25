@@ -67,11 +67,12 @@ public:
     int getInputSampleRate() const { return mInputSampleRate.load(); }
     int getInputChannelCount() const { return mInputChannelCount.load(); }
 
-    // Tom de Referência do Afinador
+    // Tom de Referência e Vinheta Rock de Abertura
     void playReferenceTone(float freqHz, float durationSec);
+    void playStartupRockRiff();
 
-    // Gravação WAV Lock-Free (RingBuffer)
-    void startRecording(bool includeVs, bool includeClick, bool stereo);
+    // Gravação WAV Lock-Free (Matriz 3 Fontes Independentes: Entrada / VS / Click)
+    void startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo);
     void stopRecording();
     bool isRecording() const { return mIsRecording.load(); }
     int drainRecordingBuffer(int16_t* outBuffer, int maxSamples);
@@ -97,6 +98,8 @@ private:
     void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
     void updateBiquadCoefficients();
     void pushRecordSamples(const int16_t* samples, int count);
+    void pushOutBusFrame(float left, float right);
+    bool popOutBusFrame(float& outLeft, float& outRight);
 
     struct BiquadState {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
@@ -149,10 +152,17 @@ private:
     std::atomic<float> mVsLoopStartSec{0.0f};
     std::atomic<float> mVsLoopEndSec{0.0f};
 
-    // Tom de Referência do Afinador
+    // Tom de Referência do Afinador & Vinheta Rock
     std::atomic<int> mRefToneSamplesRemaining{0};
     std::atomic<float> mRefToneFreq{440.0f};
     float mRefTonePhase = 0.0f;
+
+    std::atomic<int> mStartupRiffSamplesRemaining{0};
+    int mStartupRiffTotalSamples = 1;
+    float mRiffPhase1 = 0.0f;
+    float mRiffPhase2 = 0.0f;
+    float mRiffPhase3 = 0.0f;
+    float mRiffKickPhase = 0.0f;
 
     // Master & DSP Entrada
     std::atomic<float> mMasterVolume{1.0f};
@@ -185,10 +195,14 @@ private:
     std::atomic<size_t> mRecWriteIdx{0};
     std::atomic<size_t> mRecReadIdx{0};
     std::atomic<bool> mIsRecording{false};
+    std::atomic<bool> mRecIncludeInput{true};
     std::atomic<bool> mRecIncludeVs{true};
     std::atomic<bool> mRecIncludeClick{false};
     std::atomic<bool> mRecStereo{true};
 
-    std::atomic<float> mLastOutMixL{0.0f};
-    std::atomic<float> mLastOutMixR{0.0f};
+    // Barramento Lock-Free para mixagem limpa de VS/Click na gravação (65536 frames estéreo)
+    static constexpr size_t kOutBusRingFrames = 65536;
+    std::vector<float> mOutBusRing;
+    std::atomic<size_t> mOutBusWriteIdx{0};
+    std::atomic<size_t> mOutBusReadIdx{0};
 };
