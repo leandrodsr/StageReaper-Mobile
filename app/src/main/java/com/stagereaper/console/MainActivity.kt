@@ -254,6 +254,16 @@ private fun setSplashEnabledInPrefs(context: Context, enabled: Boolean) {
     prefs.edit().putBoolean("splash_enabled", enabled).apply()
 }
 
+private fun isSpotifyCollectionUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim().lowercase(Locale.US)
+    return trimmed.contains("/playlist/") ||
+            trimmed.contains("/album/") ||
+            trimmed.startsWith("spotify:playlist:") ||
+            trimmed.startsWith("spotify:album:") ||
+            trimmed.contains("spotify.link") ||
+            trimmed.contains("spoti.fi")
+}
+
 private fun openSpotifyInApp(context: Context, rawUrl: String) {
     val trimmed = rawUrl.trim()
     if (trimmed.isBlank()) return
@@ -307,7 +317,31 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     val activeSong = activeBand?.songs?.firstOrNull { it.id == workspace.activeSongId }
     val activeVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
 
-    // Controle de Tela Sempre Ligada (Opcional; padrão segue o tempo de tela do aparelho)
+    // Lista de gravações WAV salvas
+    var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
+    val activeLinkedRecFile = remember(activeSong?.linkedRecordingFileName, recordingsList) {
+        val fileName = activeSong?.linkedRecordingFileName
+        if (fileName.isNullOrBlank()) null else recordingsList.firstOrNull { it.name == fileName && it.exists() }
+    }
+    val activeLinkedRecMeta = remember(activeLinkedRecFile?.name, workspace.recordingsMeta) {
+        val name = activeLinkedRecFile?.name
+        if (name.isNullOrBlank()) null else workspace.recordingsMeta.firstOrNull { it.fileName == name }
+    }
+    val hasStageAudio = activeVsTrack != null || activeLinkedRecFile != null
+    val activeStageAudioTitle = activeVsTrack?.title
+        ?: activeLinkedRecMeta?.customTitle?.takeIf { it.isNotBlank() }
+        ?: activeLinkedRecFile?.nameWithoutExtension
+
+    // Helper para persistir ajustes de metrônomo/VS diretamente no perfil da banda ativa
+    fun updateActiveBandSettings(transform: (BandProfile) -> BandProfile) {
+        val band = activeBand ?: return
+        val updatedBands = workspace.bands.map { b ->
+            if (b.id == band.id) transform(b) else b
+        }
+        updateWorkspace(workspace.copy(bands = updatedBands))
+    }
+
+    // Controle de Tela Sempre Ligada
     var keepScreenOn by remember { mutableStateOf(false) }
     DisposableEffect(keepScreenOn) {
         val window = (context as? Activity)?.window
@@ -331,14 +365,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var isCreatingNewSong by remember { mutableStateOf(false) }
     var statusToastBanner by remember { mutableStateOf<String?>(null) }
 
-    // Estado de Hardware & Motor de Áudio (IN:OFF no início para evitar microfonia/chiado)
+    // Estado persistente do player Spotify (não fecha ao trocar de aba)
+    var spotifyPlayerExpanded by remember { mutableStateOf(false) }
+
+    // Estado de Hardware & Motor de Áudio
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
     var inputEnabled by remember { mutableStateOf(false) }
     var outputEnabled by remember { mutableStateOf(true) }
     var isOutStreamActive by remember { mutableStateOf(false) }
     var isInStreamActive by remember { mutableStateOf(false) }
 
-    // Launcher sob demanda para permissão de microfone ao tentar ativar IN
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -368,29 +404,57 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         return true
     }
 
-    // Metrônomo & VS + Modo Link Sincronizado
-    var syncLinkEnabled by remember { mutableStateOf(true) }
+    // Metrônomo & VS + Configurações persistidas por Banda (Acento 1 desligado por padrão)
+    var syncLinkEnabled by remember { mutableStateOf(activeBand?.syncLinkEnabled ?: true) }
     var isMetronomePlaying by remember { mutableStateOf(false) }
-    var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: 120f) }
-    var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: 4) }
-    var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: 4) }
-    var accentFirstBeat by remember { mutableStateOf(true) }
+    var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: activeBand?.defaultBpm ?: 120f) }
+    var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
+    var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
+    var accentFirstBeat by remember { mutableStateOf(activeBand?.accentFirstBeat ?: false) }
     var currentBeat by remember { mutableIntStateOf(0) }
-    var clickVolume by remember { mutableFloatStateOf(0.85f) }
-    var clickRouting by remember { mutableIntStateOf(NativeAudioBridge.ROUTE_LR) }
+    var clickVolume by remember { mutableFloatStateOf(activeBand?.clickVolume ?: 0.85f) }
+    var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
     var isVsPlaying by remember { mutableStateOf(false) }
     var vsPosSec by remember { mutableFloatStateOf(0f) }
     var vsDurSec by remember { mutableFloatStateOf(0f) }
-    var vsVolume by remember { mutableFloatStateOf(0.85f) }
-    var vsRouting by remember { mutableIntStateOf(NativeAudioBridge.ROUTE_LR) }
+    var vsVolume by remember { mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f) }
+    var vsRouting by remember { mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR) }
     var vsRate by remember { mutableFloatStateOf(1.0f) }
-    var countInEnabled by remember { mutableStateOf(false) }
+    var countInEnabled by remember { mutableStateOf(activeBand?.countInEnabled ?: false) }
     var countInRemaining by remember { mutableIntStateOf(0) }
     var countInJob by remember { mutableStateOf<Job?>(null) }
     var loopEnabled by remember { mutableStateOf(false) }
     var loopStartSec by remember { mutableFloatStateOf(0f) }
     var loopEndSec by remember { mutableFloatStateOf(15f) }
+
+    // Sincroniza parâmetros salvos sempre que o usuário troca de Banda ativa
+    LaunchedEffect(activeBand?.id) {
+        val band = activeBand ?: return@LaunchedEffect
+        accentFirstBeat = band.accentFirstBeat
+        syncLinkEnabled = band.syncLinkEnabled
+        countInEnabled = band.countInEnabled
+        clickVolume = band.clickVolume
+        clickRouting = band.clickRouting
+        vsVolume = band.vsVolume
+        vsRouting = band.vsRouting
+        if (activeSong == null) {
+            bpm = band.defaultBpm
+            timeSigNum = band.defaultTimeSigNum
+            timeSigDen = band.defaultTimeSigDen
+        }
+        if (NativeAudioBridge.isLoaded) {
+            NativeAudioBridge.setAccentFirstBeat(band.accentFirstBeat)
+            NativeAudioBridge.setClickVolume(band.clickVolume)
+            NativeAudioBridge.setClickRouting(band.clickRouting)
+            NativeAudioBridge.setVsVolume(band.vsVolume)
+            NativeAudioBridge.setVsRouting(band.vsRouting)
+            if (activeSong == null) {
+                NativeAudioBridge.setBpm(band.defaultBpm)
+                NativeAudioBridge.setTimeSignature(band.defaultTimeSigNum, band.defaultTimeSigDen)
+            }
+        }
+    }
 
     // Mixer
     var masterVolume by remember { mutableFloatStateOf(1.0f) }
@@ -409,23 +473,79 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var compGrDb by remember { mutableFloatStateOf(0f) }
     var detectedPitchHz by remember { mutableFloatStateOf(0f) }
 
-    // Gravação WAV (Matriz 3 Fontes Independentes: Entrada / VS / Click)
+    // Gravação WAV
     var isRecording by remember { mutableStateOf(false) }
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var recIncludeInput by remember { mutableStateOf(true) }
     var recIncludeVs by remember { mutableStateOf(true) }
     var recIncludeClick by remember { mutableStateOf(false) }
     var recStereo by remember { mutableStateOf(true) }
-    var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
     var recordingJob by remember { mutableStateOf<Job?>(null) }
 
-    // Estado do Player de Gravações Salvas (para sincronizar com o Widget do Sistema)
+    // Estado do Player de Gravações Salvas
     var activeRecPlaybackTitle by remember { mutableStateOf<String?>(null) }
     var isRecPlaybackPlaying by remember { mutableStateOf(false) }
 
+    // Importador automático de Playlist/Álbum do Spotify para o Setlist da Banda
+    fun syncSpotifyPlaylistToBand(bandId: String, playlistUrl: String) {
+        val cleanUrl = playlistUrl.trim()
+        if (cleanUrl.isBlank() || !isSpotifyCollectionUrl(cleanUrl)) return
+
+        statusToastBanner = "Buscando músicas da playlist no Spotify..."
+        scope.launch {
+            when (val res = StageStudioExtensions.importSpotifyPlaylist(cleanUrl)) {
+                is SpotifyPlaylistImportResult.Error -> {
+                    statusToastBanner = res.message
+                }
+                is SpotifyPlaylistImportResult.Success -> {
+                    val targetBand = workspace.bands.firstOrNull { it.id == bandId } ?: return@launch
+                    val existingUrls = targetBand.songs.map { it.spotifyUrl.trim() }.filter { it.isNotBlank() }.toSet()
+                    val existingNormTitles = targetBand.songs.map {
+                        StageStudioExtensions.normalizeTitleForMatch(it.title)
+                    }.filter { it.isNotBlank() }.toSet()
+
+                    val toAdd = mutableListOf<SetlistSong>()
+                    for (track in res.tracks) {
+                        val normTitle = StageStudioExtensions.normalizeTitleForMatch(track.title)
+                        val alreadyExists = track.trackUrl in existingUrls ||
+                                (normTitle.length >= 3 && normTitle in existingNormTitles)
+                        if (!alreadyExists) {
+                            toAdd.add(
+                                SetlistSong(
+                                    title = track.title,
+                                    artist = track.artist,
+                                    bpm = targetBand.defaultBpm,
+                                    timeSigNum = targetBand.defaultTimeSigNum,
+                                    timeSigDen = targetBand.defaultTimeSigDen,
+                                    spotifyUrl = track.trackUrl
+                                )
+                            )
+                        }
+                    }
+
+                    if (toAdd.isEmpty()) {
+                        statusToastBanner = "Setlist já está atualizado com a playlist (${res.tracks.size} músicas)."
+                    } else {
+                        val updatedBands = workspace.bands.map { b ->
+                            if (b.id == bandId) b.copy(songs = b.songs + toAdd) else b
+                        }
+                        val nextActiveSongId = workspace.activeSongId ?: toAdd.firstOrNull()?.id
+                        updateWorkspace(
+                            workspace.copy(
+                                bands = updatedBands,
+                                activeSongId = nextActiveSongId
+                            )
+                        )
+                        statusToastBanner = "Playlist \"${res.playlistTitle}\": +${toAdd.size} músicas no Setlist!"
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(statusToastBanner) {
         if (statusToastBanner != null) {
-            delay(4000L)
+            delay(4200L)
             statusToastBanner = null
         }
     }
@@ -435,7 +555,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         val started = if (NativeAudioBridge.isLoaded) {
             val ok = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
             NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
+            NativeAudioBridge.setClickVolume(clickVolume)
             NativeAudioBridge.setClickRouting(clickRouting)
+            NativeAudioBridge.setVsVolume(vsVolume)
             NativeAudioBridge.setVsRouting(vsRouting)
             NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
             isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
@@ -506,9 +628,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Funções unificadas de Start/Pause com suporte a Link VS+Click e Individual
+    // Funções unificadas de Start/Pause
     fun startVsWithOptionalCountIn() {
-        if (activeVsTrack == null) return
+        if (!hasStageAudio) return
         countInJob?.cancel()
         if (countInEnabled) {
             countInJob = scope.launch {
@@ -545,7 +667,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         countInJob?.cancel()
         countInRemaining = 0
         if (next) {
-            if (syncLinkEnabled && activeVsTrack != null) {
+            if (syncLinkEnabled && hasStageAudio) {
                 startVsWithOptionalCountIn()
             } else {
                 isMetronomePlaying = true
@@ -571,25 +693,33 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 isMetronomePlaying = false
                 NativeAudioBridge.setMetronomePlaying(false)
             }
-        } else if (activeVsTrack != null) {
+        } else if (hasStageAudio) {
             startVsWithOptionalCountIn()
         }
     }
 
+    // Stop Geral ao encerrar gravação: para gravação, VS, Click e Count-In juntos
     fun stopAndSaveRecordingNow() {
         if (!isRecording) return
-        NativeAudioBridge.stopRecording()
+        countInJob?.cancel()
+        countInRemaining = 0
+        if (NativeAudioBridge.isLoaded) {
+            NativeAudioBridge.stopRecording()
+            NativeAudioBridge.setVsPlaying(false)
+            NativeAudioBridge.setMetronomePlaying(false)
+        }
         isRecording = false
+        isVsPlaying = false
+        isMetronomePlaying = false
         scope.launch {
             recordingJob?.join()
             recordingsList = StageStudioExtensions.listRecordings(context)
-            statusToastBanner = "Gravação salva na cabine!"
+            statusToastBanner = "Gravação salva! VS e Click parados."
         }
     }
 
-    // Referências sempre atualizadas para callbacks da Barra de Sistema / Tela de Bloqueio
     val latestSystemPlayPause by rememberUpdatedState {
-        if (activeVsTrack != null) {
+        if (hasStageAudio) {
             handleToggleVsPlay()
         } else {
             handleToggleMetronome()
@@ -599,7 +729,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         stopAndSaveRecordingNow()
     }
     val latestSystemSeekTo by rememberUpdatedState { posMs: Long ->
-        if (activeVsTrack != null) {
+        if (hasStageAudio) {
             val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
             vsPosSec = targetSec
             NativeAudioBridge.seekVs(targetSec)
@@ -629,7 +759,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Sincroniza o Widget de Mídia na Barra de Sistema e Tela de Bloqueio (mantém pausado quando há VS carregado)
     LaunchedEffect(
         isMetronomePlaying,
         isVsPlaying,
@@ -637,20 +766,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         recElapsedSec,
         inputEnabled,
         activeSong?.id,
-        activeVsTrack?.id,
+        hasStageAudio,
+        activeStageAudioTitle,
         bpm,
         timeSigNum,
         timeSigDen,
         activeRecPlaybackTitle,
         isRecPlaybackPlaying
     ) {
-        val keepNotificationAlive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying || activeVsTrack != null
+        val keepNotificationAlive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying || hasStageAudio
         if (keepNotificationAlive) {
             val title = when {
                 isRecPlaybackPlaying && !activeRecPlaybackTitle.isNullOrBlank() ->
                     "Ouvindo: $activeRecPlaybackTitle"
-                activeVsTrack != null ->
-                    activeSong?.title?.takeIf { it.isNotBlank() } ?: activeVsTrack.title
+                hasStageAudio ->
+                    activeSong?.title?.takeIf { it.isNotBlank() } ?: activeStageAudioTitle ?: "Áudio no Palco"
                 activeSong != null ->
                     activeSong.title
                 else ->
@@ -668,11 +798,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 isVsPlaying && isMetronomePlaying ->
                     "VS + Click (${bpm.toInt()} BPM) • ${activeBand?.name ?: "StageReaper"}"
                 isVsPlaying ->
-                    "VS Tocando • ${activeBand?.name ?: "StageReaper"}"
+                    "Tocando • ${activeBand?.name ?: "StageReaper"}"
                 isMetronomePlaying ->
                     "Click ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen) • ${activeBand?.name ?: "StageReaper"}"
-                activeVsTrack != null ->
-                    "VS Pronto (Pausado) • ${activeBand?.name ?: "StageReaper"}"
+                hasStageAudio ->
+                    "Pronto (Pausado) • ${activeBand?.name ?: "StageReaper"}"
                 else ->
                     activeBand?.name ?: "StageReaper Console"
             }
@@ -695,7 +825,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    LaunchedEffect(activeSong?.id, activeSong?.vsTrackId) {
+    // Carrega no motor C++ o VS ou a Gravação vinculada à música ativa
+    LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName) {
         countInJob?.cancel()
         countInRemaining = 0
 
@@ -706,8 +837,23 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setBpm(bpm)
             NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
         }
-        val track = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
-        val loaded = StageStudioExtensions.loadCachedVsToEngine(track)
+
+        val vsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+        val loaded = if (vsTrack != null) {
+            StageStudioExtensions.loadCachedVsToEngine(vsTrack)
+        } else {
+            val recName = activeSong?.linkedRecordingFileName
+            val recFile = if (!recName.isNullOrBlank()) {
+                recordingsList.firstOrNull { it.name == recName && it.exists() }
+            } else null
+            if (recFile != null) {
+                StageStudioExtensions.loadRecordingFileToEngine(context, recFile)
+            } else {
+                NativeAudioBridge.unloadVsTrack()
+                false
+            }
+        }
+
         isVsPlaying = false
         vsPosSec = 0f
         vsDurSec = if (loaded) NativeAudioBridge.getVsDurationSec() else 0f
@@ -734,6 +880,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
+    // Importação de VS com auto-link estrito (>= 85% de semelhança de título)
     val importVsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -749,38 +896,39 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         val updatedBands = workspace.bands.map { b ->
                             if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
                         }
+
                         if (editingSong != null) {
                             updateWorkspace(workspace.copy(bands = updatedBands))
                             editingSong = editingSong?.copy(vsTrackId = imported.id)
                             statusToastBanner = "VS importado: ${imported.title}"
-                        } else if (activeSong != null) {
-                            val bandsWithLink = updatedBands.map { b ->
-                                if (b.id == activeBand.id) {
-                                    b.copy(songs = b.songs.map { s ->
-                                        if (s.id == activeSong.id) s.copy(vsTrackId = imported.id) else s
-                                    })
-                                } else b
-                            }
-                            updateWorkspace(workspace.copy(bands = bandsWithLink))
-                            statusToastBanner = "VS vinculado à música: ${imported.title}"
                         } else {
-                            val autoSong = SetlistSong(
-                                title = imported.title,
-                                bpm = bpm,
-                                timeSigNum = timeSigNum,
-                                timeSigDen = timeSigDen,
-                                vsTrackId = imported.id
+                            // Só auto-linka se houver música com >= 85% de similaridade
+                            val strictMatch = StageStudioExtensions.findBestStrictMatch(
+                                queryTitle = imported.title,
+                                candidates = activeBand.songs,
+                                titleSelector = { it.title },
+                                minSimilarity = 0.85f
                             )
-                            val bandsWithAuto = updatedBands.map { b ->
-                                if (b.id == activeBand.id) b.copy(songs = b.songs + autoSong) else b
-                            }
-                            updateWorkspace(
-                                workspace.copy(
-                                    bands = bandsWithAuto,
-                                    activeSongId = autoSong.id
+
+                            if (strictMatch != null) {
+                                val bandsWithLink = updatedBands.map { b ->
+                                    if (b.id == activeBand.id) {
+                                        b.copy(songs = b.songs.map { s ->
+                                            if (s.id == strictMatch.id) s.copy(vsTrackId = imported.id) else s
+                                        })
+                                    } else b
+                                }
+                                updateWorkspace(
+                                    workspace.copy(
+                                        bands = bandsWithLink,
+                                        activeSongId = strictMatch.id
+                                    )
                                 )
-                            )
-                            statusToastBanner = "VS pronto no Palco: ${imported.title}"
+                                statusToastBanner = "VS vinculado automaticamente a \"${strictMatch.title}\""
+                            } else {
+                                updateWorkspace(workspace.copy(bands = updatedBands))
+                                statusToastBanner = "VS salvo na biblioteca: ${imported.title}"
+                            }
                         }
                     }
                 }
@@ -874,7 +1022,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onExitApp = onExitApp
                         )
                     } else {
-                        // MODO EM PÉ: NOME DA BANDA RESPIRA LIVRE NA LINHA 1 + AVATAR COMPACTO DO MÚSICO
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1103,6 +1250,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             activeBand = activeBand,
                             activeSong = activeSong,
                             activeVsTrack = activeVsTrack,
+                            activeStageAudioTitle = activeStageAudioTitle,
+                            hasStageAudio = hasStageAudio,
                             vsLibrary = activeBand?.vsLibrary ?: emptyList(),
                             syncLinkEnabled = syncLinkEnabled,
                             isMetronomePlaying = isMetronomePlaying,
@@ -1124,9 +1273,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             loopEnabled = loopEnabled,
                             loopStartSec = loopStartSec,
                             loopEndSec = loopEndSec,
+                            spotifyPlayerExpanded = spotifyPlayerExpanded,
+                            onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
                             onToggleSyncLink = {
-                                syncLinkEnabled = !syncLinkEnabled
-                                statusToastBanner = if (syncLinkEnabled) {
+                                val next = !syncLinkEnabled
+                                syncLinkEnabled = next
+                                updateActiveBandSettings { it.copy(syncLinkEnabled = next) }
+                                statusToastBanner = if (next) {
                                     "Link VS + Click ativado (iniciam e pausam juntos)"
                                 } else {
                                     "Modo Individual (VS e Click independentes)"
@@ -1137,24 +1290,56 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 val next = !accentFirstBeat
                                 accentFirstBeat = next
                                 NativeAudioBridge.setAccentFirstBeat(next)
+                                updateActiveBandSettings { it.copy(accentFirstBeat = next) }
                             },
                             onChangeBpm = { newBpm ->
                                 val clamped = newBpm.coerceIn(30f, 300f)
                                 bpm = clamped
                                 NativeAudioBridge.setBpm(clamped)
+                                if (activeBand != null) {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(
+                                                defaultBpm = clamped,
+                                                songs = if (activeSong != null) {
+                                                    b.songs.map { s -> if (s.id == activeSong.id) s.copy(bpm = clamped) else s }
+                                                } else b.songs
+                                            )
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                }
                             },
                             onChangeTimeSig = { n, d ->
                                 timeSigNum = n
                                 timeSigDen = d
                                 NativeAudioBridge.setTimeSignature(n, d)
+                                if (activeBand != null) {
+                                    val updatedBands = workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(
+                                                defaultTimeSigNum = n,
+                                                defaultTimeSigDen = d,
+                                                songs = if (activeSong != null) {
+                                                    b.songs.map { s ->
+                                                        if (s.id == activeSong.id) s.copy(timeSigNum = n, timeSigDen = d) else s
+                                                    }
+                                                } else b.songs
+                                            )
+                                        } else b
+                                    }
+                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                }
                             },
                             onChangeClickVolume = {
                                 clickVolume = it
                                 NativeAudioBridge.setClickVolume(it)
+                                updateActiveBandSettings { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
                                 clickRouting = it
                                 NativeAudioBridge.setClickRouting(it)
+                                updateActiveBandSettings { b -> b.copy(clickRouting = it) }
                             },
                             onToggleVsPlay = { handleToggleVsPlay() },
                             onSeekVs = { sec ->
@@ -1162,9 +1347,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 NativeAudioBridge.seekVs(sec)
                             },
                             onNotifyNoVsForLyricJump = {
-                                statusToastBanner = "Vincule um VS a esta música para pular pelo toque na letra"
+                                statusToastBanner = "Vincule um VS ou gravação a esta música para pular pelo toque na letra"
                             },
-                            onToggleCountIn = { countInEnabled = !countInEnabled },
+                            onToggleCountIn = {
+                                val next = !countInEnabled
+                                countInEnabled = next
+                                updateActiveBandSettings { b -> b.copy(countInEnabled = next) }
+                            },
                             onToggleLoop = {
                                 if (!loopEnabled) {
                                     loopStartSec = vsPosSec
@@ -1179,6 +1368,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeVsRouting = {
                                 vsRouting = it
                                 NativeAudioBridge.setVsRouting(it)
+                                updateActiveBandSettings { b -> b.copy(vsRouting = it) }
                             },
                             onChangeVsRate = {
                                 vsRate = it
@@ -1187,6 +1377,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeVsVolume = {
                                 vsVolume = it
                                 NativeAudioBridge.setVsVolume(it)
+                                updateActiveBandSettings { b -> b.copy(vsVolume = it) }
                             },
                             onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
                             onSelectVsFromLibrary = { chosenVs ->
@@ -1268,22 +1459,27 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             },
                             onSaveSpotifyUrl = { newUrl ->
                                 if (activeBand != null) {
-                                    if (activeSong != null) {
+                                    val clean = newUrl.trim()
+                                    if (isSpotifyCollectionUrl(clean) || activeSong == null) {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na banda!"
+                                        if (isSpotifyCollectionUrl(clean)) {
+                                            syncSpotifyPlaylistToBand(activeBand.id, clean)
+                                        }
+                                    } else {
                                         val updatedBands = workspace.bands.map { b ->
                                             if (b.id == activeBand.id) {
                                                 b.copy(songs = b.songs.map { s ->
-                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = newUrl.trim()) else s
+                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
                                                 })
                                             } else b
                                         }
                                         updateWorkspace(workspace.copy(bands = updatedBands))
-                                    } else {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = newUrl.trim()) else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na música!"
                                     }
-                                    statusToastBanner = "Link do Spotify salvo!"
                                 }
                             },
                             onGoToSetlist = { currentTab = 2 }
@@ -1313,18 +1509,22 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeVsVolume = {
                                 vsVolume = it
                                 NativeAudioBridge.setVsVolume(it)
+                                updateActiveBandSettings { b -> b.copy(vsVolume = it) }
                             },
                             onChangeVsRouting = {
                                 vsRouting = it
                                 NativeAudioBridge.setVsRouting(it)
+                                updateActiveBandSettings { b -> b.copy(vsRouting = it) }
                             },
                             onChangeClickVolume = {
                                 clickVolume = it
                                 NativeAudioBridge.setClickVolume(it)
+                                updateActiveBandSettings { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
                                 clickRouting = it
                                 NativeAudioBridge.setClickRouting(it)
+                                updateActiveBandSettings { b -> b.copy(clickRouting = it) }
                             },
                             onSelectPreset = { presetName ->
                                 activePreset = presetName
@@ -1367,6 +1567,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         2 -> SetlistTab(
                             band = activeBand,
                             activeSongId = activeSong?.id,
+                            recordingsList = recordingsList,
                             onSelectSong = { song ->
                                 updateWorkspace(workspace.copy(activeSongId = song.id))
                                 currentTab = 0
@@ -1383,9 +1584,20 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     openSpotifyInApp(context, targetUrl)
                                 }
                             },
+                            onSyncPlaylistNow = { playlistUrl ->
+                                if (activeBand != null) {
+                                    syncSpotifyPlaylistToBand(activeBand.id, playlistUrl)
+                                }
+                            },
                             onNewSong = {
                                 isCreatingNewSong = true
-                                editingSong = SetlistSong(title = "", artist = "")
+                                editingSong = SetlistSong(
+                                    title = "",
+                                    artist = "",
+                                    bpm = activeBand?.defaultBpm ?: 120f,
+                                    timeSigNum = activeBand?.defaultTimeSigNum ?: 4,
+                                    timeSigDen = activeBand?.defaultTimeSigDen ?: 4
+                                )
                             },
                             onOpenOnlineSearch = { showOnlineSongDialog = true },
                             onEditSong = { song ->
@@ -1465,9 +1677,52 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 }
                             },
                             onSaveRecordingMeta = { meta ->
-                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == meta.fileName }
-                                updateWorkspace(workspace.copy(recordingsMeta = filtered + meta))
-                                statusToastBanner = "Informações da gravação salvas!"
+                                val songs = activeBand?.songs ?: emptyList()
+                                // Se não escolheu música manualmente, só auto-linka se >= 85% de similaridade
+                                val resolvedSong = if (!meta.linkedSongId.isNullOrBlank()) {
+                                    songs.firstOrNull { it.id == meta.linkedSongId }
+                                } else if (meta.customTitle.isNotBlank()) {
+                                    StageStudioExtensions.findBestStrictMatch(
+                                        queryTitle = meta.customTitle,
+                                        candidates = songs,
+                                        titleSelector = { it.title },
+                                        minSimilarity = 0.85f
+                                    )
+                                } else null
+
+                                val finalMeta = meta.copy(
+                                    linkedSongId = resolvedSong?.id,
+                                    linkedSongTitle = resolvedSong?.title ?: ""
+                                )
+                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == finalMeta.fileName }
+
+                                val updatedBands = if (activeBand != null) {
+                                    workspace.bands.map { b ->
+                                        if (b.id == activeBand.id) {
+                                            b.copy(songs = b.songs.map { s ->
+                                                when {
+                                                    resolvedSong != null && s.id == resolvedSong.id ->
+                                                        s.copy(linkedRecordingFileName = finalMeta.fileName)
+                                                    s.linkedRecordingFileName == finalMeta.fileName ->
+                                                        s.copy(linkedRecordingFileName = null)
+                                                    else -> s
+                                                }
+                                            })
+                                        } else b
+                                    }
+                                } else workspace.bands
+
+                                updateWorkspace(
+                                    workspace.copy(
+                                        bands = updatedBands,
+                                        recordingsMeta = filtered + finalMeta
+                                    )
+                                )
+                                statusToastBanner = if (resolvedSong != null && meta.linkedSongId.isNullOrBlank()) {
+                                    "Salvo e vinculado automaticamente a \"${resolvedSong.title}\"!"
+                                } else {
+                                    "Informações da gravação salvas!"
+                                }
                             },
                             onPromoteRecordingToVs = { file, title ->
                                 if (activeBand != null) {
@@ -1477,11 +1732,30 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             is VsImportResult.Error -> statusToastBanner = res.message
                                             is VsImportResult.Success -> {
                                                 val imported = res.track
+                                                val strictMatch = StageStudioExtensions.findBestStrictMatch(
+                                                    queryTitle = imported.title,
+                                                    candidates = activeBand.songs,
+                                                    titleSelector = { it.title },
+                                                    minSimilarity = 0.85f
+                                                )
                                                 val updatedBands = workspace.bands.map { b ->
-                                                    if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
+                                                    if (b.id == activeBand.id) {
+                                                        b.copy(
+                                                            vsLibrary = b.vsLibrary + imported,
+                                                            songs = if (strictMatch != null) {
+                                                                b.songs.map { s ->
+                                                                    if (s.id == strictMatch.id) s.copy(vsTrackId = imported.id) else s
+                                                                }
+                                                            } else b.songs
+                                                        )
+                                                    } else b
                                                 }
                                                 updateWorkspace(workspace.copy(bands = updatedBands))
-                                                statusToastBanner = "Gravação adicionada ao VS: ${imported.title}"
+                                                statusToastBanner = if (strictMatch != null) {
+                                                    "VS criado e vinculado a \"${strictMatch.title}\""
+                                                } else {
+                                                    "Gravação adicionada ao VS: ${imported.title}"
+                                                }
                                             }
                                         }
                                     }
@@ -1494,7 +1768,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onDeleteRecording = { file ->
                                 if (file.exists()) file.delete()
                                 val filtered = workspace.recordingsMeta.filterNot { it.fileName == file.name }
-                                updateWorkspace(workspace.copy(recordingsMeta = filtered))
+                                val updatedBands = workspace.bands.map { b ->
+                                    b.copy(songs = b.songs.map { s ->
+                                        if (s.linkedRecordingFileName == file.name) s.copy(linkedRecordingFileName = null) else s
+                                    })
+                                }
+                                updateWorkspace(workspace.copy(bands = updatedBands, recordingsMeta = filtered))
                                 recordingsList = StageStudioExtensions.listRecordings(context)
                             }
                         )
@@ -1503,7 +1782,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             }
         }
 
-        // TELA DE ABERTURA ANIMADA COM RIFF ROCK (PULÁVEL COM 1 TOQUE)
         AnimatedVisibility(
             visible = showSplashOverlay,
             exit = fadeOut(animationSpec = tween(350))
@@ -1516,12 +1794,17 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         QuickOnlineSongDialog(
             onDismiss = { showOnlineSongDialog = false },
             onAddSong = { newSong ->
+                val withBandDefaults = newSong.copy(
+                    bpm = activeBand.defaultBpm,
+                    timeSigNum = activeBand.defaultTimeSigNum,
+                    timeSigDen = activeBand.defaultTimeSigDen
+                )
                 val updatedBands = workspace.bands.map { b ->
-                    if (b.id == activeBand.id) b.copy(songs = b.songs + newSong) else b
+                    if (b.id == activeBand.id) b.copy(songs = b.songs + withBandDefaults) else b
                 }
-                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = newSong.id))
+                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = withBandDefaults.id))
                 showOnlineSongDialog = false
-                statusToastBanner = "Música adicionada ao Setlist: ${newSong.title}"
+                statusToastBanner = "Música adicionada ao Setlist: ${withBandDefaults.title}"
             }
         )
     }
@@ -1562,10 +1845,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             onCreateBand = { bandName, logoBase64, playlistUrl ->
                 val clean = bandName.trim()
                 if (clean.isNotBlank()) {
+                    val cleanUrl = playlistUrl.trim()
                     val created = BandProfile(
                         name = clean,
                         logoBase64 = logoBase64,
-                        spotifyPlaylistUrl = playlistUrl.trim()
+                        spotifyPlaylistUrl = cleanUrl
                     )
                     updateWorkspace(
                         workspace.copy(
@@ -1575,6 +1859,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         )
                     )
                     showBandsDialog = false
+                    if (isSpotifyCollectionUrl(cleanUrl)) {
+                        syncSpotifyPlaylistToBand(created.id, cleanUrl)
+                    }
                 }
             },
             onUpdateBandLogo = { bandId, logoBase64 ->
@@ -1585,11 +1872,15 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 statusToastBanner = "Logo da banda atualizado!"
             },
             onUpdateBandPlaylist = { bandId, playlistUrl ->
+                val cleanUrl = playlistUrl.trim()
                 val updatedBands = workspace.bands.map { b ->
-                    if (b.id == bandId) b.copy(spotifyPlaylistUrl = playlistUrl.trim()) else b
+                    if (b.id == bandId) b.copy(spotifyPlaylistUrl = cleanUrl) else b
                 }
                 updateWorkspace(workspace.copy(bands = updatedBands))
                 statusToastBanner = "Playlist Spotify da banda salva!"
+                if (isSpotifyCollectionUrl(cleanUrl)) {
+                    syncSpotifyPlaylistToBand(bandId, cleanUrl)
+                }
             },
             onDeleteBand = { bandId ->
                 val remaining = workspace.bands.filterNot { it.id == bandId }
@@ -1646,6 +1937,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             song = editingSong!!,
             isNew = isCreatingNewSong,
             vsLibrary = activeBand.vsLibrary,
+            recordings = recordingsList,
+            recordingsMeta = workspace.recordingsMeta,
             onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
             onDismiss = { editingSong = null },
             onDelete = if (isCreatingNewSong) null else {
@@ -1766,7 +2059,6 @@ private fun StageSplashOverlay(onSkip: () -> Unit) {
                 )
             }
 
-            // Barras de espectro animadas acompanhando o riff rock
             Row(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2237,6 +2529,8 @@ private fun PalcoTab(
     activeBand: BandProfile?,
     activeSong: SetlistSong?,
     activeVsTrack: VsTrackItem?,
+    activeStageAudioTitle: String?,
+    hasStageAudio: Boolean,
     vsLibrary: List<VsTrackItem>,
     syncLinkEnabled: Boolean,
     isMetronomePlaying: Boolean,
@@ -2258,6 +2552,8 @@ private fun PalcoTab(
     loopEnabled: Boolean,
     loopStartSec: Float,
     loopEndSec: Float,
+    spotifyPlayerExpanded: Boolean,
+    onToggleSpotifyPlayerExpanded: () -> Unit,
     onToggleSyncLink: () -> Unit,
     onToggleMetronome: () -> Unit,
     onToggleAccentFirstBeat: () -> Unit,
@@ -2286,7 +2582,6 @@ private fun PalcoTab(
     var showTimeSigSubmenu by remember { mutableStateOf(false) }
     var showClickRouteSubmenu by remember { mutableStateOf(false) }
 
-    // Submenus do card VS
     var showVsManagerSubmenu by remember { mutableStateOf(false) }
     var showVsOptionsSubmenu by remember { mutableStateOf(false) }
     var renamingVsId by remember { mutableStateOf<String?>(null) }
@@ -2303,6 +2598,9 @@ private fun PalcoTab(
         !activeBand?.spotifyPlaylistUrl.isNullOrBlank() -> "Playlist da Banda: ${activeBand?.name}"
         else -> "Cole um link de música ou playlist do Spotify"
     }
+
+    // Karaokê só é considerado elegível quando existe letra sincronizada E áudio carregado (VS ou gravação vinculada)
+    val isKaraokeEligible = activeSong != null && activeSong.syncedLines.isNotEmpty() && hasStageAudio
 
     Column(
         modifier = Modifier
@@ -2681,7 +2979,7 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 2: BACKING TRACK / VS COM LINK VS+CLICK SAMPLE-ACCURATE
+        // CARD 2: BACKING TRACK / VS (OU GRAVAÇÃO VINCULADA À MÚSICA)
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2694,18 +2992,22 @@ private fun PalcoTab(
                         .clickable { showVsManagerSubmenu = !showVsManagerSubmenu }
                 ) {
                     Text(
-                        text = "BACKING TRACK / VS",
+                        text = if (activeVsTrack == null && hasStageAudio) {
+                            "GRAVAÇÃO VINCULADA NO PALCO"
+                        } else {
+                            "BACKING TRACK / VS"
+                        },
                         color = AccentCyan,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
                     Text(
-                        text = activeVsTrack?.title ?: if (vsLibrary.isNotEmpty()) {
+                        text = activeStageAudioTitle ?: if (vsLibrary.isNotEmpty()) {
                             "Toque para escolher na lista (${vsLibrary.size})"
                         } else {
                             "Nenhum VS importado"
                         },
-                        color = if (activeVsTrack != null) TextPrimary else AccentAmber,
+                        color = if (hasStageAudio) TextPrimary else AccentAmber,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -2923,7 +3225,7 @@ private fun PalcoTab(
                 value = if (vsDurSec > 0f) vsPosSec.coerceIn(0f, vsDurSec) else 0f,
                 onValueChange = { if (vsDurSec > 0f) onSeekVs(it) },
                 valueRange = 0f..maxOf(1f, vsDurSec),
-                enabled = activeVsTrack != null,
+                enabled = hasStageAudio,
                 colors = SliderDefaults.colors(thumbColor = AccentCyan, activeTrackColor = AccentCyan)
             )
             Row(
@@ -2951,7 +3253,7 @@ private fun PalcoTab(
             ) {
                 Button(
                     onClick = onToggleVsPlay,
-                    enabled = activeVsTrack != null,
+                    enabled = hasStageAudio,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isVsPlaying) AccentRed else AccentGreen,
                         contentColor = Color.Black
@@ -2988,7 +3290,7 @@ private fun PalcoTab(
                     },
                     active = loopEnabled,
                     activeColor = AccentAmber,
-                    onClick = { if (activeVsTrack != null) onToggleLoop() }
+                    onClick = { if (hasStageAudio) onToggleLoop() }
                 )
 
                 val rateTag = String.format(Locale.US, "%.2fx", vsRate).replace(".00x", ".0x")
@@ -3070,14 +3372,16 @@ private fun PalcoTab(
             }
         }
 
-        // CARD 3: WIDGET SPOTIFY + ABERTURA DIRETA NO APP OFICIAL
+        // CARD 3: WIDGET SPOTIFY COM ESTADO PERSISTENTE ENTRE ABAS
         SpotifyReferenceCard(
             spotifyUrl = effectiveSpotifyUrl,
             sourceLabel = spotifySourceLabel,
+            playerExpanded = spotifyPlayerExpanded,
+            onTogglePlayerExpanded = onToggleSpotifyPlayerExpanded,
             onSaveSpotifyUrl = onSaveSpotifyUrl
         )
 
-        // CARD 4: LETRA, CIFRA & KARAOKÊ INTERATIVO NO PALCO
+        // CARD 4: LETRA, CIFRA & KARAOKÊ INTERATIVO (ATIVO SÓ COM VS/GRAVAÇÃO + LETRA SINCRONIZADA)
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3101,7 +3405,7 @@ private fun PalcoTab(
                     )
                 }
 
-                if (activeSong != null && activeSong.syncedLines.isNotEmpty()) {
+                if (isKaraokeEligible) {
                     Surface(
                         onClick = { karaokeMode = !karaokeMode },
                         shape = RoundedCornerShape(8.dp),
@@ -3160,7 +3464,7 @@ private fun PalcoTab(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (karaokeMode && activeSong.syncedLines.isNotEmpty()) {
+                if (isKaraokeEligible && karaokeMode) {
                     val activeIdx = activeSong.syncedLines.indexOfLast { it.timeSec <= vsPosSec }
                     Column(
                         modifier = Modifier
@@ -3171,11 +3475,7 @@ private fun PalcoTab(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (activeVsTrack != null) {
-                                "Toque em qualquer verso para pular o VS e o Click na hora:"
-                            } else {
-                                "Vincule um VS a esta música para navegar pelo toque nos versos:"
-                            },
+                            text = "Toque em qualquer verso para pular o áudio e o Click na hora:",
                             color = TextSecondary,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(bottom = 4.dp)
@@ -3183,13 +3483,7 @@ private fun PalcoTab(
                         activeSong.syncedLines.forEachIndexed { idx, line ->
                             val isCurrent = idx == activeIdx
                             Surface(
-                                onClick = {
-                                    if (activeVsTrack != null) {
-                                        onSeekVs(line.timeSec)
-                                    } else {
-                                        onNotifyNoVsForLyricJump()
-                                    }
-                                },
+                                onClick = { onSeekVs(line.timeSec) },
                                 shape = RoundedCornerShape(6.dp),
                                 color = if (isCurrent) AccentGreen.copy(alpha = 0.16f) else Color.Transparent
                             ) {
@@ -3245,9 +3539,16 @@ private fun PalcoTab(
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (activeVsTrack != null && vsDurSec > 1f) {
+                            if (hasStageAudio && vsDurSec > 1f) {
                                 Text(
-                                    text = "Toque em qualquer linha para pular proporcionalmente no VS:",
+                                    text = "Toque em qualquer linha para pular proporcionalmente no áudio:",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            } else if (activeSong.syncedLines.isNotEmpty()) {
+                                Text(
+                                    text = "Vincule um VS ou gravação para ativar o Karaokê sincronizado:",
                                     color = TextSecondary,
                                     fontSize = 10.sp,
                                     modifier = Modifier.padding(bottom = 4.dp)
@@ -3265,7 +3566,7 @@ private fun PalcoTab(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(4.dp))
                                         .clickable {
-                                            if (activeVsTrack != null && vsDurSec > 1f) {
+                                            if (hasStageAudio && vsDurSec > 1f) {
                                                 onSeekVs(targetSec)
                                             } else {
                                                 onNotifyNoVsForLyricJump()
@@ -3353,11 +3654,12 @@ private fun TimeSignatureSubmenuBox(
 private fun SpotifyReferenceCard(
     spotifyUrl: String,
     sourceLabel: String,
+    playerExpanded: Boolean,
+    onTogglePlayerExpanded: () -> Unit,
     onSaveSpotifyUrl: (String) -> Unit
 ) {
     val context = LocalContext.current
     val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
-    var playerExpanded by remember(spotifyUrl) { mutableStateOf(false) }
     var editingLink by remember { mutableStateOf(false) }
     var draftUrl by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
 
@@ -3401,7 +3703,7 @@ private fun SpotifyReferenceCard(
 
                 if (embedUrl != null) {
                     Surface(
-                        onClick = { playerExpanded = !playerExpanded },
+                        onClick = onTogglePlayerExpanded,
                         shape = RoundedCornerShape(8.dp),
                         color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else CardElevated,
                         border = BorderStroke(1.dp, if (playerExpanded) AccentRed else BorderSubtle)
@@ -3440,7 +3742,7 @@ private fun SpotifyReferenceCard(
                 value = draftUrl,
                 onValueChange = { draftUrl = it },
                 label = "URL do Spotify (música, álbum ou playlist)",
-                placeholder = "https://open.spotify.com/track/..."
+                placeholder = "https://open.spotify.com/playlist/..."
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(
@@ -3456,7 +3758,7 @@ private fun SpotifyReferenceCard(
                     onClick = {
                         onSaveSpotifyUrl(draftUrl)
                         editingLink = false
-                        playerExpanded = true
+                        if (!playerExpanded) onTogglePlayerExpanded()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
                     shape = RoundedCornerShape(8.dp),
@@ -3472,7 +3774,7 @@ private fun SpotifyReferenceCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
+                    .height(152.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF121212))
             ) {
@@ -3742,9 +4044,11 @@ private fun MixerTab(
 private fun SetlistTab(
     band: BandProfile?,
     activeSongId: String?,
+    recordingsList: List<File>,
     onSelectSong: (SetlistSong) -> Unit,
     onQuickLoadVs: (SetlistSong) -> Unit,
     onQuickOpenSpotify: (SetlistSong) -> Unit,
+    onSyncPlaylistNow: (String) -> Unit,
     onNewSong: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
     onEditSong: (SetlistSong) -> Unit,
@@ -3796,6 +4100,19 @@ private fun SetlistTab(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
+                            OutlinedButton(
+                                onClick = { onSyncPlaylistNow(band.spotifyPlaylistUrl) },
+                                border = BorderStroke(1.dp, AccentGreen),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Playlist", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = onOpenOnlineSearch,
                             border = BorderStroke(1.dp, AccentCyan),
@@ -3872,7 +4189,7 @@ private fun SetlistTab(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Use \"Online\" para buscar letras/karaokê da internet ou \"+ Música\" para criar manualmente.",
+                            text = "Use \"Online\" para buscar letras/karaokê da internet, vincule uma playlist do Spotify ou toque em \"+ Música\".",
                             color = TextSecondary,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -3902,6 +4219,10 @@ private fun SetlistTab(
             items(filteredSongs, key = { it.id }) { song ->
                 val isSelected = song.id == activeSongId
                 val linkedVs = band.vsLibrary.firstOrNull { it.id == song.vsTrackId }
+                val linkedRec = song.linkedRecordingFileName?.let { fn ->
+                    recordingsList.firstOrNull { it.name == fn && it.exists() }
+                }
+                val hasPlayableAudio = linkedVs != null || linkedRec != null
                 val hasSpotify = song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()
 
                 Surface(
@@ -3956,7 +4277,6 @@ private fun SetlistTab(
                             }
                         }
 
-                        // BALÕES PADRONIZADOS COM MESMA ALTURA E ALINHAMENTO
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3968,6 +4288,12 @@ private fun SetlistTab(
                                     color = AccentCyan,
                                     onClick = { onQuickLoadVs(song) }
                                 )
+                            } else if (linkedRec != null) {
+                                SetlistTagChip(
+                                    text = "▶ Gravação Vinculada",
+                                    color = AccentCyan,
+                                    onClick = { onQuickLoadVs(song) }
+                                )
                             }
                             if (hasSpotify) {
                                 SetlistTagChip(
@@ -3976,7 +4302,7 @@ private fun SetlistTab(
                                     onClick = { onQuickOpenSpotify(song) }
                                 )
                             }
-                            if (song.syncedLines.isNotEmpty()) {
+                            if (song.syncedLines.isNotEmpty() && hasPlayableAudio) {
                                 SetlistTagChip(
                                     text = "Karaokê",
                                     color = AccentAmber,
@@ -4477,7 +4803,6 @@ private fun GravarTab(
                     }
                 }
 
-                // MATRIZ DE 3 FONTES INDEPENDENTES (ENTRADA / VS / CLICK)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
@@ -4685,7 +5010,7 @@ private fun GravarTab(
                                 border = BorderStroke(1.dp, AccentGreen)
                             ) {
                                 Text(
-                                    text = "Música/Letra: ${linkedSong.title}",
+                                    text = "Abrir no Palco: ${linkedSong.title}",
                                     color = AccentGreen,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
@@ -5079,6 +5404,8 @@ private fun SongEditorDialog(
     song: SetlistSong,
     isNew: Boolean,
     vsLibrary: List<VsTrackItem>,
+    recordings: List<File>,
+    recordingsMeta: List<RecordingMetadata>,
     onImportVs: () -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -5091,6 +5418,7 @@ private fun SongEditorDialog(
     var keySig by remember { mutableStateOf(song.keySignature) }
     var spotifyUrl by remember { mutableStateOf(song.spotifyUrl) }
     var selectedVsId by remember(song.vsTrackId) { mutableStateOf(song.vsTrackId) }
+    var selectedRecFileName by remember(song.linkedRecordingFileName) { mutableStateOf(song.linkedRecordingFileName) }
     var lyrics by remember { mutableStateOf(song.lyricsAndChords) }
     var syncedLines by remember { mutableStateOf(song.syncedLines) }
 
@@ -5212,6 +5540,49 @@ private fun SongEditorDialog(
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                         )
+                    }
+                }
+
+                if (recordings.isNotEmpty()) {
+                    Text("Ou Vincular Gravação Salva (para Palco/Karaokê):", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { selectedRecFileName = null },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selectedRecFileName == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selectedRecFileName == null) AccentCyan else BorderSubtle)
+                        ) {
+                            Text(
+                                text = "Nenhuma Gravação",
+                                color = if (selectedRecFileName == null) AccentCyan else TextSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+
+                        recordings.forEach { recFile ->
+                            val selected = selectedRecFileName == recFile.name
+                            val recTitle = recordingsMeta.firstOrNull { it.fileName == recFile.name }
+                                ?.customTitle?.takeIf { it.isNotBlank() } ?: recFile.nameWithoutExtension
+                            Surface(
+                                onClick = { selectedRecFileName = recFile.name },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AccentAmber else BorderSubtle)
+                            ) {
+                                Text(
+                                    text = recTitle,
+                                    color = if (selected) AccentAmber else TextPrimary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -5346,6 +5717,7 @@ private fun SongEditorDialog(
                                         keySignature = keySig.trim(),
                                         spotifyUrl = spotifyUrl.trim(),
                                         vsTrackId = selectedVsId,
+                                        linkedRecordingFileName = selectedRecFileName,
                                         lyricsAndChords = lyrics,
                                         syncedLines = syncedLines
                                     )
@@ -5739,6 +6111,11 @@ private fun BandsManagerDialog(
                         color = AccentGreen,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Ao salvar o link de uma playlist pública, as músicas são importadas automaticamente para o Setlist.",
+                        color = TextSecondary,
+                        fontSize = 11.sp
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
