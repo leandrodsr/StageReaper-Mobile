@@ -99,9 +99,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
@@ -151,6 +151,7 @@ fun VideoTabScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val configuration = LocalConfiguration.current
     val scope = rememberCoroutineScope()
 
     var hasCameraPermission by remember {
@@ -209,25 +210,37 @@ fun VideoTabScreen(
     val hardwareProfile = remember { CameraHardwareInspector.inspectAllCameras(context) }
     val videoController = remember { StageVideoController(context) }
 
+    // Restaura automaticamente todas as preferências salvas da câmera
     var selectedLens by remember {
-        mutableStateOf(hardwareProfile.defaultBackLens() ?: hardwareProfile.lenses.firstOrNull())
+        val savedId = StageVideoPrefs.loadLensId(context)
+        val restored = hardwareProfile.lenses.firstOrNull { it.cameraId == savedId }
+            ?: hardwareProfile.defaultBackLens()
+            ?: hardwareProfile.lenses.firstOrNull()
+        mutableStateOf(restored)
     }
     var selectedResolution by remember(selectedLens) {
-        mutableStateOf(
-            selectedLens?.bestDefaultResolution()
-                ?: VideoResolutionOption(1920, 1080, "1080p Full HD", "1080p", listOf(30))
-        )
+        val savedW = StageVideoPrefs.loadResWidth(context, 1920)
+        val savedH = StageVideoPrefs.loadResHeight(context, 1080)
+        val restored = selectedLens?.resolutions?.firstOrNull { it.width == savedW && it.height == savedH }
+            ?: selectedLens?.bestDefaultResolution()
+            ?: VideoResolutionOption(1920, 1080, "1080p Full HD", "1080p", listOf(30))
+        mutableStateOf(restored)
     }
     var selectedFps by remember(selectedResolution) {
-        mutableIntStateOf(
-            if (selectedResolution.supportedFps.contains(30)) 30
-            else selectedResolution.supportedFps.firstOrNull() ?: 30
-        )
+        val savedFps = StageVideoPrefs.loadFps(context, 30)
+        val restored = if (selectedResolution.supportedFps.contains(savedFps)) savedFps
+        else if (selectedResolution.supportedFps.contains(30)) 30
+        else selectedResolution.supportedFps.firstOrNull() ?: 30
+        mutableIntStateOf(restored)
     }
-    var useHevcCodec by remember { mutableStateOf(hardwareProfile.supportsHevcEncoder) }
-    var stabilizationEnabled by remember { mutableStateOf(true) }
+    var useHevcCodec by remember {
+        mutableStateOf(StageVideoPrefs.loadHevc(context, hardwareProfile.supportsHevcEncoder))
+    }
+    var stabilizationEnabled by remember {
+        mutableStateOf(StageVideoPrefs.loadStabilization(context, true))
+    }
 
-    // Submenus recolhíveis para manter a tela limpa
+    // Submenus recolhíveis
     var showAudioMenu by remember { mutableStateOf(false) }
     var showCameraMenu by remember { mutableStateOf(false) }
 
@@ -240,14 +253,38 @@ fun VideoTabScreen(
     var framingGuide by remember { mutableStateOf(FramingGuideMode.NONE) }
     var hideHud by remember { mutableStateOf(false) }
     var stageDimmerMode by remember { mutableStateOf(false) }
-    var tallyCornerOnly by remember { mutableStateOf(false) }
+    var tallyCornerOnly by remember {
+        mutableStateOf(StageVideoPrefs.loadTallyCornerOnly(context, false))
+    }
 
-    // Fontes de áudio do StageReaper
-    var includeInput by remember { mutableStateOf(defaultIncludeInput) }
-    var includeVs by remember { mutableStateOf(defaultIncludeVs) }
-    var includeClick by remember { mutableStateOf(defaultIncludeClick) }
-    var stereoAudio by remember { mutableStateOf(defaultStereo) }
-    var saveSeparateWav by remember { mutableStateOf(false) }
+    // Fontes de áudio do StageReaper (persistidas)
+    var includeInput by remember { mutableStateOf(StageVideoPrefs.loadIncludeInput(context, defaultIncludeInput)) }
+    var includeVs by remember { mutableStateOf(StageVideoPrefs.loadIncludeVs(context, defaultIncludeVs)) }
+    var includeClick by remember { mutableStateOf(StageVideoPrefs.loadIncludeClick(context, defaultIncludeClick)) }
+    var stereoAudio by remember { mutableStateOf(StageVideoPrefs.loadStereo(context, defaultStereo)) }
+    var saveSeparateWav by remember { mutableStateOf(StageVideoPrefs.loadSaveWav(context, false)) }
+
+    // Salva automaticamente sempre que qualquer opção muda
+    LaunchedEffect(
+        selectedLens, selectedResolution, selectedFps, useHevcCodec, stabilizationEnabled,
+        includeInput, includeVs, includeClick, stereoAudio, saveSeparateWav, tallyCornerOnly
+    ) {
+        StageVideoPrefs.saveAll(
+            context = context,
+            lensId = selectedLens?.cameraId,
+            resW = selectedResolution.width,
+            resH = selectedResolution.height,
+            fps = selectedFps,
+            hevc = useHevcCodec,
+            ois = stabilizationEnabled,
+            incInput = includeInput,
+            incVs = includeVs,
+            incClick = includeClick,
+            stereo = stereoAudio,
+            saveWav = saveSeparateWav,
+            tallyCornerOnly = tallyCornerOnly
+        )
+    }
 
     // Estado da gravação e telemetria
     var isRecording by remember { mutableStateOf(false) }
@@ -256,9 +293,7 @@ fun VideoTabScreen(
     var liveInputDb by remember { mutableFloatStateOf(-96f) }
 
     var activeTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
-    var previewBufferW by remember { mutableIntStateOf(1920) }
-    var previewBufferH by remember { mutableIntStateOf(1080) }
-    var sensorOrientationDeg by remember { mutableIntStateOf(selectedLens?.sensorOrientation ?: 90) }
+    var previewTextureView by remember { mutableStateOf<TextureView?>(null) }
 
     var savedVideos by remember { mutableStateOf<List<StageVideoItem>>(emptyList()) }
     var latestThumb by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -267,6 +302,18 @@ fun VideoTabScreen(
     var isMiniPlayerFullscreen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<StageVideoItem?>(null) }
     var renameInputText by remember { mutableStateOf("") }
+
+    fun getCurrentDisplayRotation(): Int {
+        return context.findActivity()?.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+    }
+
+    // Reaplica matriz de rotação e proporção sempre que a orientação do aparelho muda
+    LaunchedEffect(configuration.orientation, previewTextureView, selectedLens, selectedResolution) {
+        val tv = previewTextureView ?: return@LaunchedEffect
+        if (tv.width > 0 && tv.height > 0) {
+            videoController.applyPreviewTransform(tv, tv.width, tv.height, getCurrentDisplayRotation())
+        }
+    }
 
     LaunchedEffect(Unit) {
         val list = StageVideoLibraryHelper.listSavedVideos(context)
@@ -311,10 +358,14 @@ fun VideoTabScreen(
     }
 
     DisposableEffect(videoController) {
-        videoController.onPreviewReady = { w, h, sensorOri, _ ->
-            previewBufferW = w
-            previewBufferH = h
-            sensorOrientationDeg = sensorOri
+        videoController.onPreviewReady = { _, _, _, _ ->
+            previewTextureView?.let { tv ->
+                tv.post {
+                    if (tv.width > 0 && tv.height > 0) {
+                        videoController.applyPreviewTransform(tv, tv.width, tv.height, getCurrentDisplayRotation())
+                    }
+                }
+            }
         }
         videoController.onError = { msg ->
             statusBanner = msg
@@ -339,9 +390,6 @@ fun VideoTabScreen(
             evStep = 0
             aeAfLocked = false
             torchEnabled = false
-            sensorOrientationDeg = lens.sensorOrientation
-            previewBufferW = selectedResolution.width
-            previewBufferH = selectedResolution.height
             videoController.openCamera(
                 lens = lens,
                 surfaceTexture = tex,
@@ -404,14 +452,12 @@ fun VideoTabScreen(
             activePlayerVideo = null
             isMiniPlayerFullscreen = false
 
-            val displayDeg = context.findActivity()?.windowManager?.defaultDisplay?.rotation?.let { rot ->
-                when (rot) {
-                    Surface.ROTATION_90 -> 90
-                    Surface.ROTATION_180 -> 180
-                    Surface.ROTATION_270 -> 270
-                    else -> 0
-                }
-            } ?: 0
+            val displayDeg = when (getCurrentDisplayRotation()) {
+                Surface.ROTATION_90 -> 90
+                Surface.ROTATION_180 -> 180
+                Surface.ROTATION_270 -> 270
+                else -> 0
+            }
 
             val cfg = VideoRecordingConfig(
                 width = selectedResolution.width,
@@ -461,7 +507,7 @@ fun VideoTabScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // 1. VISOR DA CÂMERA (apenas pinça para zoom; sem toque brusco de foco para evitar estalos na lente)
+        // 1. VISOR DA CÂMERA COM MATRIZ DE ROTAÇÃO E PROPORÇÃO REAL
         if (currentLensObj != null) {
             Box(
                 modifier = Modifier
@@ -478,13 +524,6 @@ fun VideoTabScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                val isPortraitSensor = (sensorOrientationDeg % 180) != 0
-                val previewRatio = if (isPortraitSensor) {
-                    (previewBufferH.toFloat() / maxOf(1, previewBufferW).toFloat()).coerceIn(0.45f, 2.2f)
-                } else {
-                    (previewBufferW.toFloat() / maxOf(1, previewBufferH).toFloat()).coerceIn(0.45f, 2.2f)
-                }
-
                 AndroidView(
                     factory = { ctx ->
                         TextureView(ctx).apply {
@@ -492,6 +531,18 @@ fun VideoTabScreen(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            previewTextureView = this
+                            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                                val tv = v as? TextureView ?: return@addOnLayoutChangeListener
+                                if (tv.width > 0 && tv.height > 0) {
+                                    videoController.applyPreviewTransform(
+                                        tv,
+                                        tv.width,
+                                        tv.height,
+                                        getCurrentDisplayRotation()
+                                    )
+                                }
+                            }
                             surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                                 override fun onSurfaceTextureAvailable(
                                     surface: SurfaceTexture,
@@ -499,6 +550,12 @@ fun VideoTabScreen(
                                     height: Int
                                 ) {
                                     activeTexture = surface
+                                    videoController.applyPreviewTransform(
+                                        this@apply,
+                                        width,
+                                        height,
+                                        getCurrentDisplayRotation()
+                                    )
                                 }
 
                                 override fun onSurfaceTextureSizeChanged(
@@ -506,13 +563,19 @@ fun VideoTabScreen(
                                     width: Int,
                                     height: Int
                                 ) {
-                                    activeTexture = surface
+                                    videoController.applyPreviewTransform(
+                                        this@apply,
+                                        width,
+                                        height,
+                                        getCurrentDisplayRotation()
+                                    )
                                 }
 
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                                     if (activeTexture == surface) {
                                         activeTexture = null
                                     }
+                                    videoController.onSurfaceDestroyed(surface)
                                     return true
                                 }
 
@@ -521,12 +584,7 @@ fun VideoTabScreen(
                             }
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(previewRatio)
-                        .graphicsLayer {
-                            scaleX = if (currentLensObj.isFront) -1f else 1f
-                        }
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -601,7 +659,6 @@ fun VideoTabScreen(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // --- TOPO ---
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1018,7 +1075,7 @@ fun VideoTabScreen(
                     }
                 }
 
-                // --- BASE: ZOOM ESSENCIAL + GALERIA / REC / TROCAR LENTE ---
+                // --- BASE ---
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1497,6 +1554,7 @@ private fun EmbeddedStageMiniPlayer(
     var isPlaying by remember(item.uri) { mutableStateOf(false) }
     var currentPosMs by remember(item.uri) { mutableIntStateOf(0) }
     var durationMs by remember(item.uri) { mutableIntStateOf(item.durationMs.toInt().coerceAtLeast(1)) }
+    var videoAspectRatio by remember(item.uri) { mutableFloatStateOf(9f / 16f) }
 
     DisposableEffect(item.uri) {
         val mp = MediaPlayer().apply {
@@ -1507,8 +1565,16 @@ private fun EmbeddedStageMiniPlayer(
                     .build()
             )
             setDataSource(context, item.uri)
+            setOnVideoSizeChangedListener { _, w, h ->
+                if (w > 0 && h > 0) {
+                    videoAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f)
+                }
+            }
             setOnPreparedListener { prepared ->
                 durationMs = prepared.duration.coerceAtLeast(1)
+                if (prepared.videoWidth > 0 && prepared.videoHeight > 0) {
+                    videoAspectRatio = (prepared.videoWidth.toFloat() / prepared.videoHeight.toFloat()).coerceIn(0.4f, 2.5f)
+                }
                 isPrepared = true
                 val surf = playerSurface
                 if (surf != null && surf.isValid) {
@@ -1559,62 +1625,71 @@ private fun EmbeddedStageMiniPlayer(
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .background(Color.Black)
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
+                    .height(250.dp)
+                    .background(Color.Black)
             },
             contentAlignment = Alignment.Center
         ) {
-            key(item.uri) {
-                AndroidView(
-                    factory = { ctx ->
-                        TextureView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                                override fun onSurfaceTextureAvailable(
-                                    surface: SurfaceTexture,
-                                    width: Int,
-                                    height: Int
-                                ) {
-                                    val s = Surface(surface)
-                                    playerSurface = s
-                                    val mp = mediaPlayer
-                                    if (mp != null) {
-                                        runCatching {
-                                            mp.setSurface(s)
-                                            if (isPrepared && !mp.isPlaying) {
-                                                mp.start()
-                                                isPlaying = true
+            // Mantém a proporção real do vídeo (em pé ou deitado) sem achatar
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(videoAspectRatio, matchHeightConstraintsFirst = true)
+            ) {
+                key(item.uri) {
+                    AndroidView(
+                        factory = { ctx ->
+                            TextureView(ctx).apply {
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                    override fun onSurfaceTextureAvailable(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int
+                                    ) {
+                                        val s = Surface(surface)
+                                        playerSurface = s
+                                        val mp = mediaPlayer
+                                        if (mp != null) {
+                                            runCatching {
+                                                mp.setSurface(s)
+                                                if (isPrepared && !mp.isPlaying) {
+                                                    mp.start()
+                                                    isPlaying = true
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                override fun onSurfaceTextureSizeChanged(
-                                    surface: SurfaceTexture,
-                                    width: Int,
-                                    height: Int
-                                ) {
-                                }
+                                    override fun onSurfaceTextureSizeChanged(
+                                        surface: SurfaceTexture,
+                                        width: Int,
+                                        height: Int
+                                    ) {
+                                    }
 
-                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                    runCatching { mediaPlayer?.setSurface(null) }
-                                    playerSurface?.release()
-                                    playerSurface = null
-                                    return true
-                                }
+                                    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                        runCatching { mediaPlayer?.setSurface(null) }
+                                        playerSurface?.release()
+                                        playerSurface = null
+                                        return true
+                                    }
 
-                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                    }
                                 }
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
             Row(
