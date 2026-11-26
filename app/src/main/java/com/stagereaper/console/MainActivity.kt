@@ -3701,187 +3701,8 @@ private fun PalcoTab(
         }
     }
 }
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun SpotifyReferenceCard(
-    spotifyUrl: String,
-    sourceLabel: String,
-    playerExpanded: Boolean,
-    onTogglePlayerExpanded: () -> Unit,
-    onSaveSpotifyUrl: (String) -> Unit
-) {
-    val context = LocalContext.current
-    var editingUrl by remember { mutableStateOf(false) }
-    var urlDraft by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
 
-    val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
-    val isCollection = remember(spotifyUrl) { isSpotifyCollectionUrl(spotifyUrl) }
-
-    ConsoleCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "SPOTIFY PLAYER & REFERÊNCIA",
-                    color = AccentGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = sourceLabel,
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (spotifyUrl.isNotBlank()) {
-                    Surface(
-                        onClick = { openSpotifyInApp(context, spotifyUrl) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = AccentGreen.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, AccentGreen)
-                    ) {
-                        Text(
-                            text = "App Spotify",
-                            color = AccentGreen,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-                SubmenuPill(
-                    text = if (editingUrl) "Fechar" else if (spotifyUrl.isBlank()) "+ Link" else "Editar",
-                    active = editingUrl,
-                    activeColor = AccentCyan,
-                    onClick = {
-                        urlDraft = spotifyUrl
-                        editingUrl = !editingUrl
-                    }
-                )
-            }
-        }
-
-        if (editingUrl) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = urlDraft,
-                onValueChange = { urlDraft = it },
-                singleLine = true,
-                label = { Text("Link da Música ou Playlist do Spotify", fontSize = 11.sp) },
-                placeholder = { Text("https://open.spotify.com/playlist/... ou /track/...", fontSize = 11.sp) },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentGreen,
-                    unfocusedBorderColor = BorderSubtle,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Button(
-                    onClick = {
-                        onSaveSpotifyUrl(urlDraft)
-                        editingUrl = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("Salvar Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            }
-        }
-
-        if (embedUrl != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SubmenuPill(
-                    text = if (playerExpanded) "Ocultar Player Embutido" else "Mostrar Player Aqui",
-                    active = playerExpanded,
-                    activeColor = AccentGreen,
-                    showArrow = true,
-                    onClick = onTogglePlayerExpanded
-                )
-                Text(
-                    text = "Áudio de referência",
-                    color = TextSecondary,
-                    fontSize = 10.sp
-                )
-            }
-
-            if (playerExpanded) {
-                Spacer(modifier = Modifier.height(8.dp))
-                val playerHeightDp = if (isCollection) 260.dp else 152.dp
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(playerHeightDp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0A0F12))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = false
-                                settings.userAgentString = settings.userAgentString + " StageReaper/1.0"
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onPermissionRequest(request: PermissionRequest?) {
-                                        request?.grant(request.resources)
-                                    }
-                                }
-                                webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: android.webkit.WebResourceRequest?
-                                    ): Boolean {
-                                        val target = request?.url?.toString() ?: return false
-                                        if (target.startsWith("https://open.spotify.com/embed/")) {
-                                            return false
-                                        }
-                                        openSpotifyInApp(ctx, target)
-                                        return true
-                                    }
-                                }
-                                tag = embedUrl
-                                loadUrl(embedUrl)
-                            }
-                        },
-                        update = { webView ->
-                            if (webView.tag != embedUrl) {
-                                webView.tag = embedUrl
-                                webView.loadUrl(embedUrl)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-        }
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimeSignatureSubmenuBox(
     timeSigNum: Int,
@@ -3897,49 +3718,226 @@ private fun TimeSignatureSubmenuBox(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Fórmula de Compasso", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Text("Compassos Simples", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Tempos (1–16):", color = TextSecondary, fontSize = 12.sp)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallSquareButton("-") { if (timeSigNum > 1) onSelect(timeSigNum - 1, timeSigDen) }
-                Text("$timeSigNum", color = TextPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                SmallSquareButton("+") { if (timeSigNum < 16) onSelect(timeSigNum + 1, timeSigDen) }
+            listOf(2 to 4, 3 to 4, 4 to 4, 5 to 4, 7 to 4).forEach { (n, d) ->
+                val selected = timeSigNum == n && timeSigDen == d
+                Surface(
+                    onClick = { onSelect(n, d) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (selected) AccentCyan else CardElevated,
+                    border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                ) {
+                    Text(
+                        text = "$n/$d",
+                        color = if (selected) Color.Black else TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+
+        Text("Compassos Compostos & Ímpares", color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Subdivisão:", color = TextSecondary, fontSize = 12.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(2, 4, 8, 16).forEach { den ->
-                    val selected = timeSigDen == den
-                    Surface(
-                        onClick = { onSelect(timeSigNum, den) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (selected) AccentCyan else CardElevated,
-                        border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
-                    ) {
-                        Text(
-                            text = "/$den",
-                            color = if (selected) Color.Black else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
+            listOf(6 to 8, 9 to 8, 12 to 8, 5 to 8, 7 to 8).forEach { (n, d) ->
+                val selected = timeSigNum == n && timeSigDen == d
+                Surface(
+                    onClick = { onSelect(n, d) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (selected) AccentGreen else CardElevated,
+                    border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                ) {
+                    Text(
+                        text = "$n/$d",
+                        color = if (selected) Color.Black else TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SpotifyReferenceCard(
+    spotifyUrl: String,
+    sourceLabel: String,
+    playerExpanded: Boolean,
+    onTogglePlayerExpanded: () -> Unit,
+    onSaveSpotifyUrl: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
+    var editingLink by remember { mutableStateOf(false) }
+    var draftUrl by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
+
+    ConsoleCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "SPOTIFY REFERÊNCIA",
+                    color = AccentGreen,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = sourceLabel,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    onClick = { editingLink = !editingLink },
+                    shape = RoundedCornerShape(8.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, AccentCyan)
+                ) {
+                    Text(
+                        text = if (spotifyUrl.isBlank()) "+ Link" else "Link",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (embedUrl != null) {
+                    Surface(
+                        onClick = onTogglePlayerExpanded,
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else CardElevated,
+                        border = BorderStroke(1.dp, if (playerExpanded) AccentRed else BorderSubtle)
+                    ) {
+                        Text(
+                            text = if (playerExpanded) "Ocultar" else "Prévia",
+                            color = if (playerExpanded) AccentRed else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (spotifyUrl.isNotBlank()) {
+                    Surface(
+                        onClick = { openSpotifyInApp(context, spotifyUrl) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = AccentGreen
+                    ) {
+                        Text(
+                            text = "Abrir Completo",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (editingLink) {
+            Spacer(modifier = Modifier.height(10.dp))
+            StageTextField(
+                value = draftUrl,
+                onValueChange = { draftUrl = it },
+                label = "URL do Spotify (música, álbum ou playlist)",
+                placeholder = "https://open.spotify.com/playlist/..."
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { editingLink = false }) {
+                    Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Button(
+                    onClick = {
+                        onSaveSpotifyUrl(draftUrl)
+                        editingLink = false
+                        if (!playerExpanded) onTogglePlayerExpanded()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Text("Salvar Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (playerExpanded && embedUrl != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(184.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF121212))
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.parseColor("#121212"))
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            webViewClient = WebViewClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onPermissionRequest(request: PermissionRequest?) {
+                                    request?.grant(request.resources)
+                                }
+                            }
+                            loadUrl(embedUrl)
+                        }
+                    },
+                    update = { webView ->
+                        if (webView.url != embedUrl) {
+                            webView.loadUrl(embedUrl)
+                        }
+                    },
+                    onRelease = { webView ->
+                        runCatching {
+                            webView.stopLoading()
+                            webView.loadUrl("about:blank")
+                            webView.destroy()
+                        }
+                    },
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MixerTab(
     hwStatus: HardwareRouteStatus,
@@ -3976,66 +3974,110 @@ private fun MixerTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ConsoleCard {
+            Text(
+                text = "SAÍDA DO APP (CABO Y / FONE)",
+                color = AccentCyan,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+            Text(
+                text = "Monitoramento direto feito pela ${hwStatus.outputLabel}. Ajuste aqui o que sai do celular:",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            MixerSliderRow(
+                label = "Master Saída",
+                valueText = "${(masterVolume * 100).toInt()}%",
+                value = masterVolume,
+                range = 0f..1.3f,
+                accent = AccentCyan,
+                onValueChange = onChangeMasterVolume
+            )
+
+            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+
+            MixerSliderRow(
+                label = "Backing Track (VS)",
+                valueText = "${(vsVolume * 100).toInt()}%",
+                value = vsVolume,
+                range = 0f..1.3f,
+                accent = AccentCyan,
+                onValueChange = onChangeVsVolume
+            )
+            RoutingSelectorRow(
+                label = "Canal VS:",
+                selectedMode = vsRouting,
+                onSelectMode = onChangeVsRouting
+            )
+
+            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+
+            MixerSliderRow(
+                label = "Metrônomo (Click)",
+                valueText = "${(clickVolume * 100).toInt()}%",
+                value = clickVolume,
+                range = 0f..1.3f,
+                accent = AccentGreen,
+                onValueChange = onChangeClickVolume
+            )
+            RoutingSelectorRow(
+                label = "Canal Click:",
+                selectedMode = clickRouting,
+                onSelectMode = onChangeClickRouting
+            )
+        }
+
+        ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("MIXER & ROTEAMENTO ESTÉREO", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text(
-                    text = if (hwStatus.isUsbConnected) hwStatus.usbName else "Saída S25",
-                    color = if (hwStatus.isUsbConnected) AccentGreen else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = "ENTRADA (GRAVAÇÃO & AFINADOR)",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = String.format(Locale.US, "GR: %.1f dB", compGrDb),
+                    color = TextSecondary,
+                    fontSize = 11.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            VolumeSliderRow("Volume Master", masterVolume, AccentCyan, onChangeMasterVolume)
-            VolumeSliderRow("Volume VS", vsVolume, AccentGreen, onChangeVsVolume)
-            RoutingSelectorRow("Saída VS:", vsRouting, onChangeVsRouting)
-
             Spacer(modifier = Modifier.height(8.dp))
 
-            VolumeSliderRow("Volume Click", clickVolume, AccentAmber, onChangeClickVolume)
-            RoutingSelectorRow("Saída Click:", clickRouting, onChangeClickRouting)
-        }
-
-        ConsoleCard {
-            Text("PRESETS DE ENTRADA", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            val presets = listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit").forEach { preset ->
-                    val selected = activePreset == preset
+                presets.forEach { p ->
+                    val selected = activePreset == p
                     Surface(
-                        onClick = { onSelectPreset(preset) },
+                        onClick = { onSelectPreset(p) },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (selected) AccentCyan else CardElevated,
-                        border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                        color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
                     ) {
                         Text(
-                            text = preset,
-                            color = if (selected) Color.Black else TextPrimary,
+                            text = p,
+                            color = if (selected) AccentGreen else TextPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            DbSliderRow("Ganho Entrada", inputGainDb, -18f..24f, AccentCyan, onChangeInputGain)
-            DbSliderRow("Graves (100Hz)", eqLowDb, -12f..12f, AccentGreen) { onChangeEq(it, eqMidDb, eqHighDb) }
-            DbSliderRow("Médios (1kHz)", eqMidDb, -12f..12f, AccentGreen) { onChangeEq(eqLowDb, it, eqHighDb) }
-            DbSliderRow("Agudos (6kHz)", eqHighDb, -12f..12f, AccentGreen) { onChangeEq(eqLowDb, eqMidDb, it) }
-
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
@@ -4043,39 +4085,85 @@ private fun MixerTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("DINÂMICA & PROTEÇÃO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                if (compEnabled) {
-                    Text(
-                        text = String.format(Locale.US, "GR: %.1f dB", compGrDb),
-                        color = AccentAmber,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Text("GANHO & EQ DE 3 BANDAS", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                TextButton(
+                    onClick = {
+                        onChangeInputGain(0f)
+                        onChangeEq(0f, 0f, 0f)
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Zerar EQ", color = AccentGreen, fontSize = 12.sp)
                 }
             }
+
+            MixerSliderRow(
+                label = "Ganho (Trim)",
+                valueText = String.format(Locale.US, "%+.1f dB", inputGainDb),
+                value = inputGainDb,
+                range = -18f..18f,
+                accent = AccentCyan,
+                onValueChange = onChangeInputGain
+            )
+            MixerSliderRow(
+                label = "Grave (100 Hz)",
+                valueText = String.format(Locale.US, "%+.1f dB", eqLowDb),
+                value = eqLowDb,
+                range = -12f..12f,
+                accent = AccentCyan,
+                onValueChange = { onChangeEq(it, eqMidDb, eqHighDb) }
+            )
+            MixerSliderRow(
+                label = "Médio (1 kHz)",
+                valueText = String.format(Locale.US, "%+.1f dB", eqMidDb),
+                value = eqMidDb,
+                range = -12f..12f,
+                accent = AccentCyan,
+                onValueChange = { onChangeEq(eqLowDb, it, eqHighDb) }
+            )
+            MixerSliderRow(
+                label = "Agudo (8 kHz)",
+                valueText = String.format(Locale.US, "%+.1f dB", eqHighDb),
+                value = eqHighDb,
+                range = -12f..12f,
+                accent = AccentCyan,
+                onValueChange = { onChangeEq(eqLowDb, eqMidDb, it) }
+            )
+
+            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
+
+            Text("DINÂMICA & PROTEÇÃO DA GRAVAÇÃO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ToggleChip("HPF 80Hz", hpfEnabled, AccentCyan) {
-                    onChangeDynamics(!hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
-                }
-                ToggleChip("Noise Gate", gateEnabled, AccentCyan) {
-                    onChangeDynamics(hpfEnabled, !gateEnabled, compEnabled, limiterEnabled)
-                }
-                ToggleChip("Compressor", compEnabled, AccentAmber) {
-                    onChangeDynamics(hpfEnabled, gateEnabled, !compEnabled, limiterEnabled)
-                }
-                ToggleChip("Limiter", limiterEnabled, AccentRed) {
-                    onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, !limiterEnabled)
-                }
-            }
+
+            DynamicsToggleRow(
+                title = "Corte de Grave (HPF 60 Hz)",
+                subtitle = "Remove ronco de palco e vibração de pedestal",
+                checked = hpfEnabled,
+                onCheckedChange = { onChangeDynamics(it, gateEnabled, compEnabled, limiterEnabled) }
+            )
+            DynamicsToggleRow(
+                title = "Noise Gate (-50 dB)",
+                subtitle = "Silencia chiado de fundo nas pausas",
+                checked = gateEnabled,
+                onCheckedChange = { onChangeDynamics(hpfEnabled, it, compEnabled, limiterEnabled) }
+            )
+            DynamicsToggleRow(
+                title = "Compressor (3.0:1)",
+                subtitle = "Equilibra picos de caixa e ataque na gravação",
+                checked = compEnabled,
+                onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, it, limiterEnabled) }
+            )
+            DynamicsToggleRow(
+                title = "Limiter de Proteção (-1.5 dB)",
+                subtitle = "Evita distorção digital (clipping) no arquivo WAV",
+                checked = limiterEnabled,
+                onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, it) }
+            )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SetlistTab(
     band: BandProfile?,
@@ -4090,225 +4178,189 @@ private fun SetlistTab(
     onEditSong: (SetlistSong) -> Unit,
     onImportVs: () -> Unit
 ) {
-    val context = LocalContext.current
-    val songs = band?.songs ?: emptyList()
-    val vsMap = remember(band?.vsLibrary) { (band?.vsLibrary ?: emptyList()).associateBy { it.id } }
-    val recNamesSet = remember(recordingsList) { recordingsList.map { it.name }.toSet() }
-    val bandPlaylistUrl = band?.spotifyPlaylistUrl?.trim().orEmpty()
-    val hasBandCollection = isSpotifyCollectionUrl(bandPlaylistUrl)
-
+    if (band == null) return
     var searchQuery by remember { mutableStateOf("") }
-    val filteredSongs = remember(songs, searchQuery) {
-        val q = searchQuery.trim().lowercase(Locale.getDefault())
-        if (q.isEmpty()) songs
-        else songs.filter {
-            it.title.lowercase(Locale.getDefault()).contains(q) ||
-                it.artist.lowercase(Locale.getDefault()).contains(q)
+
+    val filteredSongs = remember(band.songs, searchQuery) {
+        if (searchQuery.isBlank()) {
+            band.songs
+        } else {
+            val q = searchQuery.trim().lowercase(Locale.getDefault())
+            band.songs.filter {
+                it.title.lowercase(Locale.getDefault()).contains(q) ||
+                        it.artist.lowercase(Locale.getDefault()).contains(q)
+            }
         }
     }
 
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(horizontal = 12.dp),
+        contentPadding = PaddingValues(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "SETLIST • ${band?.name ?: ""}",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${songs.size} músicas cadastradas",
-                    color = TextSecondary,
-                    fontSize = 11.sp
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(
-                    onClick = onOpenOnlineSearch,
-                    border = BorderStroke(1.dp, AccentGreen),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Online", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "SETLIST • ${band.name.uppercase()} (${band.songs.size})",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Toque na música para abrir no Palco",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
                 }
 
-                OutlinedButton(
-                    onClick = onImportVs,
-                    border = BorderStroke(1.dp, AccentCyan),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("+ VS", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
+                        OutlinedButton(
+                            onClick = { onSyncPlaylistNow(band.spotifyPlaylistUrl) },
+                            border = BorderStroke(1.dp, AccentGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Playlist", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenOnlineSearch,
+                        border = BorderStroke(1.dp, AccentCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Online", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = onNewSong,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Música", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
 
-                Button(
-                    onClick = onNewSong,
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text("Música", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                if (band.songs.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                "Filtrar músicas já salvas neste setlist...",
+                                color = TextSecondary.copy(alpha = 0.7f),
+                                fontSize = 12.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        },
+                        trailingIcon = if (searchQuery.isNotEmpty()) {
+                            {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        } else null,
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = AccentCyan,
+                            unfocusedBorderColor = BorderSubtle,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
-        if (bandPlaylistUrl.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AccentGreen.copy(alpha = 0.12f))
-                    .border(1.dp, AccentGreen.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Playlist Spotify da Banda vinculada",
-                    color = AccentGreen,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (hasBandCollection) {
-                        Surface(
-                            onClick = { onSyncPlaylistNow(bandPlaylistUrl) },
-                            shape = RoundedCornerShape(6.dp),
-                            color = AccentCyan.copy(alpha = 0.18f),
-                            border = BorderStroke(1.dp, AccentCyan)
-                        ) {
-                            Text(
-                                text = "Sincronizar",
-                                color = AccentCyan,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = { openSpotifyInApp(context, bandPlaylistUrl) },
-                        shape = RoundedCornerShape(6.dp),
-                        color = AccentGreen
+        if (band.songs.isEmpty()) {
+            item {
+                ConsoleCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Abrir Playlist",
-                            color = Color.Black,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            text = "Nenhuma música neste setlist ainda.",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp
                         )
-                    }
-                }
-            }
-        }
-
-        if (songs.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                singleLine = true,
-                placeholder = { Text("Filtrar músicas por nome ou artista...", color = TextSecondary, fontSize = 12.sp) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Use \"Online\" para buscar letras/karaokê da internet, vincule uma playlist do Spotify ou toque em \"+ Música\".",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onImportVs,
+                            border = BorderStroke(1.dp, AccentCyan),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Importar Backing Track (.MP3 / .WAV)", color = AccentCyan)
                         }
                     }
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = AccentCyan,
-                    unfocusedBorderColor = BorderSubtle,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    focusedContainerColor = CardDark,
-                    unfocusedContainerColor = CardDark
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (songs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CardDark)
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "Nenhuma música nesta banda ainda.",
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Toque em \"Online\" para buscar uma música com letra automática, ou \"+ Música\" para criar do zero.",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
                 }
             }
         } else if (filteredSongs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(CardDark)
-                    .padding(20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Nenhuma música encontrada para \"$searchQuery\".", color = TextSecondary, fontSize = 13.sp)
+            item {
+                ConsoleCard {
+                    Text(
+                        text = "Nenhuma música salva encontrada para \"$searchQuery\". Toque em \"Online\" acima para buscar na internet.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(filteredSongs, key = { it.id }) { song ->
-                    val isSelected = song.id == activeSongId
-                    val linkedVs = song.vsTrackId?.let { vsMap[it] }
-                    val hasLinkedRec = !song.linkedRecordingFileName.isNullOrBlank() &&
-                        song.linkedRecordingFileName in recNamesSet
-                    val hasSpotify = song.spotifyUrl.isNotBlank() || bandPlaylistUrl.isNotBlank()
+            items(filteredSongs, key = { it.id }) { song ->
+                val isSelected = song.id == activeSongId
+                val linkedVs = band.vsLibrary.firstOrNull { it.id == song.vsTrackId }
+                val linkedRec = song.linkedRecordingFileName?.let { fn ->
+                    recordingsList.firstOrNull { it.name == fn && it.exists() }
+                }
+                val hasPlayableAudio = linkedVs != null || linkedRec != null
+                val hasSpotify = song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()
 
-                    Surface(
-                        onClick = { onSelectSong(song) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) CardElevated else CardDark,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) AccentGreen else BorderSubtle
-                        )
+                Surface(
+                    onClick = { onSelectSong(song) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSelected) CardElevated else CardDark,
+                    border = BorderStroke(1.5.dp, if (isSelected) AccentGreen else BorderSubtle)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -4317,74 +4369,73 @@ private fun SetlistTab(
                                     text = song.title.ifBlank { "Sem título" },
                                     color = if (isSelected) AccentGreen else TextPrimary,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
+                                    fontSize = 16.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                val subtitle = buildString {
-                                    if (song.artist.isNotBlank()) append("${song.artist} • ")
-                                    append("${song.bpm.toInt()} BPM (${song.timeSigNum}/${song.timeSigDen})")
-                                    if (song.musicalKey.isNotBlank()) append(" • Tom ${song.musicalKey}")
-                                }
-                                Text(
-                                    text = subtitle,
-                                    color = TextSecondary,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (linkedVs != null || hasLinkedRec || song.syncedLines.isNotEmpty() || song.spotifyUrl.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        if (linkedVs != null) {
-                                            MiniBadge("VS: ${linkedVs.title}", AccentCyan)
-                                        }
-                                        if (hasLinkedRec) {
-                                            MiniBadge("REC Vinculada", AccentAmber)
-                                        }
-                                        if (song.syncedLines.isNotEmpty()) {
-                                            MiniBadge("Karaokê", AccentGreen)
-                                        }
-                                        if (song.spotifyUrl.isNotBlank()) {
-                                            MiniBadge("Spotify", AccentGreen)
-                                        }
-                                    }
-                                }
+                                val meta = listOfNotNull(
+                                    song.artist.takeIf { it.isNotBlank() },
+                                    "${song.bpm.toInt()} BPM",
+                                    "${song.timeSigNum}/${song.timeSigDen}",
+                                    song.keySignature.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                Text(text = meta, color = TextSecondary, fontSize = 12.sp)
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (linkedVs != null || hasLinkedRec) {
-                                    IconButton(
-                                        onClick = { onQuickLoadVs(song) },
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.PlayArrow,
-                                            contentDescription = "Carregar no Palco",
-                                            tint = if (linkedVs != null) AccentCyan else AccentAmber,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                                if (hasSpotify) {
-                                    Surface(
-                                        onClick = { onQuickOpenSpotify(song) },
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = AccentGreen.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, AccentGreen.copy(alpha = 0.6f))
-                                    ) {
-                                        Text(
-                                            text = "S",
-                                            color = AccentGreen,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                IconButton(onClick = { onEditSong(song) }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Editar", tint = TextSecondary)
-                                }
+                            Surface(
+                                onClick = { onEditSong(song) },
+                                shape = CircleShape,
+                                color = CardElevated,
+                                border = BorderStroke(1.dp, BorderSubtle)
+                            ) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editar",
+                                    tint = AccentCyan,
+                                    modifier = Modifier
+                                        .padding(7.dp)
+                                        .size(16.dp)
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (linkedVs != null) {
+                                SetlistTagChip(
+                                    text = "▶ VS: ${linkedVs.title}",
+                                    color = AccentCyan,
+                                    onClick = { onQuickLoadVs(song) }
+                                )
+                            } else if (linkedRec != null) {
+                                SetlistTagChip(
+                                    text = "▶ Gravação Vinculada",
+                                    color = AccentCyan,
+                                    onClick = { onQuickLoadVs(song) }
+                                )
+                            }
+                            if (hasSpotify) {
+                                SetlistTagChip(
+                                    text = "Spotify",
+                                    color = AccentGreen,
+                                    onClick = { onQuickOpenSpotify(song) }
+                                )
+                            }
+                            if (song.syncedLines.isNotEmpty() && hasPlayableAudio) {
+                                SetlistTagChip(
+                                    text = "Karaokê",
+                                    color = AccentAmber,
+                                    onClick = { onSelectSong(song) }
+                                )
+                            } else if (song.lyricsAndChords.isNotBlank()) {
+                                SetlistTagChip(
+                                    text = "Letra",
+                                    color = TextSecondary,
+                                    onClick = { onSelectSong(song) }
+                                )
                             }
                         }
                     }
@@ -4395,144 +4446,26 @@ private fun SetlistTab(
 }
 
 @Composable
-private fun QuickOnlineSongDialog(
-    onDismiss: () -> Unit,
-    onAddSong: (SetlistSong) -> Unit
+private fun SetlistTagChip(
+    text: String,
+    color: Color,
+    onClick: () -> Unit
 ) {
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var isSearching by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<OnlineLyricsCandidate>>(emptyList()) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Adicionar Música Online", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(
-                    text = "Pesquise por nome da música ou artista para importar direto com letra e tempo Karaokê.",
-                    color = TextSecondary,
-                    fontSize = 12.sp
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        placeholder = { Text("Ex: Iron Maiden The Trooper", fontSize = 12.sp) },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentGreen,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            if (query.isNotBlank()) {
-                                isSearching = true
-                                errorMsg = null
-                                scope.launch {
-                                    when (val res = StageStudioExtensions.searchOnlineLyrics(query, "")) {
-                                        is LyricsSearchResult.Error -> {
-                                            errorMsg = res.message
-                                            results = emptyList()
-                                        }
-                                        is LyricsSearchResult.Success -> {
-                                            results = res.candidates
-                                        }
-                                    }
-                                    isSearching = false
-                                }
-                            }
-                        },
-                        enabled = !isSearching && query.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(if (isSearching) "..." else "Buscar", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (errorMsg != null) {
-                    Text(errorMsg!!, color = AccentAmber, fontSize = 12.sp)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(270.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    results.forEach { cand ->
-                        val synced = StageParsers.parseLrc(cand.syncedLyrics)
-                        Surface(
-                            onClick = {
-                                val textBody = if (synced.isNotEmpty()) {
-                                    synced.joinToString("\n") { it.text }
-                                } else {
-                                    cand.plainLyrics
-                                }
-                                onAddSong(
-                                    SetlistSong(
-                                        title = cand.trackName,
-                                        artist = cand.artistName,
-                                        lyricsAndChords = textBody,
-                                        syncedLines = synced
-                                    )
-                                )
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = CardElevated,
-                            border = BorderStroke(1.dp, BorderSubtle)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(cand.trackName, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text(cand.artistName, color = TextSecondary, fontSize = 12.sp)
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    if (synced.isNotEmpty()) {
-                                        MiniBadge("Karaokê LRC", AccentGreen)
-                                    } else {
-                                        MiniBadge("Letra", AccentCyan)
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text("+ Adicionar", color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Fechar", color = TextSecondary)
-                    }
-                }
-            }
-        }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.7f))
+    ) {
+        Text(
+            text = text,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }
 
@@ -4543,8 +4476,11 @@ private fun AfinadorTab(
     tuningNotes: String,
     onEnableInput: () -> Unit
 ) {
-    val pitchInfo = remember(detectedPitchHz) { StageParsers.analyzePitch(detectedPitchHz) }
-    val inTune = pitchInfo != null && abs(pitchInfo.centsOff) <= 5f
+    var tunerMode by remember { mutableIntStateOf(0) }
+    var selectedTarget by remember { mutableStateOf(StageStudioExtensions.GUITAR_TARGETS.first()) }
+    var customDrumHz by remember { mutableFloatStateOf(196f) }
+
+    val readout = remember(detectedPitchHz) { StageStudioExtensions.analyzePitch(detectedPitchHz) }
 
     Column(
         modifier = Modifier
@@ -4553,156 +4489,230 @@ private fun AfinadorTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ConsoleCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("AFINADOR CROMÁTICO & BATERIA", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("A4 = 440 Hz", color = TextSecondary, fontSize = 11.sp)
-            }
-
-            if (!inputEnabled) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    onClick = onEnableInput,
-                    shape = RoundedCornerShape(10.dp),
-                    color = AccentAmber.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, AccentAmber)
+        if (!inputEnabled) {
+            ConsoleCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text("Entrada de áudio desligada.", color = AccentAmber, fontSize = 13.sp)
+                    Button(
+                        onClick = onEnableInput,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
                     ) {
-                        Text(
-                            text = "Entrada de áudio está desligada",
-                            color = AccentAmber,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "ATIVAR AGORA",
-                            color = Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(AccentAmber)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        Text("Ligar Entrada", fontWeight = FontWeight.Bold)
                     }
                 }
             }
+        }
 
-            Spacer(modifier = Modifier.height(14.dp))
+        ConsoleCard {
+            val isInTune = readout != null && abs(readout.cents) <= 5f
+            val needleColor = when {
+                readout == null -> TextSecondary
+                isInTune -> AccentGreen
+                abs(readout.cents) <= 15f -> AccentAmber
+                else -> AccentRed
+            }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(180.dp),
-                contentAlignment = Alignment.Center
+                    .height(175.dp),
+                contentAlignment = Alignment.BottomCenter
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val center = Offset(size.width / 2f, size.height * 0.85f)
-                    val radius = minOf(size.width * 0.42f, size.height * 0.72f)
+                    val centerX = size.width / 2f
+                    val centerY = size.height - 20.dp.toPx()
+                    val radius = minOf(size.width * 0.42f, size.height - 34.dp.toPx())
 
                     drawArc(
                         color = BorderSubtle,
-                        startAngle = 195f,
-                        sweepAngle = 150f,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
                         useCenter = false,
-                        topLeft = Offset(center.x - radius, center.y - radius),
-                        size = Size(radius * 2, radius * 2),
-                        style = Stroke(width = 12.dp.toPx(), cap = StrokeCap.Round)
+                        topLeft = Offset(centerX - radius, centerY - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
                     )
 
                     drawArc(
                         color = AccentGreen.copy(alpha = 0.45f),
-                        startAngle = 262f,
-                        sweepAngle = 16f,
+                        startAngle = 261f,
+                        sweepAngle = 18f,
                         useCenter = false,
-                        topLeft = Offset(center.x - radius, center.y - radius),
-                        size = Size(radius * 2, radius * 2),
-                        style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
+                        topLeft = Offset(centerX - radius, centerY - radius),
+                        size = Size(radius * 2f, radius * 2f),
+                        style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
                     )
 
-                    val cents = (pitchInfo?.centsOff ?: 0f).coerceIn(-50f, 50f)
-                    val angleDeg = 270f + (cents / 50f) * 70f
+                    val centsClamped = (readout?.cents ?: 0f).coerceIn(-50f, 50f)
+                    val angleDeg = 270f + (centsClamped / 50f) * 80f
                     val angleRad = Math.toRadians(angleDeg.toDouble())
-                    val tip = Offset(
-                        x = center.x + (radius * 0.88f * cos(angleRad)).toFloat(),
-                        y = center.y + (radius * 0.88f * sin(angleRad)).toFloat()
-                    )
+                    val tipX = centerX + (radius - 12.dp.toPx()) * cos(angleRad).toFloat()
+                    val tipY = centerY + (radius - 12.dp.toPx()) * sin(angleRad).toFloat()
 
                     drawLine(
-                        color = when {
-                            pitchInfo == null -> TextSecondary
-                            inTune -> AccentGreen
-                            else -> AccentAmber
-                        },
-                        start = center,
-                        end = tip,
+                        color = needleColor,
+                        start = Offset(centerX, centerY),
+                        end = Offset(tipX, tipY),
                         strokeWidth = 4.dp.toPx(),
                         cap = StrokeCap.Round
                     )
+                    drawCircle(color = needleColor, radius = 8.dp.toPx(), center = Offset(centerX, centerY))
                 }
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(top = 18.dp)
+                    modifier = Modifier.padding(bottom = 36.dp)
                 ) {
                     Text(
-                        text = pitchInfo?.noteName ?: "--",
-                        color = when {
-                            pitchInfo == null -> TextSecondary
-                            inTune -> AccentGreen
-                            else -> TextPrimary
-                        },
-                        fontSize = 46.sp,
+                        text = if (readout != null) "${readout.noteName}${readout.octave}" else "--",
+                        color = needleColor,
+                        fontSize = 36.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = if (pitchInfo != null) {
-                            String.format(Locale.US, "%.1f Hz (%+.0f cents)", pitchInfo.frequencyHz, pitchInfo.centsOff)
+                        text = if (readout != null) {
+                            String.format(Locale.US, "%.1f Hz • %+.0f cents", detectedPitchHz, readout.cents)
                         } else {
-                            if (inputEnabled) "Toque uma corda ou tambor..." else "Ative IN no topo para afinar"
+                            "Toque uma nota ou peça da bateria"
                         },
-                        color = if (inTune) AccentGreen else TextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = TextSecondary,
+                        fontSize = 12.sp
                     )
                 }
             }
         }
 
         ConsoleCard {
-            Text("REFERÊNCIA DE AFINAÇÃO DE BATERIA", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-            val drumRefs = listOf(
-                "Bumbo 22\"" to "55 - 65 Hz (A1 - C2)",
-                "Surdo 16\"" to "73 - 87 Hz (D2 - F2)",
-                "Tom 12\"" to "110 - 130 Hz (A2 - C3)",
-                "Tom 10\"" to "146 - 174 Hz (D3 - F3)",
-                "Caixa 14\"" to "185 - 220 Hz (F#3 - A3)"
-            )
-            drumRefs.forEach { (piece, freq) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(piece, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text(freq, color = AccentGreen, fontSize = 13.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val modes = listOf("Cromático / Cordas", "Bateria (Hz)")
+                modes.forEachIndexed { idx, label ->
+                    val selected = tunerMode == idx
+                    Surface(
+                        onClick = {
+                            tunerMode = idx
+                            selectedTarget = if (idx == 0) {
+                                StageStudioExtensions.GUITAR_TARGETS.first()
+                            } else {
+                                StageStudioExtensions.DRUM_TARGETS.last()
+                            }
+                            customDrumHz = selectedTarget.freqHz
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) AccentCyan else CardElevated,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.Black else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 10.dp)
+                        )
+                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val targets = if (tunerMode == 0) {
+                StageStudioExtensions.GUITAR_TARGETS
+            } else {
+                StageStudioExtensions.DRUM_TARGETS
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                targets.forEach { preset ->
+                    val selected = selectedTarget.label == preset.label
+                    Surface(
+                        onClick = {
+                            selectedTarget = preset
+                            customDrumHz = preset.freqHz
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = preset.label,
+                                color = if (selected) AccentGreen else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = preset.noteLabel,
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (tunerMode == 1) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Alvo de Frequência:", color = TextSecondary, fontSize = 12.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SmallSquareButton("-1") { customDrumHz = (customDrumHz - 1f).coerceIn(40f, 500f) }
+                        Text(
+                            text = String.format(Locale.US, " %.0f Hz ", customDrumHz),
+                            color = AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                        SmallSquareButton("+1") { customDrumHz = (customDrumHz + 1f).coerceIn(40f, 500f) }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            val toneFreq = if (tunerMode == 0) selectedTarget.freqHz else customDrumHz
+            Button(
+                onClick = { NativeAudioBridge.playReferenceTone(toneFreq, 1.8f) },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = String.format(Locale.US, "Ouvir Tom Alvo (%.1f Hz)", toneFreq),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
             if (tuningNotes.isNotBlank()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text("Notas do Perfil: $tuningNotes", color = AccentAmber, fontSize = 12.sp)
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Minhas notas de afinação: $tuningNotes",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
             }
         }
     }
@@ -4722,7 +4732,7 @@ private fun GravarTab(
     recIncludeClick: Boolean,
     recStereo: Boolean,
     recordings: List<File>,
-    recordingsMeta: List<RecordingMeta>,
+    recordingsMeta: List<RecordingMetadata>,
     bandSongs: List<SetlistSong>,
     onToggleIncludeInput: () -> Unit,
     onToggleIncludeVs: () -> Unit,
@@ -4730,97 +4740,66 @@ private fun GravarTab(
     onToggleStereo: (Boolean) -> Unit,
     onPlaybackStateChanged: (String?, Boolean) -> Unit,
     onToggleRecord: () -> Unit,
-    onSaveRecordingMeta: (RecordingMeta) -> Unit,
+    onSaveRecordingMeta: (RecordingMetadata) -> Unit,
     onPromoteRecordingToVs: (File, String) -> Unit,
     onOpenLinkedSongOnStage: (String) -> Unit,
     onDeleteRecording: (File) -> Unit
 ) {
     val context = LocalContext.current
-    var playingFile by remember { mutableStateOf<File?>(null) }
-    var isPlaybackPaused by remember { mutableStateOf(false) }
-    var playbackPosMs by remember { mutableIntStateOf(0) }
-    var playbackDurMs by remember { mutableIntStateOf(0) }
-    var mediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
-    var editingMetaFile by remember { mutableStateOf<File?>(null) }
+    val player = remember { RecordingTimelinePlayer() }
+    var playingPath by remember { mutableStateOf<String?>(null) }
+    var playingTitle by remember { mutableStateOf<String?>(null) }
+    var isPlayerPlaying by remember { mutableStateOf(false) }
+    var playerPosMs by remember { mutableIntStateOf(0) }
+    var playerDurMs by remember { mutableIntStateOf(0) }
 
-    val metaMap = remember(recordingsMeta) { recordingsMeta.associateBy { it.fileName } }
+    var expandedEditFileName by remember { mutableStateOf<String?>(null) }
+    var draftCustomTitle by remember { mutableStateOf("") }
+    var draftNotes by remember { mutableStateOf("") }
+    var draftLinkedSongId by remember { mutableStateOf<String?>(null) }
 
-    fun releasePlayer() {
-        runCatching {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        }
-        mediaPlayer = null
-        playingFile = null
-        isPlaybackPaused = false
-        playbackPosMs = 0
-        playbackDurMs = 0
-        onPlaybackStateChanged(null, false)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            releasePlayer()
-        }
-    }
-
-    LaunchedEffect(playingFile, isPlaybackPaused) {
-        while (playingFile != null && !isPlaybackPaused) {
-            val mp = mediaPlayer
-            if (mp != null) {
-                runCatching {
-                    if (mp.isPlaying) {
-                        playbackPosMs = mp.currentPosition
-                        if (mp.duration > 0) playbackDurMs = mp.duration
-                    }
-                }
-            }
-            delay(80L)
-        }
-    }
-
-    fun startOrTogglePlayback(file: File, displayTitle: String) {
-        if (playingFile?.absolutePath == file.absolutePath && mediaPlayer != null) {
-            val mp = mediaPlayer!!
-            if (isPlaybackPaused) {
-                mp.start()
-                isPlaybackPaused = false
-                onPlaybackStateChanged(displayTitle, true)
-            } else {
-                mp.pause()
-                isPlaybackPaused = true
-                onPlaybackStateChanged(displayTitle, false)
-            }
-            return
-        }
-
-        releasePlayer()
-        try {
-            val mp = android.media.MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                prepare()
-                start()
-                setOnCompletionListener {
-                    releasePlayer()
-                }
-            }
-            mediaPlayer = mp
-            playingFile = file
-            isPlaybackPaused = false
-            playbackPosMs = 0
-            playbackDurMs = if (mp.duration > 0) mp.duration else estimateWavDurationMs(file)
-            onPlaybackStateChanged(displayTitle, true)
-        } catch (_: Exception) {
-            releasePlayer()
-        }
-    }
+    val pulseTransition = rememberInfiniteTransition(label = "tally_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "rec_alpha"
+    )
 
     val normLevel = ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f)
-    val signalColor = when {
-        !inputEnabled || !isInStreamActive -> TextSecondary
+    val meterColor = when {
+        !inputEnabled || !isInStreamActive -> TextSecondary.copy(alpha = 0.3f)
         inputLevelDb > -3f -> AccentRed
         inputLevelDb > -12f -> AccentAmber
         else -> AccentGreen
+    }
+
+    val hours = recElapsedSec / 3600
+    val mins = (recElapsedSec % 3600) / 60
+    val secs = recElapsedSec % 60
+    val studioClock = String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { player.stop() }
+            onPlaybackStateChanged(null, false)
+        }
+    }
+
+    LaunchedEffect(playingTitle, isPlayerPlaying) {
+        onPlaybackStateChanged(playingTitle, isPlayerPlaying)
+    }
+
+    LaunchedEffect(playingPath, isPlayerPlaying) {
+        while (playingPath != null && isPlayerPlaying) {
+            playerPosMs = player.getCurrentMs()
+            playerDurMs = player.getDurationMs()
+            isPlayerPlaying = player.isPlaying()
+            delay(100L)
+        }
     }
 
     Column(
@@ -4830,200 +4809,285 @@ private fun GravarTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        ConsoleCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("GRAVADOR MULTIFONTE WAV", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(
-                    text = if (hwStatus.isUsbConnected) "USB: ${hwStatus.usbName}" else "Mic S25",
-                    color = if (hwStatus.isUsbConnected) AccentGreen else TextSecondary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardDark,
+            border = BorderStroke(
+                width = if (isRecording) 2.dp else 1.dp,
+                color = if (isRecording) AccentRed else BorderSubtle
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0B1115))
-                    .padding(8.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (inputEnabled && isInStreamActive) "Sinal de Entrada (Live)" else "Entrada desligada (será ligada ao gravar se marcada)",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = if (inputEnabled && isInStreamActive) String.format(Locale.US, "%.1f dB", inputLevelDb) else "--",
-                        color = signalColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .alpha(if (isRecording) pulseAlpha else 0.4f)
+                                .clip(CircleShape)
+                                .background(if (isRecording) AccentRed else TextSecondary)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isRecording) "NO AR • GRAVANDO" else "CABINE PRONTA",
+                            color = if (isRecording) AccentRed else AccentCyan,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    BadgePill(
+                        text = "${hwStatus.inputLabel} • ${if (recStereo) "ESTÉREO" else "MONO"}",
+                        color = if (isRecording) AccentRed else AccentGreen
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(CardElevated)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF080C0F))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Text(
+                        text = studioClock,
+                        color = if (isRecording) AccentRed else TextPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 34.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (inputEnabled && isInStreamActive) {
+                                String.format(Locale.US, "%.1f dB", inputLevelDb)
+                            } else "ENTRADA OFF",
+                            color = meterColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
-                            .fillMaxHeight()
-                            .background(signalColor)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text("Fontes de Áudio na Gravação:", color = TextSecondary, fontSize = 11.sp)
-            Spacer(modifier = Modifier.height(6.dp))
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ToggleChip("Entrada (Momix/Mic)", recIncludeInput, AccentCyan) {
-                    if (!isRecording) onToggleIncludeInput()
-                }
-                ToggleChip("Backing Track (VS)", recIncludeVs, AccentGreen) {
-                    if (!isRecording) onToggleIncludeVs()
-                }
-                ToggleChip("Metrônomo (Click)", recIncludeClick, AccentAmber) {
-                    if (!isRecording) onToggleIncludeClick()
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToggleChip("Estéreo 48kHz", recStereo, AccentCyan) { if (!isRecording) onToggleStereo(true) }
-                ToggleChip("Mono 48kHz", !recStereo, AccentCyan) { if (!isRecording) onToggleStereo(false) }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = StageStudioExtensions.formatDuration(recElapsedSec.toFloat()),
-                        color = if (isRecording) AccentRed else TextPrimary,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = if (isRecording) "GRAVANDO AO VIVO..." else "Pronto para gravar",
-                        color = if (isRecording) AccentRed else TextSecondary,
-                        fontSize = 12.sp
-                    )
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(CardElevated)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
+                                .fillMaxHeight()
+                                .background(meterColor)
+                        )
+                    }
                 }
 
-                Button(
-                    onClick = onToggleRecord,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isRecording) AccentRed else AccentGreen,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    listOf(true to "Estéreo (L/R)", false to "Rascunho Mono").forEach { (st, label) ->
+                        val selected = recStereo == st
+                        Surface(
+                            onClick = { if (!isRecording) onToggleStereo(st) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) AccentCyan else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = if (isRecording) "PARAR E SALVAR" else "GRAVAR",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp
+                        text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeInput() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeInput) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeInput) AccentCyan else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeInput) "✓ Entrada" else "Entrada",
+                                color = if (recIncludeInput) AccentCyan else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeVs() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeVs) "✓ VS" else "VS",
+                                color = if (recIncludeVs) AccentGreen else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+
+                        Surface(
+                            onClick = { if (!isRecording) onToggleIncludeClick() },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (recIncludeClick) "✓ Click" else "Click",
+                                color = if (recIncludeClick) AccentAmber else TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    onClick = onToggleRecord,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isRecording) AccentRed else AccentGreen,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .alpha(if (isRecording) pulseAlpha else 1f)
+                                .clip(if (isRecording) RoundedCornerShape(3.dp) else CircleShape)
+                                .background(Color.Black)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (isRecording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
+                            color = Color.Black,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                    }
                 }
             }
         }
 
-        ConsoleCard {
-            Text("GRAVAÇÕES SALVAS (${recordings.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-            if (recordings.isEmpty()) {
-                Text("Nenhuma gravação ainda.", color = TextSecondary, fontSize = 13.sp)
-            } else {
-                recordings.forEach { file ->
-                    val meta = metaMap[file.name]
-                    val displayTitle = meta?.customTitle?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
-                    val isCurrent = playingFile?.absolutePath == file.absolutePath
-                    val isActivelyPlaying = isCurrent && !isPlaybackPaused
-                    val fileDurMs = remember(file.absolutePath, file.length()) { estimateWavDurationMs(file) }
-                    val currentDurMs = if (isCurrent && playbackDurMs > 0) playbackDurMs else fileDurMs
-                    val currentPosMs = if (isCurrent) playbackPosMs.coerceIn(0, maxOf(1, currentDurMs)) else 0
+        Text(
+            text = "GRAVAÇÕES SALVAS (${recordings.size})",
+            color = AccentCyan,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(CardElevated)
-                            .border(
-                                1.dp,
-                                if (isCurrent) AccentGreen else BorderSubtle,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+        if (recordings.isEmpty()) {
+            ConsoleCard {
+                Text(
+                    text = "Nenhuma gravação salva ainda.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            recordings.forEach { file ->
+                val isThisFile = playingPath == file.absolutePath
+                val meta = recordingsMeta.firstOrNull { it.fileName == file.name }
+                val displayTitle = meta?.customTitle?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
+                val linkedSong = bandSongs.firstOrNull { it.id == meta?.linkedSongId }
+                val isEditingThis = expandedEditFileName == file.name
+
+                ConsoleCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayTitle,
-                                    color = if (isCurrent) AccentGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val sizeKb = file.length() / 1024L
-                                Text(
-                                    text = "${StageStudioExtensions.formatDuration(currentDurMs / 1000f)} • ${sizeKb} KB • ${file.name}",
-                                    color = TextSecondary,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (!meta?.linkedSongTitle.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    MiniBadge("Vinculada: ${meta!!.linkedSongTitle}", AccentGreen)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = displayTitle,
+                                color = if (isThisFile) AccentGreen else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sizeMb = file.length() / (1024f * 1024f)
+                            Text(
+                                text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Row {
+                            IconButton(onClick = {
+                                if (isEditingThis) {
+                                    expandedEditFileName = null
+                                } else {
+                                    expandedEditFileName = file.name
+                                    draftCustomTitle = meta?.customTitle?.ifBlank { file.nameWithoutExtension }
+                                        ?: file.nameWithoutExtension
+                                    draftNotes = meta?.qualityLabel ?: ""
+                                    draftLinkedSongId = meta?.linkedSongId
                                 }
-                                if (!meta?.notes.isNullOrBlank()) {
-                                    Text(
-                                        text = meta!!.notes,
-                                        color = TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                            }) {
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editar informações",
+                                    tint = if (isEditingThis) AccentAmber else AccentCyan
+                                )
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { editingMetaFile = file }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Editar info", tint = AccentCyan)
-                                }
-                                IconButton(onClick = {
+                            IconButton(onClick = {
+                                try {
                                     val uri = FileProvider.getUriForFile(
                                         context,
                                         "${context.packageName}.fileprovider",
@@ -5034,278 +5098,295 @@ private fun GravarTab(
                                         putExtra(Intent.EXTRA_STREAM, uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Compartilhar Gravação WAV"))
-                                }) {
-                                    Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentGreen)
+                                    context.startActivity(Intent.createChooser(shareIntent, "Compartilhar áudio"))
+                                } catch (_: Exception) {
                                 }
-                                IconButton(onClick = {
-                                    if (isCurrent) releasePlayer()
-                                    onDeleteRecording(file)
-                                }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Apagar", tint = AccentRed)
-                                }
-                            }
-                        }
-
-                        if (currentDurMs > 0) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Slider(
-                                    value = currentPosMs.toFloat(),
-                                    onValueChange = { newMs ->
-                                        if (isCurrent && mediaPlayer != null) {
-                                            playbackPosMs = newMs.toInt()
-                                            runCatching { mediaPlayer?.seekTo(newMs.toInt()) }
-                                        }
-                                    },
-                                    valueRange = 0f..maxOf(1f, currentDurMs.toFloat()),
-                                    enabled = isCurrent,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = AccentGreen,
-                                        activeTrackColor = AccentGreen,
-                                        inactiveTrackColor = BorderSubtle
-                                    ),
-                                    modifier = Modifier.height(24.dp)
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = StageStudioExtensions.formatDuration(currentPosMs / 1000f),
-                                        color = if (isCurrent) AccentGreen else TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                    Text(
-                                        text = StageStudioExtensions.formatDuration(currentDurMs / 1000f),
-                                        color = TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                onClick = { startOrTogglePlayback(file, displayTitle) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isActivelyPlaying) AccentAmber.copy(alpha = 0.2f) else AccentCyan.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, if (isActivelyPlaying) AccentAmber else AccentCyan)
-                            ) {
-                                Text(
-                                    text = when {
-                                        isActivelyPlaying -> "Pausar"
-                                        isCurrent && isPlaybackPaused -> "Continuar"
-                                        else -> "Ouvir"
-                                    },
-                                    color = if (isActivelyPlaying) AccentAmber else AccentCyan,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                            }) {
+                                Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
                             }
 
-                            if (isCurrent) {
-                                Surface(
-                                    onClick = { releasePlayer() },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = AccentRed.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.6f))
-                                ) {
-                                    Text(
-                                        text = "Parar",
-                                        color = AccentRed,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
+                            IconButton(onClick = {
+                                if (isThisFile) {
+                                    player.stop()
+                                    playingPath = null
+                                    playingTitle = null
+                                    isPlayerPlaying = false
                                 }
-                            }
-
-                            Surface(
-                                onClick = { onPromoteRecordingToVs(file, displayTitle) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = AccentGreen.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, AccentGreen)
-                            ) {
-                                Text(
-                                    text = "Usar como VS",
-                                    color = AccentGreen,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-
-                            if (!meta?.linkedSongId.isNullOrBlank()) {
-                                Surface(
-                                    onClick = { onOpenLinkedSongOnStage(meta!!.linkedSongId!!) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = AccentAmber.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, AccentAmber)
-                                ) {
-                                    Text(
-                                        text = "Abrir no Palco",
-                                        color = AccentAmber,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
+                                onDeleteRecording(file)
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = AccentRed)
                             }
                         }
                     }
-                }
-            }
-        }
-    }
 
-    if (editingMetaFile != null) {
-        val targetFile = editingMetaFile!!
-        val existingMeta = metaMap[targetFile.name]
-        RecordingMetaEditorDialog(
-            file = targetFile,
-            initialMeta = existingMeta,
-            bandSongs = bandSongs,
-            onDismiss = { editingMetaFile = null },
-            onSave = { updatedMeta ->
-                onSaveRecordingMeta(updatedMeta)
-                editingMetaFile = null
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RecordingMetaEditorDialog(
-    file: File,
-    initialMeta: RecordingMeta?,
-    bandSongs: List<SetlistSong>,
-    onDismiss: () -> Unit,
-    onSave: (RecordingMeta) -> Unit
-) {
-    var customTitle by remember { mutableStateOf(initialMeta?.customTitle ?: file.nameWithoutExtension) }
-    var notes by remember { mutableStateOf(initialMeta?.notes ?: "") }
-    var linkedSongId by remember { mutableStateOf(initialMeta?.linkedSongId) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Detalhes da Gravação", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text("Arquivo: ${file.name}", color = TextSecondary, fontSize = 11.sp)
-
-                OutlinedTextField(
-                    value = customTitle,
-                    onValueChange = { customTitle = it },
-                    label = { Text("Título da Gravação / Take") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (bandSongs.isNotEmpty()) {
-                    Text("Vincular à Música do Setlist (ou deixe em Auto):", color = TextSecondary, fontSize = 12.sp)
                     FlowRow(
+                        modifier = Modifier.padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            onClick = { linkedSongId = null },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (linkedSongId == null) AccentCyan else CardElevated,
-                            border = BorderStroke(1.dp, if (linkedSongId == null) AccentCyan else BorderSubtle)
-                        ) {
-                            Text(
-                                text = "Auto pelo nome",
-                                color = if (linkedSongId == null) Color.Black else TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                        bandSongs.forEach { song ->
-                            val selected = linkedSongId == song.id
+                        if (linkedSong != null) {
                             Surface(
-                                onClick = { linkedSongId = song.id },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentGreen else CardElevated,
-                                border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                                onClick = { onOpenLinkedSongOnStage(linkedSong.id) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentGreen.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, AccentGreen)
                             ) {
                                 Text(
-                                    text = song.title,
-                                    color = if (selected) Color.Black else TextPrimary,
-                                    fontSize = 11.sp,
+                                    text = "Abrir no Palco: ${linkedSong.title}",
+                                    color = AccentGreen,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
+                            }
+                        } else if (!meta?.linkedSongTitle.isNullOrBlank()) {
+                            BadgePill("Música: ${meta!!.linkedSongTitle}", AccentGreen)
+                        }
+
+                        if (!meta?.qualityLabel.isNullOrBlank() && meta?.qualityLabel != "Estéreo 48 kHz") {
+                            BadgePill(meta!!.qualityLabel, AccentAmber)
+                        }
+
+                        Surface(
+                            onClick = { onPromoteRecordingToVs(file, displayTitle) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = AccentCyan.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, AccentCyan)
+                        ) {
+                            Text(
+                                text = "+ Usar como VS",
+                                color = AccentCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (isEditingThis) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF0B1115))
+                                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Editar Detalhes & Vínculos",
+                                color = AccentAmber,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+
+                            StageTextField(
+                                value = draftCustomTitle,
+                                onValueChange = { draftCustomTitle = it },
+                                label = "Nome da Gravação",
+                                placeholder = "Ex: Ensaio Trinca - Primeiros Erros"
+                            )
+
+                            StageTextField(
+                                value = draftNotes,
+                                onValueChange = { draftNotes = it },
+                                label = "Anotações / Deixas de Ensaio",
+                                placeholder = "Ex: Virada no refrão + click em L"
+                            )
+
+                            if (bandSongs.isNotEmpty()) {
+                                Text(
+                                    text = "Vincular a uma Música / Letra do Setlist:",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { draftLinkedSongId = null },
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (draftLinkedSongId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                                        border = BorderStroke(1.dp, if (draftLinkedSongId == null) AccentCyan else BorderSubtle)
+                                    ) {
+                                        Text(
+                                            text = "Sem vínculo",
+                                            color = if (draftLinkedSongId == null) AccentCyan else TextSecondary,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+
+                                    bandSongs.forEach { s ->
+                                        val selected = draftLinkedSongId == s.id
+                                        Surface(
+                                            onClick = { draftLinkedSongId = s.id },
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                                            border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                                        ) {
+                                            Text(
+                                                text = s.title,
+                                                color = if (selected) AccentGreen else TextPrimary,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { expandedEditFileName = null }) {
+                                    Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Button(
+                                    onClick = {
+                                        val chosenSong = bandSongs.firstOrNull { it.id == draftLinkedSongId }
+                                        onSaveRecordingMeta(
+                                            RecordingMetadata(
+                                                fileName = file.name,
+                                                customTitle = draftCustomTitle.trim(),
+                                                linkedSongId = chosenSong?.id,
+                                                linkedSongTitle = chosenSong?.title ?: "",
+                                                qualityLabel = draftNotes.trim()
+                                            )
+                                        )
+                                        expandedEditFileName = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
-                }
 
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Anotações (ex: Ensaio 26/11, ajustar prato, take 2)") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(100.dp)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text("Cancelar", color = TextSecondary)
+                    val estimatedMs = remember(file.absolutePath, file.length()) {
+                        estimateWavDurationMs(file)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            val chosenSong = bandSongs.firstOrNull { it.id == linkedSongId }
-                            onSave(
-                                RecordingMeta(
-                                    fileName = file.name,
-                                    customTitle = customTitle.trim().ifBlank { file.nameWithoutExtension },
-                                    notes = notes.trim(),
-                                    linkedSongId = chosenSong?.id,
-                                    linkedSongTitle = chosenSong?.title ?: ""
-                                )
-                            )
+                    val curMs = if (isThisFile) playerPosMs else 0
+                    val durMs = when {
+                        isThisFile && playerDurMs > 0 -> playerDurMs
+                        estimatedMs > 0 -> estimatedMs
+                        else -> 1
+                    }
+
+                    Slider(
+                        value = curMs.toFloat().coerceIn(0f, durMs.toFloat()),
+                        onValueChange = { targetMs ->
+                            if (!isThisFile) {
+                                player.playFile(file) {
+                                    isPlayerPlaying = false
+                                    playerPosMs = 0
+                                }
+                                playingPath = file.absolutePath
+                                playingTitle = displayTitle
+                                playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
+                                isPlayerPlaying = true
+                            }
+                            player.seekToMs(targetMs.toInt())
+                            playerPosMs = targetMs.toInt()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+                        valueRange = 0f..durMs.toFloat(),
+                        colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Salvar", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isThisFile) StageStudioExtensions.formatDurationMs(curMs) else "00:00",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    if (isThisFile) {
+                                        player.skipByMs(-10_000)
+                                        playerPosMs = player.getCurrentMs()
+                                    }
+                                },
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("-10s", color = TextPrimary, fontSize = 12.sp)
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (isThisFile && isPlayerPlaying) {
+                                        player.pause()
+                                        isPlayerPlaying = false
+                                    } else {
+                                        player.playFile(file) {
+                                            isPlayerPlaying = false
+                                            playerPosMs = 0
+                                        }
+                                        playingPath = file.absolutePath
+                                        playingTitle = displayTitle
+                                        playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
+                                        isPlayerPlaying = true
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isThisFile && isPlayerPlaying) AccentAmber else AccentGreen,
+                                    contentColor = Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (isThisFile && isPlayerPlaying) "Pausar" else "Ouvir",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    if (isThisFile) {
+                                        player.skipByMs(10_000)
+                                        playerPosMs = player.getCurrentMs()
+                                    }
+                                },
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("+10s", color = TextPrimary, fontSize = 12.sp)
+                            }
+                        }
+
+                        Text(
+                            text = when {
+                                isThisFile && playerDurMs > 0 -> StageStudioExtensions.formatDurationMs(playerDurMs)
+                                estimatedMs > 0 -> StageStudioExtensions.formatDurationMs(estimatedMs)
+                                else -> "--:--"
+                            },
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
         }
     }
 }
+
+// ============================================================================
+// DIÁLOGOS LARGOS E ROLÁVEIS
+// ============================================================================
 
 @Composable
 private fun UpdateAvailableDialog(
@@ -5316,60 +5397,62 @@ private fun UpdateAvailableDialog(
     onDismiss: () -> Unit,
     onStartDownload: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = CardDark,
-            border = BorderStroke(1.5.dp, AccentGreen),
-            modifier = Modifier.fillMaxWidth()
+            border = BorderStroke(1.5.dp, AccentCyan),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Atualização Disponível!",
-                    color = AccentGreen,
-                    fontWeight = FontWeight.ExtraBold,
+                    text = "Atualização Disponível • v${release.versionName}",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 18.sp
                 )
                 Text(
-                    text = "Versão instalada: v$currentVersion  →  Nova: v${release.versionName}",
-                    color = AccentCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = "Versão instalada: v$currentVersion",
+                    color = TextSecondary,
+                    fontSize = 12.sp
                 )
-                if (release.releaseNotes.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF0B1115))
-                            .padding(10.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(
-                            text = release.releaseNotes,
-                            color = TextPrimary,
-                            fontSize = 12.sp
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(
+                        text = release.releaseNotes,
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
                 }
 
                 if (isDownloading) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Baixando APK: $downloadProgress%",
+                            color = AccentGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
                         LinearProgressIndicator(
                             progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
                             color = AccentGreen,
                             trackColor = CardElevated,
                             modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Baixando APK: $downloadProgress%",
-                            color = AccentCyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -5383,11 +5466,493 @@ private fun UpdateAvailableDialog(
                             Text("Depois", color = TextSecondary)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = onStartDownload,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+                    }
+                    Button(
+                        onClick = onStartDownload,
+                        enabled = !isDownloading,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "Baixando..." else "Atualizar Agora",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickOnlineSongDialog(
+    onDismiss: () -> Unit,
+    onAddSong: (SetlistSong) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var queryTitle by remember { mutableStateOf("") }
+    var queryArtist by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardDark,
+            border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Buscar Música Online (+ Karaokê)",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    text = "Pesquise no catálogo online e adicione direto ao Setlist com letra sincronizada:",
+                    color = TextSecondary,
+                    fontSize = 12.sp
+                )
+
+                StageTextField(
+                    value = queryTitle,
+                    onValueChange = { queryTitle = it },
+                    label = "Nome da Música",
+                    placeholder = "Ex: Tempo Perdido, Paranoid..."
+                )
+                StageTextField(
+                    value = queryArtist,
+                    onValueChange = { queryArtist = it },
+                    label = "Banda / Artista (opcional)",
+                    placeholder = "Ex: Legião Urbana, Black Sabbath..."
+                )
+
+                Button(
+                    onClick = {
+                        if (queryTitle.isBlank()) {
+                            statusText = "Digite o nome da música para buscar."
+                        } else {
+                            isSearching = true
+                            statusText = "Buscando no catálogo online..."
+                            results = emptyList()
+                            scope.launch {
+                                val found = StageStudioExtensions.searchLyricsOnline(queryTitle, queryArtist)
+                                isSearching = false
+                                if (found.isEmpty()) {
+                                    statusText = "Nenhuma letra encontrada para \"${queryTitle.trim()}\"."
+                                } else {
+                                    statusText = "Toque em uma versão para adicionar ao Setlist:"
+                                    results = found
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isSearching,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isSearching) "Buscando..." else "Pesquisar Agora",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (statusText != null) {
+                    Text(text = statusText!!, color = AccentCyan, fontSize = 12.sp)
+                }
+
+                results.take(8).forEach { item ->
+                    Surface(
+                        onClick = {
+                            onAddSong(
+                                SetlistSong(
+                                    title = item.title,
+                                    artist = item.artist,
+                                    lyricsAndChords = item.plainLyrics,
+                                    syncedLines = item.syncedLines
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = CardElevated,
+                        border = BorderStroke(1.dp, BorderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Baixar e Instalar", fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(item.artist, color = TextSecondary, fontSize = 12.sp)
+                            }
+                            BadgePill(
+                                text = if (item.hasSynced) "+ Karaokê" else "+ Letra",
+                                color = if (item.hasSynced) AccentGreen else AccentCyan
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Fechar", color = TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongEditorDialog(
+    song: SetlistSong,
+    isNew: Boolean,
+    vsLibrary: List<VsTrackItem>,
+    recordings: List<File>,
+    recordingsMeta: List<RecordingMetadata>,
+    onImportVs: () -> Unit,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)?,
+    onSave: (SetlistSong) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf(song.title) }
+    var artist by remember { mutableStateOf(song.artist) }
+    var bpmText by remember { mutableStateOf(song.bpm.toInt().toString()) }
+    var keySig by remember { mutableStateOf(song.keySignature) }
+    var spotifyUrl by remember { mutableStateOf(song.spotifyUrl) }
+    var selectedVsId by remember(song.vsTrackId) { mutableStateOf(song.vsTrackId) }
+    var selectedRecFileName by remember(song.linkedRecordingFileName) { mutableStateOf(song.linkedRecordingFileName) }
+    var lyrics by remember { mutableStateOf(song.lyricsAndChords) }
+    var syncedLines by remember { mutableStateOf(song.syncedLines) }
+
+    var isSearchingLyrics by remember { mutableStateOf(false) }
+    var searchStatus by remember { mutableStateOf<String?>(null) }
+    var candidates by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CardDark,
+            border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (isNew) "Nova Música & Vínculo VS" else "Editar Música & Vínculo VS",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+
+                StageTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = "Nome da Música",
+                    placeholder = "Ex: Have You Ever Seen The Rain"
+                )
+
+                StageTextField(
+                    value = artist,
+                    onValueChange = { artist = it },
+                    label = "Artista Original (opcional para busca)",
+                    placeholder = "Ex: Creedence Clearwater Revival"
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StageTextField(
+                        value = bpmText,
+                        onValueChange = { bpmText = it.filter { ch -> ch.isDigit() } },
+                        label = "BPM",
+                        placeholder = "120",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StageTextField(
+                        value = keySig,
+                        onValueChange = { keySig = it },
+                        label = "Tom",
+                        placeholder = "Ex: Em, G, Am",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                StageTextField(
+                    value = spotifyUrl,
+                    onValueChange = { spotifyUrl = it },
+                    label = "Link do Spotify (opcional)",
+                    placeholder = "Cole aqui o link da música ou playlist"
+                )
+
+                Text("VS Associado a esta Música:", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = { selectedVsId = null },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selectedVsId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (selectedVsId == null) AccentCyan else BorderSubtle)
+                    ) {
+                        Text(
+                            text = "Nenhum VS",
+                            color = if (selectedVsId == null) AccentCyan else TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    vsLibrary.forEach { vs ->
+                        val selected = selectedVsId == vs.id
+                        Surface(
+                            onClick = { selectedVsId = vs.id },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                        ) {
+                            Text(
+                                text = vs.title,
+                                color = if (selected) AccentGreen else TextPrimary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onImportVs,
+                        shape = RoundedCornerShape(8.dp),
+                        color = CardElevated,
+                        border = BorderStroke(1.dp, AccentCyan)
+                    ) {
+                        Text(
+                            text = "+ Novo Áudio",
+                            color = AccentCyan,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                if (recordings.isNotEmpty()) {
+                    Text("Ou Vincular Gravação Salva (para Palco/Karaokê):", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { selectedRecFileName = null },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selectedRecFileName == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selectedRecFileName == null) AccentCyan else BorderSubtle)
+                        ) {
+                            Text(
+                                text = "Nenhuma Gravação",
+                                color = if (selectedRecFileName == null) AccentCyan else TextSecondary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+
+                        recordings.forEach { recFile ->
+                            val selected = selectedRecFileName == recFile.name
+                            val recTitle = recordingsMeta.firstOrNull { it.fileName == recFile.name }
+                                ?.customTitle?.takeIf { it.isNotBlank() } ?: recFile.nameWithoutExtension
+                            Surface(
+                                onClick = { selectedRecFileName = recFile.name },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AccentAmber else BorderSubtle)
+                            ) {
+                                Text(
+                                    text = recTitle,
+                                    color = if (selected) AccentAmber else TextPrimary,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (title.isBlank()) {
+                            searchStatus = "Digite o nome da música antes de buscar."
+                        } else {
+                            isSearchingLyrics = true
+                            searchStatus = "Buscando letras online..."
+                            candidates = emptyList()
+                            scope.launch {
+                                val found = StageStudioExtensions.searchLyricsOnline(title, artist)
+                                isSearchingLyrics = false
+                                if (found.isEmpty()) {
+                                    searchStatus = "Nenhuma letra encontrada para \"${title.trim()}\"."
+                                } else {
+                                    searchStatus = "Toque em uma versão abaixo para importar:"
+                                    candidates = found
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isSearchingLyrics,
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isSearchingLyrics) "Buscando..." else "Buscar Letra Online (+ Karaokê)",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (searchStatus != null) {
+                    Text(text = searchStatus!!, color = AccentCyan, fontSize = 12.sp)
+                }
+
+                if (candidates.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0B1115))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        candidates.take(6).forEach { item ->
+                            Surface(
+                                onClick = {
+                                    lyrics = item.plainLyrics
+                                    syncedLines = item.syncedLines
+                                    if (artist.isBlank() && item.artist.isNotBlank()) {
+                                        artist = item.artist
+                                    }
+                                    candidates = emptyList()
+                                    searchStatus = if (item.hasSynced) {
+                                        "Importado com Karaokê Sincronizado (${item.artist})!"
+                                    } else {
+                                        "Letra importada (${item.artist})!"
+                                    }
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = CardElevated
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = item.title,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = item.artist,
+                                            color = TextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    BadgePill(
+                                        text = if (item.hasSynced) "Karaokê" else "Letra",
+                                        color = if (item.hasSynced) AccentGreen else AccentCyan
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                StageTextField(
+                    value = lyrics,
+                    onValueChange = { lyrics = it },
+                    label = "Letra / Cifra / Deixas",
+                    placeholder = "[Intro]\nEm  C  G  D\n\nCole ou edite a letra aqui...",
+                    singleLine = false,
+                    minLines = 4
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onDelete != null) {
+                        TextButton(onClick = onDelete) {
+                            Text("Excluir", color = AccentRed, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancelar", color = TextSecondary)
+                        }
+                        Button(
+                            onClick = {
+                                val parsedBpm = bpmText.toFloatOrNull()?.coerceIn(30f, 300f) ?: 120f
+                                onSave(
+                                    song.copy(
+                                        title = title.trim().ifBlank { "Música sem título" },
+                                        artist = artist.trim(),
+                                        bpm = parsedBpm,
+                                        keySignature = keySig.trim(),
+                                        spotifyUrl = spotifyUrl.trim(),
+                                        vsTrackId = selectedVsId,
+                                        linkedRecordingFileName = selectedRecFileName,
+                                        lyricsAndChords = lyrics,
+                                        syncedLines = syncedLines
+                                    )
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Salvar", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -5398,7 +5963,7 @@ private fun UpdateAvailableDialog(
 
 @Composable
 private fun ProfileAndBackupDialog(
-    profile: UserProfile,
+    profile: MusicianProfile,
     splashEnabled: Boolean,
     currentVersionName: String,
     isCheckingUpdate: Boolean,
@@ -5406,17 +5971,18 @@ private fun ProfileAndBackupDialog(
     onCheckForUpdates: () -> Unit,
     onToggleSplash: (Boolean) -> Unit,
     onDismiss: () -> Unit,
-    onSave: (UserProfile) -> Unit,
+    onSave: (MusicianProfile) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(profile.name) }
     var instrument by remember { mutableStateOf(profile.instrument) }
     var tuningNotes by remember { mutableStateOf(profile.tuningNotes) }
     var photoBase64 by remember { mutableStateOf(profile.photoBase64) }
 
-    val avatarPreview = remember(photoBase64) {
+    val previewBitmap = remember(photoBase64) {
         StageStudioExtensions.decodeBase64ToImageBitmap(photoBase64)
     }
 
@@ -5424,27 +5990,40 @@ private fun ProfileAndBackupDialog(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val encoded = StageStudioExtensions.encodeUriImageToBase64(context, uri)
-            if (encoded != null) {
-                photoBase64 = encoded
+            scope.launch {
+                val encoded = StageStudioExtensions.encodeAvatarToBase64(context, uri)
+                if (encoded != null) {
+                    photoBase64 = encoded
+                }
             }
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = CardDark,
             border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Perfil & Backup", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    text = "Perfil & Backup Completo",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -5458,153 +6037,172 @@ private fun ProfileAndBackupDialog(
                             .border(1.5.dp, AccentCyan, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (avatarPreview != null) {
+                        if (previewBitmap != null) {
                             Image(
-                                bitmap = avatarPreview,
+                                bitmap = previewBitmap,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Text("FOTO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("Foto", color = TextSecondary, fontSize = 12.sp)
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(
-                            onClick = { pickPhotoLauncher.launch("image/*") },
-                            border = BorderStroke(1.dp, AccentCyan),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text("Escolher Foto de Perfil", color = AccentCyan, fontSize = 12.sp)
-                        }
-                        if (photoBase64 != null) {
-                            Text(
-                                text = "Remover foto",
-                                color = AccentRed,
-                                fontSize = 11.sp,
-                                modifier = Modifier.clickable { photoBase64 = null }
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = { pickPhotoLauncher.launch("image/*") },
+                        border = BorderStroke(1.dp, AccentCyan),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Escolher Foto da Galeria", color = AccentCyan, fontSize = 12.sp)
                     }
                 }
 
-                OutlinedTextField(
+                StageTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Seu Nome (Opcional)") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Nome do Músico",
+                    placeholder = "Ex: Seu nome"
                 )
-                OutlinedTextField(
+                StageTextField(
                     value = instrument,
                     onValueChange = { instrument = it },
-                    label = { Text("Instrumento (ex: Bateria / Voz / Guitarra)") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Instrumento",
+                    placeholder = "Ex: Bateria, Guitarra, Voz"
                 )
-                OutlinedTextField(
+                StageTextField(
                     value = tuningNotes,
                     onValueChange = { tuningNotes = it },
-                    label = { Text("Notas de Afinação / Kit") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Notas de Afinação (opcional)",
+                    placeholder = "Ex: Caixa 196 Hz • Bumbo 60 Hz",
+                    singleLine = false,
+                    minLines = 2
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CardElevated)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Abertura Animada & Riff", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Exibir logo e som de guitarra ao abrir", color = TextSecondary, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Abertura Animada + Riff Rock",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Exibe vinheta rápida ao abrir o app",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = splashEnabled,
+                            onCheckedChange = onToggleSplash,
+                            colors = SwitchDefaults.colors(checkedTrackColor = AccentCyan)
+                        )
                     }
-                    Switch(
-                        checked = splashEnabled,
-                        onCheckedChange = onToggleSplash,
-                        colors = SwitchDefaults.colors(checkedThumbColor = AccentGreen, checkedTrackColor = AccentGreen.copy(alpha = 0.4f))
-                    )
                 }
 
-                HorizontalDivider(color = BorderSubtle)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Versão Instalada: v$currentVersionName",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = updateStatusMessage ?: "Atualizações diretas via GitHub Releases",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !isCheckingUpdate,
+                                border = BorderStroke(1.dp, AccentCyan),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = if (isCheckingUpdate) "Buscando..." else "Verificar",
+                                    color = AccentCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Atualização do App (v$currentVersionName)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        if (updateStatusMessage != null) {
-                            Text(updateStatusMessage, color = AccentCyan, fontSize = 11.sp)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onCheckForUpdates,
-                        enabled = !isCheckingUpdate,
-                        border = BorderStroke(1.dp, AccentGreen),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isCheckingUpdate) "..." else "Verificar", color = AccentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                HorizontalDivider(color = BorderSubtle)
-                Text("Backup Completo (.JSON)", color = TextSecondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onExportJson,
-                        border = BorderStroke(1.dp, AccentCyan),
+                        border = BorderStroke(1.dp, AccentGreen),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Exportar", color = AccentCyan, fontSize = 12.sp)
+                        Text("Exportar .JSON", color = AccentGreen, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = onImportJson,
-                        border = BorderStroke(1.dp, AccentGreen),
+                        border = BorderStroke(1.dp, AccentCyan),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Restaurar", color = AccentGreen, fontSize = 12.sp)
+                        Text("Restaurar .JSON", color = AccentCyan, fontSize = 12.sp)
                     }
                 }
+
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+
+                Text(
+                    text = "StageReaper Console • Created by Leandro Rodrigues",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
+                    TextButton(onClick = onDismiss) {
+                        Text("Fechar", color = TextSecondary)
+                    }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
                         onClick = {
                             onSave(
-                                UserProfile(
+                                profile.copy(
                                     name = name.trim(),
                                     instrument = instrument.trim(),
                                     tuningNotes = tuningNotes.trim(),
@@ -5612,7 +6210,8 @@ private fun ProfileAndBackupDialog(
                                 )
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("Salvar", fontWeight = FontWeight.Bold)
                     }
@@ -5629,72 +6228,229 @@ private fun BandsManagerDialog(
     onDismiss: () -> Unit,
     onSelectBand: (String) -> Unit,
     onCreateBand: (String, String?, String) -> Unit,
-    onUpdateBandLogo: (String, String?) -> Unit,
+    onUpdateBandLogo: (String, String) -> Unit,
     onUpdateBandPlaylist: (String, String) -> Unit,
     onDeleteBand: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var newBandName by remember { mutableStateOf("") }
     var newBandLogoBase64 by remember { mutableStateOf<String?>(null) }
     var newBandPlaylistUrl by remember { mutableStateOf("") }
-    var targetLogoBandId by remember { mutableStateOf<String?>(null) }
-    var editingPlaylistBandId by remember { mutableStateOf<String?>(null) }
-    var playlistDraft by remember { mutableStateOf("") }
+    var targetBandIdForLogo by remember { mutableStateOf<String?>(null) }
+
+    val activeBand = bands.firstOrNull { it.id == activeBandId }
+    var activePlaylistDraft by remember(activeBand?.id, activeBand?.spotifyPlaylistUrl) {
+        mutableStateOf(activeBand?.spotifyPlaylistUrl ?: "")
+    }
 
     val newLogoPreview = remember(newBandLogoBase64) {
         StageStudioExtensions.decodeBase64ToImageBitmap(newBandLogoBase64)
     }
 
-    val pickNewBandLogoLauncher = rememberLauncherForActivityResult(
+    val pickLogoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val encoded = StageStudioExtensions.encodeUriImageToBase64(context, uri)
-            if (encoded != null) {
-                newBandLogoBase64 = encoded
+            val targetId = targetBandIdForLogo
+            scope.launch {
+                val encoded = StageStudioExtensions.encodeAvatarToBase64(context, uri)
+                if (encoded != null) {
+                    if (targetId != null) {
+                        onUpdateBandLogo(targetId, encoded)
+                    } else {
+                        newBandLogoBase64 = encoded
+                    }
+                }
+                targetBandIdForLogo = null
             }
         }
     }
 
-    val pickExistingBandLogoLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        val bandId = targetLogoBandId
-        if (uri != null && bandId != null) {
-            val encoded = StageStudioExtensions.encodeUriImageToBase64(context, uri)
-            if (encoded != null) {
-                onUpdateBandLogo(bandId, encoded)
-            }
-        }
-        targetLogoBandId = null
-    }
-
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = CardDark,
             border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Minhas Bandas", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(
+                    text = "Minhas Bandas",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+
+                bands.forEach { band ->
+                    val isCurrent = band.id == activeBandId
+                    val logoBmp = remember(band.logoBase64) {
+                        StageStudioExtensions.decodeBase64ToImageBitmap(band.logoBase64)
+                    }
+                    Surface(
+                        onClick = { onSelectBand(band.id) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isCurrent) AccentGreen.copy(alpha = 0.18f) else CardElevated,
+                        border = BorderStroke(1.dp, if (isCurrent) AccentGreen else BorderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(CardDark)
+                                        .border(1.dp, if (isCurrent) AccentGreen else BorderSubtle, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (logoBmp != null) {
+                                        Image(
+                                            bitmap = logoBmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = band.name.take(2).uppercase(),
+                                            color = if (isCurrent) AccentGreen else TextSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Text(
+                                    text = band.name,
+                                    color = if (isCurrent) AccentGreen else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        targetBandIdForLogo = band.id
+                                        pickLogoLauncher.launch("image/*")
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = CardDark,
+                                    border = BorderStroke(1.dp, AccentCyan)
+                                ) {
+                                    Text(
+                                        text = if (band.logoBase64 == null) "+ Logo" else "Logo",
+                                        color = AccentCyan,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { onDeleteBand(band.id) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Remover",
+                                        tint = AccentRed,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (activeBand != null) {
+                    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+                    Text(
+                        text = "Playlist Spotify da Banda (${activeBand.name})",
+                        color = AccentGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Ao salvar o link de uma playlist pública, as músicas são importadas automaticamente para o Setlist.",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StageTextField(
+                            value = activePlaylistDraft,
+                            onValueChange = { activePlaylistDraft = it },
+                            label = "Link da Playlist / Álbum",
+                            placeholder = "https://open.spotify.com/playlist/...",
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = { onUpdateBandPlaylist(activeBand.id, activePlaylistDraft) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+
+                Text(
+                    text = "Criar Nova Banda",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
 
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(46.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(CardElevated)
-                            .border(1.dp, AccentGreen, RoundedCornerShape(10.dp))
-                            .clickable { pickNewBandLogoLauncher.launch("image/*") },
+                            .border(1.dp, AccentCyan, RoundedCornerShape(10.dp))
+                            .clickable {
+                                targetBandIdForLogo = null
+                                pickLogoLauncher.launch("image/*")
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         if (newLogoPreview != null) {
@@ -5705,210 +6461,49 @@ private fun BandsManagerDialog(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
-                            Text("LOGO", color = AccentGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("+Logo", color = AccentCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    OutlinedTextField(
+                    StageTextField(
                         value = newBandName,
                         onValueChange = { newBandName = it },
-                        placeholder = { Text("Nome da nova banda...") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentGreen,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
+                        label = "Nome da Banda",
+                        placeholder = "Digite o nome da banda",
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
-                        onClick = {
-                            if (newBandName.isNotBlank()) {
-                                onCreateBand(newBandName, newBandLogoBase64, newBandPlaylistUrl)
-                                newBandName = ""
-                                newBandLogoBase64 = null
-                                newBandPlaylistUrl = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Criar", fontWeight = FontWeight.Bold)
-                    }
                 }
 
-                OutlinedTextField(
+                StageTextField(
                     value = newBandPlaylistUrl,
                     onValueChange = { newBandPlaylistUrl = it },
-                    label = { Text("Link da Playlist Spotify da Banda (Opcional)", fontSize = 11.sp) },
-                    placeholder = { Text("https://open.spotify.com/playlist/...", fontSize = 11.sp) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentGreen,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Playlist Spotify da Banda (opcional)",
+                    placeholder = "https://open.spotify.com/playlist/..."
                 )
 
-                bands.forEach { band ->
-                    val selected = band.id == activeBandId
-                    val logoBmp = remember(band.logoBase64) {
-                        StageStudioExtensions.decodeBase64ToImageBitmap(band.logoBase64)
-                    }
-                    val isEditingPlaylist = editingPlaylistBandId == band.id
-
-                    Surface(
-                        onClick = { onSelectBand(band.id) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) CardElevated else BgDark,
-                        border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(CardDark)
-                                            .border(1.dp, AccentGreen.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (logoBmp != null) {
-                                            Image(
-                                                bitmap = logoBmp,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Text(
-                                                text = band.name.take(2).uppercase(),
-                                                color = AccentGreen,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column {
-                                        Text(
-                                            text = band.name,
-                                            color = if (selected) AccentGreen else TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.sp
-                                        )
-                                        Text(
-                                            text = "${band.songs.size} músicas • ${band.vsLibrary.size} VS",
-                                            color = TextSecondary,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Surface(
-                                        onClick = {
-                                            if (isEditingPlaylist) {
-                                                editingPlaylistBandId = null
-                                            } else {
-                                                editingPlaylistBandId = band.id
-                                                playlistDraft = band.spotifyPlaylistUrl
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (band.spotifyPlaylistUrl.isNotBlank()) AccentGreen.copy(alpha = 0.16f) else CardDark,
-                                        border = BorderStroke(1.dp, if (band.spotifyPlaylistUrl.isNotBlank()) AccentGreen else BorderSubtle)
-                                    ) {
-                                        Text(
-                                            text = "Spotify",
-                                            color = if (band.spotifyPlaylistUrl.isNotBlank()) AccentGreen else TextSecondary,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            targetLogoBandId = band.id
-                                            pickExistingBandLogoLauncher.launch("image/*")
-                                        },
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = CardDark,
-                                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.5f))
-                                    ) {
-                                        Text(
-                                            text = "Logo",
-                                            color = AccentCyan,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = { onDeleteBand(band.id) },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Remover banda", tint = AccentRed, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            if (isEditingPlaylist) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = playlistDraft,
-                                        onValueChange = { playlistDraft = it },
-                                        singleLine = true,
-                                        label = { Text("Link Playlist Spotify", fontSize = 11.sp) },
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedBorderColor = AccentGreen,
-                                            unfocusedBorderColor = BorderSubtle,
-                                            focusedTextColor = TextPrimary,
-                                            unfocusedTextColor = TextPrimary
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Button(
-                                        onClick = {
-                                            onUpdateBandPlaylist(band.id, playlistDraft)
-                                            editingPlaylistBandId = null
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                                    ) {
-                                        Text("OK", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-                                }
-                            }
+                Button(
+                    onClick = {
+                        if (newBandName.isNotBlank()) {
+                            onCreateBand(newBandName, newBandLogoBase64, newBandPlaylistUrl)
+                            newBandName = ""
+                            newBandLogoBase64 = null
+                            newBandPlaylistUrl = ""
                         }
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Criar Banda", fontWeight = FontWeight.Bold)
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("Fechar", color = TextSecondary) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Fechar", color = AccentCyan, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -5929,124 +6524,12 @@ private fun HardwareStatusDialog(
     onRescan: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val inRate = if (NativeAudioBridge.isLoaded) NativeAudioBridge.getInputSampleRate() else 0
-    val outRate = if (NativeAudioBridge.isLoaded) NativeAudioBridge.getOutputSampleRate() else 0
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Áudio & Hardware (Oboe C++)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onToggleInput,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (inputEnabled) AccentCyan else CardElevated,
-                            contentColor = if (inputEnabled) Color.Black else TextPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (inputEnabled) "Entrada: ON" else "Entrada: OFF", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-
-                    Button(
-                        onClick = onToggleOutput,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (outputEnabled) AccentGreen else AccentRed,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (outputEnabled) "Saída: ON" else "Saída: MUDO", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-
-                Text(
-                    text = "Stream Entrada: ${if (!inputEnabled) "Desligado" else if (isInStreamActive) "ATIVO ($inRate Hz)" else "Inativo — toque em Reescanear"}",
-                    color = if (!inputEnabled) TextSecondary else if (isInStreamActive) AccentCyan else AccentAmber,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Stream Saída: ${if (!outputEnabled) "Mutado" else if (isOutStreamActive) "ATIVO ($outRate Hz)" else "Inativo — toque em Reescanear"}",
-                    color = if (!outputEnabled) AccentRed else if (isOutStreamActive) AccentGreen else AccentAmber,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Text(
-                    text = if (hwStatus.isUsbConnected) "Interface USB: ${hwStatus.usbName}" else "Usando Microfone / Saída do Galaxy S25",
-                    color = if (hwStatus.isUsbConnected) AccentGreen else AccentAmber,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text("Rota Entrada: ${hwStatus.inputLabel}", color = TextPrimary, fontSize = 13.sp)
-                Text("Rota Saída: ${hwStatus.outputLabel}", color = TextPrimary, fontSize = 13.sp)
-                Text("Click: ${routeShortLabel(clickRouting)} | VS: ${routeShortLabel(vsRouting)}", color = TextSecondary, fontSize = 12.sp)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    OutlinedButton(
-                        onClick = onRescan,
-                        border = BorderStroke(1.dp, AccentCyan)
-                    ) {
-                        Text("Reescanear", color = AccentCyan)
-                    }
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
-                    ) {
-                        Text("OK", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
+    fun routeText(mode: Int): String = when (mode) {
+        NativeAudioBridge.ROUTE_LR -> "Estéreo (L + R)"
+        NativeAudioBridge.ROUTE_L -> "Canal Esquerdo (L)"
+        NativeAudioBridge.ROUTE_R -> "Canal Direito (R)"
+        else -> "Mudo"
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SongEditorDialog(
-    song: SetlistSong,
-    isNew: Boolean,
-    vsLibrary: List<VsTrackItem>,
-    recordings: List<File>,
-    recordingsMeta: List<RecordingMeta>,
-    onImportVs: () -> Unit,
-    onDismiss: () -> Unit,
-    onDelete: (() -> Unit)?,
-    onSave: (SetlistSong) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf(song.title) }
-    var artist by remember { mutableStateOf(song.artist) }
-    var bpmText by remember { mutableStateOf(song.bpm.toInt().toString()) }
-    var timeSigNum by remember { mutableIntStateOf(song.timeSigNum) }
-    var timeSigDen by remember { mutableIntStateOf(song.timeSigDen) }
-    var musicalKey by remember { mutableStateOf(song.musicalKey) }
-    var spotifyUrl by remember { mutableStateOf(song.spotifyUrl) }
-    var selectedVsId by remember(song.vsTrackId) { mutableStateOf(song.vsTrackId) }
-    var selectedRecFileName by remember(song.linkedRecordingFileName) { mutableStateOf(song.linkedRecordingFileName) }
-    var lyrics by remember { mutableStateOf(song.lyricsAndChords) }
-    var syncedLines by remember { mutableStateOf(song.syncedLines) }
-
-    val metaMap = remember(recordingsMeta) { recordingsMeta.associateBy { it.fileName } }
-
-    var isSearchingLyrics by remember { mutableStateOf(false) }
-    var lyricsCandidates by remember { mutableStateOf<List<OnlineLyricsCandidate>>(emptyList()) }
-    var lyricsStatusMsg by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -6057,376 +6540,114 @@ private fun SongEditorDialog(
             color = CardDark,
             border = BorderStroke(1.dp, BorderSubtle),
             modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.90f)
+                .fillMaxWidth()
+                .padding(16.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isNew) "Nova Música" else "Editar Música",
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
-                    )
-                    if (onDelete != null) {
-                        TextButton(onClick = onDelete) {
-                            Text("Excluir", color = AccentRed, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Nome da Música") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = "Fluxo de Áudio & Hardware",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
                 )
 
-                OutlinedTextField(
-                    value = artist,
-                    onValueChange = { artist = it },
-                    label = { Text("Artista / Banda Original") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = if (hwStatus.isUsbConnected) {
+                        "Interface USB detectada: ${hwStatus.usbName}"
+                    } else {
+                        "Modo Celular S25 (${hwStatus.outputLabel})"
+                    },
+                    color = if (hwStatus.isUsbConnected) AccentGreen else TextSecondary,
+                    fontSize = 12.sp
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = bpmText,
-                        onValueChange = { bpmText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("BPM") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentCyan,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = musicalKey,
-                        onValueChange = { musicalKey = it },
-                        label = { Text("Tom (ex: Am)") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentCyan,
-                            unfocusedBorderColor = BorderSubtle,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
                 ) {
-                    Text("Compasso:", color = TextSecondary, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(2 to 4, 3 to 4, 4 to 4, 5 to 4, 6 to 8, 7 to 8).forEach { (n, d) ->
-                            val selected = timeSigNum == n && timeSigDen == d
-                            Surface(
-                                onClick = { timeSigNum = n; timeSigDen = d },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selected) AccentCyan else CardElevated
-                            ) {
-                                Text(
-                                    text = "$n/$d",
-                                    color = if (selected) Color.Black else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = spotifyUrl,
-                    onValueChange = { spotifyUrl = it },
-                    label = { Text("Link da Música no Spotify (Opcional)") },
-                    placeholder = { Text("https://open.spotify.com/track/...", fontSize = 11.sp) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentGreen,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Backing Track / VS:", color = TextSecondary, fontSize = 13.sp)
-                    OutlinedButton(
-                        onClick = onImportVs,
-                        border = BorderStroke(1.dp, AccentCyan),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("+ Importar Áudio", color = AccentCyan, fontSize = 11.sp)
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        onClick = { selectedVsId = null },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selectedVsId == null) AccentCyan else CardElevated
-                    ) {
-                        Text(
-                            text = "Sem VS",
-                            color = if (selectedVsId == null) Color.Black else TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
-                    }
-                    vsLibrary.forEach { vs ->
-                        val selected = selectedVsId == vs.id
-                        Surface(
-                            onClick = {
-                                selectedVsId = vs.id
-                                selectedRecFileName = null
-                            },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (selected) AccentGreen else CardElevated
-                        ) {
-                            Text(
-                                text = vs.title,
-                                color = if (selected) Color.Black else TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (recordings.isNotEmpty()) {
-                    Text("Ou vincular Gravação WAV:", color = TextSecondary, fontSize = 13.sp)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            onClick = { selectedRecFileName = null },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (selectedRecFileName == null) AccentCyan else CardElevated
-                        ) {
-                            Text(
-                                text = "Nenhuma REC",
-                                color = if (selectedRecFileName == null) Color.Black else TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                        recordings.forEach { recFile ->
-                            val selected = selectedRecFileName == recFile.name
-                            val label = metaMap[recFile.name]?.customTitle?.takeIf { it.isNotBlank() }
-                                ?: recFile.nameWithoutExtension
-                            Surface(
-                                onClick = {
-                                    selectedRecFileName = recFile.name
-                                    selectedVsId = null
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentAmber else CardElevated
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) Color.Black else TextPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Letra & Deixas:", color = TextSecondary, fontSize = 13.sp)
-                    Button(
-                        onClick = {
-                            if (title.isNotBlank()) {
-                                isSearchingLyrics = true
-                                lyricsStatusMsg = null
-                                scope.launch {
-                                    when (val res = StageStudioExtensions.searchOnlineLyrics(title, artist)) {
-                                        is LyricsSearchResult.Error -> {
-                                            lyricsStatusMsg = res.message
-                                            lyricsCandidates = emptyList()
-                                        }
-                                        is LyricsSearchResult.Success -> {
-                                            lyricsCandidates = res.candidates
-                                            lyricsStatusMsg = "Toque em uma opção abaixo:"
-                                        }
-                                    }
-                                    isSearchingLyrics = false
-                                }
-                            }
-                        },
-                        enabled = !isSearchingLyrics && title.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = if (isSearchingLyrics) "Buscando..." else "Buscar Letra Online",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-
-                if (lyricsStatusMsg != null) {
-                    Text(lyricsStatusMsg!!, color = AccentAmber, fontSize = 11.sp)
-                }
-
-                if (lyricsCandidates.isNotEmpty()) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(BgDark)
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        lyricsCandidates.forEach { cand ->
-                            val parsedLrc = StageParsers.parseLrc(cand.syncedLyrics)
-                            Surface(
-                                onClick = {
-                                    if (parsedLrc.isNotEmpty()) {
-                                        syncedLines = parsedLrc
-                                        lyrics = parsedLrc.joinToString("\n") { it.text }
-                                    } else {
-                                        syncedLines = emptyList()
-                                        lyrics = cand.plainLyrics
-                                    }
-                                    if (artist.isBlank()) artist = cand.artistName
-                                    lyricsCandidates = emptyList()
-                                    lyricsStatusMsg = if (parsedLrc.isNotEmpty()) {
-                                        "Letra Karaokê sincronizada aplicada!"
-                                    } else {
-                                        "Letra aplicada!"
-                                    }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("1. ENTRADA (VU, Afinador, Gravar)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Origem: ${hwStatus.usbName.takeIf { hwStatus.isUsbConnected } ?: hwStatus.inputLabel}", color = TextPrimary, fontSize = 13.sp)
+                            Text(
+                                text = if (isInStreamActive) {
+                                    "Stream ativo (${NativeAudioBridge.getInputSampleRate()} Hz)"
+                                } else {
+                                    "Stream parado — toque em Reescanear"
                                 },
-                                shape = RoundedCornerShape(6.dp),
-                                color = CardElevated
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${cand.trackName} - ${cand.artistName}",
-                                        color = TextPrimary,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (parsedLrc.isNotEmpty()) {
-                                        MiniBadge("Karaokê LRC", AccentGreen)
-                                    }
-                                }
-                            }
+                                color = if (isInStreamActive) AccentGreen else AccentAmber,
+                                fontSize = 11.sp
+                            )
                         }
+                        Switch(
+                            checked = inputEnabled,
+                            onCheckedChange = { onToggleInput() },
+                            colors = SwitchDefaults.colors(checkedTrackColor = AccentCyan)
+                        )
                     }
                 }
 
-                OutlinedTextField(
-                    value = lyrics,
-                    onValueChange = {
-                        lyrics = it
-                        if (syncedLines.isNotEmpty()) {
-                            val newRawLines = it.lines()
-                            if (newRawLines.size == syncedLines.size) {
-                                syncedLines = syncedLines.mapIndexed { idx, oldLine ->
-                                    oldLine.copy(text = newRawLines[idx])
-                                }
-                            } else {
-                                syncedLines = emptyList()
-                            }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("2. SAÍDA DO APP (Cabo Y / Fone)", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("Destino: ${hwStatus.usbName.takeIf { hwStatus.isUsbConnected } ?: hwStatus.outputLabel}", color = TextPrimary, fontSize = 13.sp)
+                            Text(
+                                text = if (isOutStreamActive) {
+                                    "Click: ${routeText(clickRouting)} • VS: ${routeText(vsRouting)}"
+                                } else {
+                                    "Saída parada — toque em Reescanear"
+                                },
+                                color = if (isOutStreamActive) TextSecondary else AccentAmber,
+                                fontSize = 11.sp
+                            )
                         }
-                    },
-                    label = { Text("Letra / Cifra / Estrutura ([Intro], [Refrão], etc.)") },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp)
-                )
+                        Switch(
+                            checked = outputEnabled,
+                            onCheckedChange = { onToggleOutput() },
+                            colors = SwitchDefaults.colors(checkedTrackColor = AccentGreen)
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    TextButton(onClick = onDismiss) {
+                        Text("Fechar", color = TextSecondary)
+                    }
                     Button(
-                        onClick = {
-                            val parsedBpm = (bpmText.toFloatOrNull() ?: 120f).coerceIn(30f, 300f)
-                            onSave(
-                                song.copy(
-                                    title = title.trim().ifBlank { "Nova Música" },
-                                    artist = artist.trim(),
-                                    bpm = parsedBpm,
-                                    timeSigNum = timeSigNum,
-                                    timeSigDen = timeSigDen,
-                                    musicalKey = musicalKey.trim(),
-                                    spotifyUrl = spotifyUrl.trim(),
-                                    vsTrackId = selectedVsId,
-                                    linkedRecordingFileName = selectedRecFileName,
-                                    lyricsAndChords = lyrics,
-                                    syncedLines = syncedLines
-                                )
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)
+                        onClick = onRescan,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Salvar Música", fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reescanear Hardware", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -6434,17 +6655,25 @@ private fun SongEditorDialog(
     }
 }
 
+// ============================================================================
+// COMPONENTES REUTILIZÁVEIS DE INTERFACE
+// ============================================================================
+
 @Composable
 private fun ConsoleCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(CardDark)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        content = content
-    )
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = CardDark,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -6457,8 +6686,8 @@ private fun SubmenuPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = if (active) activeColor.copy(alpha = 0.2f) else CardElevated,
+        shape = RoundedCornerShape(6.dp),
+        color = if (active) activeColor.copy(alpha = 0.22f) else CardElevated,
         border = BorderStroke(1.dp, if (active) activeColor else BorderSubtle)
     ) {
         Row(
@@ -6470,11 +6699,9 @@ private fun SubmenuPill(
                 color = if (active) activeColor else TextPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
+                maxLines = 1
             )
             if (showArrow) {
-                Spacer(modifier = Modifier.width(3.dp))
                 Icon(
                     imageVector = if (active) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
@@ -6487,31 +6714,14 @@ private fun SubmenuPill(
 }
 
 @Composable
-private fun SmallSquareButton(label: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = CardElevated,
-        border = BorderStroke(1.dp, BorderSubtle)
-    ) {
-        Box(
-            modifier = Modifier.size(36.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(label, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        }
-    }
-}
-
-@Composable
 private fun RoutingSelectorRow(
     label: String,
     selectedMode: Int,
     onSelectMode: (Int) -> Unit
 ) {
     val options = listOf(
-        NativeAudioBridge.ROUTE_L to "L (Esq)",
-        NativeAudioBridge.ROUTE_R to "R (Dir)",
+        NativeAudioBridge.ROUTE_L to "L",
+        NativeAudioBridge.ROUTE_R to "R",
         NativeAudioBridge.ROUTE_LR to "L+R",
         NativeAudioBridge.ROUTE_MUTE to "Mudo"
     )
@@ -6520,22 +6730,33 @@ private fun RoutingSelectorRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = TextSecondary, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            options.forEach { (mode, title) ->
+        Text(text = label, color = TextSecondary, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (mode, text) ->
                 val selected = selectedMode == mode
                 Surface(
                     onClick = { onSelectMode(mode) },
                     shape = RoundedCornerShape(6.dp),
-                    color = if (selected) AccentCyan else CardElevated,
-                    border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                    color = when {
+                        selected && mode == NativeAudioBridge.ROUTE_MUTE -> AccentRed
+                        selected -> AccentCyan
+                        else -> CardElevated
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            selected && mode == NativeAudioBridge.ROUTE_MUTE -> AccentRed
+                            selected -> AccentCyan
+                            else -> BorderSubtle
+                        }
+                    )
                 ) {
                     Text(
-                        text = title,
+                        text = text,
                         color = if (selected) Color.Black else TextPrimary,
-                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -6544,86 +6765,81 @@ private fun RoutingSelectorRow(
 }
 
 @Composable
-private fun VolumeSliderRow(
+private fun MixerSliderRow(
     label: String,
+    valueText: String,
     value: Float,
-    color: Color,
-    onChange: (Float) -> Unit
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onValueChange: (Float) -> Unit
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(96.dp))
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = label, color = TextPrimary, fontSize = 13.sp)
+            Text(text = valueText, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        }
         Slider(
             value = value,
-            onValueChange = onChange,
-            valueRange = 0f..1.4f,
-            colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = "${(value * 100).toInt()}%",
-            color = TextPrimary,
-            fontSize = 12.sp,
-            modifier = Modifier.width(42.dp),
-            textAlign = TextAlign.End
-        )
-    }
-}
-
-@Composable
-private fun DbSliderRow(
-    label: String,
-    valueDb: Float,
-    range: ClosedFloatingPointRange<Float>,
-    color: Color,
-    onChange: (Float) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(96.dp))
-        Slider(
-            value = valueDb,
-            onValueChange = onChange,
+            onValueChange = onValueChange,
             valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color),
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = String.format(Locale.US, "%+.0fdB", valueDb),
-            color = TextPrimary,
-            fontSize = 12.sp,
-            modifier = Modifier.width(44.dp),
-            textAlign = TextAlign.End
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
         )
     }
 }
 
 @Composable
-private fun ToggleChip(
-    label: String,
-    active: Boolean,
-    color: Color,
-    onClick: () -> Unit
+private fun DynamicsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(text = title, color = if (checked) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(text = subtitle, color = TextSecondary, fontSize = 11.sp)
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = AccentGreen)
+        )
+    }
+}
+
+@Composable
+private fun SmallSquareButton(text: String, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
-        color = if (active) color.copy(alpha = 0.2f) else CardElevated,
-        border = BorderStroke(1.dp, if (active) color else BorderSubtle)
+        color = CardElevated,
+        border = BorderStroke(1.dp, BorderSubtle)
     ) {
         Text(
-            text = label,
-            color = if (active) color else TextSecondary,
-            fontSize = 11.sp,
+            text = text,
+            color = TextPrimary,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            fontSize = 14.sp,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
 }
 
 @Composable
-private fun MiniBadge(text: String, color: Color) {
+private fun BadgePill(text: String, color: Color) {
     Surface(
-        shape = RoundedCornerShape(4.dp),
-        color = color.copy(alpha = 0.16f)
+        shape = RoundedCornerShape(6.dp),
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
     ) {
         Text(
             text = text,
@@ -6632,54 +6848,168 @@ private fun MiniBadge(text: String, color: Color) {
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
         )
     }
 }
 
 @Composable
+private fun StageTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    singleLine: Boolean = true,
+    minLines: Int = 1
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 12.sp) },
+        placeholder = { Text(placeholder, color = TextSecondary.copy(alpha = 0.6f), fontSize = 13.sp) },
+        singleLine = singleLine,
+        minLines = minLines,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AccentGreen,
+            unfocusedBorderColor = BorderSubtle,
+            focusedLabelColor = AccentGreen,
+            unfocusedLabelColor = TextSecondary,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    )
+}
+
+@Composable
 private fun StageBottomNavBar(
     selectedIndex: Int,
-    compact: Boolean,
+    compact: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
-    val tabs = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo")
+    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo")
     Surface(
         color = CardDark,
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, BorderSubtle)
     ) {
-        Column {
-            HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = if (compact) 4.dp else 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                tabs.forEachIndexed { idx, label ->
-                    val selected = idx == selectedIndex
-                    Surface(
-                        onClick = { onSelectTab(idx) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) AccentCyan.copy(alpha = 0.18f) else Color.Transparent,
-                        border = BorderStroke(1.dp, if (selected) AccentCyan else Color.Transparent),
-                        modifier = Modifier.weight(1f)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(vertical = if (compact) 3.dp else 6.dp, horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEachIndexed { idx, label ->
+                val selected = selectedIndex == idx
+                val tint = if (selected) AccentCyan else TextSecondary
+                if (compact) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { onSelectTab(idx) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            color = tint,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onSelectTab(idx) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         Box(
-                            modifier = Modifier.padding(vertical = if (compact) 6.dp else 8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = label,
-                                color = if (selected) AccentCyan else TextSecondary,
-                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                fontSize = if (compact) 11.sp else 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                when (idx) {
+                                    0 -> {
+                                        val path = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.25f, size.height * 0.15f)
+                                            lineTo(size.width * 0.85f, size.height * 0.5f)
+                                            lineTo(size.width * 0.25f, size.height * 0.85f)
+                                            close()
+                                        }
+                                        drawPath(path, color = tint)
+                                    }
+                                    1 -> {
+                                        val xs = listOf(0.25f, 0.5f, 0.75f)
+                                        val knobs = listOf(0.35f, 0.7f, 0.45f)
+                                        xs.forEachIndexed { i, xFrac ->
+                                            val x = size.width * xFrac
+                                            drawLine(tint, Offset(x, size.height * 0.15f), Offset(x, size.height * 0.85f), strokeWidth = 2.dp.toPx())
+                                            drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, size.height * knobs[i]))
+                                        }
+                                    }
+                                    2 -> {
+                                        listOf(0.28f, 0.5f, 0.72f).forEach { yFrac ->
+                                            val y = size.height * yFrac
+                                            drawLine(tint, Offset(size.width * 0.2f, y), Offset(size.width * 0.85f, y), strokeWidth = 2.dp.toPx())
+                                        }
+                                    }
+                                    3 -> {
+                                        drawArc(
+                                            color = tint,
+                                            startAngle = 180f,
+                                            sweepAngle = 180f,
+                                            useCenter = false,
+                                            style = Stroke(width = 2.dp.toPx())
+                                        )
+                                        drawLine(
+                                            tint,
+                                            Offset(size.width * 0.5f, size.height * 0.75f),
+                                            Offset(size.width * 0.65f, size.height * 0.3f),
+                                            strokeWidth = 2.dp.toPx()
+                                        )
+                                    }
+                                    4 -> {
+                                        drawCircle(
+                                            color = if (selected) AccentRed else tint,
+                                            radius = size.minDimension * 0.32f
+                                        )
+                                    }
+                                    5 -> {
+                                        drawRoundRect(
+                                            color = tint,
+                                            topLeft = Offset(size.width * 0.12f, size.height * 0.22f),
+                                            size = Size(size.width * 0.52f, size.height * 0.56f),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
+                                        )
+                                        val camPath = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.66f, size.height * 0.36f)
+                                            lineTo(size.width * 0.90f, size.height * 0.24f)
+                                            lineTo(size.width * 0.90f, size.height * 0.76f)
+                                            lineTo(size.width * 0.66f, size.height * 0.64f)
+                                            close()
+                                        }
+                                        drawPath(camPath, color = tint)
+                                    }
+                                }
+                            }
                         }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = label,
+                            color = tint,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
