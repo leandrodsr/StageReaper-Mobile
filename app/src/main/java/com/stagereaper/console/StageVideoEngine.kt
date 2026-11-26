@@ -13,7 +13,6 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
-import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.MediaCodec
@@ -44,8 +43,9 @@ import java.nio.ByteOrder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class StageVideoItem(
@@ -74,15 +74,16 @@ data class VideoRecordingConfig(
 class StageVideoController(private val context: Context) {
 
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-    private val sessionExecutor = Executors.newSingleThreadExecutor()
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
+    private var cameraExecutor: Executor? = null
 
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
     private var activeSurfaceTexture: SurfaceTexture? = null
     private var activePreviewSize: Size = Size(1280, 720)
+    private var cachedCharacteristics: CameraCharacteristics? = null
 
     private var currentLens: CameraLensDescriptor? = null
     private var desiredWidth: Int = 1920
@@ -118,8 +119,11 @@ class StageVideoController(private val context: Context) {
 
     private fun ensureCameraThread() {
         if (cameraThread == null || cameraThread?.isAlive != true) {
-            cameraThread = HandlerThread("StageCameraThread").apply { start() }
-            cameraHandler = Handler(cameraThread!!.looper)
+            val thread = HandlerThread("StageCameraThread").apply { start() }
+            val handler = Handler(thread.looper)
+            cameraThread = thread
+            cameraHandler = handler
+            cameraExecutor = Executor { command -> handler.post(command) }
         }
     }
 
@@ -159,6 +163,7 @@ class StageVideoController(private val context: Context) {
             onError?.invoke("Falha ao ler características da câmera: ${e.message}")
             return
         }
+        cachedCharacteristics = chars
 
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val rawPreviewSizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
@@ -274,12 +279,12 @@ class StageVideoController(private val context: Context) {
         }
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && cameraExecutor != null) {
                 val configs = targets.map { OutputConfiguration(it) }
                 val sessionConfig = SessionConfiguration(
                     SessionConfiguration.SESSION_REGULAR,
                     configs,
-                    sessionExecutor,
+                    cameraExecutor!!,
                     callback
                 )
                 device.createCaptureSession(sessionConfig)
@@ -290,6 +295,21 @@ class StageVideoController(private val context: Context) {
         } catch (e: Exception) {
             onError?.invoke("Erro ao iniciar sessão da câmera: ${e.message}")
         }
+    }
+
+    private fun pickBestSupportedFpsRange(desiredFps: Int): Range<Int>? {
+        val chars = cachedCharacteristics ?: return null
+        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
+        if (ranges.isEmpty()) return null
+
+        // 1. Prioriza faixa fixa exata [30, 30] ou [60, 60] para evitar quedas de FPS em ambiente interno
+        ranges.firstOrNull { it.lower == desiredFps && it.upper == desiredFps }?.let { return it }
+
+        // 2. Faixa com teto exato e maior piso suportado
+        ranges.filter { it.upper == desiredFps }.maxByOrNull { it.lower }?.let { return it }
+
+        // 3. Faixa mais próxima suportada pelo hardware do S25
+        return ranges.minByOrNull { abs(it.upper - desiredFps) * 10 - it.lower }
     }
 
     private fun updateRepeatingRequest(recordSurface: Surface? = encoderInputSurface) {
@@ -313,6 +333,7 @@ class StageVideoController(private val context: Context) {
                 }
 
                 set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+                // Mantém foco contínuo suave sem disparos bruscos de motor VCM
                 set(
                     CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
@@ -356,16 +377,15 @@ class StageVideoController(private val context: Context) {
                     )
                 }
 
-                val safeFps = targetFps.coerceIn(24, 60)
-                val minFps = if (safeFps >= 50) 30 else minOf(24, safeFps)
-                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(minFps, safeFps))
+                pickBestSupportedFpsRange(targetFps)?.let { fpsRange ->
+                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+                }
 
                 val safeZoom = currentZoomRatio.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     set(CaptureRequest.CONTROL_ZOOM_RATIO, safeZoom)
                 } else if (safeZoom > 1.0f) {
-                    val chars = cameraManager.getCameraCharacteristics(lens.cameraId)
-                    val activeRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                    val activeRect = cachedCharacteristics?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
                     if (activeRect != null) {
                         val cropW = (activeRect.width() / safeZoom).roundToInt()
                         val cropH = (activeRect.height() / safeZoom).roundToInt()
@@ -405,50 +425,6 @@ class StageVideoController(private val context: Context) {
         if (!lens.hasFlash || lens.isFront) return
         isTorchOn = enabled
         updateRepeatingRequest()
-    }
-
-    fun triggerTapFocus(normX: Float, normY: Float) {
-        val device = cameraDevice ?: return
-        val session = captureSession ?: return
-        val pSurface = previewSurface ?: return
-        val lens = currentLens ?: return
-        if (lens.maxAfRegions <= 0 && lens.maxAeRegions <= 0) return
-
-        try {
-            val chars = cameraManager.getCameraCharacteristics(lens.cameraId)
-            val sensorRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
-
-            val cx = (normX.coerceIn(0f, 1f) * sensorRect.width()).roundToInt()
-            val cy = (normY.coerceIn(0f, 1f) * sensorRect.height()).roundToInt()
-            val halfSize = (minOf(sensorRect.width(), sensorRect.height()) * 0.08f).roundToInt()
-
-            val meteringRect = Rect(
-                (cx - halfSize).coerceIn(0, sensorRect.width() - 1),
-                (cy - halfSize).coerceIn(0, sensorRect.height() - 1),
-                (cx + halfSize).coerceIn(1, sensorRect.width()),
-                (cy + halfSize).coerceIn(1, sensorRect.height())
-            )
-            val region = MeteringRectangle(meteringRect, MeteringRectangle.METERING_WEIGHT_MAX - 1)
-
-            val builder = device.createCaptureRequest(
-                if (isRecordingFlag.get()) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
-            ).apply {
-                addTarget(pSurface)
-                val recSurface = encoderInputSurface
-                if (recSurface != null && recSurface.isValid) addTarget(recSurface)
-
-                if (lens.maxAfRegions > 0) {
-                    set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
-                    set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
-                }
-                if (lens.maxAeRegions > 0) {
-                    set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
-                }
-            }
-            session.capture(builder.build(), null, cameraHandler)
-        } catch (_: Exception) {
-        }
     }
 
     fun startRecording(
@@ -609,6 +585,8 @@ class StageVideoController(private val context: Context) {
         videoDrainThread = Thread({
             val bufferInfo = MediaCodec.BufferInfo()
             val encoder = videoEncoder ?: return@Thread
+            var firstVideoPtsUs = -1L
+            var lastVideoPtsUs = -1L
 
             while (true) {
                 val outIdx = try {
@@ -627,6 +605,17 @@ class StageVideoController(private val context: Context) {
                 } else if (outIdx >= 0) {
                     val encodedData = encoder.getOutputBuffer(outIdx)
                     if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
+                        // Zera o relógio do sensor no primeiro quadro para bater 100% com o áudio (evita duração gigante e imagem travada)
+                        if (firstVideoPtsUs < 0L) {
+                            firstVideoPtsUs = bufferInfo.presentationTimeUs
+                        }
+                        var normalizedPtsUs = (bufferInfo.presentationTimeUs - firstVideoPtsUs).coerceAtLeast(0L)
+                        if (normalizedPtsUs <= lastVideoPtsUs) {
+                            normalizedPtsUs = lastVideoPtsUs + 1L
+                        }
+                        lastVideoPtsUs = normalizedPtsUs
+                        bufferInfo.presentationTimeUs = normalizedPtsUs
+
                         synchronized(muxerLock) {
                             if (muxerStarted.get() && videoTrackIndex >= 0) {
                                 encodedData.position(bufferInfo.offset)
@@ -900,6 +889,7 @@ class StageVideoController(private val context: Context) {
         }
         cameraThread = null
         cameraHandler = null
+        cameraExecutor = null
     }
 
     private fun computeOrientationHint(
