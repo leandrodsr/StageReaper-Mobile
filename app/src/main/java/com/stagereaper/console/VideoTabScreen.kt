@@ -6,11 +6,12 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -103,6 +104,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,6 +113,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -143,16 +147,18 @@ fun VideoTabScreen(
     defaultIncludeClick: Boolean = false,
     defaultStereo: Boolean = true,
     onEnableInput: () -> Unit = {},
+    onStopClickAndVs: () -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
     onVideoRecordingStateChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                    PackageManager.PERMISSION_GRANTED
+                PackageManager.PERMISSION_GRANTED
         )
     }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -186,7 +192,7 @@ fun VideoTabScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Libere o acesso à câmera para gravar vídeos em até 4K 60fps usando o áudio processado da Joyo Momix / XR12 e o VS do StageReaper.",
+                    text = "Libere o acesso à câmera para gravar vídeos usando o áudio processado da Joyo Momix / XR12 e o VS do StageReaper.",
                     color = VidTextSecondary,
                     fontSize = 13.sp
                 )
@@ -223,6 +229,10 @@ fun VideoTabScreen(
     var useHevcCodec by remember { mutableStateOf(hardwareProfile.supportsHevcEncoder) }
     var stabilizationEnabled by remember { mutableStateOf(true) }
 
+    // Submenus recolhíveis para manter a tela limpa
+    var showAudioMenu by remember { mutableStateOf(false) }
+    var showCameraMenu by remember { mutableStateOf(false) }
+
     // Controles de câmera ao vivo
     var zoomRatio by remember { mutableFloatStateOf(1.0f) }
     var evStep by remember { mutableIntStateOf(0) }
@@ -234,7 +244,6 @@ fun VideoTabScreen(
     var stageDimmerMode by remember { mutableStateOf(false) }
     var tallyCornerOnly by remember { mutableStateOf(false) }
 
-    // Retículo de toque para foco
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
 
     // Fontes de áudio do StageReaper
@@ -250,12 +259,10 @@ fun VideoTabScreen(
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var liveInputDb by remember { mutableFloatStateOf(-96f) }
 
-    // Preview TextureView e dimensões do sensor
     var activeTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
     var previewBufferW by remember { mutableIntStateOf(1280) }
     var previewBufferH by remember { mutableIntStateOf(720) }
 
-    // Galeria e Mini Player
     var savedVideos by remember { mutableStateOf<List<StageVideoItem>>(emptyList()) }
     var latestThumb by remember { mutableStateOf<ImageBitmap?>(null) }
     var showLibraryDrawer by remember { mutableStateOf(false) }
@@ -264,7 +271,6 @@ fun VideoTabScreen(
     var renameTarget by remember { mutableStateOf<StageVideoItem?>(null) }
     var renameInputText by remember { mutableStateOf("") }
 
-    // Carrega lista inicial de vídeos e miniatura mais recente
     LaunchedEffect(Unit) {
         val list = StageVideoLibraryHelper.listSavedVideos(context)
         savedVideos = list
@@ -273,25 +279,47 @@ fun VideoTabScreen(
         }
     }
 
-    // Medidor VU ao vivo blindado
     LaunchedEffect(Unit) {
         while (isActive) {
             runCatching {
                 liveInputDb = NativeAudioBridge.getInputLevelDb()
             }
-            delay(65L)
+            delay(90L)
         }
     }
 
-    // Esconde retículo de foco após 1.6s
     LaunchedEffect(focusTapOffset) {
         if (focusTapOffset != null) {
-            delay(1600L)
+            delay(1500L)
             focusTapOffset = null
         }
     }
 
-    // Callbacks do controlador de câmera
+    DisposableEffect(lifecycleOwner, videoController) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    if (isRecording) {
+                        isRecording = false
+                        onVideoRecordingStateChanged(false)
+                        elapsedSec = 0
+                    }
+                    videoController.pauseForBackground()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!isRecording && activeTexture != null) {
+                        videoController.resumeFromBackground(activeTexture)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DisposableEffect(videoController) {
         videoController.onPreviewReady = { w, h, _, _ ->
             previewBufferW = w
@@ -301,6 +329,9 @@ fun VideoTabScreen(
             statusBanner = msg
             onStatusMessage(msg)
         }
+        videoController.onStopClickAndVs = {
+            onStopClickAndVs()
+        }
         onDispose {
             if (videoController.isRecording()) {
                 onVideoRecordingStateChanged(false)
@@ -309,7 +340,6 @@ fun VideoTabScreen(
         }
     }
 
-    // Abre ou reconfigura câmera sempre que lente, resolução, FPS ou estabilização mudarem
     LaunchedEffect(selectedLens, selectedResolution, selectedFps, stabilizationEnabled, activeTexture) {
         val lens = selectedLens ?: return@LaunchedEffect
         val tex = activeTexture ?: return@LaunchedEffect
@@ -329,7 +359,6 @@ fun VideoTabScreen(
         }
     }
 
-    // Animação da borda Tally vermelha ao gravar
     val infiniteTransition = rememberInfiniteTransition(label = "tallyPulse")
     val tallyAlpha by infiniteTransition.animateFloat(
         initialValue = 0.30f,
@@ -376,7 +405,8 @@ fun VideoTabScreen(
                 onEnableInput()
             }
 
-            // Pausa o Mini Player se estiver tocando para não vazar áudio
+            showAudioMenu = false
+            showCameraMenu = false
             activePlayerVideo = null
             isMiniPlayerFullscreen = false
 
@@ -419,14 +449,25 @@ fun VideoTabScreen(
         }
     }
 
+    val currentLensObj = selectedLens
+    val activeCodecLabel = if (useHevcCodec && hardwareProfile.supportsHevcEncoder) "HEVC" else "H.264"
+    val estimatedRateMbPerMin = remember(selectedResolution, selectedFps, useHevcCodec, hardwareProfile.supportsHevcEncoder, stereoAudio, saveSeparateWav) {
+        estimateMbPerMinute(
+            width = selectedResolution.width,
+            height = selectedResolution.height,
+            fps = selectedFps,
+            useHevc = useHevcCodec && hardwareProfile.supportsHevcEncoder,
+            stereo = stereoAudio,
+            saveSeparateWav = saveSeparateWav
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        val currentLensObj = selectedLens
-
-        // 1. VISOR DA CÂMERA (COM PINÇA PARA ZOOM E TOQUE PARA FOCO)
+        // 1. VISOR DA CÂMERA
         if (currentLensObj != null) {
             Box(
                 modifier = Modifier
@@ -493,13 +534,13 @@ fun VideoTabScreen(
                         .fillMaxWidth()
                         .aspectRatio(previewRatio)
                         .graphicsLayer {
-                            // Espelha apenas o preview da frontal (o vídeo gravado sai na orientação real)
                             scaleX = if (currentLensObj.isFront) -1f else 1f
                         }
                 )
             }
         }
-        // 2. GUIAS DE ENQUADRAMENTO (GRADE 3x3 OU GUIA VERTICAL 9:16 REELS)
+
+        // 2. GUIAS DE ENQUADRAMENTO
         if (framingGuide != FramingGuideMode.NONE) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val guideColor = Color.White.copy(alpha = 0.34f)
@@ -537,7 +578,7 @@ fun VideoTabScreen(
             )
         }
 
-        // 4. MODO TELA PALCO (ESCURECE O VISOR DURANTE GRAVAÇÕES LONGAS)
+        // 4. MODO TELA PALCO
         if (stageDimmerMode) {
             Box(
                 modifier = Modifier
@@ -571,7 +612,7 @@ fun VideoTabScreen(
             }
         }
 
-        // 5. HUD DE STREAMING / CINEMA (OCULTÁVEL PELO BOTÃO OLHO)
+        // 5. HUD LIMPO COM SUBMENUS RECOLHÍVEIS
         if (!hideHud && !stageDimmerMode) {
             Column(
                 modifier = Modifier
@@ -579,65 +620,36 @@ fun VideoTabScreen(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // --- TOPO DO HUD: RESOLUÇÃO, FPS, CODEC, TIMER E VU ---
+                // --- TOPO: RESUMO COMPACTO, CRONÔMETRO/ESTIMATIVA E BOTÕES ---
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Pílula de Resolução + FPS + Codec
+                        // Resumo compacto (toca para abrir submenu de Câmera)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(VidHudPill)
-                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                .background(if (showCameraMenu) VidCyan.copy(alpha = 0.18f) else VidHudPill)
+                                .border(1.dp, if (showCameraMenu) VidCyan else VidBorder, RoundedCornerShape(10.dp))
+                                .clickable(enabled = !isRecording) {
+                                    showCameraMenu = !showCameraMenu
+                                    if (showCameraMenu) showAudioMenu = false
+                                }
                                 .padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = selectedResolution.shortBadge,
-                                color = VidCyan,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable(enabled = !isRecording) {
-                                    val list = currentLensObj?.resolutions.orEmpty()
-                                    if (list.isNotEmpty()) {
-                                        val idx = list.indexOfFirst { it.shortBadge == selectedResolution.shortBadge }
-                                        selectedResolution = list[(idx + 1) % list.size]
-                                    }
-                                }
-                            )
-                            Text("•", color = VidTextSecondary, fontSize = 11.sp)
-                            Text(
-                                text = "${selectedFps}FPS",
-                                color = VidTextPrimary,
+                                text = "${selectedResolution.shortBadge} • ${selectedFps}fps • $activeCodecLabel",
+                                color = if (showCameraMenu) VidCyan else VidTextPrimary,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                modifier = Modifier.clickable(enabled = !isRecording) {
-                                    val fpsOpts = selectedResolution.supportedFps
-                                    if (fpsOpts.isNotEmpty()) {
-                                        val idx = fpsOpts.indexOf(selectedFps)
-                                        selectedFps = fpsOpts[(idx + 1) % fpsOpts.size]
-                                    }
-                                }
+                                fontSize = 11.sp
                             )
-                            if (hardwareProfile.supportsHevcEncoder) {
-                                Text("•", color = VidTextSecondary, fontSize = 11.sp)
-                                Text(
-                                    text = if (useHevcCodec) "HEVC" else "H.264",
-                                    color = if (useHevcCodec) VidGreen else VidTextSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.clickable(enabled = !isRecording) {
-                                        useHevcCodec = !useHevcCodec
-                                    }
-                                )
-                            }
                         }
 
-                        // Cronômetro REC Central
+                        // Cronômetro REC
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -662,7 +674,7 @@ fun VideoTabScreen(
                             )
                         }
 
-                        // Botões Rápidos: Tela Palco + Ocultar HUD
+                        // Palco + Ocultar HUD
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 color = VidHudPill,
@@ -696,7 +708,27 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Música ativa do Setlist no HUD (se houver)
+                    // Estimativa pela qualidade durante a gravação (ou resumo discreto)
+                    if (isRecording) {
+                        val estMb = ((elapsedSec / 60f) * estimatedRateMbPerMin).roundToInt()
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(VidHudPill)
+                                .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "Est. ~%.0f MB/min • ~%d MB", estimatedRateMbPerMin, estMb),
+                                color = VidAmber,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+
                     if (!activeSongTitle.isNullOrBlank()) {
                         Row(
                             modifier = Modifier
@@ -718,7 +750,7 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Segunda linha do topo: Medidor VU de Áudio + Ferramentas de Imagem
+                    // Linha compacta: VU + gatilhos de submenus Áudio e Câmera
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -742,7 +774,7 @@ fun VideoTabScreen(
                             Text("ÁUDIO", color = VidCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Box(
                                 modifier = Modifier
-                                    .width(74.dp)
+                                    .width(64.dp)
                                     .height(7.dp)
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(Color(0xFF1C2733))
@@ -762,75 +794,215 @@ fun VideoTabScreen(
                             )
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            HudIconPill(
-                                active = aeAfLocked,
-                                activeColor = VidAmber,
-                                onClick = {
-                                    aeAfLocked = !aeAfLocked
-                                    videoController.setAeAfLocked(aeAfLocked)
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (aeAfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                                    contentDescription = "Travar Luz/Foco",
-                                    tint = if (aeAfLocked) VidAmber else VidTextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             HudTextPill(
-                                text = if (evStep == 0) "EV" else String.format(Locale.US, "%+d", evStep),
-                                active = showEvSlider || evStep != 0,
-                                activeColor = VidCyan,
-                                onClick = { showEvSlider = !showEvSlider }
+                                text = if (showAudioMenu) "Fechar Áudio" else "Fontes Áudio",
+                                active = showAudioMenu || includeInput || includeVs || includeClick,
+                                activeColor = VidGreen,
+                                onClick = {
+                                    showAudioMenu = !showAudioMenu
+                                    if (showAudioMenu) showCameraMenu = false
+                                }
                             )
-
-                            HudIconPill(
-                                active = framingGuide != FramingGuideMode.NONE,
+                            HudTextPill(
+                                text = if (showCameraMenu) "Fechar Pro" else "Ajustes Pro",
+                                active = showCameraMenu || aeAfLocked || evStep != 0 || framingGuide != FramingGuideMode.NONE,
                                 activeColor = VidCyan,
                                 onClick = {
-                                    val next = (framingGuide.ordinal + 1) % FramingGuideMode.entries.size
-                                    framingGuide = FramingGuideMode.entries[next]
+                                    showCameraMenu = !showCameraMenu
+                                    if (showCameraMenu) showAudioMenu = false
                                 }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.GridOn,
-                                    contentDescription = "Guias",
-                                    tint = if (framingGuide != FramingGuideMode.NONE) VidCyan else VidTextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
+                            )
+                        }
+                    }
 
+                    // SUBMENU RECOLHÍVEL: FONTES DE ÁUDIO
+                    AnimatedVisibility(visible = showAudioMenu) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VidCardDark)
+                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                .horizontalScroll(rememberScrollState())
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             HudTextPill(
-                                text = "OIS",
-                                active = stabilizationEnabled,
+                                text = if (includeInput) "✓ Entrada" else "Entrada",
+                                active = includeInput,
                                 activeColor = VidGreen,
                                 enabled = !isRecording,
-                                onClick = { stabilizationEnabled = !stabilizationEnabled }
+                                onClick = { includeInput = !includeInput }
                             )
+                            HudTextPill(
+                                text = if (includeVs) "✓ VS" else "VS",
+                                active = includeVs,
+                                activeColor = VidCyan,
+                                enabled = !isRecording,
+                                onClick = { includeVs = !includeVs }
+                            )
+                            HudTextPill(
+                                text = if (includeClick) "✓ Click" else "Click",
+                                active = includeClick,
+                                activeColor = VidAmber,
+                                enabled = !isRecording,
+                                onClick = { includeClick = !includeClick }
+                            )
+                            HudTextPill(
+                                text = if (stereoAudio) "Estéreo" else "Mono",
+                                active = stereoAudio,
+                                activeColor = VidCyan,
+                                enabled = !isRecording,
+                                onClick = { stereoAudio = !stereoAudio }
+                            )
+                            HudTextPill(
+                                text = if (saveSeparateWav) "+WAV" else "Só MP4",
+                                active = saveSeparateWav,
+                                activeColor = VidGreen,
+                                enabled = !isRecording,
+                                onClick = { saveSeparateWav = !saveSeparateWav }
+                            )
+                        }
+                    }
 
-                            if (currentLensObj?.hasFlash == true && !currentLensObj.isFront) {
+                    // SUBMENU RECOLHÍVEL: AJUSTES PRO DE CÂMERA & QUALIDADE
+                    AnimatedVisibility(visible = showCameraMenu) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(VidCardDark)
+                                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                HudTextPill(
+                                    text = selectedResolution.shortBadge,
+                                    active = true,
+                                    activeColor = VidCyan,
+                                    enabled = !isRecording,
+                                    onClick = {
+                                        val list = currentLensObj?.resolutions.orEmpty()
+                                        if (list.isNotEmpty()) {
+                                            val idx = list.indexOfFirst { it.shortBadge == selectedResolution.shortBadge }
+                                            selectedResolution = list[(idx + 1) % list.size]
+                                        }
+                                    }
+                                )
+                                HudTextPill(
+                                    text = "${selectedFps}FPS",
+                                    active = selectedFps >= 50,
+                                    activeColor = VidGreen,
+                                    enabled = !isRecording,
+                                    onClick = {
+                                        val fpsOpts = selectedResolution.supportedFps
+                                        if (fpsOpts.isNotEmpty()) {
+                                            val idx = fpsOpts.indexOf(selectedFps)
+                                            selectedFps = fpsOpts[(idx + 1) % fpsOpts.size]
+                                        }
+                                    }
+                                )
+                                if (hardwareProfile.supportsHevcEncoder) {
+                                    HudTextPill(
+                                        text = activeCodecLabel,
+                                        active = useHevcCodec,
+                                        activeColor = VidGreen,
+                                        enabled = !isRecording,
+                                        onClick = { useHevcCodec = !useHevcCodec }
+                                    )
+                                }
+                                HudTextPill(
+                                    text = "OIS",
+                                    active = stabilizationEnabled,
+                                    activeColor = VidGreen,
+                                    enabled = !isRecording,
+                                    onClick = { stabilizationEnabled = !stabilizationEnabled }
+                                )
                                 HudIconPill(
-                                    active = torchEnabled,
+                                    active = aeAfLocked,
                                     activeColor = VidAmber,
                                     onClick = {
-                                        torchEnabled = !torchEnabled
-                                        videoController.setTorchEnabled(torchEnabled)
+                                        aeAfLocked = !aeAfLocked
+                                        videoController.setAeAfLocked(aeAfLocked)
                                     }
                                 ) {
                                     Icon(
-                                        imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                                        contentDescription = "Lanterna",
-                                        tint = if (torchEnabled) VidAmber else VidTextPrimary,
+                                        imageVector = if (aeAfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                                        contentDescription = "Travar Luz/Foco",
+                                        tint = if (aeAfLocked) VidAmber else VidTextPrimary,
                                         modifier = Modifier.size(15.dp)
                                     )
+                                }
+                                HudTextPill(
+                                    text = if (evStep == 0) "EV" else String.format(Locale.US, "%+d", evStep),
+                                    active = showEvSlider || evStep != 0,
+                                    activeColor = VidCyan,
+                                    onClick = { showEvSlider = !showEvSlider }
+                                )
+                                HudIconPill(
+                                    active = framingGuide != FramingGuideMode.NONE,
+                                    activeColor = VidCyan,
+                                    onClick = {
+                                        val next = (framingGuide.ordinal + 1) % FramingGuideMode.entries.size
+                                        framingGuide = FramingGuideMode.entries[next]
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.GridOn,
+                                        contentDescription = "Guias",
+                                        tint = if (framingGuide != FramingGuideMode.NONE) VidCyan else VidTextPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                if (currentLensObj?.hasFlash == true && !currentLensObj.isFront) {
+                                    HudIconPill(
+                                        active = torchEnabled,
+                                        activeColor = VidAmber,
+                                        onClick = {
+                                            torchEnabled = !torchEnabled
+                                            videoController.setTorchEnabled(torchEnabled)
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                            contentDescription = "Lanterna",
+                                            tint = if (torchEnabled) VidAmber else VidTextPrimary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (hardwareProfile.lenses.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    hardwareProfile.lenses.forEach { lens ->
+                                        val active = lens.cameraId == currentLensObj?.cameraId
+                                        HudTextPill(
+                                            text = lens.shortLabel,
+                                            active = active,
+                                            activeColor = VidCyan,
+                                            enabled = !isRecording,
+                                            onClick = { selectedLens = lens }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Slider de Exposição (EV) expansível
+                    // Slider EV expansível
                     AnimatedVisibility(visible = showEvSlider && currentLensObj != null) {
                         currentLensObj?.let { lens ->
                             Row(
@@ -870,7 +1042,7 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Banner de status/aviso se houver
+                    // Banner de status/aviso
                     statusBanner?.let { msg ->
                         Row(
                             modifier = Modifier
@@ -895,7 +1067,7 @@ fun VideoTabScreen(
                     }
                 }
 
-                // --- BASE DO HUD: ZOOM, LENTES, FONTES DE ÁUDIO E BOTÃO REC ---
+                // --- BASE: ZOOM ESSENCIAL + GALERIA / REC / TROCAR LENTE ---
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -940,73 +1112,6 @@ fun VideoTabScreen(
                                     )
                                 }
                             }
-                        }
-                    }
-
-                    if (hardwareProfile.lenses.size > 1) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                hardwareProfile.lenses.forEach { lens ->
-                                    val active = lens.cameraId == currentLensObj?.cameraId
-                                    HudTextPill(
-                                        text = lens.shortLabel,
-                                        active = active,
-                                        activeColor = VidCyan,
-                                        enabled = !isRecording,
-                                        onClick = { selectedLens = lens }
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            HudTextPill(
-                                text = if (includeInput) "✓ Entrada" else "Entrada",
-                                active = includeInput,
-                                activeColor = VidGreen,
-                                enabled = !isRecording,
-                                onClick = { includeInput = !includeInput }
-                            )
-                            HudTextPill(
-                                text = if (includeVs) "✓ VS" else "VS",
-                                active = includeVs,
-                                activeColor = VidCyan,
-                                enabled = !isRecording,
-                                onClick = { includeVs = !includeVs }
-                            )
-                            HudTextPill(
-                                text = if (includeClick) "✓ Click" else "Click",
-                                active = includeClick,
-                                activeColor = VidAmber,
-                                enabled = !isRecording,
-                                onClick = { includeClick = !includeClick }
-                            )
-                            HudTextPill(
-                                text = if (stereoAudio) "Estéreo" else "Mono",
-                                active = stereoAudio,
-                                activeColor = VidCyan,
-                                enabled = !isRecording,
-                                onClick = { stereoAudio = !stereoAudio }
-                            )
-                            HudTextPill(
-                                text = if (saveSeparateWav) "+WAV" else "Só MP4",
-                                active = saveSeparateWav,
-                                activeColor = VidGreen,
-                                enabled = !isRecording,
-                                onClick = { saveSeparateWav = !saveSeparateWav }
-                            )
                         }
                     }
 
@@ -1398,7 +1503,7 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                                     val durStr = if (item.durationMs > 0L) {
                                         StageStudioExtensions.formatDurationMs(item.durationMs.toInt())
                                     } else {
-                                        "MP4"
+                                        "00:00"
                                     }
                                     Text(
                                         text = String.format(Locale.US, "%s • %.1f MB", durStr, sizeMb),
@@ -1434,20 +1539,53 @@ private fun EmbeddedStageMiniPlayer(
     onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-    var isPlaying by remember(item.uri) { mutableStateOf(true) }
+    val context = LocalContext.current
+    var mediaPlayer by remember(item.uri) { mutableStateOf<MediaPlayer?>(null) }
+    var playerSurface by remember(item.uri) { mutableStateOf<Surface?>(null) }
+    var isPlaying by remember(item.uri) { mutableStateOf(false) }
     var currentPosMs by remember(item.uri) { mutableIntStateOf(0) }
     var durationMs by remember(item.uri) { mutableIntStateOf(item.durationMs.toInt().coerceAtLeast(1)) }
 
+    DisposableEffect(item.uri) {
+        val mp = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .build()
+            )
+            setDataSource(context, item.uri)
+            setOnPreparedListener { prepared ->
+                durationMs = prepared.duration.coerceAtLeast(1)
+                playerSurface?.let { prepared.setSurface(it) }
+                prepared.start()
+                isPlaying = true
+            }
+            setOnCompletionListener {
+                isPlaying = false
+                currentPosMs = durationMs
+            }
+            prepareAsync()
+        }
+        mediaPlayer = mp
+        onDispose {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+            mediaPlayer = null
+            playerSurface?.release()
+            playerSurface = null
+        }
+    }
+
     LaunchedEffect(item.uri, isPlaying) {
         while (isActive) {
-            val vv = videoViewRef
-            if (vv != null) {
+            val mp = mediaPlayer
+            if (mp != null) {
                 runCatching {
-                    val d = vv.duration
+                    val d = mp.duration
                     if (d > 0) durationMs = d
-                    currentPosMs = vv.currentPosition
-                    isPlaying = vv.isPlaying
+                    currentPosMs = mp.currentPosition
+                    isPlaying = mp.isPlaying
                 }
             }
             delay(250L)
@@ -1473,25 +1611,42 @@ private fun EmbeddedStageMiniPlayer(
             contentAlignment = Alignment.Center
         ) {
             AndroidView(
+                key = item.uri,
                 factory = { ctx ->
-                    VideoView(ctx).apply {
+                    TextureView(ctx).apply {
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                        setVideoURI(item.uri)
-                        setOnPreparedListener { mp ->
-                            durationMs = mp.duration.coerceAtLeast(1)
-                            start()
-                            isPlaying = true
+                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(
+                                surface: SurfaceTexture,
+                                width: Int,
+                                height: Int
+                            ) {
+                                val s = Surface(surface)
+                                playerSurface = s
+                                runCatching { mediaPlayer?.setSurface(s) }
+                            }
+
+                            override fun onSurfaceTextureSizeChanged(
+                                surface: SurfaceTexture,
+                                width: Int,
+                                height: Int
+                            ) {
+                            }
+
+                            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                runCatching { mediaPlayer?.setSurface(null) }
+                                playerSurface?.release()
+                                playerSurface = null
+                                return true
+                            }
+
+                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                            }
                         }
-                        setOnCompletionListener {
-                            isPlaying = false
-                        }
-                    }.also { videoViewRef = it }
-                },
-                update = { vv ->
-                    videoViewRef = vv
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -1542,7 +1697,7 @@ private fun EmbeddedStageMiniPlayer(
                 value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
                 onValueChange = { target ->
                     currentPosMs = target.roundToInt()
-                    runCatching { videoViewRef?.seekTo(currentPosMs) }
+                    runCatching { mediaPlayer?.seekTo(currentPosMs) }
                 },
                 valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
                 modifier = Modifier.height(26.dp),
@@ -1569,7 +1724,7 @@ private fun EmbeddedStageMiniPlayer(
                     IconButton(
                         onClick = {
                             val next = (currentPosMs - 10_000).coerceAtLeast(0)
-                            runCatching { videoViewRef?.seekTo(next) }
+                            runCatching { mediaPlayer?.seekTo(next) }
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
@@ -1577,12 +1732,12 @@ private fun EmbeddedStageMiniPlayer(
                     }
                     IconButton(
                         onClick = {
-                            val vv = videoViewRef ?: return@IconButton
-                            if (vv.isPlaying) {
-                                vv.pause()
+                            val mp = mediaPlayer ?: return@IconButton
+                            if (mp.isPlaying) {
+                                mp.pause()
                                 isPlaying = false
                             } else {
-                                vv.start()
+                                mp.start()
                                 isPlaying = true
                             }
                         },
@@ -1599,7 +1754,7 @@ private fun EmbeddedStageMiniPlayer(
                     IconButton(
                         onClick = {
                             val next = (currentPosMs + 10_000).coerceAtMost(durationMs)
-                            runCatching { videoViewRef?.seekTo(next) }
+                            runCatching { mediaPlayer?.seekTo(next) }
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
@@ -1656,6 +1811,32 @@ private fun HudIconPill(
             content()
         }
     }
+}
+
+private fun estimateMbPerMinute(
+    width: Int,
+    height: Int,
+    fps: Int,
+    useHevc: Boolean,
+    stereo: Boolean,
+    saveSeparateWav: Boolean
+): Float {
+    val pixels = width * height
+    val baseMbps = when {
+        pixels >= 3840 * 2160 -> if (fps >= 50) 48f else 32f
+        pixels >= 1920 * 1080 -> if (fps >= 50) 20f else 14f
+        else -> if (fps >= 50) 10f else 7f
+    }
+    val videoMbps = if (useHevc) baseMbps * 0.72f else baseMbps
+    val audioMbps = 0.32f
+    val videoMbPerMin = ((videoMbps + audioMbps) * 60f) / 8f
+    val wavMbPerMin = if (saveSeparateWav) {
+        val channels = if (stereo) 2 else 1
+        (48_000f * channels * 2f * 60f) / (1024f * 1024f)
+    } else {
+        0f
+    }
+    return videoMbPerMin + wavMbPerMin
 }
 
 private fun formatVideoTimer(totalSec: Int): String {
