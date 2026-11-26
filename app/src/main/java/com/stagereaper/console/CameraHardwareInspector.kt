@@ -5,7 +5,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
-import android.media.MediaCodecInfo
+import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -64,8 +64,9 @@ data class CameraLensDescriptor(
         val pool = sameRatio.ifEmpty {
             rawPreviewSizes.filter { it.width <= 1920 && it.height <= 1080 }.ifEmpty { rawPreviewSizes }
         }
-        return pool.minByOrNull { abs(it.width - minOf(targetWidth, 1920)) + abs(it.height - minOf(targetHeight, 1080)) }
-            ?: Size(1280, 720)
+        return pool.minByOrNull {
+            abs(it.width - minOf(targetWidth, 1920)) + abs(it.height - minOf(targetHeight, 1080))
+        } ?: Size(1280, 720)
     }
 }
 
@@ -94,7 +95,6 @@ object CameraHardwareInspector {
             emptyList()
         }
 
-        // Primeiro identifica as câmeras lógicas principais (Traseira e Frontal)
         var backPrimaryFocal = 0f
         for (id in ids) {
             val chars = try {
@@ -177,6 +177,7 @@ object CameraHardwareInspector {
 
             val resolutions = buildVideoResolutions(
                 candidateSizes = candidateSizes,
+                recorderSizes = recorderSizes,
                 aeFpsRanges = aeFpsRanges,
                 highSpeedSizes = highSpeedSizes,
                 map = map
@@ -191,7 +192,6 @@ object CameraHardwareInspector {
                 aperture = aperture
             )
 
-            // Evita duplicar sensores auxiliares idênticos
             val signature = "${facing}_${isLogicalMulti}_${shortLabel}"
             if (!seenSignatures.add(signature)) continue
 
@@ -221,7 +221,6 @@ object CameraHardwareInspector {
             )
         }
 
-        // Ordena: Traseira Multi-Cam primeiro, depois lentes físicas (0.6x, 1x, 3x), depois Frontal
         val sorted = result.sortedWith(
             compareBy<CameraLensDescriptor>(
                 { it.isFront },
@@ -305,9 +304,10 @@ object CameraHardwareInspector {
 
     private fun buildVideoResolutions(
         candidateSizes: List<Size>,
+        recorderSizes: List<Size>,
         aeFpsRanges: List<Range<Int>>,
         highSpeedSizes: List<Size>,
-        map: android.hardware.camera2.params.StreamConfigurationMap
+        map: StreamConfigurationMap
     ): List<VideoResolutionOption> {
         val targets = listOf(
             Triple(3840, 2160, "4K UHD" to "4K"),
@@ -323,13 +323,26 @@ object CameraHardwareInspector {
         for ((w, h, labels) in targets) {
             val exactMatch = candidateSizes.firstOrNull { it.width == w && it.height == h } ?: continue
 
-            val has60Standard = maxStandardFps >= 60
+            val minFrameDurationNs = try {
+                val targetForDuration = recorderSizes.firstOrNull { it.width == w && it.height == h } ?: exactMatch
+                map.getOutputMinFrameDuration(MediaRecorder::class.java, targetForDuration)
+            } catch (_: Exception) {
+                0L
+            }
+
+            val maxSustainableFps = if (minFrameDurationNs > 0L) {
+                (1_000_000_000.0 / minFrameDurationNs.toDouble()).toInt()
+            } else {
+                maxStandardFps
+            }
+
+            val has60Standard = maxStandardFps >= 60 && maxSustainableFps >= 58
             val has60HighSpeed = highSpeedSizes.any { it.width == w && it.height == h } &&
-                    (try {
-                        map.getHighSpeedVideoFpsRangesFor(exactMatch)?.any { it.upper >= 60 } == true
-                    } catch (_: Exception) {
-                        false
-                    })
+                (try {
+                    map.getHighSpeedVideoFpsRangesFor(exactMatch)?.any { it.upper >= 60 } == true
+                } catch (_: Exception) {
+                    false
+                })
 
             val fpsList = buildList {
                 if (has24) add(24)
@@ -348,7 +361,6 @@ object CameraHardwareInspector {
             )
         }
 
-        // Fallback se o sensor usar proporção diferente das 3 padrões
         if (options.isEmpty()) {
             val fallback = candidateSizes
                 .filter { it.width in 640..3840 && it.height in 480..2160 }
@@ -371,7 +383,7 @@ object CameraHardwareInspector {
 
     private fun checkHevcHardwareSupport(): Boolean {
         return try {
-            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val list = MediaCodecList(MediaCodecList.ALL_CODECS)
             list.codecInfos.any { info ->
                 info.isEncoder && info.supportedTypes.any {
                     it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true)
