@@ -5,7 +5,9 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Matrix
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -30,6 +32,7 @@ import android.provider.MediaStore
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import android.view.TextureView
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.FileProvider
@@ -46,6 +49,7 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 data class StageVideoItem(
@@ -71,6 +75,77 @@ data class VideoRecordingConfig(
     val stabilizationEnabled: Boolean
 )
 
+object StageVideoPrefs {
+    private const val PREFS_NAME = "stagereaper_video_prefs"
+
+    fun loadLensId(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString("lens_id", null)
+
+    fun loadResWidth(context: Context, fallback: Int): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("res_w", fallback)
+
+    fun loadResHeight(context: Context, fallback: Int): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("res_h", fallback)
+
+    fun loadFps(context: Context, fallback: Int): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("fps", fallback)
+
+    fun loadHevc(context: Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("hevc", fallback)
+
+    fun loadStabilization(context: Context, fallback: Boolean = true): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("ois", fallback)
+
+    fun loadIncludeInput(context: Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("inc_input", fallback)
+
+    fun loadIncludeVs(context: Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("inc_vs", fallback)
+
+    fun loadIncludeClick(context: Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("inc_click", fallback)
+
+    fun loadStereo(context: Context, fallback: Boolean): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("stereo", fallback)
+
+    fun loadSaveWav(context: Context, fallback: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("save_wav", fallback)
+
+    fun loadTallyCornerOnly(context: Context, fallback: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("tally_corner", fallback)
+
+    fun saveAll(
+        context: Context,
+        lensId: String?,
+        resW: Int,
+        resH: Int,
+        fps: Int,
+        hevc: Boolean,
+        ois: Boolean,
+        incInput: Boolean,
+        incVs: Boolean,
+        incClick: Boolean,
+        stereo: Boolean,
+        saveWav: Boolean,
+        tallyCornerOnly: Boolean
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("lens_id", lensId)
+            .putInt("res_w", resW)
+            .putInt("res_h", resH)
+            .putInt("fps", fps)
+            .putBoolean("hevc", hevc)
+            .putBoolean("ois", ois)
+            .putBoolean("inc_input", incInput)
+            .putBoolean("inc_vs", incVs)
+            .putBoolean("inc_click", incClick)
+            .putBoolean("stereo", stereo)
+            .putBoolean("save_wav", saveWav)
+            .putBoolean("tally_corner", tallyCornerOnly)
+            .apply()
+    }
+}
+
 class StageVideoController(private val context: Context) {
 
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -82,7 +157,7 @@ class StageVideoController(private val context: Context) {
     private var captureSession: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
     private var activeSurfaceTexture: SurfaceTexture? = null
-    private var activePreviewSize: Size = Size(1280, 720)
+    private var activePreviewSize: Size = Size(1920, 1080)
     private var cachedCharacteristics: CameraCharacteristics? = null
 
     private var currentLens: CameraLensDescriptor? = null
@@ -127,7 +202,59 @@ class StageVideoController(private val context: Context) {
         }
     }
 
+    private fun isSurfaceTextureValid(tex: SurfaceTexture?): Boolean {
+        if (tex == null) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            !tex.isReleased
+        } else {
+            true
+        }
+    }
+
     fun isRecording(): Boolean = isRecordingFlag.get()
+
+    /**
+     * Aplica matriz de rotação e escala sem distorção no TextureView conforme a rotação da tela (em pé ou deitado).
+     */
+    fun applyPreviewTransform(textureView: TextureView, viewWidth: Int, viewHeight: Int, displayRotation: Int) {
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val bufW = activePreviewSize.width.toFloat().coerceAtLeast(1f)
+        val bufH = activePreviewSize.height.toFloat().coerceAtLeast(1f)
+
+        val matrix = Matrix()
+        val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
+        val bufferRect = RectF(0f, 0f, bufH, bufW)
+        val centerX = viewRect.centerX()
+        val centerY = viewRect.centerY()
+
+        if (displayRotation == Surface.ROTATION_90 || displayRotation == Surface.ROTATION_270) {
+            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
+            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+            val scale = max(
+                viewHeight.toFloat() / bufH,
+                viewWidth.toFloat() / bufW
+            )
+            matrix.postScale(scale, scale, centerX, centerY)
+            matrix.postRotate((90 * (displayRotation - 2)).toFloat(), centerX, centerY)
+        } else {
+            // Modo retrato (0° ou 180°): mantém proporção real centralizada (letterbox/fit sem achatar)
+            val rotatedBufW = bufH
+            val rotatedBufH = bufW
+            val scaleX = rotatedBufW / viewWidth.toFloat()
+            val scaleY = rotatedBufH / viewHeight.toFloat()
+            val maxRatio = max(scaleX, scaleY)
+            matrix.setScale(scaleX / maxRatio, scaleY / maxRatio, centerX, centerY)
+            if (displayRotation == Surface.ROTATION_180) {
+                matrix.postRotate(180f, centerX, centerY)
+            }
+        }
+
+        if (currentLens?.isFront == true) {
+            matrix.postScale(-1f, 1f, centerX, centerY)
+        }
+
+        textureView.setTransform(matrix)
+    }
 
     @SuppressLint("MissingPermission")
     fun openCamera(
@@ -139,6 +266,7 @@ class StageVideoController(private val context: Context) {
         stabilization: Boolean
     ) {
         if (isRecordingFlag.get()) return
+        if (!isSurfaceTextureValid(surfaceTexture)) return
         ensureCameraThread()
 
         val previousId = currentLens?.cameraId
@@ -169,17 +297,33 @@ class StageVideoController(private val context: Context) {
         val rawPreviewSizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         activePreviewSize = lens.pickBestPreviewSize(desiredWidth, desiredHeight, rawPreviewSizes)
 
-        surfaceTexture.setDefaultBufferSize(activePreviewSize.width, activePreviewSize.height)
-        previewSurface?.release()
-        previewSurface = Surface(surfaceTexture)
-
         closeCameraOnly()
+        try {
+            previewSurface?.release()
+        } catch (_: Exception) {
+        }
+        previewSurface = null
+
+        if (!isSurfaceTextureValid(surfaceTexture)) return
+        try {
+            surfaceTexture.setDefaultBufferSize(activePreviewSize.width, activePreviewSize.height)
+            previewSurface = Surface(surfaceTexture)
+        } catch (_: Exception) {
+            return
+        }
 
         try {
             cameraManager.openCamera(
                 lens.cameraId,
                 object : CameraDevice.StateCallback() {
                     override fun onOpened(camera: CameraDevice) {
+                        if (!isSurfaceTextureValid(activeSurfaceTexture)) {
+                            try {
+                                camera.close()
+                            } catch (_: Exception) {
+                            }
+                            return
+                        }
                         cameraDevice = camera
                         createSession(recordSurface = null)
                         onPreviewReady?.invoke(
@@ -214,6 +358,20 @@ class StageVideoController(private val context: Context) {
         }
     }
 
+    fun onSurfaceDestroyed(destroyedSurface: SurfaceTexture) {
+        if (activeSurfaceTexture == destroyedSurface) {
+            activeSurfaceTexture = null
+        }
+        if (!isRecordingFlag.get()) {
+            closeCameraOnly()
+            try {
+                previewSurface?.release()
+            } catch (_: Exception) {
+            }
+            previewSurface = null
+        }
+    }
+
     fun pauseForBackground() {
         if (isRecordingFlag.get()) {
             stopRecording {}
@@ -229,12 +387,13 @@ class StageVideoController(private val context: Context) {
 
     fun resumeFromBackground(surfaceTexture: SurfaceTexture?) {
         val lens = currentLens ?: return
-        val tex = surfaceTexture ?: activeSurfaceTexture ?: return
+        val tex = surfaceTexture ?: activeSurfaceTexture
+        if (!isSurfaceTextureValid(tex)) return
         if (!pausedByLifecycle && cameraDevice != null && captureSession != null) return
         pausedByLifecycle = false
         openCamera(
             lens = lens,
-            surfaceTexture = tex,
+            surfaceTexture = tex!!,
             desiredWidth = desiredWidth,
             desiredHeight = desiredHeight,
             fps = targetFps,
@@ -245,7 +404,7 @@ class StageVideoController(private val context: Context) {
     private fun createSession(recordSurface: Surface?) {
         val device = cameraDevice ?: return
         val pSurface = previewSurface ?: return
-        if (!pSurface.isValid) return
+        if (!pSurface.isValid || !isSurfaceTextureValid(activeSurfaceTexture)) return
 
         try {
             captureSession?.close()
@@ -262,7 +421,7 @@ class StageVideoController(private val context: Context) {
 
         val callback = object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(session: CameraCaptureSession) {
-                if (cameraDevice == null) {
+                if (cameraDevice == null || !pSurface.isValid) {
                     try {
                         session.close()
                     } catch (_: Exception) {
@@ -293,7 +452,9 @@ class StageVideoController(private val context: Context) {
                 device.createCaptureSession(targets, callback, cameraHandler)
             }
         } catch (e: Exception) {
-            onError?.invoke("Erro ao iniciar sessão da câmera: ${e.message}")
+            if (e.message?.contains("abandoned", ignoreCase = true) != true) {
+                onError?.invoke("Erro ao iniciar sessão da câmera: ${e.message}")
+            }
         }
     }
 
@@ -302,13 +463,8 @@ class StageVideoController(private val context: Context) {
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
         if (ranges.isEmpty()) return null
 
-        // 1. Prioriza faixa fixa exata [30, 30] ou [60, 60] para evitar quedas de FPS em ambiente interno
         ranges.firstOrNull { it.lower == desiredFps && it.upper == desiredFps }?.let { return it }
-
-        // 2. Faixa com teto exato e maior piso suportado
         ranges.filter { it.upper == desiredFps }.maxByOrNull { it.lower }?.let { return it }
-
-        // 3. Faixa mais próxima suportada pelo hardware do S25
         return ranges.minByOrNull { abs(it.upper - desiredFps) * 10 - it.lower }
     }
 
@@ -333,7 +489,6 @@ class StageVideoController(private val context: Context) {
                 }
 
                 set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                // Mantém foco contínuo suave sem disparos bruscos de motor VCM
                 set(
                     CaptureRequest.CONTROL_AF_MODE,
                     CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
@@ -437,7 +592,7 @@ class StageVideoController(private val context: Context) {
             onError?.invoke("Nenhuma câmera ativa.")
             return false
         }
-        if (cameraDevice == null || previewSurface == null) {
+        if (cameraDevice == null || previewSurface == null || !previewSurface!!.isValid) {
             onError?.invoke("Aguarde a câmera inicializar antes de gravar.")
             return false
         }
@@ -605,7 +760,6 @@ class StageVideoController(private val context: Context) {
                 } else if (outIdx >= 0) {
                     val encodedData = encoder.getOutputBuffer(outIdx)
                     if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
-                        // Zera o relógio do sensor no primeiro quadro para bater 100% com o áudio (evita duração gigante e imagem travada)
                         if (firstVideoPtsUs < 0L) {
                             firstVideoPtsUs = bufferInfo.presentationTimeUs
                         }
