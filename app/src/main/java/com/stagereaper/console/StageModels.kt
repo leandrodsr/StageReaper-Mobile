@@ -1,7 +1,10 @@
 package com.stagereaper.console
 
+import android.content.Context
+import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 data class MusicianProfile(
@@ -59,6 +62,7 @@ data class VsTrackItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val filePath: String,
+    val originalFileName: String = "",
     val durationSec: Float = 0f,
     val sampleRate: Int = 48000,
     val formatInfo: String = "WAV/PCM"
@@ -67,6 +71,7 @@ data class VsTrackItem(
         put("id", id)
         put("title", title)
         put("filePath", filePath)
+        put("originalFileName", originalFileName.ifBlank { File(filePath).name })
         put("durationSec", durationSec.toDouble())
         put("sampleRate", sampleRate)
         put("formatInfo", formatInfo)
@@ -74,10 +79,15 @@ data class VsTrackItem(
 
     companion object {
         fun fromJson(obj: JSONObject): VsTrackItem {
+            val rawPath = obj.optString("filePath", "")
+            val rawOrigName = obj.optString("originalFileName", "").ifBlank {
+                rawPath.substringAfterLast('/').substringBefore('?')
+            }
             return VsTrackItem(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 title = obj.optString("title", ""),
-                filePath = obj.optString("filePath", ""),
+                filePath = rawPath,
+                originalFileName = rawOrigName,
                 durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
                 sampleRate = obj.optInt("sampleRate", 48000),
                 formatInfo = obj.optString("formatInfo", "WAV/PCM")
@@ -182,15 +192,14 @@ data class BandProfile(
     val name: String,
     val logoBase64: String? = null,
     val spotifyPlaylistUrl: String = "",
-    // Configurações salvas individualmente por perfil de banda
     val accentFirstBeat: Boolean = false,
     val defaultBpm: Float = 120f,
     val defaultTimeSigNum: Int = 4,
     val defaultTimeSigDen: Int = 4,
     val clickVolume: Float = 0.85f,
-    val clickRouting: Int = 2, // ROUTE_LR
+    val clickRouting: Int = 2,
     val vsVolume: Float = 0.85f,
-    val vsRouting: Int = 2,    // ROUTE_LR
+    val vsRouting: Int = 2,
     val syncLinkEnabled: Boolean = true,
     val countInEnabled: Boolean = false,
     val songs: List<SetlistSong> = emptyList(),
@@ -270,7 +279,7 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 7)
+        put("version", 8)
         put("profile", profile.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
@@ -282,6 +291,57 @@ data class StageWorkspace(
         recordingsMeta.forEach { rArr.put(it.toJson()) }
         put("recordingsMeta", rArr)
     }.toString(2)
+
+    /**
+     * Re-vincula automaticamente arquivos VS cujo caminho antigo expirou ou mudou após reinstalação/backup.
+     */
+    fun relinkMissingFiles(context: Context): StageWorkspace {
+        val candidateDirs = buildList {
+            context.getExternalFilesDir(null)?.let { add(it) }
+            add(context.filesDir)
+            @Suppress("DEPRECATION")
+            val pubRoot = Environment.getExternalStorageDirectory()
+            if (pubRoot != null && pubRoot.exists()) {
+                add(File(pubRoot, "Music"))
+                add(File(pubRoot, "Download"))
+                add(File(pubRoot, "Documents"))
+                add(File(pubRoot, "StageReaper"))
+            }
+        }.filter { it.exists() && it.isDirectory }
+
+        val indexedFiles = mutableListOf<File>()
+        candidateDirs.forEach { dir ->
+            dir.walkTopDown().maxDepth(3).forEach { f ->
+                if (f.isFile && f.extension.lowercase() in setOf("wav", "mp3", "m4a", "ogg", "flac")) {
+                    indexedFiles.add(f)
+                }
+            }
+        }
+
+        val updatedBands = bands.map { band ->
+            val updatedVs = band.vsLibrary.map { vs ->
+                val currentFile = File(vs.filePath)
+                if (vs.filePath.isNotBlank() && currentFile.exists() && currentFile.canRead()) {
+                    vs
+                } else {
+                    val targetName = vs.originalFileName.ifBlank { currentFile.name }
+                    val cleanTitle = vs.title.trim().lowercase()
+                    val matched = indexedFiles.firstOrNull { f ->
+                        (targetName.isNotBlank() && f.name.equals(targetName, ignoreCase = true)) ||
+                            (cleanTitle.isNotBlank() && f.nameWithoutExtension.equals(cleanTitle, ignoreCase = true))
+                    }
+                    if (matched != null) {
+                        vs.copy(filePath = matched.absolutePath, originalFileName = matched.name)
+                    } else {
+                        vs
+                    }
+                }
+            }
+            band.copy(vsLibrary = updatedVs)
+        }
+
+        return copy(bands = updatedBands)
+    }
 
     companion object {
         fun fromJsonString(raw: String?): StageWorkspace {
