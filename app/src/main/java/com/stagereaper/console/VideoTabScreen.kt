@@ -86,6 +86,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -627,7 +628,6 @@ fun VideoTabScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Resumo compacto (toca para abrir submenu de Câmera)
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -649,7 +649,6 @@ fun VideoTabScreen(
                             )
                         }
 
-                        // Cronômetro REC
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -674,7 +673,6 @@ fun VideoTabScreen(
                             )
                         }
 
-                        // Palco + Ocultar HUD
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 color = VidHudPill,
@@ -708,7 +706,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Estimativa pela qualidade durante a gravação (ou resumo discreto)
                     if (isRecording) {
                         val estMb = ((elapsedSec / 60f) * estimatedRateMbPerMin).roundToInt()
                         Row(
@@ -750,7 +747,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Linha compacta: VU + gatilhos de submenus Áudio e Câmera
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -816,7 +812,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // SUBMENU RECOLHÍVEL: FONTES DE ÁUDIO
                     AnimatedVisibility(visible = showAudioMenu) {
                         Row(
                             modifier = Modifier
@@ -866,7 +861,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // SUBMENU RECOLHÍVEL: AJUSTES PRO DE CÂMERA & QUALIDADE
                     AnimatedVisibility(visible = showCameraMenu) {
                         Column(
                             modifier = Modifier
@@ -1002,7 +996,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Slider EV expansível
                     AnimatedVisibility(visible = showEvSlider && currentLensObj != null) {
                         currentLensObj?.let { lens ->
                             Row(
@@ -1042,7 +1035,6 @@ fun VideoTabScreen(
                         }
                     }
 
-                    // Banner de status/aviso
                     statusBanner?.let { msg ->
                         Row(
                             modifier = Modifier
@@ -1610,46 +1602,47 @@ private fun EmbeddedStageMiniPlayer(
             },
             contentAlignment = Alignment.Center
         ) {
-            AndroidView(
-                key = item.uri,
-                factory = { ctx ->
-                    TextureView(ctx).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                            override fun onSurfaceTextureAvailable(
-                                surface: SurfaceTexture,
-                                width: Int,
-                                height: Int
-                            ) {
-                                val s = Surface(surface)
-                                playerSurface = s
-                                runCatching { mediaPlayer?.setSurface(s) }
-                            }
+            key(item.uri) {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                    val s = Surface(surface)
+                                    playerSurface = s
+                                    runCatching { mediaPlayer?.setSurface(s) }
+                                }
 
-                            override fun onSurfaceTextureSizeChanged(
-                                surface: SurfaceTexture,
-                                width: Int,
-                                height: Int
-                            ) {
-                            }
+                                override fun onSurfaceTextureSizeChanged(
+                                    surface: SurfaceTexture,
+                                    width: Int,
+                                    height: Int
+                                ) {
+                                }
 
-                            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                                runCatching { mediaPlayer?.setSurface(null) }
-                                playerSurface?.release()
-                                playerSurface = null
-                                return true
-                            }
+                                override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+                                    runCatching { mediaPlayer?.setSurface(null) }
+                                    playerSurface?.release()
+                                    playerSurface = null
+                                    return true
+                                }
 
-                            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+                                }
                             }
                         }
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Row(
                 modifier = Modifier
