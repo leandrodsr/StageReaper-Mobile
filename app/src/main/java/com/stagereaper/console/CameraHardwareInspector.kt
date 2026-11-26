@@ -5,7 +5,6 @@ import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
-import android.hardware.camera2.params.StreamConfigurationMap
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
@@ -169,17 +168,11 @@ object CameraHardwareInspector {
             val maxAe = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
 
             val aeFpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
-            val highSpeedSizes = try {
-                map.highSpeedVideoSizes?.toList().orEmpty()
-            } catch (_: Exception) {
-                emptyList()
-            }
 
             val resolutions = buildVideoResolutions(
                 candidateSizes = candidateSizes,
                 recorderSizes = recorderSizes,
                 aeFpsRanges = aeFpsRanges,
-                highSpeedSizes = highSpeedSizes,
                 map = map
             )
             if (resolutions.isEmpty()) continue
@@ -306,8 +299,7 @@ object CameraHardwareInspector {
         candidateSizes: List<Size>,
         recorderSizes: List<Size>,
         aeFpsRanges: List<Range<Int>>,
-        highSpeedSizes: List<Size>,
-        map: StreamConfigurationMap
+        map: android.hardware.camera2.params.StreamConfigurationMap
     ): List<VideoResolutionOption> {
         val targets = listOf(
             Triple(3840, 2160, "4K UHD" to "4K"),
@@ -316,7 +308,7 @@ object CameraHardwareInspector {
         )
 
         val maxStandardFps = aeFpsRanges.maxOfOrNull { it.upper } ?: 30
-        val has24 = aeFpsRanges.any { it.upper >= 24 }
+        val has24 = aeFpsRanges.any { it.upper == 24 }
         val has30 = aeFpsRanges.any { it.upper >= 30 }
 
         val options = mutableListOf<VideoResolutionOption>()
@@ -336,18 +328,13 @@ object CameraHardwareInspector {
                 maxStandardFps
             }
 
-            val has60Standard = maxStandardFps >= 60 && maxSustainableFps >= 58
-            val has60HighSpeed = highSpeedSizes.any { it.width == w && it.height == h } &&
-                (try {
-                    map.getHighSpeedVideoFpsRangesFor(exactMatch)?.any { it.upper >= 60 } == true
-                } catch (_: Exception) {
-                    false
-                })
+            // Só oferece 60fps se a sessão padrão realmente suportar 60fps nessa resolução
+            val has60Standard = aeFpsRanges.any { it.upper >= 60 } && maxSustainableFps >= 58
 
             val fpsList = buildList {
                 if (has24) add(24)
                 if (has30 || isEmpty()) add(30)
-                if (has60Standard || has60HighSpeed) add(60)
+                if (has60Standard) add(60)
             }.distinct()
 
             options.add(
@@ -372,7 +359,7 @@ object CameraHardwareInspector {
                         height = fallback.height,
                         label = "${fallback.width}x${fallback.height}",
                         shortBadge = "${fallback.height}p",
-                        supportedFps = if (maxStandardFps >= 60) listOf(30, 60) else listOf(30)
+                        supportedFps = listOf(30)
                     )
                 )
             }
