@@ -15,11 +15,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -143,7 +145,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.system.exitProcess
 
-// Paleta Console Dark StageReaper
 private val BgDark = Color(0xFF0A0F12)
 private val CardDark = Color(0xFF121A1F)
 private val CardElevated = Color(0xFF18232A)
@@ -170,9 +171,7 @@ class MainActivity : ComponentActivity() {
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        // Mantém IN:OFF no início por segurança; o músico ativa quando precisar
-    }
+    ) { _ -> }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -188,7 +187,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun performCompleteShutdown() {
-        try {
+        runCatching {
             if (NativeAudioBridge.isLoaded) {
                 if (NativeAudioBridge.isRecording()) {
                     NativeAudioBridge.stopRecording()
@@ -197,13 +196,12 @@ class MainActivity : ComponentActivity() {
                 NativeAudioBridge.setVsPlaying(false)
                 NativeAudioBridge.stopEngine()
             }
-        } catch (_: Exception) {
         }
-        StageAudioService.shutdownService(this)
-        try {
+        runCatching { StageAudioService.shutdownService(this) }
+        runCatching {
             finishAndRemoveTask()
-        } catch (_: Exception) {
-            finish()
+        }.onFailure {
+            runCatching { finish() }
         }
         Handler(Looper.getMainLooper()).postDelayed({
             exitProcess(0)
@@ -337,7 +335,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
     var showSplashOverlay by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
 
-    // Estado do Auto-Updater (GitHub Releases)
     val installedVersionName = remember { StageAutoUpdater.getInstalledVersionName(context) }
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -387,7 +384,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    // Navegação (0=Palco, 1=Mixer, 2=Setlist, 3=Afinador, 4=Gravar, 5=Vídeo) e Modais
     var currentTab by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showBandsDialog by remember { mutableStateOf(false) }
@@ -510,6 +506,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var activeRecPlaybackTitle by remember { mutableStateOf<String?>(null) }
     var isRecPlaybackPlaying by remember { mutableStateOf(false) }
 
+    fun stopClickAndVsOnly() {
+        countInJob?.cancel()
+        countInRemaining = 0
+        runCatching {
+            if (NativeAudioBridge.isLoaded) {
+                NativeAudioBridge.setVsPlaying(false)
+                NativeAudioBridge.setMetronomePlaying(false)
+            }
+        }
+        isVsPlaying = false
+        isMetronomePlaying = false
+    }
+
     fun syncSpotifyPlaylistToBand(bandId: String, playlistUrl: String) {
         val cleanUrl = playlistUrl.trim()
         if (cleanUrl.isBlank() || !isSpotifyCollectionUrl(cleanUrl)) return
@@ -593,13 +602,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (showSplashOverlay) {
             if (started) {
                 delay(120L)
-                NativeAudioBridge.playStartupRockRiff()
+                runCatching { NativeAudioBridge.playStartupRockRiff() }
             }
             delay(1550L)
             showSplashOverlay = false
         }
 
-        // Checagem silenciosa de nova release no GitHub
         when (val res = StageAutoUpdater.checkForUpdates(context)) {
             is UpdateCheckResult.UpdateAvailable -> {
                 availableUpdate = res.release
@@ -771,6 +779,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
     val latestExitApp by rememberUpdatedState(onExitApp)
+    val latestStopClickAndVs by rememberUpdatedState { stopClickAndVsOnly() }
 
     DisposableEffect(Unit) {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -1819,6 +1828,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             defaultIncludeClick = recIncludeClick,
                             defaultStereo = recStereo,
                             onEnableInput = { requestEnableInputSafe() },
+                            onStopClickAndVs = { latestStopClickAndVs() },
                             onStatusMessage = { statusToastBanner = it },
                             onVideoRecordingStateChanged = { recording ->
                                 isVideoRecordingActive = recording
@@ -2163,6 +2173,13 @@ private fun StageSplashOverlay(onSkip: () -> Unit) {
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.5.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Created by Leandro Rodrigues",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
@@ -3876,16 +3893,22 @@ private fun SpotifyReferenceCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(152.dp)
+                    .height(184.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF121212))
             ) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.parseColor("#121212"))
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
                             settings.mediaPlaybackRequiresUserGesture = false
                             webViewClient = WebViewClient()
                             webChromeClient = object : WebChromeClient() {
@@ -3902,14 +3925,13 @@ private fun SpotifyReferenceCard(
                         }
                     },
                     onRelease = { webView ->
-                        try {
+                        runCatching {
                             webView.stopLoading()
                             webView.loadUrl("about:blank")
                             webView.destroy()
-                        } catch (_: Exception) {
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.matchParentSize()
                 )
             }
         }
@@ -4180,62 +4202,60 @@ private fun SetlistTab(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "SETLIST • ${band.name.uppercase()} (${band.songs.size})",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Toque na música para abrir no Palco",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "SETLIST • ${band.name.uppercase()} (${band.songs.size})",
-                            color = AccentCyan,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Toque na música para abrir no Palco",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
-                            OutlinedButton(
-                                onClick = { onSyncPlaylistNow(band.spotifyPlaylistUrl) },
-                                border = BorderStroke(1.dp, AccentGreen),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Playlist", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            }
-                        }
-
+                    if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
                         OutlinedButton(
-                            onClick = onOpenOnlineSearch,
-                            border = BorderStroke(1.dp, AccentCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) {
-                            Icon(Icons.Default.Search, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Online", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-
-                        Button(
-                            onClick = onNewSong,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                            onClick = { onSyncPlaylistNow(band.spotifyPlaylistUrl) },
+                            border = BorderStroke(1.dp, AccentGreen),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Música", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Playlist", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenOnlineSearch,
+                        border = BorderStroke(1.dp, AccentCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Online", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = onNewSong,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Música", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
 
@@ -4764,7 +4784,7 @@ private fun GravarTab(
 
     DisposableEffect(Unit) {
         onDispose {
-            player.stop()
+            runCatching { player.stop() }
             onPlaybackStateChanged(null, false)
         }
     }
@@ -6161,6 +6181,16 @@ private fun ProfileAndBackupDialog(
                     }
                 }
 
+                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+
+                Text(
+                    text = "StageReaper Console • Created by Leandro Rodrigues",
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
@@ -6956,19 +6986,18 @@ private fun StageBottomNavBar(
                                     5 -> {
                                         drawRoundRect(
                                             color = tint,
-                                            topLeft = Offset(size.width * 0.1f, size.height * 0.25f),
-                                            size = Size(size.width * 0.55f, size.height * 0.5f),
-                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
-                                            style = Stroke(width = 2.dp.toPx())
+                                            topLeft = Offset(size.width * 0.12f, size.height * 0.22f),
+                                            size = Size(size.width * 0.52f, size.height * 0.56f),
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(4f, 4f)
                                         )
-                                        val lensPath = androidx.compose.ui.graphics.Path().apply {
-                                            moveTo(size.width * 0.68f, size.height * 0.4f)
-                                            lineTo(size.width * 0.92f, size.height * 0.26f)
-                                            lineTo(size.width * 0.92f, size.height * 0.74f)
-                                            lineTo(size.width * 0.68f, size.height * 0.6f)
+                                        val camPath = androidx.compose.ui.graphics.Path().apply {
+                                            moveTo(size.width * 0.66f, size.height * 0.36f)
+                                            lineTo(size.width * 0.90f, size.height * 0.24f)
+                                            lineTo(size.width * 0.90f, size.height * 0.76f)
+                                            lineTo(size.width * 0.66f, size.height * 0.64f)
                                             close()
                                         }
-                                        drawPath(lensPath, color = tint)
+                                        drawPath(camPath, color = tint)
                                     }
                                 }
                             }
@@ -6978,8 +7007,8 @@ private fun StageBottomNavBar(
                             text = label,
                             color = tint,
                             fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1
+                            maxLines = 1,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                         )
                     }
                 }
