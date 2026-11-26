@@ -26,7 +26,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -40,7 +39,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -109,7 +107,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -245,8 +242,6 @@ fun VideoTabScreen(
     var stageDimmerMode by remember { mutableStateOf(false) }
     var tallyCornerOnly by remember { mutableStateOf(false) }
 
-    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
-
     // Fontes de áudio do StageReaper
     var includeInput by remember { mutableStateOf(defaultIncludeInput) }
     var includeVs by remember { mutableStateOf(defaultIncludeVs) }
@@ -261,8 +256,9 @@ fun VideoTabScreen(
     var liveInputDb by remember { mutableFloatStateOf(-96f) }
 
     var activeTexture by remember { mutableStateOf<SurfaceTexture?>(null) }
-    var previewBufferW by remember { mutableIntStateOf(1280) }
-    var previewBufferH by remember { mutableIntStateOf(720) }
+    var previewBufferW by remember { mutableIntStateOf(1920) }
+    var previewBufferH by remember { mutableIntStateOf(1080) }
+    var sensorOrientationDeg by remember { mutableIntStateOf(selectedLens?.sensorOrientation ?: 90) }
 
     var savedVideos by remember { mutableStateOf<List<StageVideoItem>>(emptyList()) }
     var latestThumb by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -286,13 +282,6 @@ fun VideoTabScreen(
                 liveInputDb = NativeAudioBridge.getInputLevelDb()
             }
             delay(90L)
-        }
-    }
-
-    LaunchedEffect(focusTapOffset) {
-        if (focusTapOffset != null) {
-            delay(1500L)
-            focusTapOffset = null
         }
     }
 
@@ -322,9 +311,10 @@ fun VideoTabScreen(
     }
 
     DisposableEffect(videoController) {
-        videoController.onPreviewReady = { w, h, _, _ ->
+        videoController.onPreviewReady = { w, h, sensorOri, _ ->
             previewBufferW = w
             previewBufferH = h
+            sensorOrientationDeg = sensorOri
         }
         videoController.onError = { msg ->
             statusBanner = msg
@@ -349,6 +339,9 @@ fun VideoTabScreen(
             evStep = 0
             aeAfLocked = false
             torchEnabled = false
+            sensorOrientationDeg = lens.sensorOrientation
+            previewBufferW = selectedResolution.width
+            previewBufferH = selectedResolution.height
             videoController.openCamera(
                 lens = lens,
                 surfaceTexture = tex,
@@ -468,7 +461,7 @@ fun VideoTabScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        // 1. VISOR DA CÂMERA
+        // 1. VISOR DA CÂMERA (apenas pinça para zoom; sem toque brusco de foco para evitar estalos na lente)
         if (currentLensObj != null) {
             Box(
                 modifier = Modifier
@@ -482,19 +475,15 @@ fun VideoTabScreen(
                                 videoController.setZoomRatio(nextZoom)
                             }
                         }
-                    }
-                    .pointerInput(currentLensObj.cameraId) {
-                        detectTapGestures { tapOffset ->
-                            focusTapOffset = tapOffset
-                            val normX = (tapOffset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            val normY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            videoController.triggerTapFocus(normX, normY)
-                        }
                     },
                 contentAlignment = Alignment.Center
             ) {
-                val previewRatio = (previewBufferH.toFloat() / maxOf(1, previewBufferW).toFloat())
-                    .coerceIn(0.45f, 2.2f)
+                val isPortraitSensor = (sensorOrientationDeg % 180) != 0
+                val previewRatio = if (isPortraitSensor) {
+                    (previewBufferH.toFloat() / maxOf(1, previewBufferW).toFloat()).coerceIn(0.45f, 2.2f)
+                } else {
+                    (previewBufferW.toFloat() / maxOf(1, previewBufferH).toFloat()).coerceIn(0.45f, 2.2f)
+                }
 
                 AndroidView(
                     factory = { ctx ->
@@ -517,6 +506,7 @@ fun VideoTabScreen(
                                     width: Int,
                                     height: Int
                                 ) {
+                                    activeTexture = surface
                                 }
 
                                 override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -569,17 +559,7 @@ fun VideoTabScreen(
             }
         }
 
-        // 3. RETÍCULO DE TOQUE PARA FOCO
-        focusTapOffset?.let { pt ->
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset((pt.x - 36f).roundToInt(), (pt.y - 36f).roundToInt()) }
-                    .size(72.dp)
-                    .border(2.dp, VidAmber, CircleShape)
-            )
-        }
-
-        // 4. MODO TELA PALCO
+        // 3. MODO TELA PALCO
         if (stageDimmerMode) {
             Box(
                 modifier = Modifier
@@ -613,7 +593,7 @@ fun VideoTabScreen(
             }
         }
 
-        // 5. HUD LIMPO COM SUBMENUS RECOLHÍVEIS
+        // 4. HUD LIMPO COM SUBMENUS RECOLHÍVEIS
         if (!hideHud && !stageDimmerMode) {
             Column(
                 modifier = Modifier
@@ -621,7 +601,7 @@ fun VideoTabScreen(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // --- TOPO: RESUMO COMPACTO, CRONÔMETRO/ESTIMATIVA E BOTÕES ---
+                // --- TOPO ---
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -722,27 +702,6 @@ fun VideoTabScreen(
                                 color = VidAmber,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-
-                    if (!activeSongTitle.isNullOrBlank()) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(VidHudPill)
-                                .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text("SETLIST:", color = VidCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = activeSongTitle,
-                                color = VidTextPrimary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1534,6 +1493,7 @@ private fun EmbeddedStageMiniPlayer(
     val context = LocalContext.current
     var mediaPlayer by remember(item.uri) { mutableStateOf<MediaPlayer?>(null) }
     var playerSurface by remember(item.uri) { mutableStateOf<Surface?>(null) }
+    var isPrepared by remember(item.uri) { mutableStateOf(false) }
     var isPlaying by remember(item.uri) { mutableStateOf(false) }
     var currentPosMs by remember(item.uri) { mutableIntStateOf(0) }
     var durationMs by remember(item.uri) { mutableIntStateOf(item.durationMs.toInt().coerceAtLeast(1)) }
@@ -1549,9 +1509,13 @@ private fun EmbeddedStageMiniPlayer(
             setDataSource(context, item.uri)
             setOnPreparedListener { prepared ->
                 durationMs = prepared.duration.coerceAtLeast(1)
-                playerSurface?.let { prepared.setSurface(it) }
-                prepared.start()
-                isPlaying = true
+                isPrepared = true
+                val surf = playerSurface
+                if (surf != null && surf.isValid) {
+                    prepared.setSurface(surf)
+                    prepared.start()
+                    isPlaying = true
+                }
             }
             setOnCompletionListener {
                 isPlaying = false
@@ -1618,7 +1582,16 @@ private fun EmbeddedStageMiniPlayer(
                                 ) {
                                     val s = Surface(surface)
                                     playerSurface = s
-                                    runCatching { mediaPlayer?.setSurface(s) }
+                                    val mp = mediaPlayer
+                                    if (mp != null) {
+                                        runCatching {
+                                            mp.setSurface(s)
+                                            if (isPrepared && !mp.isPlaying) {
+                                                mp.start()
+                                                isPlaying = true
+                                            }
+                                        }
+                                    }
                                 }
 
                                 override fun onSurfaceTextureSizeChanged(
