@@ -74,6 +74,7 @@ data class VideoRecordingConfig(
 class StageVideoController(private val context: Context) {
 
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val sessionExecutor = Executors.newSingleThreadExecutor()
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
 
@@ -84,12 +85,15 @@ class StageVideoController(private val context: Context) {
     private var activePreviewSize: Size = Size(1280, 720)
 
     private var currentLens: CameraLensDescriptor? = null
+    private var desiredWidth: Int = 1920
+    private var desiredHeight: Int = 1080
     private var currentZoomRatio: Float = 1.0f
     private var currentEvStep: Int = 0
     private var isAeAfLocked: Boolean = false
     private var isTorchOn: Boolean = false
     private var stabilizationOn: Boolean = true
     private var targetFps: Int = 30
+    private var pausedByLifecycle: Boolean = false
 
     // Estado da gravação de vídeo + áudio
     private val isRecordingFlag = AtomicBoolean(false)
@@ -110,6 +114,7 @@ class StageVideoController(private val context: Context) {
 
     var onPreviewReady: ((previewWidth: Int, previewHeight: Int, sensorOrientation: Int, isFront: Boolean) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+    var onStopClickAndVs: (() -> Unit)? = null
 
     private fun ensureCameraThread() {
         if (cameraThread == null || cameraThread?.isAlive != true) {
@@ -134,9 +139,12 @@ class StageVideoController(private val context: Context) {
 
         val previousId = currentLens?.cameraId
         currentLens = lens
+        this.desiredWidth = desiredWidth
+        this.desiredHeight = desiredHeight
         targetFps = fps
         stabilizationOn = stabilization
         activeSurfaceTexture = surfaceTexture
+        pausedByLifecycle = false
 
         if (previousId != lens.cameraId) {
             currentZoomRatio = if (lens.isFront) 1.0f else 1.0f.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
@@ -201,6 +209,34 @@ class StageVideoController(private val context: Context) {
         }
     }
 
+    fun pauseForBackground() {
+        if (isRecordingFlag.get()) {
+            stopRecording {}
+        }
+        pausedByLifecycle = true
+        closeCameraOnly()
+        try {
+            previewSurface?.release()
+        } catch (_: Exception) {
+        }
+        previewSurface = null
+    }
+
+    fun resumeFromBackground(surfaceTexture: SurfaceTexture?) {
+        val lens = currentLens ?: return
+        val tex = surfaceTexture ?: activeSurfaceTexture ?: return
+        if (!pausedByLifecycle && cameraDevice != null && captureSession != null) return
+        pausedByLifecycle = false
+        openCamera(
+            lens = lens,
+            surfaceTexture = tex,
+            desiredWidth = desiredWidth,
+            desiredHeight = desiredHeight,
+            fps = targetFps,
+            stabilization = stabilizationOn
+        )
+    }
+
     private fun createSession(recordSurface: Surface?) {
         val device = cameraDevice ?: return
         val pSurface = previewSurface ?: return
@@ -243,7 +279,7 @@ class StageVideoController(private val context: Context) {
                 val sessionConfig = SessionConfiguration(
                     SessionConfiguration.SESSION_REGULAR,
                     configs,
-                    Executors.newSingleThreadExecutor(),
+                    sessionExecutor,
                     callback
                 )
                 device.createCaptureSession(sessionConfig)
@@ -286,11 +322,9 @@ class StageVideoController(private val context: Context) {
                     set(CaptureRequest.CONTROL_AWB_LOCK, isAeAfLocked)
                 }
 
-                // Compensação de exposição (EV)
                 val safeEv = currentEvStep.coerceIn(lens.minEvStep, lens.maxEvStep)
                 set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
 
-                // Lanterna / Flash contínuo
                 if (lens.hasFlash && !lens.isFront) {
                     set(
                         CaptureRequest.FLASH_MODE,
@@ -298,7 +332,6 @@ class StageVideoController(private val context: Context) {
                     )
                 }
 
-                // Estabilização Óptica / Eletrônica
                 if (stabilizationOn) {
                     if (lens.hasEis) {
                         set(
@@ -323,11 +356,10 @@ class StageVideoController(private val context: Context) {
                     )
                 }
 
-                // Taxa de quadros (FPS)
                 val safeFps = targetFps.coerceIn(24, 60)
-                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(minOf(24, safeFps), safeFps))
+                val minFps = if (safeFps >= 50) 30 else minOf(24, safeFps)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(minFps, safeFps))
 
-                // Zoom contínuo (Android 11+ CONTROL_ZOOM_RATIO ou fallback crop region)
                 val safeZoom = currentZoomRatio.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     set(CaptureRequest.CONTROL_ZOOM_RATIO, safeZoom)
@@ -415,7 +447,6 @@ class StageVideoController(private val context: Context) {
                 }
             }
             session.capture(builder.build(), null, cameraHandler)
-            updateRepeatingRequest()
         } catch (_: Exception) {
         }
     }
@@ -447,7 +478,6 @@ class StageVideoController(private val context: Context) {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val fileName = "StageVid_$stamp.mp4"
 
-            // Cria destino na Galeria (Movies/StageReaper) ou fallback interno
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
@@ -474,11 +504,9 @@ class StageVideoController(private val context: Context) {
                 mediaMuxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             }
 
-            // Calcula orientação correta para nunca sair girado ou de ponta-cabeça
             val orientationHint = computeOrientationHint(lens.sensorOrientation, displayRotationDegrees, lens.isFront)
             mediaMuxer?.setOrientationHint(orientationHint)
 
-            // Configura Encoder de Vídeo (H.265 HEVC ou H.264 AVC)
             val videoMime = if (config.useHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
             val bitrate = computeTargetBitrate(config.width, config.height, config.fps, config.useHevc)
             val videoFormat = MediaFormat.createVideoFormat(videoMime, config.width, config.height).apply {
@@ -494,7 +522,6 @@ class StageVideoController(private val context: Context) {
                 start()
             }
 
-            // Configura Encoder de Áudio AAC-LC 48 kHz / 320 kbps
             val rawRate = if (config.includeInput) {
                 NativeAudioBridge.getInputSampleRate()
             } else {
@@ -519,7 +546,6 @@ class StageVideoController(private val context: Context) {
             muxerStarted.set(false)
             isRecordingFlag.set(true)
 
-            // Inicia captura do barramento Oboe C++
             NativeAudioBridge.startRecording(
                 includeInput = config.includeInput,
                 includeVs = config.includeVs,
@@ -527,7 +553,6 @@ class StageVideoController(private val context: Context) {
                 stereo = config.stereo
             )
 
-            // Inicia threads dedicadas de muxing de Vídeo e Áudio
             startVideoDrainThread()
             startAudioCaptureThread(
                 stamp = stamp,
@@ -537,7 +562,6 @@ class StageVideoController(private val context: Context) {
                 onElapsedSec = onElapsedSec
             )
 
-            // Reconstrói sessão Camera2 adicionando o Surface do encoder
             createSession(recordSurface = encoderInputSurface)
             return true
         } catch (e: Exception) {
@@ -549,16 +573,16 @@ class StageVideoController(private val context: Context) {
 
     fun stopRecording(onFinished: () -> Unit) {
         if (!isRecordingFlag.getAndSet(false)) {
+            onStopClickAndVs?.invoke()
             onFinished()
             return
         }
 
-        // Encerra captura de áudio no C++
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.stopRecording()
         }
+        onStopClickAndVs?.invoke()
 
-        // Volta o preview da câmera para modo normal (sem encoder surface)
         createSession(recordSurface = null)
 
         Thread {
@@ -622,7 +646,6 @@ class StageVideoController(private val context: Context) {
                         break
                     }
                 } else if (!isRecordingFlag.get()) {
-                    // Aguarda EOS após signalEndOfInputStream
                     Thread.sleep(5L)
                 }
             }
@@ -645,7 +668,6 @@ class StageVideoController(private val context: Context) {
             var lastReportedSec = -1
             var eosSent = false
 
-            // Arquivo WAV paralelo opcional
             var wavFile: File? = null
             var wavFos: FileOutputStream? = null
             var wavDataBytes = 0L
@@ -671,7 +693,6 @@ class StageVideoController(private val context: Context) {
                         bb.putShort(drainShorts[i])
                     }
 
-                    // Grava WAV paralelo se solicitado
                     if (wavFos != null) {
                         try {
                             wavFos.write(pcmBytes)
@@ -680,7 +701,6 @@ class StageVideoController(private val context: Context) {
                         }
                     }
 
-                    // Envia PCM para o encoder AAC em blocos compatíveis com o buffer de entrada
                     var offset = 0
                     while (offset < byteLen) {
                         val inIdx = try {
@@ -705,7 +725,6 @@ class StageVideoController(private val context: Context) {
                         }
                     }
                 } else if (!isRecordingFlag.get() && !NativeAudioBridge.isRecording()) {
-                    // Envia EOS para finalizar a trilha AAC
                     val inIdx = try {
                         encoder.dequeueInputBuffer(10_000L)
                     } catch (_: Exception) {
@@ -720,7 +739,6 @@ class StageVideoController(private val context: Context) {
                     Thread.sleep(8L)
                 }
 
-                // Drena pacotes AAC prontos para o MediaMuxer
                 while (true) {
                     val outIdx = try {
                         encoder.dequeueOutputBuffer(bufferInfo, 0L)
@@ -767,7 +785,6 @@ class StageVideoController(private val context: Context) {
                 }
             }
 
-            // Finaliza cabeçalho WAV paralelo se existir
             if (wavFos != null && wavFile != null) {
                 try {
                     wavFos.flush()
@@ -956,6 +973,25 @@ class StageVideoController(private val context: Context) {
 
 object StageVideoLibraryHelper {
 
+    private fun readRealDurationMs(context: Context, uri: Uri, filePath: String?): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (!filePath.isNullOrBlank()) {
+                retriever.setDataSource(filePath)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Exception) {
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     suspend fun listSavedVideos(context: Context): List<StageVideoItem> = withContext(Dispatchers.IO) {
         val result = mutableListOf<StageVideoItem>()
 
@@ -983,16 +1019,17 @@ object StageVideoLibraryHelper {
                     while (cursor.moveToNext()) {
                         val id = cursor.getLong(idCol)
                         val name = cursor.getString(nameCol) ?: "StageVid.mp4"
-                        val dur = cursor.getLong(durCol)
+                        val rawDur = cursor.getLong(durCol)
                         val size = cursor.getLong(sizeCol)
                         val date = cursor.getLong(dateCol)
                         val contentUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        val realDur = if (rawDur > 0L) rawDur else readRealDurationMs(context, contentUri, null)
 
                         result.add(
                             StageVideoItem(
                                 uri = contentUri,
                                 displayName = name.substringBeforeLast('.'),
-                                durationMs = dur,
+                                durationMs = realDur,
                                 sizeBytes = size,
                                 dateAddedSec = date,
                                 isInternalFile = false
@@ -1004,17 +1041,17 @@ object StageVideoLibraryHelper {
             }
         }
 
-        // Também lista eventuais vídeos salvos no diretório interno de fallback
         val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir, "StageReaper")
         if (fallbackDir.exists()) {
             fallbackDir.listFiles { f -> f.isFile && f.extension.equals("mp4", ignoreCase = true) }
                 ?.sortedByDescending { it.lastModified() }
                 ?.forEach { file ->
+                    val fileUri = Uri.fromFile(file)
                     result.add(
                         StageVideoItem(
-                            uri = Uri.fromFile(file),
+                            uri = fileUri,
                             displayName = file.nameWithoutExtension,
-                            durationMs = 0L,
+                            durationMs = readRealDurationMs(context, fileUri, file.absolutePath),
                             sizeBytes = file.length(),
                             dateAddedSec = file.lastModified() / 1000L,
                             isInternalFile = true,
