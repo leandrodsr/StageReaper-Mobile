@@ -142,7 +142,7 @@ import kotlin.math.atan2
 import kotlin.math.roundToInt
 
 private val VidBgDark = Color(0xFF0A0F14)
-private val VidCardDark = Color(0xE0111921)
+private val VidCardDark = Color(0xE6111921)
 private val VidHudPill = Color(0xCC0D141B)
 private val VidBorder = Color(0xFF22303C)
 private val VidCyan = Color(0xFF00E5FF)
@@ -160,8 +160,9 @@ private enum class FramingGuideMode(val label: String) {
 
 private enum class ActiveVideoSubmenu {
     NONE,
+    VIDEO,
     AUDIO,
-    PRO,
+    STAGE,
     TIMERS
 }
 
@@ -175,6 +176,7 @@ fun VideoTabScreen(
     defaultIncludeClick: Boolean = false,
     defaultStereo: Boolean = true,
     onEnableInput: () -> Unit = {},
+    onStartClickAndVs: () -> Unit = {},
     onStopClickAndVs: () -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
     onVideoRecordingStateChanged: (Boolean) -> Unit = {}
@@ -315,8 +317,10 @@ fun VideoTabScreen(
     var framingGuide by remember { mutableStateOf(FramingGuideMode.NONE) }
     var hideHud by remember { mutableStateOf(false) }
     var stageDimmerMode by remember { mutableStateOf(false) }
-    var tallyCornerOnly by remember {
-        mutableStateOf(StageVideoPrefs.loadTallyCornerOnly(context, false))
+
+    // 0 = Borda, 1 = Cantos, 2 = Off
+    var tallyStyleMode by remember {
+        mutableIntStateOf(StageVideoPrefs.loadTallyStyleMode(context, 0))
     }
 
     var includeInput by remember { mutableStateOf(StageVideoPrefs.loadIncludeInput(context, defaultIncludeInput)) }
@@ -324,15 +328,20 @@ fun VideoTabScreen(
     var includeClick by remember { mutableStateOf(StageVideoPrefs.loadIncludeClick(context, defaultIncludeClick)) }
     var stereoAudio by remember { mutableStateOf(StageVideoPrefs.loadStereo(context, defaultStereo)) }
     var saveSeparateWav by remember { mutableStateOf(StageVideoPrefs.loadSaveWav(context, false)) }
+    var autoStartPlaybackOnRec by remember {
+        mutableStateOf(StageVideoPrefs.loadAutoStartPlaybackOnRec(context, true))
+    }
+    var videoAudioGainDb by remember {
+        mutableIntStateOf(StageVideoPrefs.loadVideoAudioGainDb(context, 0))
+    }
 
     var useSongTitleInFilename by remember { mutableStateOf(StageVideoPrefs.loadUseSongTitle(context, true)) }
     var segmentEvery15Min by remember { mutableStateOf(StageVideoPrefs.loadSegment15Min(context, false)) }
     var countdownSeconds by remember { mutableIntStateOf(StageVideoPrefs.loadCountdownSec(context, 0)) }
     var autoStopMinutes by remember { mutableIntStateOf(StageVideoPrefs.loadAutoStopMinutes(context, 0)) }
-    var autoDimmerEnabled by remember { mutableStateOf(StageVideoPrefs.loadAutoDimmer(context, false)) }
     var horizonLevelEnabled by remember { mutableStateOf(StageVideoPrefs.loadHorizonLevel(context, false)) }
 
-    // Garante que pelo menos 1 fonte de áudio esteja sempre ativa
+    // Garante pelo menos 1 fonte de áudio ativa
     LaunchedEffect(includeInput, includeVs, includeClick) {
         if (!includeInput && !includeVs && !includeClick) {
             includeInput = true
@@ -341,9 +350,9 @@ fun VideoTabScreen(
 
     LaunchedEffect(
         selectedLens, selectedResolution, selectedFps, useHevcCodec, stabilizationEnabled,
-        includeInput, includeVs, includeClick, stereoAudio, saveSeparateWav, tallyCornerOnly,
+        includeInput, includeVs, includeClick, stereoAudio, saveSeparateWav, tallyStyleMode,
         useSongTitleInFilename, segmentEvery15Min, countdownSeconds, autoStopMinutes,
-        autoDimmerEnabled, horizonLevelEnabled
+        horizonLevelEnabled, autoStartPlaybackOnRec, videoAudioGainDb
     ) {
         StageVideoPrefs.saveAll(
             context = context,
@@ -358,13 +367,14 @@ fun VideoTabScreen(
             incClick = includeClick,
             stereo = stereoAudio,
             saveWav = saveSeparateWav,
-            tallyCornerOnly = tallyCornerOnly,
+            tallyStyleMode = tallyStyleMode,
             useSongTitle = useSongTitleInFilename,
             segment15Min = segmentEvery15Min,
             countdownSec = countdownSeconds,
             autoStopMinutes = autoStopMinutes,
-            autoDimmer = autoDimmerEnabled,
-            horizonLevel = horizonLevelEnabled
+            horizonLevel = horizonLevelEnabled,
+            autoStartPlaybackOnRec = autoStartPlaybackOnRec,
+            videoAudioGainDb = videoAudioGainDb
         )
     }
 
@@ -376,19 +386,14 @@ fun VideoTabScreen(
     var canWatchLatestBanner by remember { mutableStateOf(false) }
     var liveInputDb by remember { mutableFloatStateOf(-96f) }
 
-    // Telemetria térmica e armazenamento livre
     var thermalReading by remember { mutableStateOf(StageThermalMonitor.readThermalState(context)) }
     var lastCriticalAlertTemp by remember { mutableFloatStateOf(0f) }
     var freeStorageBytes by remember { mutableStateOf(queryFreeStorageBytes()) }
 
-    // Mira de foco pontual (Tap-to-Focus)
     var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
     var viewfinderBoxSize by remember { mutableStateOf(IntSize.Zero) }
-
-    // Nível de horizonte (giroscópio / acelerômetro)
     var horizonRollDeg by remember { mutableFloatStateOf(0f) }
 
-    // Faz avisos sumirem automaticamente (6s se tiver botão Assistir, 4s para alertas normais)
     LaunchedEffect(statusBanner, canWatchLatestBanner) {
         if (statusBanner != null) {
             delay(if (canWatchLatestBanner) 6000L else 4000L)
@@ -397,7 +402,6 @@ fun VideoTabScreen(
         }
     }
 
-    // Monitor contínuo de temperatura e armazenamento livre
     LaunchedEffect(Unit) {
         while (isActive) {
             val reading = StageThermalMonitor.readThermalState(context)
@@ -420,7 +424,6 @@ fun VideoTabScreen(
         }
     }
 
-    // Sensor de nível de horizonte (só registra se o usuário ativar)
     DisposableEffect(horizonLevelEnabled) {
         if (!horizonLevelEnabled) {
             onDispose {}
@@ -458,16 +461,6 @@ fun VideoTabScreen(
         }
     }
 
-    // Auto-Dimmer após 10s de gravação contínua (se ativado)
-    LaunchedEffect(isRecording, autoDimmerEnabled) {
-        if (isRecording && autoDimmerEnabled) {
-            delay(10_000L)
-            if (isRecording) {
-                stageDimmerMode = true
-            }
-        }
-    }
-
     var activeHolder by remember { mutableStateOf<SurfaceHolder?>(null) }
     var previewRatio by remember { mutableFloatStateOf(if (isLandscape) 16f / 9f else 9f / 16f) }
 
@@ -480,7 +473,13 @@ fun VideoTabScreen(
     var renameInputText by remember { mutableStateOf("") }
 
     fun getCurrentDisplayRotation(): Int {
-        return context.findActivity()?.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        val activity = context.findActivity() ?: return Surface.ROTATION_0
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            activity.display?.rotation ?: Surface.ROTATION_0
+        } else {
+            @Suppress("DEPRECATION")
+            activity.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        }
     }
 
     fun updatePreviewAspectRatio(w: Int, h: Int) {
@@ -517,6 +516,7 @@ fun VideoTabScreen(
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     countdownRemaining = 0
+                    videoController.cancelFlashPulse()
                     if (isRecording) {
                         isRecording = false
                         isTouchLockedDuringRec = false
@@ -658,7 +658,8 @@ fun VideoTabScreen(
             stabilizationEnabled = stabilizationEnabled,
             useSongTitle = useSongTitleInFilename,
             songTitle = activeSongTitle,
-            segmentEvery15Min = segmentEvery15Min
+            segmentEvery15Min = segmentEvery15Min,
+            audioGainDb = videoAudioGainDb
         )
 
         statusBanner = null
@@ -671,6 +672,9 @@ fun VideoTabScreen(
         if (started) {
             isRecording = true
             onVideoRecordingStateChanged(true)
+            if (autoStartPlaybackOnRec && (includeVs || includeClick)) {
+                onStartClickAndVs()
+            }
         } else if (statusBanner == null) {
             val errMsg = "Não foi possível iniciar a câmera para gravação."
             statusBanner = errMsg
@@ -678,9 +682,10 @@ fun VideoTabScreen(
         }
     }
 
-    // Contagem regressiva antes de iniciar REC
+    // Contagem regressiva antes de iniciar REC + pulso de flash a cada segundo
     LaunchedEffect(countdownRemaining) {
         if (countdownRemaining > 0) {
+            videoController.triggerFlashPulse(durationMs = 110L)
             delay(1000L)
             if (countdownRemaining > 1) {
                 countdownRemaining -= 1
@@ -691,16 +696,24 @@ fun VideoTabScreen(
         }
     }
 
-    // Auto-Stop no tempo configurado (Timers)
+    // Auto-Stop no tempo configurado + pulso de flash nos últimos 5 segundos
     LaunchedEffect(isRecording, elapsedSec, autoStopMinutes) {
-        if (isRecording && autoStopMinutes > 0 && elapsedSec >= autoStopMinutes * 60) {
-            stopCurrentVideoRecording()
+        if (isRecording && autoStopMinutes > 0) {
+            val totalTargetSec = autoStopMinutes * 60
+            val remaining = totalTargetSec - elapsedSec
+            if (remaining in 1..5) {
+                videoController.triggerFlashPulse(durationMs = 110L)
+            }
+            if (elapsedSec >= totalTargetSec) {
+                stopCurrentVideoRecording()
+            }
         }
     }
 
     fun toggleRecordVideo() {
         if (countdownRemaining > 0) {
             countdownRemaining = 0
+            videoController.cancelFlashPulse()
             return
         }
         if (isRecording) {
@@ -711,6 +724,31 @@ fun VideoTabScreen(
         } else {
             executeImmediateStartRecording()
         }
+    }
+
+    fun applyShowPreset() {
+        val fhd = selectedLens?.resolutions?.firstOrNull { it.width == 1920 && it.height == 1080 }
+            ?: selectedLens?.bestDefaultResolution()
+        if (fhd != null) {
+            selectedResolution = fhd
+            selectedFps = if (fhd.supportedFps.contains(30)) 30 else fhd.supportedFps.firstOrNull() ?: 30
+        }
+        if (hardwareProfile.supportsHevcEncoder) useHevcCodec = true
+        segmentEvery15Min = true
+        framingGuide = FramingGuideMode.NONE
+        statusBanner = "Perfil Show (2h): 1080p • 30fps • HEVC • Blocos 15m"
+    }
+
+    fun applyReelsPreset() {
+        val fhd = selectedLens?.resolutions?.firstOrNull { it.width == 1920 && it.height == 1080 }
+            ?: selectedLens?.bestDefaultResolution()
+        if (fhd != null) {
+            selectedResolution = fhd
+            selectedFps = if (fhd.supportedFps.contains(60)) 60 else fhd.supportedFps.firstOrNull() ?: 30
+        }
+        framingGuide = FramingGuideMode.REELS_9_16
+        useSongTitleInFilename = true
+        statusBanner = "Perfil Reels: 1080p • 60fps • Guia 9:16"
     }
 
     val currentLensObj = selectedLens
@@ -870,7 +908,6 @@ fun VideoTabScreen(
                     val levelColor = if (isLevel) VidGreen else Color.White.copy(alpha = 0.65f)
                     val span = 56.dp.toPx()
 
-                    // Marca fixa de referência
                     drawLine(
                         color = Color.White.copy(alpha = 0.35f),
                         start = Offset(cx - span - 14.dp.toPx(), cy),
@@ -884,7 +921,6 @@ fun VideoTabScreen(
                         strokeWidth = 2f
                     )
 
-                    // Linha móvel inclinada pelo sensor
                     rotate(degrees = -horizonRollDeg, pivot = Offset(cx, cy)) {
                         drawLine(
                             color = levelColor,
@@ -903,7 +939,10 @@ fun VideoTabScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { countdownRemaining = 0 },
+                    .clickable {
+                        countdownRemaining = 0
+                        videoController.cancelFlashPulse()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1006,7 +1045,7 @@ fun VideoTabScreen(
             }
         }
 
-        // 6. HUD ADAPTATIVO (EM PÉ vs DEITADO)
+        // 6. HUD ADAPTATIVO (DEITADO vs EM PÉ MODULAR)
         if (!hideHud && !stageDimmerMode && !isTouchLockedDuringRec) {
             val vuNorm = ((liveInputDb + 60f) / 60f).coerceIn(0f, 1f)
             val vuColor = when {
@@ -1041,14 +1080,14 @@ fun VideoTabScreen(
                             ) {
                                 HudTextPill(
                                     text = "${selectedResolution.shortBadge}•${selectedFps}p•$activeCodecLabel",
-                                    active = openSubmenu == ActiveVideoSubmenu.PRO,
+                                    active = openSubmenu == ActiveVideoSubmenu.VIDEO,
                                     activeColor = VidCyan,
                                     enabled = !isRecording,
                                     onClick = {
-                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.PRO) {
+                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.VIDEO) {
                                             ActiveVideoSubmenu.NONE
                                         } else {
-                                            ActiveVideoSubmenu.PRO
+                                            ActiveVideoSubmenu.VIDEO
                                         }
                                     }
                                 )
@@ -1086,14 +1125,14 @@ fun VideoTabScreen(
                                 )
 
                                 HudTextPill(
-                                    text = if (openSubmenu == ActiveVideoSubmenu.PRO) "Fechar Pro" else "Pro",
-                                    active = openSubmenu == ActiveVideoSubmenu.PRO,
+                                    text = if (openSubmenu == ActiveVideoSubmenu.STAGE) "Fechar Palco" else "Palco & Visual",
+                                    active = openSubmenu == ActiveVideoSubmenu.STAGE,
                                     activeColor = VidCyan,
                                     onClick = {
-                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.PRO) {
+                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.STAGE) {
                                             ActiveVideoSubmenu.NONE
                                         } else {
-                                            ActiveVideoSubmenu.PRO
+                                            ActiveVideoSubmenu.STAGE
                                         }
                                     }
                                 )
@@ -1110,13 +1149,6 @@ fun VideoTabScreen(
                                             ActiveVideoSubmenu.TIMERS
                                         }
                                     }
-                                )
-
-                                HudTextPill(
-                                    text = "Palco",
-                                    active = false,
-                                    activeColor = VidCyan,
-                                    onClick = { stageDimmerMode = true }
                                 )
 
                                 HudIconPill(
@@ -1136,22 +1168,6 @@ fun VideoTabScreen(
                             RenderActiveSubmenus(
                                 openSubmenu = openSubmenu,
                                 isRecording = isRecording,
-                                includeInput = includeInput,
-                                includeVs = includeVs,
-                                includeClick = includeClick,
-                                stereoAudio = stereoAudio,
-                                saveSeparateWav = saveSeparateWav,
-                                onToggleInput = {
-                                    if (!includeInput || includeVs || includeClick) includeInput = !includeInput
-                                },
-                                onToggleVs = {
-                                    if (!includeVs || includeInput || includeClick) includeVs = !includeVs
-                                },
-                                onToggleClick = {
-                                    if (!includeClick || includeInput || includeVs) includeClick = !includeClick
-                                },
-                                onToggleStereo = { stereoAudio = !stereoAudio },
-                                onToggleSaveWav = { saveSeparateWav = !saveSeparateWav },
                                 currentLensObj = currentLensObj,
                                 allLenses = hardwareProfile.lenses,
                                 selectedResolution = selectedResolution,
@@ -1160,14 +1176,6 @@ fun VideoTabScreen(
                                 supportsHevc = hardwareProfile.supportsHevcEncoder,
                                 useHevcCodec = useHevcCodec,
                                 stabilizationEnabled = stabilizationEnabled,
-                                aeAfLocked = aeAfLocked,
-                                evStep = evStep,
-                                showEvSlider = showEvSlider,
-                                framingGuide = framingGuide,
-                                torchEnabled = torchEnabled,
-                                horizonLevelEnabled = horizonLevelEnabled,
-                                useSongTitleInFilename = useSongTitleInFilename,
-                                segmentEvery15Min = segmentEvery15Min,
                                 onCycleResolution = {
                                     val list = currentLensObj?.resolutions.orEmpty()
                                     if (list.isNotEmpty()) {
@@ -1184,6 +1192,45 @@ fun VideoTabScreen(
                                 },
                                 onToggleHevc = { useHevcCodec = !useHevcCodec },
                                 onToggleOis = { stabilizationEnabled = !stabilizationEnabled },
+                                onSelectLens = { selectedLens = it },
+                                onApplyShowPreset = { applyShowPreset() },
+                                onApplyReelsPreset = { applyReelsPreset() },
+                                includeInput = includeInput,
+                                includeVs = includeVs,
+                                includeClick = includeClick,
+                                stereoAudio = stereoAudio,
+                                saveSeparateWav = saveSeparateWav,
+                                autoStartPlaybackOnRec = autoStartPlaybackOnRec,
+                                videoAudioGainDb = videoAudioGainDb,
+                                onToggleInput = {
+                                    if (!includeInput || includeVs || includeClick) includeInput = !includeInput
+                                },
+                                onToggleVs = {
+                                    if (!includeVs || includeInput || includeClick) includeVs = !includeVs
+                                },
+                                onToggleClick = {
+                                    if (!includeClick || includeInput || includeVs) includeClick = !includeClick
+                                },
+                                onToggleStereo = { stereoAudio = !stereoAudio },
+                                onToggleSaveWav = { saveSeparateWav = !saveSeparateWav },
+                                onToggleAutoStartPlayback = { autoStartPlaybackOnRec = !autoStartPlaybackOnRec },
+                                onCycleAudioGain = {
+                                    videoAudioGainDb = when (videoAudioGainDb) {
+                                        0 -> 6
+                                        6 -> 12
+                                        else -> 0
+                                    }
+                                },
+                                tallyStyleMode = tallyStyleMode,
+                                onCycleTallyStyle = { tallyStyleMode = (tallyStyleMode + 1) % 3 },
+                                aeAfLocked = aeAfLocked,
+                                evStep = evStep,
+                                showEvSlider = showEvSlider,
+                                framingGuide = framingGuide,
+                                torchEnabled = torchEnabled,
+                                horizonLevelEnabled = horizonLevelEnabled,
+                                useSongTitleInFilename = useSongTitleInFilename,
+                                segmentEvery15Min = segmentEvery15Min,
                                 onToggleAeAfLock = {
                                     aeAfLocked = !aeAfLocked
                                     videoController.setAeAfLocked(aeAfLocked)
@@ -1200,13 +1247,14 @@ fun VideoTabScreen(
                                 onToggleHorizon = { horizonLevelEnabled = !horizonLevelEnabled },
                                 onToggleSongTitle = { useSongTitleInFilename = !useSongTitleInFilename },
                                 onToggleSegment15m = { segmentEvery15Min = !segmentEvery15Min },
-                                onSelectLens = { selectedLens = it },
+                                onActivateStageDimmer = {
+                                    openSubmenu = ActiveVideoSubmenu.NONE
+                                    stageDimmerMode = true
+                                },
                                 countdownSeconds = countdownSeconds,
                                 autoStopMinutes = autoStopMinutes,
-                                autoDimmerEnabled = autoDimmerEnabled,
                                 onSelectCountdown = { countdownSeconds = it },
-                                onSelectAutoStop = { autoStopMinutes = it },
-                                onToggleAutoDimmer = { autoDimmerEnabled = !autoDimmerEnabled }
+                                onSelectAutoStop = { autoStopMinutes = it }
                             )
 
                             EvSliderPanel(
@@ -1285,9 +1333,8 @@ fun VideoTabScreen(
                             onClick = { toggleRecordVideo() }
                         )
 
-                        SwitchCameraColumn(
+                        SwitchCameraButton(
                             isRecording = isRecording,
-                            tallyCornerOnly = tallyCornerOnly,
                             onSwitchCamera = {
                                 val isCurrentlyFront = currentLensObj?.isFront == true
                                 val nextLens = if (isCurrentlyFront) {
@@ -1298,144 +1345,128 @@ fun VideoTabScreen(
                                 if (nextLens != null) {
                                     selectedLens = nextLens
                                 }
-                            },
-                            onToggleTallyStyle = { tallyCornerOnly = !tallyCornerOnly }
+                            }
                         )
                     }
                 }
             } else {
-                // --- LAYOUT RETRATO (EM PÉ) ERGONÔMICO ---
+                // --- LAYOUT RETRATO (EM PÉ) LIMPO E MODULAR ---
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // ZONA SUPERIOR: TELEMETRIA LIMPA E DISCRETA
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    // TOPO EM 1 LINHA ÚNICA + LINHA FINA DE VU
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            // Info Vídeo
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(VidHudPill)
-                                    .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 7.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${selectedResolution.shortBadge}•${selectedFps}p•$activeCodecLabel",
-                                    color = VidTextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            // Pílula clicável de Vídeo & Lente
+                            HudTextPill(
+                                text = "${selectedResolution.shortBadge}•${selectedFps}p",
+                                active = openSubmenu == ActiveVideoSubmenu.VIDEO,
+                                activeColor = VidCyan,
+                                enabled = !isRecording,
+                                onClick = {
+                                    openSubmenu = if (openSubmenu == ActiveVideoSubmenu.VIDEO) {
+                                        ActiveVideoSubmenu.NONE
+                                    } else {
+                                        ActiveVideoSubmenu.VIDEO
+                                    }
+                                }
+                            )
 
-                            // Timer central
+                            // Cronômetro central
                             TimerStatusPill(
                                 isRecording = isRecording,
                                 elapsedSec = elapsedSec,
                                 autoStopMinutes = autoStopMinutes,
-                                estMb = 0
+                                estMb = estMb
                             )
 
-                            // Termômetro + Palco + Olho HUD
+                            // Termômetro + Olho HUD
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 ThermalPill(
                                     reading = thermalReading,
                                     pulseAlpha = tallyAlpha
                                 )
 
-                                Surface(
-                                    color = VidHudPill,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, VidBorder),
-                                    modifier = Modifier.clickable { stageDimmerMode = true }
-                                ) {
-                                    Text(
-                                        text = "Palco",
-                                        color = VidTextPrimary,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
-                                    )
-                                }
-
-                                Surface(
-                                    color = VidHudPill,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, VidBorder),
-                                    modifier = Modifier.clickable { hideHud = true }
+                                HudIconPill(
+                                    active = false,
+                                    activeColor = VidCyan,
+                                    onClick = { hideHud = true }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.VisibilityOff,
                                         contentDescription = "Limpar HUD",
                                         tint = VidTextPrimary,
-                                        modifier = Modifier
-                                            .padding(5.dp)
-                                            .size(14.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
                         }
 
-                        // Segunda linha superior: VU + Espaço livre / Música ativa
+                        // Barra fina de VU sem caixa pesada + aviso de armazenamento só se estiver baixo (< 30m)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            VuMeterPill(
-                                vuNorm = vuNorm,
-                                vuColor = vuColor,
-                                liveInputDb = liveInputDb,
-                                isClipping = isAudioClipping
-                            )
-
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(VidHudPill)
-                                    .border(1.dp, VidBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 7.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (isRecording) {
-                                    Text(
-                                        text = String.format(Locale.US, "~%dMB", estMb),
-                                        color = VidAmber,
-                                        fontSize = 10.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                } else {
-                                    Text(
-                                        text = formatRemainingStorage(remainingStorageMinutes),
-                                        color = VidTextSecondary,
-                                        fontSize = 10.sp,
-                                        fontFamily = FontFamily.Monospace
-                                    )
-                                }
-                                if (useSongTitleInFilename && !activeSongTitle.isNullOrBlank()) {
-                                    Text(
-                                        text = "• ${activeSongTitle.take(14)}",
-                                        color = VidCyan,
-                                        fontSize = 10.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                Text(
+                                    text = if (isAudioClipping) "CLIP!" else "VU",
+                                    color = if (isAudioClipping) VidRed else VidCyan,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color(0x881C2733))
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .fillMaxWidth(vuNorm)
+                                            .background(vuColor)
                                     )
                                 }
+                                Text(
+                                    text = if (liveInputDb <= -90f) "-∞" else "${liveInputDb.roundToInt()}dB",
+                                    color = if (isAudioClipping) VidRed else VidTextSecondary,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+
+                            if (remainingStorageMinutes in 1..30) {
+                                Text(
+                                    text = "Espaço baixo: ${remainingStorageMinutes}m",
+                                    color = VidAmber,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else if (useSongTitleInFilename && !activeSongTitle.isNullOrBlank()) {
+                                Text(
+                                    text = activeSongTitle.take(20),
+                                    color = VidCyan.copy(alpha = 0.85f),
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -1457,30 +1488,14 @@ fun VideoTabScreen(
                         )
                     }
 
-                    // ZONA INFERIOR: CONTROLES AO ALCANCE DO POLEGAR
+                    // BASE COMPACTA E MODULAR
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         RenderActiveSubmenus(
                             openSubmenu = openSubmenu,
                             isRecording = isRecording,
-                            includeInput = includeInput,
-                            includeVs = includeVs,
-                            includeClick = includeClick,
-                            stereoAudio = stereoAudio,
-                            saveSeparateWav = saveSeparateWav,
-                            onToggleInput = {
-                                if (!includeInput || includeVs || includeClick) includeInput = !includeInput
-                            },
-                            onToggleVs = {
-                                if (!includeVs || includeInput || includeClick) includeVs = !includeVs
-                            },
-                            onToggleClick = {
-                                if (!includeClick || includeInput || includeVs) includeClick = !includeClick
-                            },
-                            onToggleStereo = { stereoAudio = !stereoAudio },
-                            onToggleSaveWav = { saveSeparateWav = !saveSeparateWav },
                             currentLensObj = currentLensObj,
                             allLenses = hardwareProfile.lenses,
                             selectedResolution = selectedResolution,
@@ -1489,14 +1504,6 @@ fun VideoTabScreen(
                             supportsHevc = hardwareProfile.supportsHevcEncoder,
                             useHevcCodec = useHevcCodec,
                             stabilizationEnabled = stabilizationEnabled,
-                            aeAfLocked = aeAfLocked,
-                            evStep = evStep,
-                            showEvSlider = showEvSlider,
-                            framingGuide = framingGuide,
-                            torchEnabled = torchEnabled,
-                            horizonLevelEnabled = horizonLevelEnabled,
-                            useSongTitleInFilename = useSongTitleInFilename,
-                            segmentEvery15Min = segmentEvery15Min,
                             onCycleResolution = {
                                 val list = currentLensObj?.resolutions.orEmpty()
                                 if (list.isNotEmpty()) {
@@ -1513,6 +1520,45 @@ fun VideoTabScreen(
                             },
                             onToggleHevc = { useHevcCodec = !useHevcCodec },
                             onToggleOis = { stabilizationEnabled = !stabilizationEnabled },
+                            onSelectLens = { selectedLens = it },
+                            onApplyShowPreset = { applyShowPreset() },
+                            onApplyReelsPreset = { applyReelsPreset() },
+                            includeInput = includeInput,
+                            includeVs = includeVs,
+                            includeClick = includeClick,
+                            stereoAudio = stereoAudio,
+                            saveSeparateWav = saveSeparateWav,
+                            autoStartPlaybackOnRec = autoStartPlaybackOnRec,
+                            videoAudioGainDb = videoAudioGainDb,
+                            onToggleInput = {
+                                if (!includeInput || includeVs || includeClick) includeInput = !includeInput
+                            },
+                            onToggleVs = {
+                                if (!includeVs || includeInput || includeClick) includeVs = !includeVs
+                            },
+                            onToggleClick = {
+                                if (!includeClick || includeInput || includeVs) includeClick = !includeClick
+                            },
+                            onToggleStereo = { stereoAudio = !stereoAudio },
+                            onToggleSaveWav = { saveSeparateWav = !saveSeparateWav },
+                            onToggleAutoStartPlayback = { autoStartPlaybackOnRec = !autoStartPlaybackOnRec },
+                            onCycleAudioGain = {
+                                videoAudioGainDb = when (videoAudioGainDb) {
+                                    0 -> 6
+                                    6 -> 12
+                                    else -> 0
+                                }
+                            },
+                            tallyStyleMode = tallyStyleMode,
+                            onCycleTallyStyle = { tallyStyleMode = (tallyStyleMode + 1) % 3 },
+                            aeAfLocked = aeAfLocked,
+                            evStep = evStep,
+                            showEvSlider = showEvSlider,
+                            framingGuide = framingGuide,
+                            torchEnabled = torchEnabled,
+                            horizonLevelEnabled = horizonLevelEnabled,
+                            useSongTitleInFilename = useSongTitleInFilename,
+                            segmentEvery15Min = segmentEvery15Min,
                             onToggleAeAfLock = {
                                 aeAfLocked = !aeAfLocked
                                 videoController.setAeAfLocked(aeAfLocked)
@@ -1529,13 +1575,14 @@ fun VideoTabScreen(
                             onToggleHorizon = { horizonLevelEnabled = !horizonLevelEnabled },
                             onToggleSongTitle = { useSongTitleInFilename = !useSongTitleInFilename },
                             onToggleSegment15m = { segmentEvery15Min = !segmentEvery15Min },
-                            onSelectLens = { selectedLens = it },
+                            onActivateStageDimmer = {
+                                openSubmenu = ActiveVideoSubmenu.NONE
+                                stageDimmerMode = true
+                            },
                             countdownSeconds = countdownSeconds,
                             autoStopMinutes = autoStopMinutes,
-                            autoDimmerEnabled = autoDimmerEnabled,
                             onSelectCountdown = { countdownSeconds = it },
-                            onSelectAutoStop = { autoStopMinutes = it },
-                            onToggleAutoDimmer = { autoDimmerEnabled = !autoDimmerEnabled }
+                            onSelectAutoStop = { autoStopMinutes = it }
                         )
 
                         EvSliderPanel(
@@ -1548,15 +1595,17 @@ fun VideoTabScreen(
                             }
                         )
 
-                        // Barra de acesso rápido aos submenus (acendem SOMENTE quando abertos)
+                        // Pílulas de acesso aos submenus (acendem apenas quando abertas)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 HudTextPill(
-                                    text = if (openSubmenu == ActiveVideoSubmenu.AUDIO) "Fechar Áudio" else "Áudio: $activeAudioSummary",
+                                    text = if (openSubmenu == ActiveVideoSubmenu.AUDIO) "Fechar" else "Áudio: $activeAudioSummary",
                                     active = openSubmenu == ActiveVideoSubmenu.AUDIO,
                                     activeColor = VidCyan,
                                     onClick = {
@@ -1568,14 +1617,14 @@ fun VideoTabScreen(
                                     }
                                 )
                                 HudTextPill(
-                                    text = if (openSubmenu == ActiveVideoSubmenu.PRO) "Fechar Pro" else "Ajustes Pro",
-                                    active = openSubmenu == ActiveVideoSubmenu.PRO,
+                                    text = if (openSubmenu == ActiveVideoSubmenu.STAGE) "Fechar" else "Palco & Visual",
+                                    active = openSubmenu == ActiveVideoSubmenu.STAGE,
                                     activeColor = VidCyan,
                                     onClick = {
-                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.PRO) {
+                                        openSubmenu = if (openSubmenu == ActiveVideoSubmenu.STAGE) {
                                             ActiveVideoSubmenu.NONE
                                         } else {
-                                            ActiveVideoSubmenu.PRO
+                                            ActiveVideoSubmenu.STAGE
                                         }
                                     }
                                 )
@@ -1595,7 +1644,6 @@ fun VideoTabScreen(
                             }
                         }
 
-                        // Ações rápidas durante gravação (Claquete + Trava Anti-Esbarrão)
                         if (isRecording) {
                             RecordingQuickActionsRow(
                                 onMarkHighlight = { videoController.addHighlightMarker(elapsedSec) },
@@ -1617,7 +1665,7 @@ fun VideoTabScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                                .padding(horizontal = 20.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -1637,9 +1685,8 @@ fun VideoTabScreen(
                                 onClick = { toggleRecordVideo() }
                             )
 
-                            SwitchCameraColumn(
+                            SwitchCameraButton(
                                 isRecording = isRecording,
-                                tallyCornerOnly = tallyCornerOnly,
                                 onSwitchCamera = {
                                     val isCurrentlyFront = currentLensObj?.isFront == true
                                     val nextLens = if (isCurrentlyFront) {
@@ -1650,8 +1697,7 @@ fun VideoTabScreen(
                                     if (nextLens != null) {
                                         selectedLens = nextLens
                                     }
-                                },
-                                onToggleTallyStyle = { tallyCornerOnly = !tallyCornerOnly }
+                                }
                             )
                         }
                     }
@@ -1680,8 +1726,8 @@ fun VideoTabScreen(
             }
         }
 
-        // Borda Tally (Vermelha durante REC; pisca âmbar se o áudio clipar em 0 dBFS)
-        if (isRecording || isAudioClipping) {
+        // Borda Tally configurável (0 = Borda, 1 = Cantos, 2 = Off; pisca âmbar se clipar)
+        if ((isRecording && tallyStyleMode != 2) || isAudioClipping) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokePx = 4.dp.toPx()
                 val half = strokePx / 2f
@@ -1691,7 +1737,7 @@ fun VideoTabScreen(
                     VidRed.copy(alpha = tallyAlpha)
                 }
 
-                if (!tallyCornerOnly) {
+                if (tallyStyleMode == 0 || isAudioClipping) {
                     drawRect(
                         color = tallyColor,
                         topLeft = Offset(half, half),
@@ -1717,6 +1763,7 @@ fun VideoTabScreen(
                 videos = savedVideos,
                 activePlayerVideo = activePlayerVideo,
                 isFullscreen = isMiniPlayerFullscreen,
+                isLandscape = isLandscape,
                 onSelectVideo = { item -> activePlayerVideo = item },
                 onToggleFullscreen = { isMiniPlayerFullscreen = !isMiniPlayerFullscreen },
                 onClosePlayer = {
@@ -1982,16 +2029,6 @@ private fun RecordingQuickActionsRow(
 private fun RenderActiveSubmenus(
     openSubmenu: ActiveVideoSubmenu,
     isRecording: Boolean,
-    includeInput: Boolean,
-    includeVs: Boolean,
-    includeClick: Boolean,
-    stereoAudio: Boolean,
-    saveSeparateWav: Boolean,
-    onToggleInput: () -> Unit,
-    onToggleVs: () -> Unit,
-    onToggleClick: () -> Unit,
-    onToggleStereo: () -> Unit,
-    onToggleSaveWav: () -> Unit,
     currentLensObj: CameraLensDescriptor?,
     allLenses: List<CameraLensDescriptor>,
     selectedResolution: VideoResolutionOption,
@@ -2000,6 +2037,29 @@ private fun RenderActiveSubmenus(
     supportsHevc: Boolean,
     useHevcCodec: Boolean,
     stabilizationEnabled: Boolean,
+    onCycleResolution: () -> Unit,
+    onCycleFps: () -> Unit,
+    onToggleHevc: () -> Unit,
+    onToggleOis: () -> Unit,
+    onSelectLens: (CameraLensDescriptor) -> Unit,
+    onApplyShowPreset: () -> Unit,
+    onApplyReelsPreset: () -> Unit,
+    includeInput: Boolean,
+    includeVs: Boolean,
+    includeClick: Boolean,
+    stereoAudio: Boolean,
+    saveSeparateWav: Boolean,
+    autoStartPlaybackOnRec: Boolean,
+    videoAudioGainDb: Int,
+    onToggleInput: () -> Unit,
+    onToggleVs: () -> Unit,
+    onToggleClick: () -> Unit,
+    onToggleStereo: () -> Unit,
+    onToggleSaveWav: () -> Unit,
+    onToggleAutoStartPlayback: () -> Unit,
+    onCycleAudioGain: () -> Unit,
+    tallyStyleMode: Int,
+    onCycleTallyStyle: () -> Unit,
     aeAfLocked: Boolean,
     evStep: Int,
     showEvSlider: Boolean,
@@ -2008,10 +2068,6 @@ private fun RenderActiveSubmenus(
     horizonLevelEnabled: Boolean,
     useSongTitleInFilename: Boolean,
     segmentEvery15Min: Boolean,
-    onCycleResolution: () -> Unit,
-    onCycleFps: () -> Unit,
-    onToggleHevc: () -> Unit,
-    onToggleOis: () -> Unit,
     onToggleAeAfLock: () -> Unit,
     onToggleEvSlider: () -> Unit,
     onCycleGuide: () -> Unit,
@@ -2019,64 +2075,14 @@ private fun RenderActiveSubmenus(
     onToggleHorizon: () -> Unit,
     onToggleSongTitle: () -> Unit,
     onToggleSegment15m: () -> Unit,
-    onSelectLens: (CameraLensDescriptor) -> Unit,
+    onActivateStageDimmer: () -> Unit,
     countdownSeconds: Int,
     autoStopMinutes: Int,
-    autoDimmerEnabled: Boolean,
     onSelectCountdown: (Int) -> Unit,
-    onSelectAutoStop: (Int) -> Unit,
-    onToggleAutoDimmer: () -> Unit
+    onSelectAutoStop: (Int) -> Unit
 ) {
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.AUDIO) {
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(VidCardDark)
-                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            HudTextPill(
-                text = if (includeInput) "✓ Entrada" else "Entrada",
-                active = includeInput,
-                activeColor = VidGreen,
-                enabled = !isRecording,
-                onClick = onToggleInput
-            )
-            HudTextPill(
-                text = if (includeVs) "✓ VS" else "VS",
-                active = includeVs,
-                activeColor = VidCyan,
-                enabled = !isRecording,
-                onClick = onToggleVs
-            )
-            HudTextPill(
-                text = if (includeClick) "✓ Click" else "Click",
-                active = includeClick,
-                activeColor = VidAmber,
-                enabled = !isRecording,
-                onClick = onToggleClick
-            )
-            HudTextPill(
-                text = if (stereoAudio) "Estéreo" else "Mono",
-                active = stereoAudio,
-                activeColor = VidCyan,
-                enabled = !isRecording,
-                onClick = onToggleStereo
-            )
-            HudTextPill(
-                text = if (saveSeparateWav) "+WAV" else "Só MP4",
-                active = saveSeparateWav,
-                activeColor = VidGreen,
-                enabled = !isRecording,
-                onClick = onToggleSaveWav
-            )
-        }
-    }
-
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.PRO) {
+    // SUBMENU 1: VÍDEO & LENTE
+    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.VIDEO) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2121,70 +2127,20 @@ private fun RenderActiveSubmenus(
                     enabled = !isRecording,
                     onClick = onToggleOis
                 )
-                HudIconPill(
-                    active = aeAfLocked,
-                    activeColor = VidAmber,
-                    onClick = onToggleAeAfLock
-                ) {
-                    Icon(
-                        imageVector = if (aeAfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                        contentDescription = "Travar Luz/Foco",
-                        tint = if (aeAfLocked) VidAmber else VidTextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
                 HudTextPill(
-                    text = if (evStep == 0) "EV" else String.format(Locale.US, "%+d", evStep),
-                    active = showEvSlider || evStep != 0,
-                    activeColor = VidCyan,
-                    onClick = onToggleEvSlider
-                )
-                HudIconPill(
-                    active = framingGuide != FramingGuideMode.NONE,
-                    activeColor = VidCyan,
-                    onClick = onCycleGuide
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GridOn,
-                        contentDescription = "Guias",
-                        tint = if (framingGuide != FramingGuideMode.NONE) VidCyan else VidTextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                HudTextPill(
-                    text = "Horizonte",
-                    active = horizonLevelEnabled,
-                    activeColor = VidGreen,
-                    onClick = onToggleHorizon
-                )
-                HudTextPill(
-                    text = "Nome Música",
-                    active = useSongTitleInFilename,
-                    activeColor = VidCyan,
-                    enabled = !isRecording,
-                    onClick = onToggleSongTitle
-                )
-                HudTextPill(
-                    text = "Blocos 15m",
-                    active = segmentEvery15Min,
+                    text = "Modo Show (2h)",
+                    active = false,
                     activeColor = VidAmber,
                     enabled = !isRecording,
-                    onClick = onToggleSegment15m
+                    onClick = onApplyShowPreset
                 )
-                if (currentLensObj?.hasFlash == true && !currentLensObj.isFront) {
-                    HudIconPill(
-                        active = torchEnabled,
-                        activeColor = VidAmber,
-                        onClick = onToggleTorch
-                    ) {
-                        Icon(
-                            imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = "Lanterna",
-                            tint = if (torchEnabled) VidAmber else VidTextPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
+                HudTextPill(
+                    text = "Modo Reels",
+                    active = false,
+                    activeColor = VidCyan,
+                    enabled = !isRecording,
+                    onClick = onApplyReelsPreset
+                )
             }
 
             if (allLenses.size > 1) {
@@ -2208,6 +2164,167 @@ private fun RenderActiveSubmenus(
         }
     }
 
+    // SUBMENU 2: ÁUDIO, GANHO E GATILHO DE PLAY
+    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.AUDIO) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(VidCardDark)
+                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            HudTextPill(
+                text = if (includeInput) "✓ Entrada" else "Entrada",
+                active = includeInput,
+                activeColor = VidGreen,
+                enabled = !isRecording,
+                onClick = onToggleInput
+            )
+            HudTextPill(
+                text = if (includeVs) "✓ VS" else "VS",
+                active = includeVs,
+                activeColor = VidCyan,
+                enabled = !isRecording,
+                onClick = onToggleVs
+            )
+            HudTextPill(
+                text = if (includeClick) "✓ Click" else "Click",
+                active = includeClick,
+                activeColor = VidAmber,
+                enabled = !isRecording,
+                onClick = onToggleClick
+            )
+            HudTextPill(
+                text = if (autoStartPlaybackOnRec) "✓ Tocar VS/Click ao gravar" else "Tocar VS/Click ao gravar",
+                active = autoStartPlaybackOnRec,
+                activeColor = VidGreen,
+                enabled = !isRecording,
+                onClick = onToggleAutoStartPlayback
+            )
+            HudTextPill(
+                text = if (videoAudioGainDb == 0) "Ganho: 0 dB" else "Ganho: +${videoAudioGainDb} dB",
+                active = videoAudioGainDb > 0,
+                activeColor = VidAmber,
+                enabled = !isRecording,
+                onClick = onCycleAudioGain
+            )
+            HudTextPill(
+                text = if (stereoAudio) "Estéreo" else "Mono",
+                active = stereoAudio,
+                activeColor = VidCyan,
+                enabled = !isRecording,
+                onClick = onToggleStereo
+            )
+            HudTextPill(
+                text = if (saveSeparateWav) "+WAV" else "Só MP4",
+                active = saveSeparateWav,
+                activeColor = VidGreen,
+                enabled = !isRecording,
+                onClick = onToggleSaveWav
+            )
+        }
+    }
+
+    // SUBMENU 3: PALCO & VISUAL (Borda REC, Guias, Horizonte, Luz, Tela Palco)
+    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.STAGE) {
+        val tallyLabel = when (tallyStyleMode) {
+            0 -> "Borda REC"
+            1 -> "Cantos REC"
+            else -> "Sem Borda"
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(VidCardDark)
+                .border(1.dp, VidBorder, RoundedCornerShape(10.dp))
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            HudTextPill(
+                text = tallyLabel,
+                active = tallyStyleMode != 2,
+                activeColor = VidRed,
+                onClick = onCycleTallyStyle
+            )
+            HudIconPill(
+                active = framingGuide != FramingGuideMode.NONE,
+                activeColor = VidCyan,
+                onClick = onCycleGuide
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GridOn,
+                    contentDescription = "Guias",
+                    tint = if (framingGuide != FramingGuideMode.NONE) VidCyan else VidTextPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            HudTextPill(
+                text = "Horizonte",
+                active = horizonLevelEnabled,
+                activeColor = VidGreen,
+                onClick = onToggleHorizon
+            )
+            HudIconPill(
+                active = aeAfLocked,
+                activeColor = VidAmber,
+                onClick = onToggleAeAfLock
+            ) {
+                Icon(
+                    imageVector = if (aeAfLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                    contentDescription = "Travar Luz/Foco",
+                    tint = if (aeAfLocked) VidAmber else VidTextPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            HudTextPill(
+                text = if (evStep == 0) "EV" else String.format(Locale.US, "%+d", evStep),
+                active = showEvSlider || evStep != 0,
+                activeColor = VidCyan,
+                onClick = onToggleEvSlider
+            )
+            if (currentLensObj?.hasFlash == true && !currentLensObj.isFront) {
+                HudIconPill(
+                    active = torchEnabled,
+                    activeColor = VidAmber,
+                    onClick = onToggleTorch
+                ) {
+                    Icon(
+                        imageVector = if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                        contentDescription = "Lanterna",
+                        tint = if (torchEnabled) VidAmber else VidTextPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            HudTextPill(
+                text = "Nome Música",
+                active = useSongTitleInFilename,
+                activeColor = VidCyan,
+                enabled = !isRecording,
+                onClick = onToggleSongTitle
+            )
+            HudTextPill(
+                text = "Blocos 15m",
+                active = segmentEvery15Min,
+                activeColor = VidAmber,
+                enabled = !isRecording,
+                onClick = onToggleSegment15m
+            )
+            HudTextPill(
+                text = "Tela Palco",
+                active = false,
+                activeColor = VidCyan,
+                onClick = onActivateStageDimmer
+            )
+        }
+    }
+
+    // SUBMENU 4: TIMERS (CONTAGEM INÍCIO + AUTO-STOP COM PISCA DE FLASH)
     AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.TIMERS) {
         Column(
             modifier = Modifier
@@ -2223,7 +2340,7 @@ private fun RenderActiveSubmenus(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(Icons.Default.Timer, contentDescription = null, tint = VidCyan, modifier = Modifier.size(14.dp))
-                Text("Contagem Início:", color = VidTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Início (Flash):", color = VidTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 listOf(0, 3, 5, 10).forEach { sec ->
                     HudTextPill(
                         text = if (sec == 0) "Off" else "${sec}s",
@@ -2240,7 +2357,7 @@ private fun RenderActiveSubmenus(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Auto-Stop:", color = VidTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Auto-Stop (Flash):", color = VidTextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 listOf(0, 1, 3, 5, 15).forEach { mins ->
                     HudTextPill(
                         text = if (mins == 0) "Livre" else "${mins}m",
@@ -2250,12 +2367,6 @@ private fun RenderActiveSubmenus(
                         onClick = { onSelectAutoStop(mins) }
                     )
                 }
-                HudTextPill(
-                    text = "Auto-Palco 10s",
-                    active = autoDimmerEnabled,
-                    activeColor = VidAmber,
-                    onClick = onToggleAutoDimmer
-                )
             }
         }
     }
@@ -2467,37 +2578,24 @@ private fun ShutterRecordButton(
 }
 
 @Composable
-private fun SwitchCameraColumn(
+private fun SwitchCameraButton(
     isRecording: Boolean,
-    tallyCornerOnly: Boolean,
-    onSwitchCamera: () -> Unit,
-    onToggleTallyStyle: () -> Unit
+    onSwitchCamera: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(VidHudPill)
+            .border(1.5.dp, VidBorder, CircleShape)
+            .clickable(enabled = !isRecording) { onSwitchCamera() },
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(VidHudPill)
-                .border(1.5.dp, VidBorder, CircleShape)
-                .clickable(enabled = !isRecording) { onSwitchCamera() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.Cameraswitch,
-                contentDescription = "Alternar Frontal/Traseira",
-                tint = if (isRecording) VidTextSecondary else VidTextPrimary,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        Text(
-            text = if (tallyCornerOnly) "Cantos" else "Borda",
-            color = VidTextSecondary,
-            fontSize = 9.sp,
-            modifier = Modifier.clickable { onToggleTallyStyle() }
+        Icon(
+            imageVector = Icons.Default.Cameraswitch,
+            contentDescription = "Alternar Frontal/Traseira",
+            tint = if (isRecording) VidTextSecondary else VidTextPrimary,
+            modifier = Modifier.size(22.dp)
         )
     }
 }
@@ -2507,6 +2605,7 @@ private fun VideoLibraryAndMiniPlayerOverlay(
     videos: List<StageVideoItem>,
     activePlayerVideo: StageVideoItem?,
     isFullscreen: Boolean,
+    isLandscape: Boolean,
     onSelectVideo: (StageVideoItem) -> Unit,
     onToggleFullscreen: () -> Unit,
     onClosePlayer: () -> Unit,
@@ -2520,152 +2619,132 @@ private fun VideoLibraryAndMiniPlayerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.92f))
-            .padding(if (isFullscreen) 0.dp else 12.dp)
+            .background(Color.Black.copy(alpha = 0.94f))
+            .padding(if (isFullscreen) 0.dp else 10.dp)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (!isFullscreen) {
+        if (isFullscreen && activePlayerVideo != null) {
+            EmbeddedStageMiniPlayer(
+                item = activePlayerVideo,
+                isFullscreen = true,
+                isCompactLandscape = false,
+                onToggleFullscreen = onToggleFullscreen,
+                onClose = onClosePlayer,
+                onShare = { onShareVideo(activePlayerVideo) },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = "Vídeos Gravados (${videos.size})",
                             color = VidTextPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
+                            fontSize = 16.sp
                         )
                         Text(
-                            text = "Pasta: Movies/StageReaper",
+                            text = "• Movies/StageReaper",
                             color = VidTextSecondary,
                             fontSize = 11.sp
                         )
                     }
-                    IconButton(onClick = onDismissDrawer) {
+                    IconButton(onClick = onDismissDrawer, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Fechar", tint = VidTextPrimary)
                     }
                 }
-            }
 
-            if (activePlayerVideo != null) {
-                EmbeddedStageMiniPlayer(
-                    item = activePlayerVideo,
-                    isFullscreen = isFullscreen,
-                    onToggleFullscreen = onToggleFullscreen,
-                    onClose = onClosePlayer,
-                    onShare = { onShareVideo(activePlayerVideo) },
-                    modifier = if (isFullscreen) {
-                        Modifier.fillMaxSize()
-                    } else {
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                    }
-                )
-            }
-
-            if (!isFullscreen) {
-                if (videos.isEmpty()) {
-                    Box(
+                if (isLandscape && activePlayerVideo != null) {
+                    // MODO DEITADO COM PLAYER ABERTO: 2 COLUNAS LADO A LADO
+                    Row(
                         modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "Nenhum vídeo gravado ainda. Aperte REC na câmera!",
-                            color = VidTextSecondary,
-                            fontSize = 13.sp
+                        EmbeddedStageMiniPlayer(
+                            item = activePlayerVideo,
+                            isFullscreen = false,
+                            isCompactLandscape = true,
+                            onToggleFullscreen = onToggleFullscreen,
+                            onClose = onClosePlayer,
+                            onShare = { onShareVideo(activePlayerVideo) },
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .fillMaxHeight()
                         )
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(0.85f)
+                                .fillMaxHeight(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 12.dp)
+                        ) {
+                            items(videos, key = { it.uri.toString() }) { item ->
+                                VideoLibraryListCard(
+                                    context = context,
+                                    item = item,
+                                    isSelected = activePlayerVideo.uri == item.uri,
+                                    compact = true,
+                                    onSelect = { onSelectVideo(item) },
+                                    onRename = { onRequestRename(item) },
+                                    onShare = { onShareVideo(item) },
+                                    onDelete = { onDeleteVideo(item) }
+                                )
+                            }
+                        }
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp)
-                    ) {
-                        items(videos, key = { it.uri.toString() }) { item ->
-                            var thumb by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
-                            LaunchedEffect(item.uri) {
-                                thumb = StageVideoLibraryHelper.extractVideoThumbnail(context, item)
-                            }
+                    // MODO EM PÉ (OU DEITADO SEM PLAYER ABERTO)
+                    if (activePlayerVideo != null) {
+                        EmbeddedStageMiniPlayer(
+                            item = activePlayerVideo,
+                            isFullscreen = false,
+                            isCompactLandscape = false,
+                            onToggleFullscreen = onToggleFullscreen,
+                            onClose = onClosePlayer,
+                            onShare = { onShareVideo(activePlayerVideo) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        )
+                    }
 
-                            val isSelected = activePlayerVideo?.uri == item.uri
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF131C26))
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (isSelected) VidCyan else VidBorder,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { onSelectVideo(item) }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 76.dp, height = 52.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val itemThumb = thumb
-                                    if (itemThumb != null) {
-                                        Image(
-                                            bitmap = itemThumb,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Assistir",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                                            .padding(3.dp)
-                                    )
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.displayName,
-                                        color = VidTextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sizeMb = item.sizeBytes / (1024f * 1024f)
-                                    val durStr = if (item.durationMs > 0L) {
-                                        StageStudioExtensions.formatDurationMs(item.durationMs.toInt())
-                                    } else {
-                                        "00:00"
-                                    }
-                                    Text(
-                                        text = String.format(Locale.US, "%s • %.1f MB", durStr, sizeMb),
-                                        color = VidTextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                }
-
-                                IconButton(onClick = { onRequestRename(item) }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Renomear", tint = VidTextSecondary, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onShareVideo(item) }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onDeleteVideo(item) }, modifier = Modifier.size(34.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = VidRed, modifier = Modifier.size(18.dp))
-                                }
+                    if (videos.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Nenhum vídeo gravado ainda. Aperte REC na câmera!",
+                                color = VidTextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            items(videos, key = { it.uri.toString() }) { item ->
+                                VideoLibraryListCard(
+                                    context = context,
+                                    item = item,
+                                    isSelected = activePlayerVideo?.uri == item.uri,
+                                    compact = false,
+                                    onSelect = { onSelectVideo(item) },
+                                    onRename = { onRequestRename(item) },
+                                    onShare = { onShareVideo(item) },
+                                    onDelete = { onDeleteVideo(item) }
+                                )
                             }
                         }
                     }
@@ -2676,9 +2755,102 @@ private fun VideoLibraryAndMiniPlayerOverlay(
 }
 
 @Composable
+private fun VideoLibraryListCard(
+    context: Context,
+    item: StageVideoItem,
+    isSelected: Boolean,
+    compact: Boolean,
+    onSelect: () -> Unit,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var thumb by remember(item.uri) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(item.uri) {
+        thumb = StageVideoLibraryHelper.extractVideoThumbnail(context, item)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF131C26))
+            .border(
+                width = 1.dp,
+                color = if (isSelected) VidCyan else VidBorder,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable { onSelect() }
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = if (compact) 62.dp else 76.dp, height = if (compact) 44.dp else 52.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            val itemThumb = thumb
+            if (itemThumb != null) {
+                Image(
+                    bitmap = itemThumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Assistir",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(24.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .padding(2.dp)
+            )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.displayName,
+                color = VidTextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val sizeMb = item.sizeBytes / (1024f * 1024f)
+            val durStr = if (item.durationMs > 0L) {
+                StageStudioExtensions.formatDurationMs(item.durationMs.toInt())
+            } else {
+                "00:00"
+            }
+            Text(
+                text = String.format(Locale.US, "%s • %.1f MB", durStr, sizeMb),
+                color = VidTextSecondary,
+                fontSize = 11.sp
+            )
+        }
+
+        IconButton(onClick = onRename, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.Edit, contentDescription = "Renomear", tint = VidTextSecondary, modifier = Modifier.size(16.dp))
+        }
+        IconButton(onClick = onShare, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(16.dp))
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = VidRed, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@Composable
 private fun EmbeddedStageMiniPlayer(
     item: StageVideoItem,
     isFullscreen: Boolean,
+    isCompactLandscape: Boolean,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
     onShare: () -> Unit,
@@ -2751,7 +2923,7 @@ private fun EmbeddedStageMiniPlayer(
             .border(1.dp, VidCyan.copy(alpha = 0.6f), RoundedCornerShape(if (isFullscreen) 0.dp else 14.dp))
     ) {
         Box(
-            modifier = if (isFullscreen) {
+            modifier = if (isFullscreen || isCompactLandscape) {
                 Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -2759,7 +2931,7 @@ private fun EmbeddedStageMiniPlayer(
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .height(250.dp)
+                    .height(195.dp)
                     .background(Color.Black)
             },
             contentAlignment = Alignment.Center
@@ -2813,34 +2985,34 @@ private fun EmbeddedStageMiniPlayer(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = item.displayName,
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Row {
-                    IconButton(onClick = onShare, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onShare, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = VidCyan, modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(30.dp)) {
                         Icon(
                             imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                             contentDescription = "Tela Cheia",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Fechar Player", tint = VidRed, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Fechar Player", tint = VidRed, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -2851,33 +3023,50 @@ private fun EmbeddedStageMiniPlayer(
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
-            Slider(
-                value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
-                onValueChange = { target ->
-                    currentPosMs = target.roundToInt()
-                    runCatching { mediaPlayer?.seekTo(currentPosMs) }
-                },
-                valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-                modifier = Modifier.height(26.dp),
-                colors = SliderDefaults.colors(
-                    thumbColor = VidCyan,
-                    activeTrackColor = VidCyan
-                )
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "${StageStudioExtensions.formatDurationMs(currentPosMs)} / ${StageStudioExtensions.formatDurationMs(durationMs)}",
+                    text = StageStudioExtensions.formatDurationMs(currentPosMs),
                     color = VidTextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace
                 )
+                Slider(
+                    value = currentPosMs.toFloat().coerceIn(0f, durationMs.toFloat()),
+                    onValueChange = { target ->
+                        currentPosMs = target.roundToInt()
+                        runCatching { mediaPlayer?.seekTo(currentPosMs) }
+                    },
+                    valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(22.dp),
+                    colors = SliderDefaults.colors(
+                        thumbColor = VidCyan,
+                        activeTrackColor = VidCyan
+                    )
+                )
+                Text(
+                    text = StageStudioExtensions.formatDurationMs(durationMs),
+                    color = VidTextSecondary,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     IconButton(
                         onClick = {
@@ -2886,7 +3075,7 @@ private fun EmbeddedStageMiniPlayer(
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = VidTextPrimary)
+                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = VidTextPrimary, modifier = Modifier.size(20.dp))
                     }
                     IconButton(
                         onClick = {
@@ -2906,7 +3095,8 @@ private fun EmbeddedStageMiniPlayer(
                         Icon(
                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = "Play/Pause",
-                            tint = Color.Black
+                            tint = Color.Black,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     IconButton(
@@ -2916,7 +3106,7 @@ private fun EmbeddedStageMiniPlayer(
                         },
                         modifier = Modifier.size(32.dp)
                     ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = VidTextPrimary)
+                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = VidTextPrimary, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -2980,13 +3170,6 @@ private fun queryFreeStorageBytes(): Long {
     } catch (_: Exception) {
         0L
     }
-}
-
-private fun formatRemainingStorage(minutes: Int): String {
-    if (minutes <= 0) return "Livre: --"
-    val h = minutes / 60
-    val m = minutes % 60
-    return if (h > 0) "Livre: ${h}h${m}m" else "Livre: ${m}m"
 }
 
 private fun estimateMbPerMinute(
