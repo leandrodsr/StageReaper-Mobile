@@ -77,6 +77,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -115,6 +116,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -125,6 +127,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -471,6 +474,20 @@ fun VideoTabScreen(
     var isMiniPlayerFullscreen by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<StageVideoItem?>(null) }
     var renameInputText by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<StageVideoItem?>(null) }
+
+    // Desliga a câmera enquanto a Biblioteca/Player estiver aberta e religa ao fechar
+    LaunchedEffect(showLibraryDrawer) {
+        if (showLibraryDrawer) {
+            if (!isRecording) {
+                videoController.pauseForBackground()
+            }
+        } else {
+            if (!isRecording && activeHolder != null) {
+                videoController.resumeFromBackground(activeHolder)
+            }
+        }
+    }
 
     fun getCurrentDisplayRotation(): Int {
         val activity = context.findActivity() ?: return Surface.ROTATION_0
@@ -526,7 +543,7 @@ fun VideoTabScreen(
                     videoController.pauseForBackground()
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (!isRecording && activeHolder != null) {
+                    if (!isRecording && !showLibraryDrawer && activeHolder != null) {
                         videoController.resumeFromBackground(activeHolder)
                     }
                 }
@@ -566,7 +583,7 @@ fun VideoTabScreen(
     LaunchedEffect(selectedLens, selectedResolution, selectedFps, stabilizationEnabled, activeHolder) {
         val lens = selectedLens ?: return@LaunchedEffect
         val holder = activeHolder ?: return@LaunchedEffect
-        if (!isRecording) {
+        if (!isRecording && !showLibraryDrawer) {
             zoomRatio = 1.0f.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
             evStep = 0
             aeAfLocked = false
@@ -796,7 +813,8 @@ fun VideoTabScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { viewfinderBoxSize = it }
-                    .pointerInput(currentLensObj.cameraId) {
+                    .pointerInput(currentLensObj.cameraId, showLibraryDrawer) {
+                        if (showLibraryDrawer) return@pointerInput
                         detectTransformGestures { _, _, zoomChange, _ ->
                             if (zoomChange != 1f) {
                                 val nextZoom = (zoomRatio * zoomChange)
@@ -806,7 +824,8 @@ fun VideoTabScreen(
                             }
                         }
                     }
-                    .pointerInput(currentLensObj.cameraId) {
+                    .pointerInput(currentLensObj.cameraId, showLibraryDrawer) {
+                        if (showLibraryDrawer) return@pointerInput
                         detectTapGestures { tapOffset ->
                             if (viewfinderBoxSize.width > 0 && viewfinderBoxSize.height > 0) {
                                 val nx = tapOffset.x / viewfinderBoxSize.width.toFloat()
@@ -1046,7 +1065,7 @@ fun VideoTabScreen(
         }
 
         // 6. HUD ADAPTATIVO (DEITADO vs EM PÉ MODULAR)
-        if (!hideHud && !stageDimmerMode && !isTouchLockedDuringRec) {
+        if (!hideHud && !stageDimmerMode && !isTouchLockedDuringRec && !showLibraryDrawer) {
             val vuNorm = ((liveInputDb + 60f) / 60f).coerceIn(0f, 1f)
             val vuColor = when {
                 liveInputDb > -3f -> VidRed
@@ -1705,7 +1724,7 @@ fun VideoTabScreen(
             }
         }
 
-        if (hideHud && !stageDimmerMode) {
+        if (hideHud && !stageDimmerMode && !showLibraryDrawer) {
             Surface(
                 color = VidHudPill,
                 shape = CircleShape,
@@ -1727,7 +1746,7 @@ fun VideoTabScreen(
         }
 
         // Borda Tally configurável (0 = Borda, 1 = Cantos, 2 = Off; pisca âmbar se clipar)
-        if ((isRecording && tallyStyleMode != 2) || isAudioClipping) {
+        if (!showLibraryDrawer && ((isRecording && tallyStyleMode != 2) || isAudioClipping)) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val strokePx = 4.dp.toPx()
                 val half = strokePx / 2f
@@ -1775,19 +1794,8 @@ fun VideoTabScreen(
                     renameTarget = item
                     renameInputText = item.displayName
                 },
-                onDeleteVideo = { item ->
-                    if (activePlayerVideo?.uri == item.uri) {
-                        activePlayerVideo = null
-                        isMiniPlayerFullscreen = false
-                    }
-                    if (StageVideoLibraryHelper.deleteVideo(context, item)) {
-                        scope.launch {
-                            savedVideos = StageVideoLibraryHelper.listSavedVideos(context)
-                            latestThumb = savedVideos.firstOrNull()?.let {
-                                StageVideoLibraryHelper.extractVideoThumbnail(context, it)
-                            }
-                        }
-                    }
+                onRequestDelete = { item ->
+                    deleteTarget = item
                 },
                 onDismissDrawer = {
                     activePlayerVideo = null
@@ -1826,6 +1834,47 @@ fun VideoTabScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { renameTarget = null }) {
+                        Text("Cancelar", color = VidTextSecondary)
+                    }
+                }
+            )
+        }
+
+        deleteTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                containerColor = Color(0xFF131B24),
+                title = { Text("Excluir Vídeo?", color = VidTextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        text = "Deseja apagar \"${target.displayName}\" permanentemente da galeria?",
+                        color = VidTextSecondary,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (activePlayerVideo?.uri == target.uri) {
+                                activePlayerVideo = null
+                                isMiniPlayerFullscreen = false
+                            }
+                            if (StageVideoLibraryHelper.deleteVideo(context, target)) {
+                                scope.launch {
+                                    savedVideos = StageVideoLibraryHelper.listSavedVideos(context)
+                                    latestThumb = savedVideos.firstOrNull()?.let {
+                                        StageVideoLibraryHelper.extractVideoThumbnail(context, it)
+                                    }
+                                }
+                            }
+                            deleteTarget = null
+                        }
+                    ) {
+                        Text("Excluir", color = VidRed, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTarget = null }) {
                         Text("Cancelar", color = VidTextSecondary)
                     }
                 }
@@ -2611,7 +2660,7 @@ private fun VideoLibraryAndMiniPlayerOverlay(
     onClosePlayer: () -> Unit,
     onShareVideo: (StageVideoItem) -> Unit,
     onRequestRename: (StageVideoItem) -> Unit,
-    onDeleteVideo: (StageVideoItem) -> Unit,
+    onRequestDelete: (StageVideoItem) -> Unit,
     onDismissDrawer: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2619,7 +2668,7 @@ private fun VideoLibraryAndMiniPlayerOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.94f))
+            .background(VidBgDark)
             .padding(if (isFullscreen) 0.dp else 10.dp)
     ) {
         if (isFullscreen && activePlayerVideo != null) {
@@ -2663,7 +2712,6 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                 }
 
                 if (isLandscape && activePlayerVideo != null) {
-                    // MODO DEITADO COM PLAYER ABERTO: 2 COLUNAS LADO A LADO
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2696,13 +2744,12 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                                     onSelect = { onSelectVideo(item) },
                                     onRename = { onRequestRename(item) },
                                     onShare = { onShareVideo(item) },
-                                    onDelete = { onDeleteVideo(item) }
+                                    onDelete = { onRequestDelete(item) }
                                 )
                             }
                         }
                     }
                 } else {
-                    // MODO EM PÉ (OU DEITADO SEM PLAYER ABERTO)
                     if (activePlayerVideo != null) {
                         EmbeddedStageMiniPlayer(
                             item = activePlayerVideo,
@@ -2743,7 +2790,7 @@ private fun VideoLibraryAndMiniPlayerOverlay(
                                     onSelect = { onSelectVideo(item) },
                                     onRename = { onRequestRename(item) },
                                     onShare = { onShareVideo(item) },
-                                    onDelete = { onDeleteVideo(item) }
+                                    onDelete = { onRequestDelete(item) }
                                 )
                             }
                         }
@@ -2847,6 +2894,41 @@ private fun VideoLibraryListCard(
 }
 
 @Composable
+private fun PlayerCircleButton(
+    icon: ImageVector,
+    contentDescription: String,
+    buttonSize: Dp,
+    iconSize: Dp,
+    backgroundColor: Color,
+    iconTint: Color,
+    borderColor: Color? = null,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .background(backgroundColor)
+            .then(
+                if (borderColor != null) {
+                    Modifier.border(1.dp, borderColor, CircleShape)
+                } else {
+                    Modifier
+                }
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = iconTint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
 private fun EmbeddedStageMiniPlayer(
     item: StageVideoItem,
     isFullscreen: Boolean,
@@ -2857,12 +2939,26 @@ private fun EmbeddedStageMiniPlayer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var mediaPlayer by remember(item.uri) { mutableStateOf<MediaPlayer?>(null) }
     var isPrepared by remember(item.uri) { mutableStateOf(false) }
     var isPlaying by remember(item.uri) { mutableStateOf(false) }
+    var playbackSpeed by remember(item.uri) { mutableFloatStateOf(1.0f) }
     var currentPosMs by remember(item.uri) { mutableIntStateOf(0) }
     var durationMs by remember(item.uri) { mutableIntStateOf(item.durationMs.toInt().coerceAtLeast(1)) }
     var videoAspectRatio by remember(item.uri) { mutableFloatStateOf(9f / 16f) }
+
+    fun applySpeedToPlayer(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                if (!wasPlaying && mp.isPlaying) {
+                    mp.pause()
+                }
+            }
+        }
+    }
 
     DisposableEffect(item.uri) {
         val mp = MediaPlayer().apply {
@@ -2884,6 +2980,7 @@ private fun EmbeddedStageMiniPlayer(
                     videoAspectRatio = (prepared.videoWidth.toFloat() / prepared.videoHeight.toFloat()).coerceIn(0.4f, 2.5f)
                 }
                 isPrepared = true
+                applySpeedToPlayer(prepared, playbackSpeed)
                 prepared.start()
                 isPlaying = true
             }
@@ -2898,6 +2995,23 @@ private fun EmbeddedStageMiniPlayer(
             runCatching { mp.stop() }
             runCatching { mp.release() }
             mediaPlayer = null
+        }
+    }
+
+    // Pausa automaticamente o player se o app for para segundo plano ou bloquear a tela
+    DisposableEffect(lifecycleOwner, item.uri) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                val mp = mediaPlayer
+                if (mp != null && runCatching { mp.isPlaying }.getOrDefault(false)) {
+                    runCatching { mp.pause() }
+                    isPlaying = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -3021,7 +3135,8 @@ private fun EmbeddedStageMiniPlayer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3058,57 +3173,108 @@ private fun EmbeddedStageMiniPlayer(
             }
 
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                // Velocidade (0.5x / 1.0x)
+                Surface(
+                    color = if (playbackSpeed < 1.0f) VidAmber.copy(alpha = 0.22f) else VidHudPill,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, if (playbackSpeed < 1.0f) VidAmber else VidBorder),
+                    modifier = Modifier.clickable {
+                        val nextSpeed = if (playbackSpeed >= 1.0f) 0.5f else 1.0f
+                        playbackSpeed = nextSpeed
+                        mediaPlayer?.let { applySpeedToPlayer(it, nextSpeed) }
+                    }
+                ) {
+                    Text(
+                        text = if (playbackSpeed < 1.0f) "0.5x" else "1.0x",
+                        color = if (playbackSpeed < 1.0f) VidAmber else VidTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+
+                // Controles proporcionais: -10s, Play/Pause, Stop, +10s
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconButton(
+                    PlayerCircleButton(
+                        icon = Icons.Default.Replay10,
+                        contentDescription = "-10s",
+                        buttonSize = 34.dp,
+                        iconSize = 18.dp,
+                        backgroundColor = VidHudPill,
+                        iconTint = VidTextPrimary,
+                        borderColor = VidBorder,
                         onClick = {
                             val next = (currentPosMs - 10_000).coerceAtLeast(0)
                             runCatching { mediaPlayer?.seekTo(next) }
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = VidTextPrimary, modifier = Modifier.size(20.dp))
-                    }
-                    IconButton(
+                        }
+                    )
+
+                    PlayerCircleButton(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Play/Pause",
+                        buttonSize = 38.dp,
+                        iconSize = 20.dp,
+                        backgroundColor = VidCyan,
+                        iconTint = Color.Black,
                         onClick = {
-                            val mp = mediaPlayer ?: return@IconButton
+                            val mp = mediaPlayer ?: return@PlayerCircleButton
                             if (mp.isPlaying) {
                                 mp.pause()
                                 isPlaying = false
                             } else {
+                                applySpeedToPlayer(mp, playbackSpeed)
                                 mp.start()
                                 isPlaying = true
                             }
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .background(VidCyan, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = Color.Black,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
+                        }
+                    )
+
+                    PlayerCircleButton(
+                        icon = Icons.Default.Stop,
+                        contentDescription = "Parar",
+                        buttonSize = 34.dp,
+                        iconSize = 18.dp,
+                        backgroundColor = VidHudPill,
+                        iconTint = VidRed,
+                        borderColor = VidBorder,
+                        onClick = {
+                            val mp = mediaPlayer ?: return@PlayerCircleButton
+                            runCatching {
+                                if (mp.isPlaying) {
+                                    mp.pause()
+                                }
+                                mp.seekTo(0)
+                            }
+                            isPlaying = false
+                            currentPosMs = 0
+                        }
+                    )
+
+                    PlayerCircleButton(
+                        icon = Icons.Default.Forward10,
+                        contentDescription = "+10s",
+                        buttonSize = 34.dp,
+                        iconSize = 18.dp,
+                        backgroundColor = VidHudPill,
+                        iconTint = VidTextPrimary,
+                        borderColor = VidBorder,
                         onClick = {
                             val next = (currentPosMs + 10_000).coerceAtMost(durationMs)
                             runCatching { mediaPlayer?.seekTo(next) }
-                        },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = VidTextPrimary, modifier = Modifier.size(20.dp))
-                    }
+                        }
+                    )
                 }
+
+                // Espaçador simétrico para centralizar os botões
+                Spacer(modifier = Modifier.width(38.dp))
             }
         }
     }
