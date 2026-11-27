@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
@@ -12,6 +13,7 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.MediaCodec
@@ -20,11 +22,13 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.util.Range
 import android.util.Size
@@ -45,6 +49,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -69,8 +74,60 @@ data class VideoRecordingConfig(
     val includeClick: Boolean,
     val stereo: Boolean,
     val saveSeparateWav: Boolean,
-    val stabilizationEnabled: Boolean
+    val stabilizationEnabled: Boolean,
+    val useSongTitle: Boolean = false,
+    val songTitle: String? = null,
+    val segmentEvery15Min: Boolean = false
 )
+
+enum class ThermalSeverity {
+    NORMAL,
+    WARM,
+    CRITICAL
+}
+
+data class DeviceThermalReading(
+    val tempCelsius: Float,
+    val severity: ThermalSeverity,
+    val isValid: Boolean
+)
+
+object StageThermalMonitor {
+    fun readThermalState(context: Context): DeviceThermalReading {
+        return try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val rawTenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+            val tempC = if (rawTenths > 0) rawTenths / 10f else -1f
+
+            var systemSevere = false
+            var systemModerate = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                when (pm?.currentThermalStatus) {
+                    PowerManager.THERMAL_STATUS_SEVERE,
+                    PowerManager.THERMAL_STATUS_CRITICAL,
+                    PowerManager.THERMAL_STATUS_EMERGENCY,
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> systemSevere = true
+                    PowerManager.THERMAL_STATUS_MODERATE -> systemModerate = true
+                }
+            }
+
+            val severity = when {
+                systemSevere || tempC >= 43.0f -> ThermalSeverity.CRITICAL
+                systemModerate || tempC >= 40.0f -> ThermalSeverity.WARM
+                else -> ThermalSeverity.NORMAL
+            }
+
+            DeviceThermalReading(
+                tempCelsius = tempC,
+                severity = severity,
+                isValid = tempC in 10f..85f
+            )
+        } catch (_: Exception) {
+            DeviceThermalReading(tempCelsius = -1f, severity = ThermalSeverity.NORMAL, isValid = false)
+        }
+    }
+}
 
 object StageVideoPrefs {
     private const val PREFS_NAME = "stagereaper_video_prefs"
@@ -111,6 +168,24 @@ object StageVideoPrefs {
     fun loadTallyCornerOnly(context: Context, fallback: Boolean = false): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("tally_corner", fallback)
 
+    fun loadUseSongTitle(context: Context, fallback: Boolean = true): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("use_song_title", fallback)
+
+    fun loadSegment15Min(context: Context, fallback: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("segment_15m", fallback)
+
+    fun loadCountdownSec(context: Context, fallback: Int = 0): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("countdown_sec", fallback)
+
+    fun loadAutoStopMinutes(context: Context, fallback: Int = 0): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("autostop_min", fallback)
+
+    fun loadAutoDimmer(context: Context, fallback: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("auto_dimmer", fallback)
+
+    fun loadHorizonLevel(context: Context, fallback: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("horizon_level", fallback)
+
     fun saveAll(
         context: Context,
         lensId: String?,
@@ -124,7 +199,13 @@ object StageVideoPrefs {
         incClick: Boolean,
         stereo: Boolean,
         saveWav: Boolean,
-        tallyCornerOnly: Boolean
+        tallyCornerOnly: Boolean,
+        useSongTitle: Boolean = true,
+        segment15Min: Boolean = false,
+        countdownSec: Int = 0,
+        autoStopMinutes: Int = 0,
+        autoDimmer: Boolean = false,
+        horizonLevel: Boolean = false
     ) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString("lens_id", lensId)
@@ -139,6 +220,12 @@ object StageVideoPrefs {
             .putBoolean("stereo", stereo)
             .putBoolean("save_wav", saveWav)
             .putBoolean("tally_corner", tallyCornerOnly)
+            .putBoolean("use_song_title", useSongTitle)
+            .putBoolean("segment_15m", segment15Min)
+            .putInt("countdown_sec", countdownSec)
+            .putInt("autostop_min", autoStopMinutes)
+            .putBoolean("auto_dimmer", autoDimmer)
+            .putBoolean("horizon_level", horizonLevel)
             .apply()
     }
 }
@@ -152,6 +239,7 @@ class StageVideoController(private val context: Context) {
 
     private var cameraDevice: CameraDevice? = null
     private var openedCameraId: String? = null
+    private var isOpeningCamera: Boolean = false
     private var captureSession: CameraCaptureSession? = null
     private var activeSurfaceHolder: SurfaceHolder? = null
     private var activePreviewSize: Size = Size(1920, 1080)
@@ -167,11 +255,15 @@ class StageVideoController(private val context: Context) {
     private var stabilizationOn: Boolean = true
     private var targetFps: Int = 60
     private var pausedByLifecycle: Boolean = false
+    private var activeAfRegions: Array<MeteringRectangle>? = null
+    private var activeAeRegions: Array<MeteringRectangle>? = null
 
-    // Estado da gravação de vídeo + áudio sincronizados
+    // Estado da gravação sincronizada e segmentação
     private val isRecordingFlag = AtomicBoolean(false)
     private val videoClockReady = AtomicBoolean(false)
     private val firstVideoFrameNano = AtomicLong(0L)
+    private val segmentRotateRequested = AtomicBoolean(false)
+    private val segmentIndex = AtomicInteger(1)
 
     private var videoEncoder: MediaCodec? = null
     private var audioEncoder: MediaCodec? = null
@@ -180,7 +272,14 @@ class StageVideoController(private val context: Context) {
     private val muxerStarted = AtomicBoolean(false)
     private var videoTrackIndex = -1
     private var audioTrackIndex = -1
+    private var cachedVideoOutputFormat: MediaFormat? = null
+    private var cachedAudioOutputFormat: MediaFormat? = null
     private val muxerLock = Any()
+
+    private var activeBaseFileName: String = "StageVid"
+    private var activeOrientationHint: Int = 0
+    private var segmentEvery15MinEnabled: Boolean = false
+    private val highlightMarkers = mutableListOf<String>()
 
     private var videoDrainThread: Thread? = null
     private var audioCaptureThread: Thread? = null
@@ -190,6 +289,7 @@ class StageVideoController(private val context: Context) {
 
     var onPreviewSizeConfigured: ((previewWidth: Int, previewHeight: Int, sensorOrientation: Int, isFront: Boolean) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+    var onInfoMessage: ((String) -> Unit)? = null
     var onStopClickAndVs: (() -> Unit)? = null
 
     private fun ensureCameraThread() {
@@ -235,6 +335,8 @@ class StageVideoController(private val context: Context) {
             currentEvStep = 0
             isAeAfLocked = false
             isTorchOn = false
+            activeAfRegions = null
+            activeAeRegions = null
         }
 
         val chars = try {
@@ -250,12 +352,12 @@ class StageVideoController(private val context: Context) {
         val nextPreviewSize = lens.pickBestPreviewSize(desiredWidth, desiredHeight, rawPreviewSizes)
         activePreviewSize = nextPreviewSize
 
-        // Fixa o buffer físico do SurfaceView exatamente na resolução da câmera (Zero-Copy sem reamostragem extra)
         try {
             surfaceHolder.setFixedSize(nextPreviewSize.width, nextPreviewSize.height)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && holderSurface.isValid) {
+                val previewHz = if (isRecordingFlag.get()) fps.toFloat() else minOf(fps, 30).toFloat()
                 holderSurface.setFrameRate(
-                    fps.toFloat(),
+                    previewHz,
                     Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
                     Surface.CHANGE_FRAME_RATE_ALWAYS
                 )
@@ -270,59 +372,73 @@ class StageVideoController(private val context: Context) {
             lens.isFront
         )
 
-        // Se a mesma lente já está aberta e a resolução não mudou, apenas atualiza o request sem reiniciar hardware (evita clics!)
-        if (cameraDevice != null && openedCameraId == lens.cameraId && previousSize == nextPreviewSize && captureSession != null) {
-            updateRepeatingRequest(recordSurface = null)
-            return
-        }
+        cameraHandler?.post {
+            if (isRecordingFlag.get()) return@post
+            val currentSurf = activeSurfaceHolder?.surface
+            if (currentSurf == null || !currentSurf.isValid) return@post
 
-        closeCameraOnly()
+            if (cameraDevice != null && openedCameraId == lens.cameraId && previousSize == nextPreviewSize && captureSession != null) {
+                updateRepeatingRequest(recordSurface = null)
+                return@post
+            }
 
-        try {
-            cameraManager.openCamera(
-                lens.cameraId,
-                object : CameraDevice.StateCallback() {
-                    override fun onOpened(camera: CameraDevice) {
-                        val s = activeSurfaceHolder?.surface
-                        if (s == null || !s.isValid) {
+            if (isOpeningCamera && openedCameraId == lens.cameraId) return@post
+
+            closeCameraInternal()
+            isOpeningCamera = true
+            openedCameraId = lens.cameraId
+
+            try {
+                cameraManager.openCamera(
+                    lens.cameraId,
+                    object : CameraDevice.StateCallback() {
+                        override fun onOpened(camera: CameraDevice) {
+                            isOpeningCamera = false
+                            val s = activeSurfaceHolder?.surface
+                            if (s == null || !s.isValid || pausedByLifecycle) {
+                                try {
+                                    camera.close()
+                                } catch (_: Exception) {
+                                }
+                                openedCameraId = null
+                                return
+                            }
+                            cameraDevice = camera
+                            createSession(recordSurface = null)
+                        }
+
+                        override fun onDisconnected(camera: CameraDevice) {
+                            isOpeningCamera = false
                             try {
                                 camera.close()
                             } catch (_: Exception) {
                             }
-                            return
+                            if (cameraDevice == camera) {
+                                cameraDevice = null
+                                openedCameraId = null
+                            }
                         }
-                        cameraDevice = camera
-                        openedCameraId = lens.cameraId
-                        createSession(recordSurface = null)
-                    }
 
-                    override fun onDisconnected(camera: CameraDevice) {
-                        try {
-                            camera.close()
-                        } catch (_: Exception) {
+                        override fun onError(camera: CameraDevice, error: Int) {
+                            isOpeningCamera = false
+                            try {
+                                camera.close()
+                            } catch (_: Exception) {
+                            }
+                            if (cameraDevice == camera) {
+                                cameraDevice = null
+                                openedCameraId = null
+                            }
+                            onError?.invoke("Erro de hardware na câmera (código $error)")
                         }
-                        if (cameraDevice == camera) {
-                            cameraDevice = null
-                            openedCameraId = null
-                        }
-                    }
-
-                    override fun onError(camera: CameraDevice, error: Int) {
-                        try {
-                            camera.close()
-                        } catch (_: Exception) {
-                        }
-                        if (cameraDevice == camera) {
-                            cameraDevice = null
-                            openedCameraId = null
-                        }
-                        onError?.invoke("Erro de hardware na câmera (código $error)")
-                    }
-                },
-                cameraHandler
-            )
-        } catch (e: Exception) {
-            onError?.invoke("Não foi possível abrir a câmera: ${e.message}")
+                    },
+                    cameraHandler
+                )
+            } catch (e: Exception) {
+                isOpeningCamera = false
+                openedCameraId = null
+                onError?.invoke("Não foi possível abrir a câmera: ${e.message}")
+            }
         }
     }
 
@@ -331,7 +447,7 @@ class StageVideoController(private val context: Context) {
             activeSurfaceHolder = null
         }
         if (!isRecordingFlag.get()) {
-            closeCameraOnly()
+            cameraHandler?.post { closeCameraInternal() }
         }
     }
 
@@ -340,7 +456,7 @@ class StageVideoController(private val context: Context) {
             stopRecording {}
         }
         pausedByLifecycle = true
-        closeCameraOnly()
+        cameraHandler?.post { closeCameraInternal() }
     }
 
     fun resumeFromBackground(surfaceHolder: SurfaceHolder?) {
@@ -358,6 +474,77 @@ class StageVideoController(private val context: Context) {
             fps = targetFps,
             stabilization = stabilizationOn
         )
+    }
+
+    /**
+     * Foco e medição de luz pontual (Tap-to-Focus) blindado contra lentes sem motor AF (ex: ultrawide/frontal).
+     */
+    fun triggerTapToFocus(normX: Float, normY: Float, lockAfterFocus: Boolean = false): Boolean {
+        val chars = cachedCharacteristics ?: return false
+        val device = cameraDevice ?: return false
+        val session = captureSession ?: return false
+        val pSurface = activeSurfaceHolder?.surface ?: return false
+        if (!pSurface.isValid) return false
+
+        val maxAfRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+        val maxAeRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+        val sensorArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return false
+
+        if (maxAfRegions <= 0 && maxAeRegions <= 0) return false
+
+        val clampedX = normX.coerceIn(0.05f, 0.95f)
+        val clampedY = normY.coerceIn(0.05f, 0.95f)
+        val sensorOrient = currentLens?.sensorOrientation ?: 90
+        val isFront = currentLens?.isFront == true
+
+        val mapped = mapNormalizedToSensor(clampedX, clampedY, sensorOrient, isFront)
+        val halfBoxW = (sensorArray.width() * 0.08f).roundToInt().coerceAtLeast(40)
+        val halfBoxH = (sensorArray.height() * 0.08f).roundToInt().coerceAtLeast(40)
+        val centerX = (mapped.first * sensorArray.width()).roundToInt().coerceIn(halfBoxW, sensorArray.width() - halfBoxW)
+        val centerY = (mapped.second * sensorArray.height()).roundToInt().coerceIn(halfBoxH, sensorArray.height() - halfBoxH)
+
+        val rect = Rect(centerX - halfBoxW, centerY - halfBoxH, centerX + halfBoxW, centerY + halfBoxH)
+        val meteringRect = arrayOf(MeteringRectangle(rect, MeteringRectangle.METERING_WEIGHT_MAX - 100))
+
+        if (maxAfRegions > 0) activeAfRegions = meteringRect
+        if (maxAeRegions > 0) activeAeRegions = meteringRect
+        if (lockAfterFocus) isAeAfLocked = true
+
+        cameraHandler?.post {
+            try {
+                val activelyRecording = encoderInputSurface != null && encoderInputSurface!!.isValid && isRecordingFlag.get()
+                val triggerBuilder = device.createCaptureRequest(
+                    if (activelyRecording) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+                ).apply {
+                    addTarget(pSurface)
+                    if (activelyRecording) addTarget(encoderInputSurface!!)
+                    applyCommonRequestParams(this, activelyRecording)
+                    if (maxAfRegions > 0) {
+                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                        set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
+                    }
+                }
+                session.capture(triggerBuilder.build(), null, cameraHandler)
+                updateRepeatingRequest(if (activelyRecording) encoderInputSurface else null)
+            } catch (_: Exception) {
+            }
+        }
+        return true
+    }
+
+    private fun mapNormalizedToSensor(
+        x: Float,
+        y: Float,
+        sensorOrientation: Int,
+        isFront: Boolean
+    ): Pair<Float, Float> {
+        val adjX = if (isFront) 1f - x else x
+        return when (sensorOrientation) {
+            90 -> Pair(y, 1f - adjX)
+            270 -> Pair(1f - y, adjX)
+            180 -> Pair(1f - adjX, 1f - y)
+            else -> Pair(adjX, y)
+        }
     }
 
     private fun createSession(recordSurface: Surface?) {
@@ -417,97 +604,116 @@ class StageVideoController(private val context: Context) {
         }
     }
 
-    private fun pickBestSupportedFpsRange(desiredFps: Int): Range<Int>? {
+    private fun pickBestSupportedFpsRange(desiredFps: Int, isActivelyRecording: Boolean): Range<Int>? {
         val chars = cachedCharacteristics ?: return null
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
         if (ranges.isEmpty()) return null
 
-        // Prioriza range travado [60, 60] ou [30, 30] para eliminar engasgos e queda de FPS
-        ranges.firstOrNull { it.lower == desiredFps && it.upper == desiredFps }?.let { return it }
-        ranges.filter { it.upper == desiredFps }.maxByOrNull { it.lower }?.let { return it }
-        return ranges.minByOrNull { abs(it.upper - desiredFps) * 10 - it.lower }
+        val effectiveFps = if (isActivelyRecording) desiredFps else minOf(desiredFps, 30)
+
+        ranges.firstOrNull { it.lower == effectiveFps && it.upper == effectiveFps }?.let { return it }
+        ranges.filter { it.upper == effectiveFps }.maxByOrNull { it.lower }?.let { return it }
+        return ranges.minByOrNull { abs(it.upper - effectiveFps) * 10 - it.lower }
+    }
+
+    private fun applyCommonRequestParams(builder: CaptureRequest.Builder, activelyRecording: Boolean) {
+        val lens = currentLens ?: return
+        builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+        builder.set(
+            CaptureRequest.CONTROL_AF_MODE,
+            if (isAeAfLocked && activeAfRegions != null) {
+                CaptureRequest.CONTROL_AF_MODE_AUTO
+            } else {
+                CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            }
+        )
+        activeAfRegions?.let { builder.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
+        activeAeRegions?.let { builder.set(CaptureRequest.CONTROL_AE_REGIONS, it) }
+
+        builder.set(CaptureRequest.CONTROL_AE_LOCK, isAeAfLocked)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            builder.set(CaptureRequest.CONTROL_AWB_LOCK, isAeAfLocked)
+        }
+
+        val safeEv = currentEvStep.coerceIn(lens.minEvStep, lens.maxEvStep)
+        builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
+
+        if (lens.hasFlash && !lens.isFront) {
+            builder.set(
+                CaptureRequest.FLASH_MODE,
+                if (isTorchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+            )
+        }
+
+        if (stabilizationOn) {
+            if (lens.hasOis) {
+                builder.set(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                )
+            }
+            if (lens.hasEis && activelyRecording) {
+                builder.set(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                )
+            } else {
+                builder.set(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                )
+            }
+        } else {
+            builder.set(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+        }
+
+        pickBestSupportedFpsRange(targetFps, activelyRecording)?.let { fpsRange ->
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        }
+
+        val safeZoom = currentZoomRatio.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, safeZoom)
+        } else if (safeZoom > 1.0f) {
+            val activeRect = cachedCharacteristics?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            if (activeRect != null) {
+                val cropW = (activeRect.width() / safeZoom).roundToInt()
+                val cropH = (activeRect.height() / safeZoom).roundToInt()
+                val left = (activeRect.width() - cropW) / 2
+                val top = (activeRect.height() - cropH) / 2
+                builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+            }
+        }
     }
 
     private fun updateRepeatingRequest(recordSurface: Surface? = encoderInputSurface) {
         val device = cameraDevice ?: return
         val session = captureSession ?: return
         val pSurface = activeSurfaceHolder?.surface ?: return
-        val lens = currentLens ?: return
         if (!pSurface.isValid) return
 
+        val activelyRecording = recordSurface != null && recordSurface.isValid
+
         try {
-            // Usa TEMPLATE_RECORD mesmo no preview para manter o pipeline ISP/OIS uniforme e sem clics ao iniciar REC
-            val builder = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+            val template = if (activelyRecording) {
+                CameraDevice.TEMPLATE_RECORD
+            } else {
+                CameraDevice.TEMPLATE_PREVIEW
+            }
+
+            val builder = device.createCaptureRequest(template).apply {
                 addTarget(pSurface)
-                if (recordSurface != null && recordSurface.isValid) {
-                    addTarget(recordSurface)
+                if (activelyRecording) {
+                    addTarget(recordSurface!!)
                 }
-
-                set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-                set(
-                    CaptureRequest.CONTROL_CAPTURE_INTENT,
-                    CaptureRequest.CONTROL_CAPTURE_INTENT_VIDEO_RECORD
-                )
-                set(
-                    CaptureRequest.CONTROL_AF_MODE,
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-                )
-                set(CaptureRequest.CONTROL_AE_LOCK, isAeAfLocked)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    set(CaptureRequest.CONTROL_AWB_LOCK, isAeAfLocked)
-                }
-
-                val safeEv = currentEvStep.coerceIn(lens.minEvStep, lens.maxEvStep)
-                set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
-
-                if (lens.hasFlash && !lens.isFront) {
-                    set(
-                        CaptureRequest.FLASH_MODE,
-                        if (isTorchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
-                    )
-                }
-
-                if (stabilizationOn) {
-                    if (lens.hasEis) {
-                        set(
-                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                        )
-                    }
-                    if (lens.hasOis) {
-                        set(
-                            CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                            CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
-                        )
-                    }
-                } else {
-                    set(
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-                    )
-                    set(
-                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
-                    )
-                }
-
-                pickBestSupportedFpsRange(targetFps)?.let { fpsRange ->
-                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-                }
-
-                val safeZoom = currentZoomRatio.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    set(CaptureRequest.CONTROL_ZOOM_RATIO, safeZoom)
-                } else if (safeZoom > 1.0f) {
-                    val activeRect = cachedCharacteristics?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-                    if (activeRect != null) {
-                        val cropW = (activeRect.width() / safeZoom).roundToInt()
-                        val cropH = (activeRect.height() / safeZoom).roundToInt()
-                        val left = (activeRect.width() - cropW) / 2
-                        val top = (activeRect.height() - cropH) / 2
-                        set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
-                    }
-                }
+                applyCommonRequestParams(this, activelyRecording)
             }
 
             session.setRepeatingRequest(builder.build(), null, cameraHandler)
@@ -518,7 +724,7 @@ class StageVideoController(private val context: Context) {
     fun setZoomRatio(ratio: Float) {
         val lens = currentLens ?: return
         currentZoomRatio = ratio.coerceIn(lens.minZoomRatio, lens.maxZoomRatio)
-        updateRepeatingRequest()
+        cameraHandler?.post { updateRepeatingRequest() }
     }
 
     fun getZoomRatio(): Float = currentZoomRatio
@@ -526,19 +732,126 @@ class StageVideoController(private val context: Context) {
     fun setEvStep(step: Int) {
         val lens = currentLens ?: return
         currentEvStep = step.coerceIn(lens.minEvStep, lens.maxEvStep)
-        updateRepeatingRequest()
+        cameraHandler?.post { updateRepeatingRequest() }
     }
 
     fun setAeAfLocked(locked: Boolean) {
         isAeAfLocked = locked
-        updateRepeatingRequest()
+        if (!locked) {
+            activeAfRegions = null
+            activeAeRegions = null
+        }
+        cameraHandler?.post { updateRepeatingRequest() }
     }
 
     fun setTorchEnabled(enabled: Boolean) {
         val lens = currentLens ?: return
         if (!lens.hasFlash || lens.isFront) return
         isTorchOn = enabled
-        updateRepeatingRequest()
+        cameraHandler?.post { updateRepeatingRequest() }
+    }
+
+    /**
+     * Marca um corte/destaque (claquete) durante a gravação atual.
+     */
+    fun addHighlightMarker(elapsedSec: Int, label: String = "Destaque") {
+        if (!isRecordingFlag.get()) return
+        val m = elapsedSec / 60
+        val s = elapsedSec % 60
+        val stamp = String.format(Locale.US, "%02d:%02d", m, s)
+        synchronized(highlightMarkers) {
+            highlightMarkers.add("[$stamp] $label (Bloco ${segmentIndex.get()})")
+        }
+        onInfoMessage?.invoke("Corte marcado em $stamp!")
+    }
+
+    private fun buildSanitizedBaseName(config: VideoRecordingConfig, stamp: String): String {
+        if (config.useSongTitle && !config.songTitle.isNullOrBlank()) {
+            val clean = config.songTitle.trim()
+                .replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_")
+                .replace(Regex("_+"), "_")
+                .trim('_')
+                .take(36)
+            if (clean.isNotBlank()) {
+                return "${clean}_$stamp"
+            }
+        }
+        return "StageVid_$stamp"
+    }
+
+    private fun createMuxerForSegment(baseName: String, partNum: Int, orientationHint: Int): MediaMuxer {
+        val suffix = if (partNum > 1) String.format(Locale.US, "_Pt%02d", partNum) else ""
+        val fileName = "$baseName$suffix.mp4"
+
+        val muxer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/StageReaper")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Não foi possível criar arquivo na Galeria.")
+            activeMediaStoreUri = uri
+            activeFallbackFile = null
+            activePfd = context.contentResolver.openFileDescriptor(uri, "rw")
+                ?: throw IllegalStateException("Falha ao abrir descritor de escrita.")
+            MediaMuxer(activePfd!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        } else {
+            val moviesDir = File(
+                context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir,
+                "StageReaper"
+            ).apply { mkdirs() }
+            val outFile = File(moviesDir, fileName)
+            activeFallbackFile = outFile
+            activeMediaStoreUri = null
+            activePfd = null
+            MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        }
+        muxer.setOrientationHint(orientationHint)
+        return muxer
+    }
+
+    private fun finalizeCurrentMuxerOnly(discardBrokenFile: Boolean) {
+        try {
+            if (muxerStarted.get()) {
+                mediaMuxer?.stop()
+            }
+            mediaMuxer?.release()
+        } catch (_: Exception) {
+        }
+        mediaMuxer = null
+        muxerStarted.set(false)
+        videoTrackIndex = -1
+        audioTrackIndex = -1
+
+        try {
+            activePfd?.close()
+        } catch (_: Exception) {
+        }
+        activePfd = null
+
+        val uri = activeMediaStoreUri
+        activeMediaStoreUri = null
+        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                if (discardBrokenFile) {
+                    context.contentResolver.delete(uri, null, null)
+                } else {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Video.Media.IS_PENDING, 0)
+                    }
+                    context.contentResolver.update(uri, values, null, null)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val fallback = activeFallbackFile
+        activeFallbackFile = null
+        if (fallback != null && discardBrokenFile && fallback.exists()) {
+            fallback.delete()
+        }
     }
 
     fun startRecording(
@@ -566,37 +879,28 @@ class StageVideoController(private val context: Context) {
         }
 
         try {
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val fileName = "StageVid_$stamp.mp4"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pSurface.isValid) {
+                pSurface.setFrameRate(
+                    config.fps.toFloat(),
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            }
+        } catch (_: Exception) {
+        }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/StageReaper")
-                    put(MediaStore.Video.Media.IS_PENDING, 1)
-                }
-                val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("Não foi possível criar arquivo na Galeria.")
-                activeMediaStoreUri = uri
-                activeFallbackFile = null
-                activePfd = context.contentResolver.openFileDescriptor(uri, "rw")
-                    ?: throw IllegalStateException("Falha ao abrir descritor de escrita.")
-                mediaMuxer = MediaMuxer(activePfd!!.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            } else {
-                val moviesDir = File(
-                    context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir,
-                    "StageReaper"
-                ).apply { mkdirs() }
-                val outFile = File(moviesDir, fileName)
-                activeFallbackFile = outFile
-                activeMediaStoreUri = null
-                activePfd = null
-                mediaMuxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            activeBaseFileName = buildSanitizedBaseName(config, stamp)
+            activeOrientationHint = computeOrientationHint(lens.sensorOrientation, displayRotationDegrees, lens.isFront)
+            segmentEvery15MinEnabled = config.segmentEvery15Min
+            segmentIndex.set(1)
+            segmentRotateRequested.set(false)
+            synchronized(highlightMarkers) {
+                highlightMarkers.clear()
             }
 
-            val orientationHint = computeOrientationHint(lens.sensorOrientation, displayRotationDegrees, lens.isFront)
-            mediaMuxer?.setOrientationHint(orientationHint)
+            mediaMuxer = createMuxerForSegment(activeBaseFileName, 1, activeOrientationHint)
 
             val videoMime = if (config.useHevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
             val bitrate = computeTargetBitrate(config.width, config.height, config.fps, config.useHevc)
@@ -606,7 +910,7 @@ class StageVideoController(private val context: Context) {
                 setInteger(MediaFormat.KEY_FRAME_RATE, config.fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    setInteger(MediaFormat.KEY_PRIORITY, 0) // Tempo real (baixa latência)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
                 }
             }
 
@@ -637,6 +941,8 @@ class StageVideoController(private val context: Context) {
 
             videoTrackIndex = -1
             audioTrackIndex = -1
+            cachedVideoOutputFormat = null
+            cachedAudioOutputFormat = null
             muxerStarted.set(false)
             videoClockReady.set(false)
             firstVideoFrameNano.set(0L)
@@ -651,14 +957,14 @@ class StageVideoController(private val context: Context) {
 
             startVideoDrainThread()
             startAudioCaptureThread(
-                stamp = stamp,
+                baseName = activeBaseFileName,
                 sampleRate = sampleRate,
                 channels = channels,
                 saveSeparateWav = config.saveSeparateWav,
                 onElapsedSec = onElapsedSec
             )
 
-            createSession(recordSurface = encoderInputSurface)
+            cameraHandler?.post { createSession(recordSurface = encoderInputSurface) }
             return true
         } catch (e: Exception) {
             cleanupRecordingResources(discardBrokenFile = true)
@@ -679,7 +985,19 @@ class StageVideoController(private val context: Context) {
         }
         onStopClickAndVs?.invoke()
 
-        createSession(recordSurface = null)
+        try {
+            val pSurface = activeSurfaceHolder?.surface
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pSurface != null && pSurface.isValid) {
+                pSurface.setFrameRate(
+                    minOf(targetFps, 30).toFloat(),
+                    Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            }
+        } catch (_: Exception) {
+        }
+
+        cameraHandler?.post { createSession(recordSurface = null) }
 
         Thread {
             try {
@@ -696,9 +1014,24 @@ class StageVideoController(private val context: Context) {
             } catch (_: Exception) {
             }
 
+            saveHighlightSidecarIfAny()
             cleanupRecordingResources(discardBrokenFile = false)
             onFinished()
         }.start()
+    }
+
+    private fun saveHighlightSidecarIfAny() {
+        val snapshot = synchronized(highlightMarkers) { highlightMarkers.toList() }
+        if (snapshot.isEmpty()) return
+        try {
+            val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
+            val txtFile = File(dir, "${activeBaseFileName}_Cortes.txt")
+            txtFile.writeText(
+                "Marcacoes de Corte - StageReaper\nArquivo: $activeBaseFileName\n\n" +
+                    snapshot.joinToString("\n")
+            )
+        } catch (_: Exception) {
+        }
     }
 
     private fun startVideoDrainThread() {
@@ -717,6 +1050,7 @@ class StageVideoController(private val context: Context) {
 
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     synchronized(muxerLock) {
+                        cachedVideoOutputFormat = encoder.outputFormat
                         if (!muxerStarted.get()) {
                             videoTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
                             tryStartMuxerLocked()
@@ -725,6 +1059,31 @@ class StageVideoController(private val context: Context) {
                 } else if (outIdx >= 0) {
                     val encodedData = encoder.getOutputBuffer(outIdx)
                     if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
+                        val isKeyFrame = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+
+                        // Rotação limpa de bloco de 15 minutos exatamente no keyframe
+                        if (isKeyFrame && segmentRotateRequested.getAndSet(false) && isRecordingFlag.get()) {
+                            synchronized(muxerLock) {
+                                val vFmt = cachedVideoOutputFormat
+                                val aFmt = cachedAudioOutputFormat
+                                if (vFmt != null && aFmt != null) {
+                                    try {
+                                        finalizeCurrentMuxerOnly(discardBrokenFile = false)
+                                        val nextPart = segmentIndex.incrementAndGet()
+                                        mediaMuxer = createMuxerForSegment(activeBaseFileName, nextPart, activeOrientationHint)
+                                        videoTrackIndex = mediaMuxer?.addTrack(vFmt) ?: -1
+                                        audioTrackIndex = mediaMuxer?.addTrack(aFmt) ?: -1
+                                        tryStartMuxerLocked()
+                                        firstVideoPtsUs = bufferInfo.presentationTimeUs
+                                        lastVideoPtsUs = -1L
+                                        onInfoMessage?.invoke("Bloco $nextPart iniciado (15 min)")
+                                    } catch (_: Exception) {
+                                        isRecordingFlag.set(false)
+                                    }
+                                }
+                            }
+                        }
+
                         if (firstVideoPtsUs < 0L) {
                             firstVideoPtsUs = bufferInfo.presentationTimeUs
                             firstVideoFrameNano.set(System.nanoTime())
@@ -763,7 +1122,7 @@ class StageVideoController(private val context: Context) {
     }
 
     private fun startAudioCaptureThread(
-        stamp: String,
+        baseName: String,
         sampleRate: Int,
         channels: Int,
         saveSeparateWav: Boolean,
@@ -774,7 +1133,10 @@ class StageVideoController(private val context: Context) {
             val bufferInfo = MediaCodec.BufferInfo()
             val drainShorts = ShortArray(2048)
             var totalFramesEncoded = 0L
+            var segmentAudioBasePtsUs = 0L
+            var lastKnownPart = 1
             var lastReportedSec = -1
+            var lastSegmentTriggerBucket = 0
             var eosSent = false
 
             var wavFile: File? = null
@@ -783,7 +1145,7 @@ class StageVideoController(private val context: Context) {
             if (saveSeparateWav) {
                 try {
                     val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
-                    wavFile = File(dir, "StageVid_$stamp.wav")
+                    wavFile = File(dir, "$baseName.wav")
                     wavFos = FileOutputStream(wavFile)
                     writeWavHeader(wavFos, sampleRate, channels, 0L)
                 } catch (_: Exception) {
@@ -794,7 +1156,6 @@ class StageVideoController(private val context: Context) {
             while (!eosSent) {
                 val pulledSamples = NativeAudioBridge.drainRecordingBuffer(drainShorts, drainShorts.size)
 
-                // Descarta amostras de áudio pré-roll enquanto o 1º frame de vídeo ainda não saiu do ISP (sincronia perfeita!)
                 if (pulledSamples > 0 && !videoClockReady.get() && isRecordingFlag.get()) {
                     continue
                 }
@@ -861,6 +1222,7 @@ class StageVideoController(private val context: Context) {
                     }
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         synchronized(muxerLock) {
+                            cachedAudioOutputFormat = encoder.outputFormat
                             if (!muxerStarted.get()) {
                                 audioTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
                                 tryStartMuxerLocked()
@@ -870,6 +1232,13 @@ class StageVideoController(private val context: Context) {
                         val encodedAudio = encoder.getOutputBuffer(outIdx)
                         if (encodedAudio != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
                             synchronized(muxerLock) {
+                                val curPart = segmentIndex.get()
+                                if (curPart != lastKnownPart) {
+                                    lastKnownPart = curPart
+                                    segmentAudioBasePtsUs = bufferInfo.presentationTimeUs
+                                }
+                                bufferInfo.presentationTimeUs = (bufferInfo.presentationTimeUs - segmentAudioBasePtsUs).coerceAtLeast(0L)
+
                                 if (muxerStarted.get() && audioTrackIndex >= 0) {
                                     encodedAudio.position(bufferInfo.offset)
                                     encodedAudio.limit(bufferInfo.offset + bufferInfo.size)
@@ -898,6 +1267,14 @@ class StageVideoController(private val context: Context) {
                     if (elapsedSec != lastReportedSec) {
                         lastReportedSec = elapsedSec
                         onElapsedSec(elapsedSec)
+
+                        if (segmentEvery15MinEnabled && elapsedSec > 0) {
+                            val bucket = elapsedSec / 900
+                            if (bucket > lastSegmentTriggerBucket) {
+                                lastSegmentTriggerBucket = bucket
+                                segmentRotateRequested.set(true)
+                            }
+                        }
                     }
                 }
             }
@@ -945,49 +1322,12 @@ class StageVideoController(private val context: Context) {
         audioEncoder = null
 
         synchronized(muxerLock) {
-            try {
-                if (muxerStarted.get()) {
-                    mediaMuxer?.stop()
-                }
-                mediaMuxer?.release()
-            } catch (_: Exception) {
-            }
-            mediaMuxer = null
-            muxerStarted.set(false)
-            videoTrackIndex = -1
-            audioTrackIndex = -1
-        }
-
-        try {
-            activePfd?.close()
-        } catch (_: Exception) {
-        }
-        activePfd = null
-
-        val uri = activeMediaStoreUri
-        activeMediaStoreUri = null
-        if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                if (discardBrokenFile) {
-                    context.contentResolver.delete(uri, null, null)
-                } else {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Video.Media.IS_PENDING, 0)
-                    }
-                    context.contentResolver.update(uri, values, null, null)
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        val fallback = activeFallbackFile
-        activeFallbackFile = null
-        if (fallback != null && discardBrokenFile && fallback.exists()) {
-            fallback.delete()
+            finalizeCurrentMuxerOnly(discardBrokenFile)
         }
     }
 
-    private fun closeCameraOnly() {
+    private fun closeCameraInternal() {
+        isOpeningCamera = false
         try {
             captureSession?.close()
         } catch (_: Exception) {
@@ -1006,7 +1346,7 @@ class StageVideoController(private val context: Context) {
         if (isRecordingFlag.get()) {
             stopRecording {}
         }
-        closeCameraOnly()
+        cameraHandler?.post { closeCameraInternal() }
         try {
             cameraThread?.quitSafely()
         } catch (_: Exception) {
