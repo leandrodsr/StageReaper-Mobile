@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 data class StageVideoItem(
@@ -77,7 +78,8 @@ data class VideoRecordingConfig(
     val stabilizationEnabled: Boolean,
     val useSongTitle: Boolean = false,
     val songTitle: String? = null,
-    val segmentEvery15Min: Boolean = false
+    val segmentEvery15Min: Boolean = false,
+    val audioGainDb: Int = 0
 )
 
 enum class ThermalSeverity {
@@ -165,8 +167,14 @@ object StageVideoPrefs {
     fun loadSaveWav(context: Context, fallback: Boolean = false): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("save_wav", fallback)
 
-    fun loadTallyCornerOnly(context: Context, fallback: Boolean = false): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("tally_corner", fallback)
+    // 0 = Borda completa, 1 = Só cantos, 2 = Desligada
+    fun loadTallyStyleMode(context: Context, fallback: Int = 0): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.contains("tally_style_mode")) {
+            return prefs.getInt("tally_style_mode", fallback)
+        }
+        return if (prefs.getBoolean("tally_corner", false)) 1 else fallback
+    }
 
     fun loadUseSongTitle(context: Context, fallback: Boolean = true): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("use_song_title", fallback)
@@ -180,11 +188,14 @@ object StageVideoPrefs {
     fun loadAutoStopMinutes(context: Context, fallback: Int = 0): Int =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("autostop_min", fallback)
 
-    fun loadAutoDimmer(context: Context, fallback: Boolean = false): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("auto_dimmer", fallback)
-
     fun loadHorizonLevel(context: Context, fallback: Boolean = false): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("horizon_level", fallback)
+
+    fun loadAutoStartPlaybackOnRec(context: Context, fallback: Boolean = true): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getBoolean("auto_play_on_rec", fallback)
+
+    fun loadVideoAudioGainDb(context: Context, fallback: Int = 0): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getInt("video_audio_gain_db", fallback)
 
     fun saveAll(
         context: Context,
@@ -199,13 +210,14 @@ object StageVideoPrefs {
         incClick: Boolean,
         stereo: Boolean,
         saveWav: Boolean,
-        tallyCornerOnly: Boolean,
+        tallyStyleMode: Int,
         useSongTitle: Boolean = true,
         segment15Min: Boolean = false,
         countdownSec: Int = 0,
         autoStopMinutes: Int = 0,
-        autoDimmer: Boolean = false,
-        horizonLevel: Boolean = false
+        horizonLevel: Boolean = false,
+        autoStartPlaybackOnRec: Boolean = true,
+        videoAudioGainDb: Int = 0
     ) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString("lens_id", lensId)
@@ -219,13 +231,14 @@ object StageVideoPrefs {
             .putBoolean("inc_click", incClick)
             .putBoolean("stereo", stereo)
             .putBoolean("save_wav", saveWav)
-            .putBoolean("tally_corner", tallyCornerOnly)
+            .putInt("tally_style_mode", tallyStyleMode)
             .putBoolean("use_song_title", useSongTitle)
             .putBoolean("segment_15m", segment15Min)
             .putInt("countdown_sec", countdownSec)
             .putInt("autostop_min", autoStopMinutes)
-            .putBoolean("auto_dimmer", autoDimmer)
             .putBoolean("horizon_level", horizonLevel)
+            .putBoolean("auto_play_on_rec", autoStartPlaybackOnRec)
+            .putInt("video_audio_gain_db", videoAudioGainDb)
             .apply()
     }
 }
@@ -252,11 +265,17 @@ class StageVideoController(private val context: Context) {
     private var currentEvStep: Int = 0
     private var isAeAfLocked: Boolean = false
     private var isTorchOn: Boolean = false
+    private var isFlashPulseActive: Boolean = false
     private var stabilizationOn: Boolean = true
     private var targetFps: Int = 60
     private var pausedByLifecycle: Boolean = false
     private var activeAfRegions: Array<MeteringRectangle>? = null
     private var activeAeRegions: Array<MeteringRectangle>? = null
+
+    private val flashOffRunnable = Runnable {
+        isFlashPulseActive = false
+        updateRepeatingRequest()
+    }
 
     // Estado da gravação sincronizada e segmentação
     private val isRecordingFlag = AtomicBoolean(false)
@@ -335,6 +354,7 @@ class StageVideoController(private val context: Context) {
             currentEvStep = 0
             isAeAfLocked = false
             isTorchOn = false
+            isFlashPulseActive = false
             activeAfRegions = null
             activeAeRegions = null
         }
@@ -452,6 +472,7 @@ class StageVideoController(private val context: Context) {
     }
 
     fun pauseForBackground() {
+        cancelFlashPulse()
         if (isRecordingFlag.get()) {
             stopRecording {}
         }
@@ -477,7 +498,33 @@ class StageVideoController(private val context: Context) {
     }
 
     /**
-     * Foco e medição de luz pontual (Tap-to-Focus) blindado contra lentes sem motor AF (ex: ultrawide/frontal).
+     * Dá um pulso rápido no flash traseiro (para avisar contagem regressiva e segundos finais do Auto-Stop).
+     */
+    fun triggerFlashPulse(durationMs: Long = 110L) {
+        val lens = currentLens ?: return
+        if (!lens.hasFlash || lens.isFront) return
+        val handler = cameraHandler ?: return
+        handler.removeCallbacks(flashOffRunnable)
+        handler.post {
+            isFlashPulseActive = true
+            updateRepeatingRequest()
+            handler.postDelayed(flashOffRunnable, durationMs.coerceIn(50L, 400L))
+        }
+    }
+
+    fun cancelFlashPulse() {
+        val handler = cameraHandler ?: return
+        handler.removeCallbacks(flashOffRunnable)
+        handler.post {
+            if (isFlashPulseActive) {
+                isFlashPulseActive = false
+                updateRepeatingRequest()
+            }
+        }
+    }
+
+    /**
+     * Foco e medição de luz pontual (Tap-to-Focus) blindado contra lentes sem motor AF.
      */
     fun triggerTapToFocus(normX: Float, normY: Float, lockAfterFocus: Boolean = false): Boolean {
         val chars = cachedCharacteristics ?: return false
@@ -639,9 +686,10 @@ class StageVideoController(private val context: Context) {
         builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
 
         if (lens.hasFlash && !lens.isFront) {
+            val effectiveFlashOn = if (isFlashPulseActive) !isTorchOn else isTorchOn
             builder.set(
                 CaptureRequest.FLASH_MODE,
-                if (isTorchOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+                if (effectiveFlashOn) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
             )
         }
 
@@ -751,9 +799,6 @@ class StageVideoController(private val context: Context) {
         cameraHandler?.post { updateRepeatingRequest() }
     }
 
-    /**
-     * Marca um corte/destaque (claquete) durante a gravação atual.
-     */
     fun addHighlightMarker(elapsedSec: Int, label: String = "Destaque") {
         if (!isRecordingFlag.get()) return
         val m = elapsedSec / 60
@@ -878,6 +923,8 @@ class StageVideoController(private val context: Context) {
             return false
         }
 
+        cancelFlashPulse()
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && pSurface.isValid) {
                 pSurface.setFrameRate(
@@ -961,6 +1008,7 @@ class StageVideoController(private val context: Context) {
                 sampleRate = sampleRate,
                 channels = channels,
                 saveSeparateWav = config.saveSeparateWav,
+                audioGainDb = config.audioGainDb,
                 onElapsedSec = onElapsedSec
             )
 
@@ -974,6 +1022,7 @@ class StageVideoController(private val context: Context) {
     }
 
     fun stopRecording(onFinished: () -> Unit) {
+        cancelFlashPulse()
         if (!isRecordingFlag.getAndSet(false)) {
             onStopClickAndVs?.invoke()
             onFinished()
@@ -1061,7 +1110,6 @@ class StageVideoController(private val context: Context) {
                     if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
                         val isKeyFrame = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
 
-                        // Rotação limpa de bloco de 15 minutos exatamente no keyframe
                         if (isKeyFrame && segmentRotateRequested.getAndSet(false) && isRecordingFlag.get()) {
                             synchronized(muxerLock) {
                                 val vFmt = cachedVideoOutputFormat
@@ -1126,12 +1174,14 @@ class StageVideoController(private val context: Context) {
         sampleRate: Int,
         channels: Int,
         saveSeparateWav: Boolean,
+        audioGainDb: Int,
         onElapsedSec: (Int) -> Unit
     ) {
         audioCaptureThread = Thread({
             val encoder = audioEncoder ?: return@Thread
             val bufferInfo = MediaCodec.BufferInfo()
             val drainShorts = ShortArray(2048)
+            val gainLinear = if (audioGainDb > 0) 10.0.pow(audioGainDb / 20.0).toFloat() else 1.0f
             var totalFramesEncoded = 0L
             var segmentAudioBasePtsUs = 0L
             var lastKnownPart = 1
@@ -1165,7 +1215,15 @@ class StageVideoController(private val context: Context) {
                     val pcmBytes = ByteArray(byteLen)
                     val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until pulledSamples) {
-                        bb.putShort(drainShorts[i])
+                        val rawSample = drainShorts[i]
+                        val boosted = if (gainLinear > 1.001f) {
+                            (rawSample * gainLinear).roundToInt()
+                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                .toShort()
+                        } else {
+                            rawSample
+                        }
+                        bb.putShort(boosted)
                     }
 
                     if (wavFos != null) {
@@ -1343,6 +1401,7 @@ class StageVideoController(private val context: Context) {
     }
 
     fun releaseAll() {
+        cancelFlashPulse()
         if (isRecordingFlag.get()) {
             stopRecording {}
         }
