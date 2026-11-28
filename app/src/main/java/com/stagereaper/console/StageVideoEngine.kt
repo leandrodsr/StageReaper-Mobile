@@ -27,6 +27,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.provider.MediaStore
@@ -246,6 +247,7 @@ object StageVideoPrefs {
 class StageVideoController(private val context: Context) {
 
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var cameraExecutor: Executor? = null
@@ -280,6 +282,7 @@ class StageVideoController(private val context: Context) {
     // Estado da gravação sincronizada e segmentação
     private val isRecordingFlag = AtomicBoolean(false)
     private val videoClockReady = AtomicBoolean(false)
+    private val firstFrameNotified = AtomicBoolean(false)
     private val firstVideoFrameNano = AtomicLong(0L)
     private val segmentRotateRequested = AtomicBoolean(false)
     private val segmentIndex = AtomicInteger(1)
@@ -309,7 +312,16 @@ class StageVideoController(private val context: Context) {
     var onPreviewSizeConfigured: ((previewWidth: Int, previewHeight: Int, sensorOrientation: Int, isFront: Boolean) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
     var onInfoMessage: ((String) -> Unit)? = null
+    var onFirstVideoFrameReady: (() -> Unit)? = null
     var onStopClickAndVs: (() -> Unit)? = null
+
+    private fun postToMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
+        }
+    }
 
     private fun ensureCameraThread() {
         if (cameraThread == null || cameraThread?.isAlive != true) {
@@ -992,6 +1004,7 @@ class StageVideoController(private val context: Context) {
             cachedAudioOutputFormat = null
             muxerStarted.set(false)
             videoClockReady.set(false)
+            firstFrameNotified.set(false)
             firstVideoFrameNano.set(0L)
             isRecordingFlag.set(true)
 
@@ -1013,6 +1026,11 @@ class StageVideoController(private val context: Context) {
             )
 
             cameraHandler?.post { createSession(recordSurface = encoderInputSurface) }
+            mainHandler.postDelayed({
+                if (isRecordingFlag.get() && firstFrameNotified.compareAndSet(false, true)) {
+                    onFirstVideoFrameReady?.invoke()
+                }
+            }, 550L)
             return true
         } catch (e: Exception) {
             cleanupRecordingResources(discardBrokenFile = true)
@@ -1024,7 +1042,7 @@ class StageVideoController(private val context: Context) {
     fun stopRecording(onFinished: () -> Unit) {
         cancelFlashPulse()
         if (!isRecordingFlag.getAndSet(false)) {
-            onStopClickAndVs?.invoke()
+            postToMain { onStopClickAndVs?.invoke() }
             onFinished()
             return
         }
@@ -1032,7 +1050,7 @@ class StageVideoController(private val context: Context) {
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.stopRecording()
         }
-        onStopClickAndVs?.invoke()
+        postToMain { onStopClickAndVs?.invoke() }
 
         try {
             val pSurface = activeSurfaceHolder?.surface
@@ -1136,6 +1154,9 @@ class StageVideoController(private val context: Context) {
                             firstVideoPtsUs = bufferInfo.presentationTimeUs
                             firstVideoFrameNano.set(System.nanoTime())
                             videoClockReady.set(true)
+                            if (firstFrameNotified.compareAndSet(false, true)) {
+                                postToMain { onFirstVideoFrameReady?.invoke() }
+                            }
                         }
                         var normalizedPtsUs = (bufferInfo.presentationTimeUs - firstVideoPtsUs).coerceAtLeast(0L)
                         if (normalizedPtsUs <= lastVideoPtsUs) {
@@ -1181,7 +1202,7 @@ class StageVideoController(private val context: Context) {
             val encoder = audioEncoder ?: return@Thread
             val bufferInfo = MediaCodec.BufferInfo()
             val drainShorts = ShortArray(2048)
-            val gainLinear = if (audioGainDb > 0) 10.0.pow(audioGainDb / 20.0).toFloat() else 1.0f
+            val gainLinear = if (audioGainDb != 0) 10.0.pow(audioGainDb / 20.0).toFloat() else 1.0f
             var totalFramesEncoded = 0L
             var segmentAudioBasePtsUs = 0L
             var lastKnownPart = 1
@@ -1216,7 +1237,7 @@ class StageVideoController(private val context: Context) {
                     val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
                     for (i in 0 until pulledSamples) {
                         val rawSample = drainShorts[i]
-                        val boosted = if (gainLinear > 1.001f) {
+                        val boosted = if (abs(gainLinear - 1.0f) > 0.001f) {
                             (rawSample * gainLinear).roundToInt()
                                 .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                                 .toShort()
