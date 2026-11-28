@@ -33,6 +33,50 @@ data class MusicianProfile(
     }
 }
 
+data class MixerState(
+    val masterVolume: Float = 1.0f,
+    val activePreset: String = "Flat / Neutro",
+    val inputGainDb: Float = 0f,
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    val hpfEnabled: Boolean = false,
+    val gateEnabled: Boolean = false,
+    val compEnabled: Boolean = false,
+    val limiterEnabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("masterVolume", masterVolume.toDouble())
+        put("activePreset", activePreset)
+        put("inputGainDb", inputGainDb.toDouble())
+        put("eqLowDb", eqLowDb.toDouble())
+        put("eqMidDb", eqMidDb.toDouble())
+        put("eqHighDb", eqHighDb.toDouble())
+        put("hpfEnabled", hpfEnabled)
+        put("gateEnabled", gateEnabled)
+        put("compEnabled", compEnabled)
+        put("limiterEnabled", limiterEnabled)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): MixerState {
+            if (obj == null) return MixerState()
+            return MixerState(
+                masterVolume = obj.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
+                activePreset = obj.optString("activePreset", "Flat / Neutro").ifBlank { "Flat / Neutro" },
+                inputGainDb = obj.optDouble("inputGainDb", 0.0).toFloat().coerceIn(-12f, 24f),
+                eqLowDb = obj.optDouble("eqLowDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                eqMidDb = obj.optDouble("eqMidDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                eqHighDb = obj.optDouble("eqHighDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                hpfEnabled = obj.optBoolean("hpfEnabled", false),
+                gateEnabled = obj.optBoolean("gateEnabled", false),
+                compEnabled = obj.optBoolean("compEnabled", false),
+                limiterEnabled = obj.optBoolean("limiterEnabled", true)
+            )
+        }
+    }
+}
+
 data class SongSection(
     val label: String,
     val timeSec: Float? = null,
@@ -276,11 +320,13 @@ data class StageWorkspace(
     val bands: List<BandProfile> = emptyList(),
     val activeBandId: String = "",
     val activeSongId: String? = null,
-    val recordingsMeta: List<RecordingMetadata> = emptyList()
+    val recordingsMeta: List<RecordingMetadata> = emptyList(),
+    val mixerState: MixerState = MixerState()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 8)
+        put("version", 9)
         put("profile", profile.toJson())
+        put("mixerState", mixerState.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
         put("bands", bArr)
@@ -297,6 +343,7 @@ data class StageWorkspace(
      */
     fun relinkMissingFiles(context: Context): StageWorkspace {
         val candidateDirs = buildList {
+            add(File(context.filesDir, "vs_cache"))
             context.getExternalFilesDir(null)?.let { add(it) }
             add(context.filesDir)
             @Suppress("DEPRECATION")
@@ -307,13 +354,16 @@ data class StageWorkspace(
                 add(File(pubRoot, "Documents"))
                 add(File(pubRoot, "StageReaper"))
             }
-        }.filter { it.exists() && it.isDirectory }
+        }.filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
 
+        val supportedExts = setOf("pcm", "wav", "mp3", "m4a", "ogg", "flac")
         val indexedFiles = mutableListOf<File>()
         candidateDirs.forEach { dir ->
-            dir.walkTopDown().maxDepth(3).forEach { f ->
-                if (f.isFile && f.extension.lowercase() in setOf("wav", "mp3", "m4a", "ogg", "flac")) {
-                    indexedFiles.add(f)
+            runCatching {
+                dir.walkTopDown().maxDepth(3).forEach { f ->
+                    if (f.isFile && f.extension.lowercase() in supportedExts) {
+                        indexedFiles.add(f)
+                    }
                 }
             }
         }
@@ -329,7 +379,13 @@ data class StageWorkspace(
                     val matched = indexedFiles.firstOrNull { f ->
                         (targetName.isNotBlank() && f.name.equals(targetName, ignoreCase = true)) ||
                             (cleanTitle.isNotBlank() && f.nameWithoutExtension.equals(cleanTitle, ignoreCase = true))
-                    }
+                    } ?: StageStudioExtensions.findBestStrictMatch(
+                        queryTitle = vs.title,
+                        candidates = indexedFiles,
+                        titleSelector = { it.nameWithoutExtension },
+                        minSimilarity = 0.85f
+                    )
+
                     if (matched != null) {
                         vs.copy(filePath = matched.absolutePath, originalFileName = matched.name)
                     } else {
@@ -349,6 +405,7 @@ data class StageWorkspace(
             return try {
                 val obj = JSONObject(raw)
                 val profile = MusicianProfile.fromJson(obj.optJSONObject("profile"))
+                val mixerState = MixerState.fromJson(obj.optJSONObject("mixerState"))
                 val bandsList = mutableListOf<BandProfile>()
                 val bArr = obj.optJSONArray("bands")
                 if (bArr != null) {
@@ -377,7 +434,8 @@ data class StageWorkspace(
                     bands = bandsList,
                     activeBandId = validActiveId,
                     activeSongId = obj.optString("activeSongId", "").ifBlank { null },
-                    recordingsMeta = rList
+                    recordingsMeta = rList,
+                    mixerState = mixerState
                 )
             } catch (_: Exception) {
                 createEmpty()
