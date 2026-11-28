@@ -102,6 +102,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -134,9 +135,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.Locale
@@ -239,9 +242,61 @@ private fun hasRecordAudioPermission(context: Context): Boolean {
     ) == PackageManager.PERMISSION_GRANTED
 }
 
+private data class SavedMixerPrefs(
+    val masterVolume: Float = 1.0f,
+    val activePreset: String = "Direto Momix",
+    val inputGainDb: Float = 0f,
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    val hpfEnabled: Boolean = false,
+    val gateEnabled: Boolean = false,
+    val compEnabled: Boolean = false,
+    val limiterEnabled: Boolean = true
+)
+
+private fun loadMixerPrefs(context: Context): SavedMixerPrefs {
+    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
+    return SavedMixerPrefs(
+        masterVolume = prefs.getFloat("mixer_master_vol", 1.0f).coerceIn(0f, 1.3f),
+        activePreset = prefs.getString("mixer_preset", "Direto Momix") ?: "Direto Momix",
+        inputGainDb = prefs.getFloat("mixer_gain_db", 0f).coerceIn(-18f, 18f),
+        eqLowDb = prefs.getFloat("mixer_eq_low", 0f).coerceIn(-12f, 12f),
+        eqMidDb = prefs.getFloat("mixer_eq_mid", 0f).coerceIn(-12f, 12f),
+        eqHighDb = prefs.getFloat("mixer_eq_high", 0f).coerceIn(-12f, 12f),
+        hpfEnabled = prefs.getBoolean("mixer_hpf", false),
+        gateEnabled = prefs.getBoolean("mixer_gate", false),
+        compEnabled = prefs.getBoolean("mixer_comp", false),
+        limiterEnabled = prefs.getBoolean("mixer_limiter", true)
+    )
+}
+
+private fun saveMixerPrefs(context: Context, m: SavedMixerPrefs) {
+    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
+    prefs.edit()
+        .putFloat("mixer_master_vol", m.masterVolume)
+        .putString("mixer_preset", m.activePreset)
+        .putFloat("mixer_gain_db", m.inputGainDb)
+        .putFloat("mixer_eq_low", m.eqLowDb)
+        .putFloat("mixer_eq_mid", m.eqMidDb)
+        .putFloat("mixer_eq_high", m.eqHighDb)
+        .putBoolean("mixer_hpf", m.hpfEnabled)
+        .putBoolean("mixer_gate", m.gateEnabled)
+        .putBoolean("mixer_comp", m.compEnabled)
+        .putBoolean("mixer_limiter", m.limiterEnabled)
+        .apply()
+}
+
 private fun loadWorkspaceFromPrefs(context: Context): StageWorkspace {
     val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
-    return StageWorkspace.fromJsonString(prefs.getString("workspace_json", null))
+    val raw = prefs.getString("workspace_json", null)
+    val parsed = StageWorkspace.fromJsonString(raw)
+    if (raw.isNullOrBlank()) return parsed
+    val relinked = parsed.relinkMissingFiles(context)
+    if (relinked != parsed) {
+        saveWorkspaceToPrefs(context, relinked)
+    }
+    return relinked
 }
 
 private fun saveWorkspaceToPrefs(context: Context, ws: StageWorkspace) {
@@ -319,6 +374,10 @@ private fun estimateWavDurationMs(file: File): Int {
     }
 }
 
+private fun prevWiredLabelEquals(prevLabel: String, nextLabel: String): Boolean {
+    return prevLabel.trim().equals(nextLabel.trim(), ignoreCase = true)
+}
+
 @Composable
 fun StageReaperApp(onExitApp: () -> Unit) {
     val context = LocalContext.current
@@ -327,9 +386,32 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var workspace by remember { mutableStateOf(loadWorkspaceFromPrefs(context)) }
-    fun updateWorkspace(newWs: StageWorkspace) {
+    var saveWorkspaceJob by remember { mutableStateOf<Job?>(null) }
+    var hasPendingWorkspaceSave by remember { mutableStateOf(false) }
+    val latestWorkspace by rememberUpdatedState(workspace)
+
+    fun updateWorkspace(newWs: StageWorkspace, debounce: Boolean = false) {
         workspace = newWs
-        saveWorkspaceToPrefs(context, newWs)
+        hasPendingWorkspaceSave = true
+        saveWorkspaceJob?.cancel()
+        saveWorkspaceJob = scope.launch {
+            if (debounce) {
+                delay(350L)
+            }
+            withContext(Dispatchers.IO) {
+                saveWorkspaceToPrefs(context, newWs)
+            }
+            hasPendingWorkspaceSave = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (hasPendingWorkspaceSave) {
+                saveWorkspaceJob?.cancel()
+                runCatching { saveWorkspaceToPrefs(context, latestWorkspace) }
+            }
+        }
     }
 
     var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
@@ -361,12 +443,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ?: activeLinkedRecMeta?.customTitle?.takeIf { it.isNotBlank() }
         ?: activeLinkedRecFile?.nameWithoutExtension
 
-    fun updateActiveBandSettings(transform: (BandProfile) -> BandProfile) {
+    fun updateActiveBandSettings(debounce: Boolean = false, transform: (BandProfile) -> BandProfile) {
         val band = activeBand ?: return
         val updatedBands = workspace.bands.map { b ->
             if (b.id == band.id) transform(b) else b
         }
-        updateWorkspace(workspace.copy(bands = updatedBands))
+        updateWorkspace(workspace.copy(bands = updatedBands), debounce = debounce)
     }
 
     var keepScreenOn by remember { mutableStateOf(false) }
@@ -480,16 +562,46 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    var masterVolume by remember { mutableFloatStateOf(1.0f) }
-    var activePreset by remember { mutableStateOf("Direto Momix") }
-    var inputGainDb by remember { mutableFloatStateOf(0f) }
-    var eqLowDb by remember { mutableFloatStateOf(0f) }
-    var eqMidDb by remember { mutableFloatStateOf(0f) }
-    var eqHighDb by remember { mutableFloatStateOf(0f) }
-    var hpfEnabled by remember { mutableStateOf(false) }
-    var gateEnabled by remember { mutableStateOf(false) }
-    var compEnabled by remember { mutableStateOf(false) }
-    var limiterEnabled by remember { mutableStateOf(true) }
+    val initialMixer = remember { loadMixerPrefs(context) }
+    var masterVolume by remember { mutableFloatStateOf(initialMixer.masterVolume) }
+    var activePreset by remember { mutableStateOf(initialMixer.activePreset) }
+    var inputGainDb by remember { mutableFloatStateOf(initialMixer.inputGainDb) }
+    var eqLowDb by remember { mutableFloatStateOf(initialMixer.eqLowDb) }
+    var eqMidDb by remember { mutableFloatStateOf(initialMixer.eqMidDb) }
+    var eqHighDb by remember { mutableFloatStateOf(initialMixer.eqHighDb) }
+    var hpfEnabled by remember { mutableStateOf(initialMixer.hpfEnabled) }
+    var gateEnabled by remember { mutableStateOf(initialMixer.gateEnabled) }
+    var compEnabled by remember { mutableStateOf(initialMixer.compEnabled) }
+    var limiterEnabled by remember { mutableStateOf(initialMixer.limiterEnabled) }
+
+    fun persistMixerState(
+        mVol: Float = masterVolume,
+        preset: String = activePreset,
+        gain: Float = inputGainDb,
+        low: Float = eqLowDb,
+        mid: Float = eqMidDb,
+        high: Float = eqHighDb,
+        hpf: Boolean = hpfEnabled,
+        gate: Boolean = gateEnabled,
+        comp: Boolean = compEnabled,
+        lim: Boolean = limiterEnabled
+    ) {
+        saveMixerPrefs(
+            context,
+            SavedMixerPrefs(
+                masterVolume = mVol,
+                activePreset = preset,
+                inputGainDb = gain,
+                eqLowDb = low,
+                eqMidDb = mid,
+                eqHighDb = high,
+                hpfEnabled = hpf,
+                gateEnabled = gate,
+                compEnabled = comp,
+                limiterEnabled = lim
+            )
+        )
+    }
 
     var inputLevelDb by remember { mutableFloatStateOf(-96f) }
     var compGrDb by remember { mutableFloatStateOf(0f) }
@@ -591,6 +703,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setClickRouting(clickRouting)
             NativeAudioBridge.setVsVolume(vsVolume)
             NativeAudioBridge.setVsRouting(vsRouting)
+            NativeAudioBridge.setMasterVolume(masterVolume)
+            NativeAudioBridge.setInputGainDb(inputGainDb)
+            NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
             NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
             isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
             isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -632,25 +747,45 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 pendingRunnable?.let { handler.removeCallbacks(it) }
                 val r = Runnable {
                     val prevUsb = hwStatus.isUsbConnected
+                    val prevOutLabel = hwStatus.outputLabel
                     val nextStatus = StageStudioExtensions.inspectHardware(context)
                     hwStatus = nextStatus
 
-                    if (wasRemoved && (prevUsb && !nextStatus.isUsbConnected)) {
+                    val usbDisconnected = wasRemoved && prevUsb && !nextStatus.isUsbConnected
+                    val wiredDisconnected = wasRemoved &&
+                        prevOutLabel != nextStatus.outputLabel &&
+                        nextStatus.outputLabel.contains("Alto-falante", ignoreCase = true)
+
+                    if (usbDisconnected || wiredDisconnected) {
                         countInJob?.cancel()
                         countInRemaining = 0
-                        NativeAudioBridge.setVsPlaying(false)
-                        NativeAudioBridge.setMetronomePlaying(false)
+                        runCatching {
+                            if (NativeAudioBridge.isLoaded) {
+                                NativeAudioBridge.setVsPlaying(false)
+                                NativeAudioBridge.setMetronomePlaying(false)
+                            }
+                        }
                         isVsPlaying = false
                         isMetronomePlaying = false
-                        statusToastBanner = "USB desconectado — VS e Click pausados por segurança"
+                        statusToastBanner = if (usbDisconnected) {
+                            "USB desconectado — VS e Click pausados por segurança"
+                        } else {
+                            "Fone / Cabo P2 desconectado — VS e Click pausados por segurança"
+                        }
                     } else if (!prevUsb && nextStatus.isUsbConnected) {
                         statusToastBanner = "Interface USB conectada: ${nextStatus.usbName}"
+                    } else if (!prevWiredLabelEquals(prevOutLabel, nextStatus.outputLabel)) {
+                        statusToastBanner = "Saída de áudio alterada: ${nextStatus.outputLabel}"
                     }
 
                     if (NativeAudioBridge.isLoaded) {
-                        NativeAudioBridge.restartOnDeviceChange()
-                        isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                        runCatching {
+                            NativeAudioBridge.restartOnDeviceChange()
+                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                        }.onFailure {
+                            statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
+                        }
                     }
                 }
                 pendingRunnable = r
@@ -673,9 +808,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    fun startVsWithOptionalCountIn() {
-        if (!hasStageAudio) return
+    fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false) {
+        if (!hasStageAudio) {
+            if (forceClickWithVs && !isMetronomePlaying) {
+                isMetronomePlaying = true
+                NativeAudioBridge.setMetronomePlaying(true)
+            }
+            return
+        }
         countInJob?.cancel()
+        val keepClickRunning = syncLinkEnabled || forceClickWithVs
         if (countInEnabled) {
             countInJob = scope.launch {
                 val effectiveBpm = (bpm * vsRate).coerceIn(30f, 300f)
@@ -688,7 +830,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     delay(beatMs)
                 }
                 countInRemaining = 0
-                if (!syncLinkEnabled) {
+                if (!keepClickRunning) {
                     NativeAudioBridge.setMetronomePlaying(false)
                     isMetronomePlaying = false
                 }
@@ -697,12 +839,22 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 isVsPlaying = true
             }
         } else {
-            if (syncLinkEnabled) {
+            if (keepClickRunning) {
                 NativeAudioBridge.setMetronomePlaying(true)
                 isMetronomePlaying = true
             }
             NativeAudioBridge.setVsPlaying(true)
             isVsPlaying = true
+        }
+    }
+
+    fun startClickAndVsForRecording(wantVs: Boolean = true, wantClick: Boolean = true) {
+        if (isVsPlaying || isMetronomePlaying) return
+        if (wantVs && hasStageAudio) {
+            startVsWithOptionalCountIn(forceClickWithVs = wantClick)
+        } else if (wantClick) {
+            isMetronomePlaying = true
+            NativeAudioBridge.setMetronomePlaying(true)
         }
     }
 
@@ -780,6 +932,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
     val latestExitApp by rememberUpdatedState(onExitApp)
     val latestStopClickAndVs by rememberUpdatedState { stopClickAndVsOnly() }
+    val latestStartClickAndVs by rememberUpdatedState {
+        startClickAndVsForRecording(wantVs = recIncludeVs, wantClick = recIncludeClick)
+    }
 
     DisposableEffect(Unit) {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -998,9 +1153,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (uri != null) {
             try {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                val restored = StageWorkspace.fromJsonString(raw)
+                val restored = StageWorkspace.fromJsonString(raw).relinkMissingFiles(context)
                 updateWorkspace(restored)
-                statusToastBanner = "Backup restaurado!"
+                statusToastBanner = "Backup restaurado (caminhos de VS re-vinculados)!"
             } catch (_: Exception) {
                 statusToastBanner = "Arquivo JSON inválido."
             }
@@ -1348,7 +1503,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             )
                                         } else b
                                     }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                    updateWorkspace(workspace.copy(bands = updatedBands), debounce = true)
                                 }
                             },
                             onChangeTimeSig = { n, d ->
@@ -1375,7 +1530,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeClickVolume = {
                                 clickVolume = it
                                 NativeAudioBridge.setClickVolume(it)
-                                updateActiveBandSettings { b -> b.copy(clickVolume = it) }
+                                updateActiveBandSettings(debounce = true) { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
                                 clickRouting = it
@@ -1418,7 +1573,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeVsVolume = {
                                 vsVolume = it
                                 NativeAudioBridge.setVsVolume(it)
-                                updateActiveBandSettings { b -> b.copy(vsVolume = it) }
+                                updateActiveBandSettings(debounce = true) { b -> b.copy(vsVolume = it) }
                             },
                             onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
                             onSelectVsFromLibrary = { chosenVs ->
@@ -1546,11 +1701,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeMasterVolume = {
                                 masterVolume = it
                                 NativeAudioBridge.setMasterVolume(it)
+                                persistMixerState(mVol = it)
                             },
                             onChangeVsVolume = {
                                 vsVolume = it
                                 NativeAudioBridge.setVsVolume(it)
-                                updateActiveBandSettings { b -> b.copy(vsVolume = it) }
+                                updateActiveBandSettings(debounce = true) { b -> b.copy(vsVolume = it) }
                             },
                             onChangeVsRouting = {
                                 vsRouting = it
@@ -1560,7 +1716,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeClickVolume = {
                                 clickVolume = it
                                 NativeAudioBridge.setClickVolume(it)
-                                updateActiveBandSettings { b -> b.copy(clickVolume = it) }
+                                updateActiveBandSettings(debounce = true) { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
                                 clickRouting = it
@@ -1590,18 +1746,32 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 NativeAudioBridge.setInputGainDb(inputGainDb)
                                 NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
                                 NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+                                persistMixerState(
+                                    preset = presetName,
+                                    gain = inputGainDb,
+                                    low = eqLowDb,
+                                    mid = eqMidDb,
+                                    high = eqHighDb,
+                                    hpf = hpfEnabled,
+                                    gate = gateEnabled,
+                                    comp = compEnabled,
+                                    lim = limiterEnabled
+                                )
                             },
                             onChangeInputGain = {
                                 inputGainDb = it
                                 NativeAudioBridge.setInputGainDb(it)
+                                persistMixerState(gain = it)
                             },
                             onChangeEq = { l, m, h ->
                                 eqLowDb = l; eqMidDb = m; eqHighDb = h
                                 NativeAudioBridge.setEqBandsDb(l, m, h)
+                                persistMixerState(low = l, mid = m, high = h)
                             },
                             onChangeDynamics = { hpf, gate, comp, lim ->
                                 hpfEnabled = hpf; gateEnabled = gate; compEnabled = comp; limiterEnabled = lim
                                 NativeAudioBridge.setDynamics(hpf, gate, comp, lim)
+                                persistMixerState(hpf = hpf, gate = gate, comp = comp, lim = lim)
                             }
                         )
 
@@ -1707,6 +1877,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             stereo = recStereo
                                         )
                                         isRecording = true
+                                        if (recIncludeVs || recIncludeClick) {
+                                            startClickAndVsForRecording(
+                                                wantVs = recIncludeVs,
+                                                wantClick = recIncludeClick
+                                            )
+                                        }
                                         recordingJob = scope.launch {
                                             StageStudioExtensions.recordAudioLoop(
                                                 context = context,
@@ -2724,6 +2900,8 @@ private fun PalcoTab(
     }
 
     val isKaraokeEligible = activeSong != null && activeSong.syncedLines.isNotEmpty() && hasStageAudio
+    val safeToggleMetronome = rememberDebouncedAction(350L, onToggleMetronome)
+    val safeToggleVsPlay = rememberDebouncedAction(350L, onToggleVsPlay)
 
     Column(
         modifier = Modifier
@@ -2819,7 +2997,7 @@ private fun PalcoTab(
                             }
 
                             Button(
-                                onClick = onToggleMetronome,
+                                onClick = safeToggleMetronome,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isMetronomePlaying) AccentRed else AccentGreen,
                                     contentColor = Color.Black
@@ -3062,7 +3240,7 @@ private fun PalcoTab(
                         }
 
                         Button(
-                            onClick = onToggleMetronome,
+                            onClick = safeToggleMetronome,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isMetronomePlaying) AccentRed else AccentGreen,
                                 contentColor = Color.Black
@@ -3373,7 +3551,7 @@ private fun PalcoTab(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Button(
-                    onClick = onToggleVsPlay,
+                    onClick = safeToggleVsPlay,
                     enabled = hasStageAudio,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isVsPlaying) AccentRed else AccentGreen,
@@ -3893,7 +4071,7 @@ private fun SpotifyReferenceCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(184.dp)
+                    .height(80.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF121212))
             ) {
@@ -4031,134 +4209,178 @@ private fun MixerTab(
         }
 
         ConsoleCard {
+            var openInputSection by remember { mutableStateOf("presets") }
+            val activeDynamicsCount = listOf(hpfEnabled, gateEnabled, compEnabled, limiterEnabled).count { it }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "ENTRADA (GRAVAÇÃO & AFINADOR)",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Text(
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ENTRADA (GRAVAÇÃO & AFINADOR)",
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Preset: $activePreset",
+                        color = AccentGreen,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp
+                    )
+                }
+                BadgePill(
                     text = String.format(Locale.US, "GR: %.1f dB", compGrDb),
-                    color = TextSecondary,
-                    fontSize = 11.sp
+                    color = if (compGrDb < -0.5f) AccentAmber else TextSecondary
                 )
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            val presets = listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                presets.forEach { p ->
-                    val selected = activePreset == p
-                    Surface(
-                        onClick = { onSelectPreset(p) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                        border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
-                    ) {
-                        Text(
-                            text = p,
-                            color = if (selected) AccentGreen else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                SubmenuPill(
+                    text = "Presets",
+                    active = openInputSection == "presets",
+                    activeColor = AccentGreen,
+                    showArrow = true,
+                    onClick = { openInputSection = if (openInputSection == "presets") "" else "presets" }
+                )
+                SubmenuPill(
+                    text = "Ganho & EQ",
+                    active = openInputSection == "eq",
+                    activeColor = AccentCyan,
+                    showArrow = true,
+                    onClick = { openInputSection = if (openInputSection == "eq") "" else "eq" }
+                )
+                SubmenuPill(
+                    text = "Dinâmica ($activeDynamicsCount/4)",
+                    active = openInputSection == "dynamics",
+                    activeColor = AccentAmber,
+                    showArrow = true,
+                    onClick = { openInputSection = if (openInputSection == "dynamics") "" else "dynamics" }
+                )
+            }
+
+            if (openInputSection == "presets") {
+                Spacer(modifier = Modifier.height(10.dp))
+                val presets = listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { p ->
+                        val selected = activePreset == p
+                        Surface(
+                            onClick = { onSelectPreset(p) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                            border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                        ) {
+                            Text(
+                                text = p,
+                                color = if (selected) AccentGreen else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("GANHO & EQ DE 3 BANDAS", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                TextButton(
-                    onClick = {
-                        onChangeInputGain(0f)
-                        onChangeEq(0f, 0f, 0f)
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            if (openInputSection == "eq") {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Zerar EQ", color = AccentGreen, fontSize = 12.sp)
+                    Text("GANHO & EQ DE 3 BANDAS", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    TextButton(
+                        onClick = {
+                            onChangeInputGain(0f)
+                            onChangeEq(0f, 0f, 0f)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Zerar EQ", color = AccentGreen, fontSize = 12.sp)
+                    }
                 }
+
+                MixerSliderRow(
+                    label = "Ganho (Trim)",
+                    valueText = String.format(Locale.US, "%+.1f dB", inputGainDb),
+                    value = inputGainDb,
+                    range = -18f..18f,
+                    accent = AccentCyan,
+                    onValueChange = onChangeInputGain
+                )
+                MixerSliderRow(
+                    label = "Grave (100 Hz)",
+                    valueText = String.format(Locale.US, "%+.1f dB", eqLowDb),
+                    value = eqLowDb,
+                    range = -12f..12f,
+                    accent = AccentCyan,
+                    onValueChange = { onChangeEq(it, eqMidDb, eqHighDb) }
+                )
+                MixerSliderRow(
+                    label = "Médio (1 kHz)",
+                    valueText = String.format(Locale.US, "%+.1f dB", eqMidDb),
+                    value = eqMidDb,
+                    range = -12f..12f,
+                    accent = AccentCyan,
+                    onValueChange = { onChangeEq(eqLowDb, it, eqHighDb) }
+                )
+                MixerSliderRow(
+                    label = "Agudo (8 kHz)",
+                    valueText = String.format(Locale.US, "%+.1f dB", eqHighDb),
+                    value = eqHighDb,
+                    range = -12f..12f,
+                    accent = AccentCyan,
+                    onValueChange = { onChangeEq(eqLowDb, eqMidDb, it) }
+                )
             }
 
-            MixerSliderRow(
-                label = "Ganho (Trim)",
-                valueText = String.format(Locale.US, "%+.1f dB", inputGainDb),
-                value = inputGainDb,
-                range = -18f..18f,
-                accent = AccentCyan,
-                onValueChange = onChangeInputGain
-            )
-            MixerSliderRow(
-                label = "Grave (100 Hz)",
-                valueText = String.format(Locale.US, "%+.1f dB", eqLowDb),
-                value = eqLowDb,
-                range = -12f..12f,
-                accent = AccentCyan,
-                onValueChange = { onChangeEq(it, eqMidDb, eqHighDb) }
-            )
-            MixerSliderRow(
-                label = "Médio (1 kHz)",
-                valueText = String.format(Locale.US, "%+.1f dB", eqMidDb),
-                value = eqMidDb,
-                range = -12f..12f,
-                accent = AccentCyan,
-                onValueChange = { onChangeEq(eqLowDb, it, eqHighDb) }
-            )
-            MixerSliderRow(
-                label = "Agudo (8 kHz)",
-                valueText = String.format(Locale.US, "%+.1f dB", eqHighDb),
-                value = eqHighDb,
-                range = -12f..12f,
-                accent = AccentCyan,
-                onValueChange = { onChangeEq(eqLowDb, eqMidDb, it) }
-            )
+            if (openInputSection == "dynamics") {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("DINÂMICA & PROTEÇÃO DA GRAVAÇÃO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
 
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-
-            Text("DINÂMICA & PROTEÇÃO DA GRAVAÇÃO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(6.dp))
-
-            DynamicsToggleRow(
-                title = "Corte de Grave (HPF 60 Hz)",
-                subtitle = "Remove ronco de palco e vibração de pedestal",
-                checked = hpfEnabled,
-                onCheckedChange = { onChangeDynamics(it, gateEnabled, compEnabled, limiterEnabled) }
-            )
-            DynamicsToggleRow(
-                title = "Noise Gate (-50 dB)",
-                subtitle = "Silencia chiado de fundo nas pausas",
-                checked = gateEnabled,
-                onCheckedChange = { onChangeDynamics(hpfEnabled, it, compEnabled, limiterEnabled) }
-            )
-            DynamicsToggleRow(
-                title = "Compressor (3.0:1)",
-                subtitle = "Equilibra picos de caixa e ataque na gravação",
-                checked = compEnabled,
-                onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, it, limiterEnabled) }
-            )
-            DynamicsToggleRow(
-                title = "Limiter de Proteção (-1.5 dB)",
-                subtitle = "Evita distorção digital (clipping) no arquivo WAV",
-                checked = limiterEnabled,
-                onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, it) }
-            )
+                DynamicsToggleRow(
+                    title = "Corte de Grave (HPF 60 Hz)",
+                    subtitle = "Remove ronco de palco e vibração de pedestal",
+                    checked = hpfEnabled,
+                    onCheckedChange = { onChangeDynamics(it, gateEnabled, compEnabled, limiterEnabled) }
+                )
+                DynamicsToggleRow(
+                    title = "Noise Gate (-50 dB)",
+                    subtitle = "Silencia chiado de fundo nas pausas",
+                    checked = gateEnabled,
+                    onCheckedChange = { onChangeDynamics(hpfEnabled, it, compEnabled, limiterEnabled) }
+                )
+                DynamicsToggleRow(
+                    title = "Compressor (3.0:1)",
+                    subtitle = "Equilibra picos de caixa e ataque na gravação",
+                    checked = compEnabled,
+                    onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, it, limiterEnabled) }
+                )
+                DynamicsToggleRow(
+                    title = "Limiter de Proteção (-1.5 dB)",
+                    subtitle = "Evita distorção digital (clipping) no arquivo WAV",
+                    checked = limiterEnabled,
+                    onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, it) }
+                )
+            }
         }
     }
 }
@@ -4489,25 +4711,25 @@ private fun AfinadorTab(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!inputEnabled) {
-            ConsoleCard {
+        ConsoleCard {
+            if (!inputEnabled) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Entrada de áudio desligada.", color = AccentAmber, fontSize = 13.sp)
-                    Button(
-                        onClick = onEnableInput,
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
-                    ) {
-                        Text("Ligar Entrada", fontWeight = FontWeight.Bold)
-                    }
+                    Text("Entrada de áudio desligada", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    SubmenuPill(
+                        text = "Ligar Entrada",
+                        active = true,
+                        activeColor = AccentCyan,
+                        onClick = onEnableInput
+                    )
                 }
             }
-        }
 
-        ConsoleCard {
             val isInTune = readout != null && abs(readout.cents) <= 5f
             val needleColor = when {
                 readout == null -> TextSecondary
@@ -4989,8 +5211,9 @@ private fun GravarTab(
                     }
                 }
 
+                val safeToggleRecord = rememberDebouncedAction(400L, onToggleRecord)
                 Surface(
-                    onClick = onToggleRecord,
+                    onClick = safeToggleRecord,
                     shape = RoundedCornerShape(14.dp),
                     color = if (isRecording) AccentRed else AccentGreen,
                     modifier = Modifier
@@ -6658,6 +6881,21 @@ private fun HardwareStatusDialog(
 // ============================================================================
 // COMPONENTES REUTILIZÁVEIS DE INTERFACE
 // ============================================================================
+
+@Composable
+private fun rememberDebouncedAction(cooldownMs: Long = 350L, onClick: () -> Unit): () -> Unit {
+    val latestOnClick by rememberUpdatedState(onClick)
+    var lastClickMs by remember { mutableLongStateOf(0L) }
+    return remember(cooldownMs) {
+        {
+            val now = System.currentTimeMillis()
+            if (now - lastClickMs >= cooldownMs) {
+                lastClickMs = now
+                latestOnClick()
+            }
+        }
+    }
+}
 
 @Composable
 private fun ConsoleCard(content: @Composable ColumnScope.() -> Unit) {
