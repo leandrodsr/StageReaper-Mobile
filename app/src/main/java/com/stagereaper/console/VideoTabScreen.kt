@@ -382,6 +382,7 @@ fun VideoTabScreen(
     }
 
     var isRecording by remember { mutableStateOf(false) }
+    var pendingAutoStartPlayback by remember { mutableStateOf(false) }
     var isTouchLockedDuringRec by remember { mutableStateOf(false) }
     var countdownRemaining by remember { mutableIntStateOf(0) }
     var elapsedSec by remember { mutableIntStateOf(0) }
@@ -533,6 +534,7 @@ fun VideoTabScreen(
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     countdownRemaining = 0
+                    pendingAutoStartPlayback = false
                     videoController.cancelFlashPulse()
                     if (isRecording) {
                         isRecording = false
@@ -569,10 +571,18 @@ fun VideoTabScreen(
             canWatchLatestBanner = false
             statusBanner = msg
         }
+        videoController.onFirstVideoFrameReady = {
+            if (pendingAutoStartPlayback) {
+                pendingAutoStartPlayback = false
+                onStartClickAndVs()
+            }
+        }
         videoController.onStopClickAndVs = {
             onStopClickAndVs()
         }
         onDispose {
+            pendingAutoStartPlayback = false
+            videoController.onFirstVideoFrameReady = null
             if (videoController.isRecording()) {
                 onVideoRecordingStateChanged(false)
             }
@@ -611,6 +621,7 @@ fun VideoTabScreen(
     )
 
     fun stopCurrentVideoRecording() {
+        pendingAutoStartPlayback = false
         videoController.stopRecording {
             scope.launch {
                 isRecording = false
@@ -681,6 +692,7 @@ fun VideoTabScreen(
 
         statusBanner = null
         canWatchLatestBanner = false
+        pendingAutoStartPlayback = autoStartPlaybackOnRec && (includeVs || includeClick)
         val started = videoController.startRecording(
             config = cfg,
             displayRotationDegrees = displayDeg,
@@ -689,13 +701,13 @@ fun VideoTabScreen(
         if (started) {
             isRecording = true
             onVideoRecordingStateChanged(true)
-            if (autoStartPlaybackOnRec && (includeVs || includeClick)) {
-                onStartClickAndVs()
+        } else {
+            pendingAutoStartPlayback = false
+            if (statusBanner == null) {
+                val errMsg = "Não foi possível iniciar a câmera para gravação."
+                statusBanner = errMsg
+                onStatusMessage(errMsg)
             }
-        } else if (statusBanner == null) {
-            val errMsg = "Não foi possível iniciar a câmera para gravação."
-            statusBanner = errMsg
-            onStatusMessage(errMsg)
         }
     }
 
@@ -753,6 +765,7 @@ fun VideoTabScreen(
         if (hardwareProfile.supportsHevcEncoder) useHevcCodec = true
         segmentEvery15Min = true
         framingGuide = FramingGuideMode.NONE
+        canWatchLatestBanner = false
         statusBanner = "Perfil Show (2h): 1080p • 30fps • HEVC • Blocos 15m"
     }
 
@@ -765,6 +778,7 @@ fun VideoTabScreen(
         }
         framingGuide = FramingGuideMode.REELS_9_16
         useSongTitleInFilename = true
+        canWatchLatestBanner = false
         statusBanner = "Perfil Reels: 1080p • 60fps • Guia 9:16"
     }
 
