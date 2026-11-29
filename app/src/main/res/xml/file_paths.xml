@@ -4,6 +4,12 @@
         name="stage_music"
         path="Music/" />
     <external-files-path
+        name="stage_videos"
+        path="Movies/" />
+    <external-files-path
+        name="stage_backups"
+        path="Backups/" />
+    <external-files-path
         name="stage_external_root"
         path="." />
     <files-path
