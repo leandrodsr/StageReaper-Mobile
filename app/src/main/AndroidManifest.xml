@@ -37,7 +37,7 @@
         android:label="StageReaper"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/Theme.StageReaper">
 
         <activity
             android:name=".MainActivity"
