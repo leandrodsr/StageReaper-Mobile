@@ -324,7 +324,7 @@ data class StageWorkspace(
     val mixerState: MixerState = MixerState()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 9)
+        put("version", 10)
         put("profile", profile.toJson())
         put("mixerState", mixerState.toJson())
         val bArr = JSONArray()
@@ -378,7 +378,8 @@ data class StageWorkspace(
                     val cleanTitle = vs.title.trim().lowercase()
                     val matched = indexedFiles.firstOrNull { f ->
                         (targetName.isNotBlank() && f.name.equals(targetName, ignoreCase = true)) ||
-                            (cleanTitle.isNotBlank() && f.nameWithoutExtension.equals(cleanTitle, ignoreCase = true))
+                            (cleanTitle.isNotBlank() && f.nameWithoutExtension.equals(cleanTitle, ignoreCase = true)) ||
+                            f.name.equals("${vs.id}.pcm", ignoreCase = true)
                     } ?: StageStudioExtensions.findBestStrictMatch(
                         queryTitle = vs.title,
                         candidates = indexedFiles,
