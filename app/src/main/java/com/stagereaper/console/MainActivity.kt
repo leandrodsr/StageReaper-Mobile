@@ -723,6 +723,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var vsVolume by remember { mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f) }
     var vsRouting by remember { mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR) }
     var vsRate by remember { mutableFloatStateOf(1.0f) }
+    var autoSyncBpmEnabled by remember { mutableStateOf(false) }
+    var detectedBpm by remember { mutableFloatStateOf(0f) }
+    var detectedBeatCounter by remember { mutableIntStateOf(0) }
     var countInEnabled by remember { mutableStateOf(activeBand?.countInEnabled ?: false) }
     var countInRemaining by remember { mutableIntStateOf(0) }
     var countInJob by remember { mutableStateOf<Job?>(null) }
@@ -1006,33 +1009,23 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false) {
         if (!hasStageAudio) {
             if (forceClickWithVs && !isMetronomePlaying) {
+                if (countInEnabled) {
+                    NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
+                    countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+                } else {
+                    NativeAudioBridge.setMetronomePlaying(true)
+                }
                 isMetronomePlaying = true
-                NativeAudioBridge.setMetronomePlaying(true)
             }
             return
         }
         countInJob?.cancel()
         val keepClickRunning = syncLinkEnabled || forceClickWithVs
         if (countInEnabled) {
-            countInJob = scope.launch {
-                val effectiveBpm = (bpm * vsRate).coerceIn(30f, 300f)
-                NativeAudioBridge.setBpm(effectiveBpm)
-                NativeAudioBridge.setMetronomePlaying(true)
-                isMetronomePlaying = true
-                val beatMs = ((60f / effectiveBpm) * (4f / timeSigDen) * 1000f).toLong().coerceAtLeast(80L)
-                for (c in timeSigNum downTo 1) {
-                    countInRemaining = c
-                    delay(beatMs)
-                }
-                countInRemaining = 0
-                if (!keepClickRunning) {
-                    NativeAudioBridge.setMetronomePlaying(false)
-                    isMetronomePlaying = false
-                }
-                NativeAudioBridge.setBpm(bpm)
-                NativeAudioBridge.setVsPlaying(true)
-                isVsPlaying = true
-            }
+            NativeAudioBridge.setBpm(bpm)
+            NativeAudioBridge.startCountIn(bars = 1, startVsAfter = true, keepClickAfter = keepClickRunning)
+            countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+            isMetronomePlaying = true
         } else {
             if (keepClickRunning) {
                 NativeAudioBridge.setMetronomePlaying(true)
@@ -1048,8 +1041,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (wantVs && hasStageAudio) {
             startVsWithOptionalCountIn(forceClickWithVs = wantClick)
         } else if (wantClick) {
+            if (countInEnabled) {
+                NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
+                countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+            } else {
+                NativeAudioBridge.setMetronomePlaying(true)
+            }
             isMetronomePlaying = true
-            NativeAudioBridge.setMetronomePlaying(true)
         }
     }
 
@@ -1128,7 +1126,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     val latestExitApp by rememberUpdatedState(onExitApp)
     val latestStopClickAndVs by rememberUpdatedState { stopClickAndVsOnly() }
     val latestStartClickAndVs by rememberUpdatedState {
-        startClickAndVsForRecording(wantVs = recIncludeVs, wantClick = recIncludeClick)
+        val wantVsVideo = StageVideoPrefs.loadIncludeVs(context, recIncludeVs)
+        val wantClickVideo = StageVideoPrefs.loadIncludeClick(context, recIncludeClick)
+        startClickAndVsForRecording(wantVs = wantVsVideo, wantClick = wantClickVideo)
     }
 
     DisposableEffect(Unit) {
@@ -1264,10 +1264,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 compGrDb = NativeAudioBridge.getCompressorGrDb()
                 detectedPitchHz = NativeAudioBridge.getDetectedPitchHz()
                 currentBeat = NativeAudioBridge.getCurrentBeat()
+                countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
                 isMetronomePlaying = NativeAudioBridge.isMetronomePlaying()
                 isVsPlaying = NativeAudioBridge.isVsPlaying()
                 vsPosSec = NativeAudioBridge.getVsPositionSec()
                 vsDurSec = NativeAudioBridge.getVsDurationSec()
+                val nativeAutoSync = NativeAudioBridge.isAutoSyncBpmEnabled()
+                autoSyncBpmEnabled = nativeAutoSync
+                detectedBpm = NativeAudioBridge.getDetectedBpm()
+                detectedBeatCounter = NativeAudioBridge.getDetectedBeatCounter()
+                if (nativeAutoSync) {
+                    val liveBpm = NativeAudioBridge.getBpm()
+                    if (liveBpm in 30f..300f) {
+                        bpm = liveBpm
+                    }
+                }
             }
             delay(40L)
         }
@@ -1711,6 +1722,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             hasStageAudio = hasStageAudio,
                             vsLibrary = activeBand?.vsLibrary ?: emptyList(),
                             syncLinkEnabled = syncLinkEnabled,
+                            autoSyncBpmEnabled = autoSyncBpmEnabled,
+                            detectedBpm = detectedBpm,
+                            detectedBeatCounter = detectedBeatCounter,
                             isMetronomePlaying = isMetronomePlaying,
                             bpm = bpm,
                             timeSigNum = timeSigNum,
@@ -1732,6 +1746,22 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             loopEndSec = loopEndSec,
                             spotifyPlayerExpanded = spotifyPlayerExpanded,
                             onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
+                            onToggleAutoSyncBpm = {
+                                val next = !autoSyncBpmEnabled
+                                if (next && !inputEnabled) {
+                                    requestEnableInputSafe()
+                                }
+                                if (next) {
+                                    NativeAudioBridge.resetBeatDetector()
+                                }
+                                NativeAudioBridge.setAutoSyncBpmEnabled(next)
+                                autoSyncBpmEnabled = next
+                                statusToastBanner = if (next) {
+                                    "Auto-Sync BPM ativado (escutando pulso da banda/VS)"
+                                } else {
+                                    "Auto-Sync BPM desativado (tempo manual)"
+                                }
+                            },
                             onToggleSyncLink = {
                                 val next = !syncLinkEnabled
                                 syncLinkEnabled = next
@@ -1752,7 +1782,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onChangeBpm = { newBpm ->
                                 val clamped = newBpm.coerceIn(30f, 300f)
                                 bpm = clamped
-                                NativeAudioBridge.setBpm(clamped)
+                                autoSyncBpmEnabled = false
+                                NativeAudioBridge.setManualBpm(clamped)
                                 if (activeBand != null) {
                                     val updatedBands = workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
@@ -2265,6 +2296,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             defaultIncludeClick = recIncludeClick,
                             defaultStereo = recStereo,
                             onEnableInput = { requestEnableInputSafe() },
+                            onStartClickAndVs = { latestStartClickAndVs() },
                             onStopClickAndVs = { latestStopClickAndVs() },
                             onStatusMessage = { statusToastBanner = it },
                             onVideoRecordingStateChanged = { recording ->
@@ -3101,6 +3133,9 @@ private fun PalcoTab(
     hasStageAudio: Boolean,
     vsLibrary: List<VsTrackItem>,
     syncLinkEnabled: Boolean,
+    autoSyncBpmEnabled: Boolean,
+    detectedBpm: Float,
+    detectedBeatCounter: Int,
     isMetronomePlaying: Boolean,
     bpm: Float,
     timeSigNum: Int,
@@ -3122,6 +3157,7 @@ private fun PalcoTab(
     loopEndSec: Float,
     spotifyPlayerExpanded: Boolean,
     onToggleSpotifyPlayerExpanded: () -> Unit,
+    onToggleAutoSyncBpm: () -> Unit,
     onToggleSyncLink: () -> Unit,
     onToggleMetronome: () -> Unit,
     onToggleAccentFirstBeat: () -> Unit,
@@ -3291,6 +3327,21 @@ private fun PalcoTab(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             SubmenuPill(
+                                text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
+                                active = autoSyncBpmEnabled,
+                                activeColor = AccentCyan,
+                                onClick = onToggleAutoSyncBpm
+                            )
+                            if (detectedBpm >= 45f) {
+                                val beatPulse = (detectedBeatCounter % 2) == 1
+                                SubmenuPill(
+                                    text = String.format(Locale.US, "Det: %.0f", detectedBpm),
+                                    active = beatPulse || autoSyncBpmEnabled,
+                                    activeColor = AccentGreen,
+                                    onClick = { onChangeBpm(detectedBpm) }
+                                )
+                            }
+                            SubmenuPill(
                                 text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
                                 active = accentFirstBeat,
                                 activeColor = AccentAmber,
@@ -3372,7 +3423,25 @@ private fun PalcoTab(
                         fontSize = 12.sp
                     )
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SubmenuPill(
+                            text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
+                            active = autoSyncBpmEnabled,
+                            activeColor = AccentCyan,
+                            onClick = onToggleAutoSyncBpm
+                        )
+                        if (detectedBpm >= 45f) {
+                            val beatPulse = (detectedBeatCounter % 2) == 1
+                            SubmenuPill(
+                                text = String.format(Locale.US, "Det: %.0f", detectedBpm),
+                                active = beatPulse || autoSyncBpmEnabled,
+                                activeColor = AccentGreen,
+                                onClick = { onChangeBpm(detectedBpm) }
+                            )
+                        }
                         SubmenuPill(
                             text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
                             active = accentFirstBeat,
