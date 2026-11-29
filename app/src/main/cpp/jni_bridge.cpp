@@ -69,7 +69,7 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputStreamActive(
     return getEngine()->isInputStreamActive() ? JNI_TRUE : JNI_FALSE;
 }
 
-// Metrônomo
+// Metrônomo e Auto-Sync Multi-Banda
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronomePlaying(
         JNIEnv* /*env*/, jobject /*thiz*/, jboolean playing) {
@@ -80,6 +80,66 @@ JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetBpm(
         JNIEnv* /*env*/, jobject /*thiz*/, jfloat bpm) {
     getEngine()->setBpm(bpm);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetManualBpm(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat bpm) {
+    getEngine()->setManualBpm(bpm);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetAutoSyncBpmEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+    getEngine()->setAutoSyncBpmEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsAutoSyncBpmEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isAutoSyncBpmEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetBpm(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getBpm();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedBpm(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getDetectedBpm();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetDetectedBeatCounter(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getDetectedBeatCounter();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeResetBeatDetector(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    getEngine()->resetBeatDetector();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeStartCountIn(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint bars, jboolean startVsAfter, jboolean keepClickAfter) {
+    getEngine()->startCountIn(bars, startVsAfter == JNI_TRUE, keepClickAfter == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsCountingIn(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isCountingIn() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetCountInBeatsRemaining(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getCountInBeatsRemaining();
 }
 
 JNIEXPORT void JNICALL
