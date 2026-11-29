@@ -29,9 +29,21 @@ public:
     bool isOutputStreamActive() const;
     bool isInputStreamActive() const;
 
-    // Metrônomo
+    // Metrônomo e Auto-Sync Multi-Banda
     void setMetronomePlaying(bool playing);
     void setBpm(float bpm);
+    void setManualBpm(float bpm);
+    void setAutoSyncBpmEnabled(bool enabled);
+    bool isAutoSyncBpmEnabled() const { return mAutoSyncBpmEnabled.load(); }
+    float getBpm() const { return mBpm.load(); }
+    float getDetectedBpm() const { return mDetectedBpm.load(); }
+    int getDetectedBeatCounter() const { return mDetectedBeatCounter.load(); }
+    void resetBeatDetector();
+
+    void startCountIn(int bars, bool startVsAfter, bool keepClickAfter);
+    bool isCountingIn() const { return mCountInBeatsRemaining.load() > 0; }
+    int getCountInBeatsRemaining() const { return mCountInBeatsRemaining.load(); }
+
     void setTimeSignature(int numerator, int denominator);
     void setAccentFirstBeat(bool enabled);
     void setClickVolume(float volume);
@@ -97,6 +109,9 @@ private:
     void renderOutputFrames(float* outStereo, int32_t numFrames);
     void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
     void updateBiquadCoefficients();
+    void updateDetectorFilters(float sampleRate);
+    void feedBeatDetectorSample(float monoSample, float sampleRate, bool isLowDominantSource);
+    void evaluateOnsetTempo();
     void pushRecordSamples(const int16_t* samples, int count);
     void pushOutBusFrame(float left, float right);
     bool popOutBusFrame(float& outLeft, float& outRight);
@@ -125,18 +140,47 @@ private:
 
     // Metrônomo
     std::atomic<bool> mMetronomePlaying{false};
+    std::atomic<bool> mAutoSyncBpmEnabled{false};
     std::atomic<float> mBpm{120.0f};
+    std::atomic<float> mDetectedBpm{0.0f};
+    std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
     std::atomic<int> mTimeSigDenominator{4};
     std::atomic<bool> mAccentFirstBeat{true};
     std::atomic<float> mClickVolume{0.85f};
     std::atomic<int> mClickRouting{ROUTE_LR};
     std::atomic<int> mCurrentBeat{0};
+    std::atomic<int> mCountInBeatsRemaining{0};
+    std::atomic<bool> mStartVsAfterCountIn{false};
+    std::atomic<bool> mKeepClickAfterCountIn{true};
+
     double mClickSampleCounter = 0.0;
     int mClickBeepRemaining = 0;
     int mClickBeepTotal = 1;
     float mClickPhase = 0.0f;
     float mClickFreq = 1000.0f;
+
+    // Detector Multi-Banda de BPM em Tempo Real (Graves 90Hz / Médios 750Hz / Agudos 5kHz)
+    static constexpr int kMaxOnsetHistory = 24;
+    BiquadState mDetLowBpf;
+    BiquadState mDetMidBpf;
+    BiquadState mDetHighBpf;
+    float mDetFilterSampleRate = 0.0f;
+    double mDetClockSec = 0.0;
+    int mDetHopCounter = 0;
+    float mDetLowSqAccum = 0.0f;
+    float mDetMidSqAccum = 0.0f;
+    float mDetHighSqAccum = 0.0f;
+    float mDetLowMean = 0.0f;
+    float mDetMidMean = 0.0f;
+    float mDetHighMean = 0.0f;
+    float mDetPrevFlux = 0.0f;
+    float mDetFluxThreshold = 0.02f;
+    double mDetLastOnsetSec = -10.0;
+    double mOnsetTimesSec[kMaxOnsetHistory]{};
+    float mOnsetLowWeights[kMaxOnsetHistory]{};
+    int mOnsetCount = 0;
+    int mOnsetWriteIdx = 0;
 
     // Backing Track / VS
     std::mutex mVsLock;
