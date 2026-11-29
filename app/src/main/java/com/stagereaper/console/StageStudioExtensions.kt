@@ -2,7 +2,6 @@ package com.stagereaper.console
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -20,7 +19,6 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -34,6 +32,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -99,16 +98,14 @@ sealed class VsImportResult {
     data class Error(val message: String) : VsImportResult()
 }
 
-data class AppUpdateInfo(
-    val tagName: String,
-    val versionName: String,
-    val releaseNotes: String,
-    val apkDownloadUrl: String,
-    val htmlUrl: String
-)
-
 data class FullBackupExportResult(
     val backupFile: File,
+    val vsFilesCount: Int,
+    val wavFilesCount: Int,
+    val mp4FilesCount: Int
+)
+
+data class FullBackupUriExportResult(
     val vsFilesCount: Int,
     val wavFilesCount: Int,
     val mp4FilesCount: Int
@@ -194,10 +191,6 @@ class RecordingTimelinePlayer {
 
 object StageStudioExtensions {
 
-    const val GITHUB_OWNER = "leandrodsr"
-    const val GITHUB_REPO = "StageReaper-Mobile"
-    const val GITHUB_REPO_URL = "https://github.com/leandrodsr/StageReaper-Mobile"
-
     val GUITAR_TARGETS = listOf(
         TunerPreset("Cromático", "A4 = 440Hz", 440.0f),
         TunerPreset("6ª E2", "Mi Grave", 82.41f),
@@ -219,23 +212,6 @@ object StageStudioExtensions {
     )
 
     private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
-    fun getInstalledVersionName(context: Context): String {
-        return try {
-            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getPackageInfo(
-                    context.packageName,
-                    PackageManager.PackageInfoFlags.of(0)
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                context.packageManager.getPackageInfo(context.packageName, 0)
-            }
-            pInfo.versionName ?: "1.0"
-        } catch (_: Exception) {
-            "1.0"
-        }
-    }
 
     fun hasEnoughStorage(context: Context, minRequiredBytes: Long = 50L * 1024L * 1024L): Boolean {
         return try {
@@ -625,8 +601,8 @@ object StageStudioExtensions {
 
                 if (tracks.isEmpty()) {
                     val itemBlockRegex = Regex("""\{[^{}]*"uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)"[^{}]*\}""")
-                    val titleFieldRegex = Regex(""""(?:title|name)"\s*:\s*"([^"]+)"""")
-                    val subtitleFieldRegex = Regex(""""(?:subtitle|artist)"\s*:\s*"([^"]*)"""")
+                    val titleFieldRegex = Regex("""(?:"title"|"name")\s*:\s*"([^"]+)"""")
+                    val subtitleFieldRegex = Regex("""(?:"subtitle"|"artist")\s*:\s*"([^"]*)"""")
 
                     for (blockMatch in itemBlockRegex.findAll(html)) {
                         val block = blockMatch.value
@@ -761,7 +737,9 @@ object StageStudioExtensions {
             }
 
             val oriented = if (!matrix.isIdentity) {
-                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true).also {
+                    if (it !== rawBitmap) rawBitmap.recycle()
+                }
             } else {
                 rawBitmap
             }
@@ -774,8 +752,12 @@ object StageStudioExtensions {
                 (oriented.height * ratio).toInt().coerceAtLeast(1),
                 true
             )
+            if (scaled !== oriented) {
+                oriented.recycle()
+            }
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
+            scaled.recycle()
             Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         } catch (_: Exception) {
             null
@@ -897,10 +879,9 @@ object StageStudioExtensions {
 
     fun deleteVsCacheFile(track: VsTrackItem) {
         try {
-            if (track.filePath.isNotBlank()) {
-                val f = File(track.filePath)
-                if (f.exists()) f.delete()
-            }
+            if (track.filePath.isBlank()) return
+            val f = File(track.filePath)
+            if (f.exists()) f.delete()
         } catch (_: Exception) {
         }
     }
@@ -1247,6 +1228,66 @@ object StageStudioExtensions {
     // BACKUP COMPLETO (.ZIP COM WORKSPACE JSON + VS + GRAVAÇÕES WAV + VÍDEOS MP4)
     // =========================================================================
 
+    private fun writeBackupZipToStream(
+        context: Context,
+        workspace: StageWorkspace,
+        outputStream: OutputStream,
+        includeVideos: Boolean
+    ): Triple<Int, Int, Int> {
+        var vsCount = 0
+        var wavCount = 0
+        var mp4Count = 0
+
+        ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
+            // 1. workspace.json (perfis, bandas, logos/avatares em Base64, setlists, letras, mixer)
+            val jsonBytes = workspace.toJsonString().toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(ZipEntry("workspace.json"))
+            zos.write(jsonBytes)
+            zos.closeEntry()
+
+            // 2. Arquivos de VS (.pcm / .wav / .mp3)
+            val addedVsNames = mutableSetOf<String>()
+            val vsCacheDir = File(context.filesDir, "vs_cache")
+            if (vsCacheDir.exists()) {
+                vsCacheDir.listFiles()?.forEach { f ->
+                    if (f.isFile && addedVsNames.add(f.name)) {
+                        writeFileToZip(zos, f, "vs_cache/${f.name}")
+                        vsCount++
+                    }
+                }
+            }
+            workspace.bands.forEach { band ->
+                band.vsLibrary.forEach { vs ->
+                    val f = File(vs.filePath)
+                    if (f.exists() && f.isFile && addedVsNames.add(f.name)) {
+                        writeFileToZip(zos, f, "vs_cache/${f.name}")
+                        vsCount++
+                    }
+                }
+            }
+
+            // 3. Áudios gravados (.wav)
+            listRecordings(context).forEach { wav ->
+                if (wav.exists() && wav.isFile) {
+                    writeFileToZip(zos, wav, "recordings/${wav.name}")
+                    wavCount++
+                }
+            }
+
+            // 4. Vídeos gravados (.mp4)
+            if (includeVideos) {
+                listRecordedVideos(context).forEach { mp4 ->
+                    if (mp4.exists() && mp4.isFile) {
+                        writeFileToZip(zos, mp4, "videos/${mp4.name}")
+                        mp4Count++
+                    }
+                }
+            }
+        }
+
+        return Triple(vsCount, wavCount, mp4Count)
+    }
+
     suspend fun exportCompleteWorkspaceBackup(
         context: Context,
         workspace: StageWorkspace,
@@ -1256,7 +1297,6 @@ object StageStudioExtensions {
             val backupDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Backups").apply {
                 mkdirs()
             }
-            // Limpa backups temporários anteriores para não acumular espaço
             backupDir.listFiles()?.forEach { old ->
                 if (old.name.startsWith("StageReaper_FullBackup_")) {
                     runCatching { old.delete() }
@@ -1266,55 +1306,8 @@ object StageStudioExtensions {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
             val outZip = File(backupDir, "StageReaper_FullBackup_$stamp.zip")
 
-            var vsCount = 0
-            var wavCount = 0
-            var mp4Count = 0
-
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(outZip))).use { zos ->
-                // 1. workspace.json (perfis, bandas, logos/avatares em Base64, setlists, letras, mixer)
-                val jsonBytes = workspace.toJsonString().toByteArray(Charsets.UTF_8)
-                zos.putNextEntry(ZipEntry("workspace.json"))
-                zos.write(jsonBytes)
-                zos.closeEntry()
-
-                // 2. Arquivos de VS (.pcm / .wav / .mp3)
-                val addedVsNames = mutableSetOf<String>()
-                val vsCacheDir = File(context.filesDir, "vs_cache")
-                if (vsCacheDir.exists()) {
-                    vsCacheDir.listFiles()?.forEach { f ->
-                        if (f.isFile && addedVsNames.add(f.name)) {
-                            writeFileToZip(zos, f, "vs_cache/${f.name}")
-                            vsCount++
-                        }
-                    }
-                }
-                workspace.bands.forEach { band ->
-                    band.vsLibrary.forEach { vs ->
-                        val f = File(vs.filePath)
-                        if (f.exists() && f.isFile && addedVsNames.add(f.name)) {
-                            writeFileToZip(zos, f, "vs_cache/${f.name}")
-                            vsCount++
-                        }
-                    }
-                }
-
-                // 3. Áudios gravados (.wav)
-                listRecordings(context).forEach { wav ->
-                    if (wav.exists() && wav.isFile) {
-                        writeFileToZip(zos, wav, "recordings/${wav.name}")
-                        wavCount++
-                    }
-                }
-
-                // 4. Vídeos gravados (.mp4)
-                if (includeVideos) {
-                    listRecordedVideos(context).forEach { mp4 ->
-                        if (mp4.exists() && mp4.isFile) {
-                            writeFileToZip(zos, mp4, "videos/${mp4.name}")
-                            mp4Count++
-                        }
-                    }
-                }
+            val (vsCount, wavCount, mp4Count) = FileOutputStream(outZip).use { fos ->
+                writeBackupZipToStream(context, workspace, fos, includeVideos)
             }
 
             Result.success(
@@ -1330,12 +1323,37 @@ object StageStudioExtensions {
         }
     }
 
+    suspend fun exportCompleteWorkspaceBackupToUri(
+        context: Context,
+        workspace: StageWorkspace,
+        targetUri: Uri,
+        includeVideos: Boolean = true
+    ): Result<FullBackupUriExportResult> = withContext(Dispatchers.IO) {
+        try {
+            val outStream = context.contentResolver.openOutputStream(targetUri)
+                ?: return@withContext Result.failure(Exception("Não foi possível gravar no destino selecionado."))
+
+            val (vsCount, wavCount, mp4Count) = outStream.use { os ->
+                writeBackupZipToStream(context, workspace, os, includeVideos)
+            }
+
+            Result.success(
+                FullBackupUriExportResult(
+                    vsFilesCount = vsCount,
+                    wavFilesCount = wavCount,
+                    mp4FilesCount = mp4Count
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun importCompleteWorkspaceBackup(
         context: Context,
         uri: Uri
     ): Result<FullBackupImportResult> = withContext(Dispatchers.IO) {
         try {
-            // Verifica se o arquivo selecionado é um ZIP (magic bytes PK\x03\x04) ou JSON puro
             val header = ByteArray(4)
             val readLen = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: 0
             val isZip = readLen == 4 &&
@@ -1383,9 +1401,9 @@ object StageStudioExtensions {
                 while (entry != null) {
                     if (!entry.isDirectory) {
                         val entryName = entry.name.replace('\\', '/')
-                        val safeFileName = entryName.substringAfterLast('/')
+                        val safeFileName = File(entryName).name
                         when {
-                            entryName == "workspace.json" || entryName.endsWith(".json") -> {
+                            entryName == "workspace.json" || (!entryName.contains('/') && entryName.endsWith(".json")) -> {
                                 val baos = ByteArrayOutputStream()
                                 while (true) {
                                     val count = zis.read(buffer)
@@ -1394,7 +1412,7 @@ object StageStudioExtensions {
                                 }
                                 workspaceJsonText = baos.toString(Charsets.UTF_8.name())
                             }
-                            entryName.startsWith("vs_cache/") && safeFileName.isNotBlank() -> {
+                            entryName.startsWith("vs_cache/") && safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
                                 val target = File(vsCacheDir, safeFileName)
                                 FileOutputStream(target).use { fos ->
                                     while (true) {
@@ -1405,7 +1423,8 @@ object StageStudioExtensions {
                                 }
                                 restoredVs++
                             }
-                            entryName.startsWith("recordings/") && safeFileName.isNotBlank() -> {
+                            (entryName.startsWith("recordings/") || entryName.startsWith("StageReaper_Recordings/")) &&
+                                    safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
                                 val target = File(recordingsDir, safeFileName)
                                 FileOutputStream(target).use { fos ->
                                     while (true) {
@@ -1416,7 +1435,8 @@ object StageStudioExtensions {
                                 }
                                 restoredWav++
                             }
-                            entryName.startsWith("videos/") && safeFileName.isNotBlank() -> {
+                            (entryName.startsWith("videos/") || entryName.startsWith("StageReaperVideos/")) &&
+                                    safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
                                 val target = File(videosDir, safeFileName)
                                 FileOutputStream(target).use { fos ->
                                     while (true) {
@@ -1462,161 +1482,5 @@ object StageStudioExtensions {
             }
         }
         zos.closeEntry()
-    }
-
-    // =========================================================================
-    // SISTEMA NATIVO DE AUTO-UPDATE VIA GITHUB RELEASES (leandrodsr)
-    // =========================================================================
-
-    fun isNewerVersion(remoteVersion: String, currentVersion: String): Boolean {
-        val remoteParts = remoteVersion.trim().removePrefix("v").removePrefix("V")
-            .split(Regex("[^0-9]+")).filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
-        val currentParts = currentVersion.trim().removePrefix("v").removePrefix("V")
-            .split(Regex("[^0-9]+")).filter { it.isNotBlank() }.mapNotNull { it.toIntOrNull() }
-
-        if (remoteParts.isEmpty()) return false
-        val maxLen = maxOf(remoteParts.size, currentParts.size)
-        for (i in 0 until maxLen) {
-            val r = remoteParts.getOrElse(i) { 0 }
-            val c = currentParts.getOrElse(i) { 0 }
-            if (r > c) return true
-            if (r < c) return false
-        }
-        return false
-    }
-
-    suspend fun checkForAppUpdate(currentVersionName: String): AppUpdateInfo? =
-        withContext(Dispatchers.IO) {
-            try {
-                val apiUrl = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
-                val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 6500
-                    readTimeout = 6500
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "StageReaper-Android")
-                }
-
-                if (conn.responseCode != 200) {
-                    conn.disconnect()
-                    return@withContext null
-                }
-
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-
-                val json = JSONObject(body)
-                if (json.optBoolean("draft", false)) return@withContext null
-
-                val tagName = json.optString("tag_name", "").trim()
-                val cleanVersion = tagName.removePrefix("v").removePrefix("V").ifBlank { tagName }
-                if (cleanVersion.isBlank() || !isNewerVersion(cleanVersion, currentVersionName)) {
-                    return@withContext null
-                }
-
-                val assets = json.optJSONArray("assets") ?: JSONArray()
-                var apkUrl = ""
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        if (apkUrl.isNotBlank()) break
-                    }
-                }
-
-                if (apkUrl.isBlank()) return@withContext null
-
-                val releaseNotes = json.optString("body", "")
-                    .trim()
-                    .ifBlank { "Melhorias de estabilidade, áudio e novos recursos no StageReaper." }
-                val htmlUrl = json.optString("html_url", GITHUB_REPO_URL)
-
-                AppUpdateInfo(
-                    tagName = tagName,
-                    versionName = cleanVersion,
-                    releaseNotes = releaseNotes,
-                    apkDownloadUrl = apkUrl,
-                    htmlUrl = htmlUrl
-                )
-            } catch (_: Exception) {
-                null
-            }
-        }
-
-    suspend fun downloadAndInstallAppUpdate(
-        context: Context,
-        apkUrl: String,
-        versionTag: String,
-        onProgress: (Int) -> Unit
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
-
-            val safeTag = versionTag.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val apkFile = File(updatesDir, "StageReaper_$safeTag.apk")
-
-            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15000
-                readTimeout = 25000
-                setRequestProperty("User-Agent", "StageReaper-Android")
-            }
-
-            if (conn.responseCode !in 200..299) {
-                val code = conn.responseCode
-                conn.disconnect()
-                return@withContext Result.failure(Exception("Servidor retornou erro $code"))
-            }
-
-            val totalBytes = conn.contentLengthLong
-            var downloadedBytes = 0L
-            var lastPct = -1
-
-            conn.inputStream.use { input ->
-                FileOutputStream(apkFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        if (totalBytes > 0L) {
-                            val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                            if (pct != lastPct) {
-                                lastPct = pct
-                                withContext(Dispatchers.Main) { onProgress(pct) }
-                            }
-                        }
-                    }
-                    output.flush()
-                }
-            }
-            conn.disconnect()
-
-            if (!apkFile.exists() || apkFile.length() < 100_000L) {
-                return@withContext Result.failure(Exception("Arquivo APK incompleto"))
-            }
-
-            withContext(Dispatchers.Main) {
-                onProgress(100)
-                val apkUri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    apkFile
-                )
-                val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(apkUri, "application/vnd.android.package-archive")
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(installIntent)
-            }
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
     }
 }
