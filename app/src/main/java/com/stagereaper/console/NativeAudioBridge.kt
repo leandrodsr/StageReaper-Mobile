@@ -49,7 +49,7 @@ object NativeAudioBridge {
     fun isOutputStreamActive(): Boolean = isLoaded && nativeIsOutputStreamActive()
     fun isInputStreamActive(): Boolean = isLoaded && nativeIsInputStreamActive()
 
-    // Metrônomo
+    // Metrônomo e Auto-Sync Multi-Banda
     fun setMetronomePlaying(playing: Boolean) {
         if (isLoaded) nativeSetMetronomePlaying(playing)
     }
@@ -57,6 +57,34 @@ object NativeAudioBridge {
     fun setBpm(bpm: Float) {
         if (isLoaded) nativeSetBpm(bpm)
     }
+
+    fun setManualBpm(bpm: Float) {
+        if (isLoaded) nativeSetManualBpm(bpm)
+    }
+
+    fun setAutoSyncBpmEnabled(enabled: Boolean) {
+        if (isLoaded) nativeSetAutoSyncBpmEnabled(enabled)
+    }
+
+    fun isAutoSyncBpmEnabled(): Boolean = isLoaded && nativeIsAutoSyncBpmEnabled()
+
+    fun getBpm(): Float = if (isLoaded) nativeGetBpm() else 120f
+
+    fun getDetectedBpm(): Float = if (isLoaded) nativeGetDetectedBpm() else 0f
+
+    fun getDetectedBeatCounter(): Int = if (isLoaded) nativeGetDetectedBeatCounter() else 0
+
+    fun resetBeatDetector() {
+        if (isLoaded) nativeResetBeatDetector()
+    }
+
+    fun startCountIn(bars: Int = 1, startVsAfter: Boolean = false, keepClickAfter: Boolean = true) {
+        if (isLoaded) nativeStartCountIn(bars, startVsAfter, keepClickAfter)
+    }
+
+    fun isCountingIn(): Boolean = isLoaded && nativeIsCountingIn()
+
+    fun getCountInBeatsRemaining(): Int = if (isLoaded) nativeGetCountInBeatsRemaining() else 0
 
     fun setTimeSignature(numerator: Int, denominator: Int) {
         if (isLoaded) nativeSetTimeSignature(numerator, denominator)
@@ -177,6 +205,16 @@ object NativeAudioBridge {
 
     private external fun nativeSetMetronomePlaying(playing: Boolean)
     private external fun nativeSetBpm(bpm: Float)
+    private external fun nativeSetManualBpm(bpm: Float)
+    private external fun nativeSetAutoSyncBpmEnabled(enabled: Boolean)
+    private external fun nativeIsAutoSyncBpmEnabled(): Boolean
+    private external fun nativeGetBpm(): Float
+    private external fun nativeGetDetectedBpm(): Float
+    private external fun nativeGetDetectedBeatCounter(): Int
+    private external fun nativeResetBeatDetector()
+    private external fun nativeStartCountIn(bars: Int, startVsAfter: Boolean, keepClickAfter: Boolean)
+    private external fun nativeIsCountingIn(): Boolean
+    private external fun nativeGetCountInBeatsRemaining(): Int
     private external fun nativeSetTimeSignature(numerator: Int, denominator: Int)
     private external fun nativeSetAccentFirstBeat(enabled: Boolean)
     private external fun nativeIsAccentFirstBeat(): Boolean
