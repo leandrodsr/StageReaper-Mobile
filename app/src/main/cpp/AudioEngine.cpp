@@ -16,6 +16,19 @@ namespace {
         float clamped = clampf(sample, -1.0f, 1.0f);
         return static_cast<int16_t>(clamped * 32767.0f);
     }
+
+    void configureBandPass(float centerHz, float q, float sampleRate,
+                           float& b0, float& b1, float& b2, float& a1, float& a2) {
+        float w0 = kTwoPi * centerHz / std::max(8000.0f, sampleRate);
+        float alpha = std::sin(w0) / (2.0f * q);
+        float cosw0 = std::cos(w0);
+        float a0 = 1.0f + alpha;
+        b0 = alpha / a0;
+        b1 = 0.0f;
+        b2 = -alpha / a0;
+        a1 = (-2.0f * cosw0) / a0;
+        a2 = (1.0f - alpha) / a0;
+    }
 }
 
 AudioEngine::AudioEngine()
@@ -43,6 +56,7 @@ bool AudioEngine::startEngine(bool enableInput, bool enableOutput) {
 void AudioEngine::stopEngine() {
     std::lock_guard<std::mutex> lock(mStreamLock);
     mIsRecording.store(false);
+    mCountInBeatsRemaining.store(0);
     closeInputStream();
     closeOutputStream();
 }
@@ -162,6 +176,197 @@ void AudioEngine::setOutputEnabled(bool enabled) {
     mOutputEnabled.store(enabled);
 }
 
+void AudioEngine::resetBeatDetector() {
+    mDetLowBpf.reset();
+    mDetMidBpf.reset();
+    mDetHighBpf.reset();
+    mDetClockSec = 0.0;
+    mDetHopCounter = 0;
+    mDetLowSqAccum = 0.0f;
+    mDetMidSqAccum = 0.0f;
+    mDetHighSqAccum = 0.0f;
+    mDetLowMean = 0.0f;
+    mDetMidMean = 0.0f;
+    mDetHighMean = 0.0f;
+    mDetPrevFlux = 0.0f;
+    mDetFluxThreshold = 0.02f;
+    mDetLastOnsetSec = -10.0;
+    mOnsetCount = 0;
+    mOnsetWriteIdx = 0;
+    mDetectedBpm.store(0.0f);
+}
+
+void AudioEngine::updateDetectorFilters(float sampleRate) {
+    if (std::abs(sampleRate - mDetFilterSampleRate) < 1.0f) return;
+    mDetFilterSampleRate = sampleRate;
+    configureBandPass(90.0f, 1.1f, sampleRate,
+                      mDetLowBpf.b0, mDetLowBpf.b1, mDetLowBpf.b2, mDetLowBpf.a1, mDetLowBpf.a2);
+    configureBandPass(750.0f, 1.0f, sampleRate,
+                      mDetMidBpf.b0, mDetMidBpf.b1, mDetMidBpf.b2, mDetMidBpf.a1, mDetMidBpf.a2);
+    configureBandPass(5000.0f, 1.2f, sampleRate,
+                      mDetHighBpf.b0, mDetHighBpf.b1, mDetHighBpf.b2, mDetHighBpf.a1, mDetHighBpf.a2);
+    mDetLowBpf.reset();
+    mDetMidBpf.reset();
+    mDetHighBpf.reset();
+}
+
+void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, bool isLowDominantSource) {
+    updateDetectorFilters(sampleRate);
+
+    float lowS = mDetLowBpf.process(monoSample);
+    float midS = mDetMidBpf.process(monoSample);
+    float highS = mDetHighBpf.process(monoSample);
+
+    mDetLowSqAccum += lowS * lowS;
+    mDetMidSqAccum += midS * midS;
+    mDetHighSqAccum += highS * highS;
+    ++mDetHopCounter;
+
+    // Janela de 5ms (200 Hz) para detecção de ataque (onset)
+    const int hopSize = std::max(32, static_cast<int>(sampleRate / 200.0f));
+    if (mDetHopCounter < hopSize) return;
+
+    float invHop = 1.0f / static_cast<float>(mDetHopCounter);
+    float eLow = std::sqrt(mDetLowSqAccum * invHop);
+    float eMid = std::sqrt(mDetMidSqAccum * invHop);
+    float eHigh = std::sqrt(mDetHighSqAccum * invHop);
+    mDetLowSqAccum = 0.0f;
+    mDetMidSqAccum = 0.0f;
+    mDetHighSqAccum = 0.0f;
+
+    double hopSec = static_cast<double>(mDetHopCounter) / static_cast<double>(sampleRate);
+    mDetHopCounter = 0;
+    mDetClockSec += hopSec;
+
+    // Médias móveis adaptativas por banda
+    mDetLowMean = 0.95f * mDetLowMean + 0.05f * eLow;
+    mDetMidMean = 0.95f * mDetMidMean + 0.05f * eMid;
+    mDetHighMean = 0.95f * mDetHighMean + 0.05f * eHigh;
+
+    // Fluxo espectral positivo (só transientes de ataque)
+    float fluxLow = std::max(0.0f, eLow - mDetLowMean * 1.32f);
+    float fluxMid = std::max(0.0f, eMid - mDetMidMean * 1.38f);
+    float fluxHigh = std::max(0.0f, eHigh - mDetHighMean * 1.45f);
+
+    float wLow = isLowDominantSource ? 1.55f : 1.35f;
+    float totalFlux = (wLow * fluxLow) + (1.00f * fluxMid) + (0.65f * fluxHigh);
+
+    // Limiar dinâmico com decaimento suave
+    mDetFluxThreshold = std::max(0.008f, mDetFluxThreshold * 0.965f);
+
+    // Período refratário mínimo de 235 ms (~255 BPM máx) para evitar repiques de pratos/double-kick
+    if (totalFlux > mDetFluxThreshold &&
+        totalFlux >= mDetPrevFlux &&
+        (mDetClockSec - mDetLastOnsetSec) >= 0.235) {
+
+        mDetFluxThreshold = totalFlux * 1.18f;
+        mDetLastOnsetSec = mDetClockSec;
+
+        // Pulsa imediatamente o contador visual em tempo real
+        mDetectedBeatCounter.fetch_add(1, std::memory_order_relaxed);
+
+        // Registra instante e peso grave do ataque na janela deslizante
+        float lowRatio = (fluxLow + 1e-5f) / (fluxLow + fluxMid + fluxHigh + 1e-5f);
+        mOnsetTimesSec[mOnsetWriteIdx] = mDetClockSec;
+        mOnsetLowWeights[mOnsetWriteIdx] = 0.75f + lowRatio;
+        mOnsetWriteIdx = (mOnsetWriteIdx + 1) % kMaxOnsetHistory;
+        if (mOnsetCount < kMaxOnsetHistory) {
+            ++mOnsetCount;
+        }
+
+        evaluateOnsetTempo();
+    }
+
+    mDetPrevFlux = totalFlux;
+}
+
+void AudioEngine::evaluateOnsetTempo() {
+    if (mOnsetCount < 4) return;
+
+    // Coleta ataques válidos dos últimos 8 segundos em ordem cronológica
+    double times[kMaxOnsetHistory];
+    float weights[kMaxOnsetHistory];
+    int validCount = 0;
+
+    int oldestIdx = (mOnsetCount < kMaxOnsetHistory) ? 0 : mOnsetWriteIdx;
+    for (int i = 0; i < mOnsetCount; ++i) {
+        int idx = (oldestIdx + i) % kMaxOnsetHistory;
+        if ((mDetClockSec - mOnsetTimesSec[idx]) <= 8.0) {
+            times[validCount] = mOnsetTimesSec[idx];
+            weights[validCount] = mOnsetLowWeights[idx];
+            ++validCount;
+        }
+    }
+
+    if (validCount < 4) return;
+
+    // Histograma contínuo de BPM [65..195] (131 bins)
+    constexpr int kMinBinBpm = 65;
+    constexpr int kMaxBinBpm = 195;
+    constexpr int kNumBins = (kMaxBinBpm - kMinBinBpm) + 1;
+    float hist[kNumBins] = {0.0f};
+
+    for (int i = 0; i < validCount; ++i) {
+        for (int step = 1; step <= 4 && (i + step) < validCount; ++step) {
+            double dt = times[i + step] - times[i];
+            if (dt < 0.24 || dt > 2.8) continue;
+
+            double rawBpm = 60.0 / dt;
+            // Trava anti-oitava: normaliza para a faixa humana [68..188] BPM
+            while (rawBpm < 68.0) rawBpm *= 2.0;
+            while (rawBpm > 188.0) rawBpm *= 0.5;
+
+            int centerBin = static_cast<int>(std::lround(rawBpm)) - kMinBinBpm;
+            if (centerBin < 0 || centerBin >= kNumBins) continue;
+
+            // Recência + peso dos graves (bumbo/baixo) + preferência por intervalos adjacentes
+            float recency = 0.65f + 0.35f * (static_cast<float>(i + step) / static_cast<float>(validCount));
+            float stepWeight = (step == 1) ? 1.25f : ((step == 2) ? 1.0f : 0.7f);
+            float pairWeight = 0.5f * (weights[i] + weights[i + step]) * recency * stepWeight;
+
+            // Preferência perceptiva suave centrada em ~118 BPM (evita dobra desnecessária)
+            float pulseBias = 1.0f - 0.14f * std::abs(static_cast<float>(rawBpm) - 118.0f) / 70.0f;
+            pairWeight *= std::max(0.75f, pulseBias);
+
+            hist[centerBin] += pairWeight;
+            if (centerBin > 0) hist[centerBin - 1] += pairWeight * 0.45f;
+            if (centerBin + 1 < kNumBins) hist[centerBin + 1] += pairWeight * 0.45f;
+        }
+    }
+
+    int bestBin = -1;
+    float bestScore = 0.0f;
+    for (int b = 0; b < kNumBins; ++b) {
+        if (hist[b] > bestScore) {
+            bestScore = hist[b];
+            bestBin = b;
+        }
+    }
+
+    if (bestBin >= 0 && bestScore > 1.8f) {
+        // Centroide refinado ao redor do pico
+        float numSum = 0.0f;
+        float denSum = 0.0f;
+        for (int b = std::max(0, bestBin - 2); b <= std::min(kNumBins - 1, bestBin + 2); ++b) {
+            float bpmVal = static_cast<float>(kMinBinBpm + b);
+            numSum += bpmVal * hist[b];
+            denSum += hist[b];
+        }
+        float refinedBpm = (denSum > 0.0f) ? (numSum / denSum) : static_cast<float>(kMinBinBpm + bestBin);
+        refinedBpm = clampf(std::round(refinedBpm * 2.0f) / 2.0f, 55.0f, 210.0f);
+
+        mDetectedBpm.store(refinedBpm);
+
+        // Se Auto-Sync estiver ativo, acompanha o tempo calculado sem micro-oscilações
+        if (mAutoSyncBpmEnabled.load()) {
+            float currentBpm = mBpm.load();
+            if (std::abs(refinedBpm - currentBpm) >= 1.2f) {
+                mBpm.store(refinedBpm);
+            }
+        }
+    }
+}
+
 void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
     const double sr = static_cast<double>(std::max(8000, mOutputSampleRate.load()));
     const double bpm = static_cast<double>(mBpm.load());
@@ -192,6 +397,7 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
 void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
     if (playing && !wasPlaying) {
+        mCountInBeatsRemaining.store(0);
         if (mVsPlaying.load() && mVsTotalFrames > 0) {
             alignClickToVsPosition(mVsPlayheadFrame.load());
         } else {
@@ -199,15 +405,43 @@ void AudioEngine::setMetronomePlaying(bool playing) {
             mCurrentBeat.store(0);
         }
     } else if (!playing) {
+        mCountInBeatsRemaining.store(0);
         mCurrentBeat.store(0);
         mClickBeepRemaining = 0;
     }
+}
+
+void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter) {
+    int num = std::max(1, mTimeSigNumerator.load());
+    int totalBeats = std::max(1, bars) * num;
+    mStartVsAfterCountIn.store(startVsAfter);
+    mKeepClickAfterCountIn.store(keepClickAfter);
+    mCountInBeatsRemaining.store(totalBeats);
+    mClickSampleCounter = 0.0;
+    mCurrentBeat.store(0);
+    mClickBeepRemaining = 0;
+    mMetronomePlaying.store(true);
 }
 
 void AudioEngine::setBpm(float bpm) {
     mBpm.store(clampf(bpm, 30.0f, 300.0f));
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
         alignClickToVsPosition(mVsPlayheadFrame.load());
+    }
+}
+
+void AudioEngine::setManualBpm(float bpm) {
+    mAutoSyncBpmEnabled.store(false);
+    setBpm(bpm);
+}
+
+void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
+    bool wasEnabled = mAutoSyncBpmEnabled.exchange(enabled);
+    if (enabled && !wasEnabled) {
+        float detected = mDetectedBpm.load();
+        if (detected >= 55.0f && detected <= 210.0f) {
+            mBpm.store(detected);
+        }
     }
 }
 
@@ -235,6 +469,7 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
     mVsPlayheadFrame.store(0.0);
+    resetBeatDetector();
     if (!interleavedData || numFrames <= 0 || channels <= 0) {
         mVsBuffer.clear();
         mVsTotalFrames = 0;
@@ -253,18 +488,25 @@ void AudioEngine::unloadVsTrack() {
     mVsPlayheadFrame.store(0.0);
     mVsBuffer.clear();
     mVsTotalFrames = 0;
+    resetBeatDetector();
 }
 
 void AudioEngine::setVsPlaying(bool playing) {
     bool wasPlaying = mVsPlaying.exchange(playing);
-    if (playing && !wasPlaying && mMetronomePlaying.load()) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+    if (playing && !wasPlaying) {
+        resetBeatDetector();
+        if (mMetronomePlaying.load() && mCountInBeatsRemaining.load() <= 0) {
+            alignClickToVsPosition(mVsPlayheadFrame.load());
+        }
+    } else if (!playing && wasPlaying) {
+        resetBeatDetector();
     }
 }
 
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
     mVsPlayheadFrame.store(targetFrame);
+    resetBeatDetector();
     if (mMetronomePlaying.load()) {
         alignClickToVsPosition(targetFrame);
     }
@@ -441,15 +683,12 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool outEnabled = mOutputEnabled.load();
     const float masterVol = outEnabled ? mMasterVolume.load() : 0.0f;
 
-    const bool clickOn = mMetronomePlaying.load();
-    const float bpm = mBpm.load();
     const int num = mTimeSigNumerator.load();
     const int den = mTimeSigDenominator.load();
     const bool accentFirst = mAccentFirstBeat.load();
     const float clickVol = mClickVolume.load();
     const int clickRoute = mClickRouting.load();
 
-    const bool vsOn = mVsPlaying.load();
     const float vsVol = mVsVolume.load();
     const int vsRoute = mVsRouting.load();
     const float vsRate = mVsPlaybackRate.load();
@@ -466,11 +705,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool inputStreamActive = mInputEnabled.load(std::memory_order_relaxed) && isInputStreamActive();
 
     std::unique_lock<std::mutex> vsLock(mVsLock, std::try_to_lock);
-    const bool hasVsData = vsLock.owns_lock() && vsOn && mVsTotalFrames > 0 && !mVsBuffer.empty();
     double playhead = mVsPlayheadFrame.load();
-
-    const double effectiveBpm = hasVsData ? (static_cast<double>(bpm) * static_cast<double>(vsRate)) : static_cast<double>(bpm);
-    const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
 
     int16_t directRecBuf[512];
     int directRecCount = 0;
@@ -479,86 +714,58 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         float mixL = 0.0f;
         float mixR = 0.0f;
 
-        // Barramentos isolados para gravação sem vazamento
         float isolatedVsL = 0.0f;
         float isolatedVsR = 0.0f;
         float isolatedClickL = 0.0f;
         float isolatedClickR = 0.0f;
 
-        // 1. Backing Track / VS
-        if (hasVsData) {
-            if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
-                playhead = loopStartFrame;
-                if (clickOn) {
-                    alignClickToVsPosition(playhead);
-                }
-            }
-            if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
-                mVsPlaying.store(false);
-                mVsPlayheadFrame.store(0.0);
-                if (clickOn) {
-                    mMetronomePlaying.store(false);
-                    mCurrentBeat.store(0);
-                    mClickBeepRemaining = 0;
-                }
-            } else {
-                int idx0 = static_cast<int>(playhead);
-                int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
-                float frac = static_cast<float>(playhead - static_cast<double>(idx0));
-
-                float sL = 0.0f, sR = 0.0f;
-                if (mVsChannels == 1) {
-                    float v0 = mVsBuffer[idx0] / 32768.0f;
-                    float v1 = mVsBuffer[idx1] / 32768.0f;
-                    sL = sR = v0 + (v1 - v0) * frac;
-                } else {
-                    float l0 = mVsBuffer[idx0 * 2] / 32768.0f;
-                    float l1 = mVsBuffer[idx1 * 2] / 32768.0f;
-                    float r0 = mVsBuffer[idx0 * 2 + 1] / 32768.0f;
-                    float r1 = mVsBuffer[idx1 * 2 + 1] / 32768.0f;
-                    sL = l0 + (l1 - l0) * frac;
-                    sR = r0 + (r1 - r0) * frac;
-                }
-
-                sL *= vsVol;
-                sR *= vsVol;
-
-                if (vsRoute == ROUTE_L) {
-                    float monoVs = 0.5f * (sL + sR);
-                    mixL += monoVs;
-                    isolatedVsL = monoVs;
-                } else if (vsRoute == ROUTE_R) {
-                    float monoVs = 0.5f * (sL + sR);
-                    mixR += monoVs;
-                    isolatedVsR = monoVs;
-                } else if (vsRoute == ROUTE_LR) {
-                    mixL += sL;
-                    mixR += sR;
-                    isolatedVsL = sL;
-                    isolatedVsR = sR;
-                } else {
-                    // Mesmo se VS estiver mutado no PA, grava se o usuário marcou REC VS
-                    isolatedVsL = sL;
-                    isolatedVsR = sR;
-                }
-
-                playhead += vsStep;
-                mVsPlayheadFrame.store(playhead);
-            }
-        }
-
-        // 2. Metrônomo
+        // 1. Metrônomo (processado primeiro para transição sample-accurate de Count-In -> VS)
         if (mMetronomePlaying.load()) {
+            const bool vsNow = mVsPlaying.load();
+            const float bpm = mBpm.load();
+            const double effectiveBpm = (vsNow && mVsTotalFrames > 0)
+                    ? (static_cast<double>(bpm) * static_cast<double>(vsRate))
+                    : static_cast<double>(bpm);
+            const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
+
             if (mClickSampleCounter <= 0.0) {
-                int prevBeat = mCurrentBeat.load();
-                int nextBeat = (prevBeat % num) + 1;
-                mCurrentBeat.store(nextBeat);
-                bool isAccentedBeat = (nextBeat == 1) && accentFirst;
-                mClickFreq = isAccentedBeat ? 1500.0f : 1000.0f;
-                mClickBeepTotal = static_cast<int>(sr * (isAccentedBeat ? 0.042f : 0.032f));
-                mClickBeepRemaining = mClickBeepTotal;
-                mClickPhase = 0.0f;
-                mClickSampleCounter += samplesPerBeat;
+                int countInRem = mCountInBeatsRemaining.load();
+                if (countInRem > 0) {
+                    // Avança batida do Count-In (1..num)
+                    int prevBeat = mCurrentBeat.load();
+                    int nextBeat = (prevBeat % num) + 1;
+                    mCurrentBeat.store(nextBeat);
+                    mCountInBeatsRemaining.store(countInRem - 1);
+
+                    bool isAccentedBeat = (nextBeat == 1) && accentFirst;
+                    mClickFreq = isAccentedBeat ? 1500.0f : 1000.0f;
+                    mClickBeepTotal = static_cast<int>(sr * (isAccentedBeat ? 0.042f : 0.032f));
+                    mClickBeepRemaining = mClickBeepTotal;
+                    mClickPhase = 0.0f;
+                    mClickSampleCounter += samplesPerBeat;
+                } else {
+                    // Se havia Count-In configurado e acabou agora, dispara o VS na batida 1 exata
+                    if (mStartVsAfterCountIn.exchange(false)) {
+                        mVsPlaying.store(true);
+                        if (!mKeepClickAfterCountIn.load()) {
+                            mMetronomePlaying.store(false);
+                            mCurrentBeat.store(0);
+                            mClickBeepRemaining = 0;
+                        }
+                    }
+
+                    if (mMetronomePlaying.load()) {
+                        int prevBeat = mCurrentBeat.load();
+                        int nextBeat = (prevBeat % num) + 1;
+                        mCurrentBeat.store(nextBeat);
+                        bool isAccentedBeat = (nextBeat == 1) && accentFirst;
+                        mClickFreq = isAccentedBeat ? 1500.0f : 1000.0f;
+                        mClickBeepTotal = static_cast<int>(sr * (isAccentedBeat ? 0.042f : 0.032f));
+                        mClickBeepRemaining = mClickBeepTotal;
+                        mClickPhase = 0.0f;
+                        mClickSampleCounter += samplesPerBeat;
+                    }
+                }
             }
             mClickSampleCounter -= 1.0;
 
@@ -585,6 +792,72 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
+        // 2. Backing Track / VS + Análise Multi-Banda de BPM em Tempo Real
+        const bool hasVsData = vsLock.owns_lock() && mVsPlaying.load() && mVsTotalFrames > 0 && !mVsBuffer.empty();
+        if (hasVsData) {
+            if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
+                playhead = loopStartFrame;
+                if (mMetronomePlaying.load()) {
+                    alignClickToVsPosition(playhead);
+                }
+            }
+            if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
+                mVsPlaying.store(false);
+                mVsPlayheadFrame.store(0.0);
+                resetBeatDetector();
+                if (mMetronomePlaying.load()) {
+                    mMetronomePlaying.store(false);
+                    mCurrentBeat.store(0);
+                    mClickBeepRemaining = 0;
+                }
+            } else {
+                int idx0 = static_cast<int>(playhead);
+                int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
+                float frac = static_cast<float>(playhead - static_cast<double>(idx0));
+
+                float rawL = 0.0f, rawR = 0.0f;
+                if (mVsChannels == 1) {
+                    float v0 = mVsBuffer[idx0] / 32768.0f;
+                    float v1 = mVsBuffer[idx1] / 32768.0f;
+                    rawL = rawR = v0 + (v1 - v0) * frac;
+                } else {
+                    float l0 = mVsBuffer[idx0 * 2] / 32768.0f;
+                    float l1 = mVsBuffer[idx1 * 2] / 32768.0f;
+                    float r0 = mVsBuffer[idx0 * 2 + 1] / 32768.0f;
+                    float r1 = mVsBuffer[idx1 * 2 + 1] / 32768.0f;
+                    rawL = l0 + (l1 - l0) * frac;
+                    rawR = r0 + (r1 - r0) * frac;
+                }
+
+                // Alimenta o detector multi-banda continuamente do começo ao fim do VS
+                feedBeatDetectorSample(0.5f * (rawL + rawR), sr, true);
+
+                float sL = rawL * vsVol;
+                float sR = rawR * vsVol;
+
+                if (vsRoute == ROUTE_L) {
+                    float monoVs = 0.5f * (sL + sR);
+                    mixL += monoVs;
+                    isolatedVsL = monoVs;
+                } else if (vsRoute == ROUTE_R) {
+                    float monoVs = 0.5f * (sL + sR);
+                    mixR += monoVs;
+                    isolatedVsR = monoVs;
+                } else if (vsRoute == ROUTE_LR) {
+                    mixL += sL;
+                    mixR += sR;
+                    isolatedVsL = sL;
+                    isolatedVsR = sR;
+                } else {
+                    isolatedVsL = sL;
+                    isolatedVsR = sR;
+                }
+
+                playhead += vsStep;
+                mVsPlayheadFrame.store(playhead);
+            }
+        }
+
         // 3. Tom de referência do afinador
         int refRem = mRefToneSamplesRemaining.load();
         if (refRem > 0) {
@@ -596,22 +869,19 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mixR += refSample;
         }
 
-        // 4. Vinheta Rock de Abertura (Power Chord E5 + Bumbo Punch)
+        // 4. Vinheta Rock de Abertura
         int riffRem = mStartupRiffSamplesRemaining.load();
         if (riffRem > 0) {
             float elapsed = 1.0f - (static_cast<float>(riffRem) / static_cast<float>(mStartupRiffTotalSamples));
-            // Dois ataques rápidos (palm-mute + acorde aberto sustentado)
             bool secondHit = elapsed >= 0.22f;
             float localT = secondHit ? (elapsed - 0.22f) / 0.78f : (elapsed / 0.22f);
             float env = secondHit ? std::exp(-localT * 2.8f) : std::exp(-localT * 6.5f);
 
-            // Power chord E5 (E2 82.41Hz + B2 123.47Hz + E3 164.81Hz) com saturação de válvula
             float rawChord = 0.50f * std::sin(mRiffPhase1)
                            + 0.35f * std::sin(mRiffPhase2)
                            + 0.25f * std::sin(mRiffPhase3);
             float driven = std::tanh(rawChord * 3.4f) * 0.28f * env;
 
-            // Bumbo rápido no início de cada ataque
             float kickFreq = 135.0f * std::exp(-localT * 18.0f) + 48.0f;
             float kick = std::sin(mRiffKickPhase) * std::exp(-localT * 14.0f) * 0.24f;
 
@@ -629,16 +899,14 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mixR += driven * 1.00f + kick;
         }
 
-        // 5. Alimenta barramento de gravação de acordo com a matriz de 3 fontes
+        // 5. Alimenta barramento de gravação
         if (recording) {
             float busL = (recVs ? isolatedVsL : 0.0f) + (recClick ? isolatedClickL : 0.0f);
             float busR = (recVs ? isolatedVsR : 0.0f) + (recClick ? isolatedClickR : 0.0f);
 
             if (recIn && inputStreamActive) {
-                // O stream de entrada fará a soma sample-a-sample com a microfonação
                 pushOutBusFrame(busL, busR);
             } else {
-                // Grava diretamente pelo stream de saída (funciona mesmo com IN:OFF!)
                 if (recStereo) {
                     directRecBuf[directRecCount++] = floatToInt16(busL);
                     directRecBuf[directRecCount++] = floatToInt16(busR);
@@ -747,6 +1015,8 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     const bool recording = mIsRecording.load();
     const bool recIn = mRecIncludeInput.load();
     const bool recStereo = mRecStereo.load();
+    const bool vsActive = mVsPlaying.load();
+    const float inSr = static_cast<float>(std::max(8000, mInputSampleRate.load()));
 
     float sumSq = 0.0f;
     float maxGrDb = 0.0f;
@@ -797,6 +1067,11 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
 
         float mono = 0.5f * (inL + inR);
         sumSq += mono * mono;
+
+        // Se não há VS tocando, o detector multi-banda escuta o áudio ao vivo (ensaio/show)
+        if (!vsActive) {
+            feedBeatDetectorSample(mono, inSr, false);
+        }
 
         mPitchWindow[mPitchWritePos] = mono;
         mPitchWritePos = (mPitchWritePos + 1) % kPitchBufferSize;
