@@ -140,8 +140,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.os.Environment
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
@@ -312,6 +321,192 @@ private fun isSplashEnabledInPrefs(context: Context): Boolean {
 private fun setSplashEnabledInPrefs(context: Context, enabled: Boolean) {
     val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
     prefs.edit().putBoolean("splash_enabled", enabled).apply()
+}
+
+private suspend fun exportCompleteWorkspaceZip(
+    context: Context,
+    destUri: Uri,
+    workspace: StageWorkspace
+): Result<Int> = withContext(Dispatchers.IO) {
+    runCatching {
+        var packagedFiles = 0
+        val rawOut = context.contentResolver.openOutputStream(destUri)
+            ?: throw IllegalStateException("Não foi possível abrir destino para salvar o ZIP")
+
+        ZipOutputStream(BufferedOutputStream(rawOut)).use { zos ->
+            // 1. Workspace JSON (bandas, setlists, letras, vínculos, perfil)
+            val wsBytes = workspace.toJsonString().toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(ZipEntry("workspace.json"))
+            zos.write(wsBytes)
+            zos.closeEntry()
+            packagedFiles++
+
+            // 2. Mixer & App Preferences JSON
+            val m = loadMixerPrefs(context)
+            val mixerJson = JSONObject().apply {
+                put("masterVolume", m.masterVolume.toDouble())
+                put("activePreset", m.activePreset)
+                put("inputGainDb", m.inputGainDb.toDouble())
+                put("eqLowDb", m.eqLowDb.toDouble())
+                put("eqMidDb", m.eqMidDb.toDouble())
+                put("eqHighDb", m.eqHighDb.toDouble())
+                put("hpfEnabled", m.hpfEnabled)
+                put("gateEnabled", m.gateEnabled)
+                put("compEnabled", m.compEnabled)
+                put("limiterEnabled", m.limiterEnabled)
+                put("splashEnabled", isSplashEnabledInPrefs(context))
+            }.toString(2).toByteArray(Charsets.UTF_8)
+            zos.putNextEntry(ZipEntry("mixer_prefs.json"))
+            zos.write(mixerJson)
+            zos.closeEntry()
+            packagedFiles++
+
+            val addedEntryNames = HashSet<String>()
+            fun addFileToZip(entryPath: String, file: File) {
+                if (!file.exists() || !file.isFile || file.length() <= 0L) return
+                if (!addedEntryNames.add(entryPath)) return
+                zos.putNextEntry(ZipEntry(entryPath))
+                FileInputStream(file).use { fis ->
+                    BufferedInputStream(fis).copyTo(zos, bufferSize = 16 * 1024)
+                }
+                zos.closeEntry()
+                packagedFiles++
+            }
+
+            // 3. Backing Tracks / VS em cache
+            workspace.bands.forEach { band ->
+                band.vsLibrary.forEach { vs ->
+                    val f = File(vs.filePath)
+                    if (f.exists()) {
+                        addFileToZip("vs_cache/${f.name}", f)
+                    }
+                }
+            }
+            File(context.filesDir, "vs_cache").listFiles()?.forEach { f ->
+                addFileToZip("vs_cache/${f.name}", f)
+            }
+
+            // 4. Gravações WAV
+            StageStudioExtensions.listRecordings(context).forEach { wav ->
+                addFileToZip("recordings/${wav.name}", wav)
+            }
+
+            // 5. Vídeos MP4 gravados pelo app
+            val videoDirs = listOfNotNull(
+                File(context.filesDir, "videos"),
+                context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+                File(context.getExternalFilesDir(null), "videos")
+            )
+            videoDirs.forEach { dir ->
+                if (dir.exists() && dir.isDirectory) {
+                    dir.listFiles()?.forEach { vf ->
+                        if (vf.extension.equals("mp4", ignoreCase = true)) {
+                            addFileToZip("videos/${vf.name}", vf)
+                        }
+                    }
+                }
+            }
+        }
+        packagedFiles
+    }
+}
+
+private data class ZipRestoreSummary(
+    val workspace: StageWorkspace,
+    val mixerPrefs: SavedMixerPrefs?,
+    val restoredMediaCount: Int
+)
+
+private suspend fun importCompleteWorkspaceZip(
+    context: Context,
+    srcUri: Uri
+): Result<ZipRestoreSummary> = withContext(Dispatchers.IO) {
+    runCatching {
+        val rawIn = context.contentResolver.openInputStream(srcUri)
+            ?: throw IllegalStateException("Não foi possível ler o arquivo selecionado")
+
+        var workspaceJsonRaw: String? = null
+        var mixerJsonRaw: String? = null
+        var restoredMedia = 0
+
+        val vsCacheDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
+        val recDir = StageStudioExtensions.listRecordings(context).firstOrNull()?.parentFile
+            ?: File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir, "StageReaper_Recordings").apply { mkdirs() }
+        val moviesDir = (context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            ?: File(context.filesDir, "videos")).apply { mkdirs() }
+
+        ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val safeName = File(entry.name).name
+                    when {
+                        entry.name == "workspace.json" -> {
+                            workspaceJsonRaw = zis.readBytes().toString(Charsets.UTF_8)
+                        }
+                        entry.name == "mixer_prefs.json" -> {
+                            mixerJsonRaw = zis.readBytes().toString(Charsets.UTF_8)
+                        }
+                        entry.name.startsWith("vs_cache/") && safeName.isNotBlank() -> {
+                            val target = File(vsCacheDir, safeName)
+                            FileOutputStream(target).use { fos ->
+                                zis.copyTo(fos, bufferSize = 16 * 1024)
+                            }
+                            restoredMedia++
+                        }
+                        entry.name.startsWith("recordings/") && safeName.isNotBlank() -> {
+                            val target = File(recDir, safeName)
+                            FileOutputStream(target).use { fos ->
+                                zis.copyTo(fos, bufferSize = 16 * 1024)
+                            }
+                            restoredMedia++
+                        }
+                        entry.name.startsWith("videos/") && safeName.isNotBlank() -> {
+                            val target = File(moviesDir, safeName)
+                            FileOutputStream(target).use { fos ->
+                                zis.copyTo(fos, bufferSize = 16 * 1024)
+                            }
+                            restoredMedia++
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        val rawWs = workspaceJsonRaw
+            ?: throw IllegalStateException("Arquivo ZIP inválido: workspace.json não encontrado")
+
+        val restoredWorkspace = StageWorkspace.fromJsonString(rawWs).relinkMissingFiles(context)
+
+        val parsedMixer = mixerJsonRaw?.let { raw ->
+            runCatching {
+                val obj = JSONObject(raw)
+                if (obj.has("splashEnabled")) {
+                    setSplashEnabledInPrefs(context, obj.optBoolean("splashEnabled", true))
+                }
+                SavedMixerPrefs(
+                    masterVolume = obj.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1.3f),
+                    activePreset = obj.optString("activePreset", "Direto Momix"),
+                    inputGainDb = obj.optDouble("inputGainDb", 0.0).toFloat().coerceIn(-18f, 18f),
+                    eqLowDb = obj.optDouble("eqLowDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                    eqMidDb = obj.optDouble("eqMidDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                    eqHighDb = obj.optDouble("eqHighDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                    hpfEnabled = obj.optBoolean("hpfEnabled", false),
+                    gateEnabled = obj.optBoolean("gateEnabled", false),
+                    compEnabled = obj.optBoolean("compEnabled", false),
+                    limiterEnabled = obj.optBoolean("limiterEnabled", true)
+                )
+            }.getOrNull()
+        }
+
+        ZipRestoreSummary(
+            workspace = restoredWorkspace,
+            mixerPrefs = parsedMixer,
+            restoredMediaCount = restoredMedia
+        )
+    }
 }
 
 private fun isSpotifyCollectionUrl(rawUrl: String): Boolean {
@@ -1162,6 +1357,71 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
+    val exportZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            statusToastBanner = "Gerando backup completo (.ZIP)..."
+            scope.launch {
+                val res = exportCompleteWorkspaceZip(context, uri, workspace)
+                res.onSuccess { totalFiles ->
+                    statusToastBanner = "Backup completo (.ZIP) salvo ($totalFiles itens empacotados)!"
+                }.onFailure { err ->
+                    statusToastBanner = "Falha ao gerar ZIP: ${err.message ?: "erro"}"
+                }
+            }
+        }
+    }
+
+    val importZipLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            statusToastBanner = "Restaurando backup completo (.ZIP)..."
+            scope.launch {
+                val res = importCompleteWorkspaceZip(context, uri)
+                res.onSuccess { summary ->
+                    updateWorkspace(summary.workspace)
+                    summary.mixerPrefs?.let { m ->
+                        masterVolume = m.masterVolume
+                        activePreset = m.activePreset
+                        inputGainDb = m.inputGainDb
+                        eqLowDb = m.eqLowDb
+                        eqMidDb = m.eqMidDb
+                        eqHighDb = m.eqHighDb
+                        hpfEnabled = m.hpfEnabled
+                        gateEnabled = m.gateEnabled
+                        compEnabled = m.compEnabled
+                        limiterEnabled = m.limiterEnabled
+                        persistMixerState(
+                            mVol = m.masterVolume,
+                            preset = m.activePreset,
+                            gain = m.inputGainDb,
+                            low = m.eqLowDb,
+                            mid = m.eqMidDb,
+                            high = m.eqHighDb,
+                            hpf = m.hpfEnabled,
+                            gate = m.gateEnabled,
+                            comp = m.compEnabled,
+                            lim = m.limiterEnabled
+                        )
+                        if (NativeAudioBridge.isLoaded) {
+                            NativeAudioBridge.setMasterVolume(m.masterVolume)
+                            NativeAudioBridge.setInputGainDb(m.inputGainDb)
+                            NativeAudioBridge.setEqBandsDb(m.eqLowDb, m.eqMidDb, m.eqHighDb)
+                            NativeAudioBridge.setDynamics(m.hpfEnabled, m.gateEnabled, m.compEnabled, m.limiterEnabled)
+                        }
+                    }
+                    splashEnabled = isSplashEnabledInPrefs(context)
+                    recordingsList = StageStudioExtensions.listRecordings(context)
+                    statusToastBanner = "Backup completo restaurado (${summary.restoredMediaCount} arquivos de mídia)!"
+                }.onFailure { err ->
+                    statusToastBanner = "Falha ao restaurar ZIP: ${err.message ?: "arquivo inválido"}"
+                }
+            }
+        }
+    }
+
     val avatarBitmap = remember(workspace.profile.photoBase64) {
         StageStudioExtensions.decodeBase64ToImageBitmap(workspace.profile.photoBase64)
     }
@@ -1437,7 +1697,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 if (workspace.bands.isEmpty()) {
                     EmptyWorkspaceWelcome(
                         onCreateFirstBand = { showBandsDialog = true },
-                        onRestoreBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
+                        onRestoreZipBackup = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        onRestoreJsonBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
                     )
                 } else {
                     when (currentTab) {
@@ -2115,6 +2376,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 updateWorkspace(workspace.copy(profile = updatedProfile))
                 showProfileDialog = false
             },
+            onExportZip = { exportZipLauncher.launch("StageReaper_Backup_Completo.zip") },
+            onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
             onExportJson = { exportJsonLauncher.launch("StageReaper_Backup.json") },
             onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
         )
@@ -2773,7 +3036,8 @@ private fun GlobalMonitoringBar(
 @Composable
 private fun EmptyWorkspaceWelcome(
     onCreateFirstBand: () -> Unit,
-    onRestoreBackup: () -> Unit
+    onRestoreZipBackup: () -> Unit,
+    onRestoreJsonBackup: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -2810,14 +3074,18 @@ private fun EmptyWorkspaceWelcome(
         }
         Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
-            onClick = onRestoreBackup,
-            border = BorderStroke(1.dp, AccentCyan),
+            onClick = onRestoreZipBackup,
+            border = BorderStroke(1.5.dp, AccentCyan),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
         ) {
-            Text("Restaurar Backup (.JSON)", color = AccentCyan, fontWeight = FontWeight.SemiBold)
+            Text("Restaurar Backup Completo (.ZIP)", color = AccentCyan, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(onClick = onRestoreJsonBackup) {
+            Text("Ou restaurar apenas configurações (.JSON)", color = TextSecondary, fontSize = 12.sp)
         }
     }
 }
@@ -6195,6 +6463,8 @@ private fun ProfileAndBackupDialog(
     onToggleSplash: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSave: (MusicianProfile) -> Unit,
+    onExportZip: () -> Unit,
+    onImportZip: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
@@ -6382,25 +6652,65 @@ private fun ProfileAndBackupDialog(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = CardElevated,
+                    border = BorderStroke(1.dp, BorderSubtle)
                 ) {
-                    OutlinedButton(
-                        onClick = onExportJson,
-                        border = BorderStroke(1.dp, AccentGreen),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Exportar .JSON", color = AccentGreen, fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = onImportJson,
-                        border = BorderStroke(1.dp, AccentCyan),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Restaurar .JSON", color = AccentCyan, fontSize = 12.sp)
+                        Text(
+                            text = "Backup Completo (.ZIP — Configs, VS, WAV e Vídeos)",
+                            color = AccentGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onExportZip,
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Exportar .ZIP", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onImportZip,
+                                border = BorderStroke(1.dp, AccentCyan),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Restaurar .ZIP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onExportJson,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Exportar .JSON", color = TextSecondary, fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = onImportJson,
+                                border = BorderStroke(1.dp, BorderSubtle),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Restaurar .JSON", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
 
