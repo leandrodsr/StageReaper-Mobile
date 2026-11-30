@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <vector>
 #include <oboe/Oboe.h>
 
@@ -15,12 +17,10 @@ public:
     static constexpr int ROUTE_R = 2;
     static constexpr int ROUTE_LR = 3;
 
-    // Fontes do Auto-Sync do Metrônomo.
-    // AUTO e VS analisam somente o VS; AUTO nunca ativa nem seleciona o microfone.
-    // A entrada ao vivo só é analisada quando SYNC_SRC_INPUT é selecionado explicitamente.
-    static constexpr int SYNC_SRC_AUTO = 0;   // Automático sem microfone: usa o VS quando há áudio VS
+    // Fontes do Auto-Sync do Metrônomo. AUTO nunca escolhe o microfone automaticamente.
+    static constexpr int SYNC_SRC_AUTO = 0;   // Fonte automática restrita ao VS importado
     static constexpr int SYNC_SRC_VS = 1;     // Exclusivamente o VS importado
-    static constexpr int SYNC_SRC_INPUT = 2;  // Exclusivamente a entrada ao vivo (seleção explícita)
+    static constexpr int SYNC_SRC_INPUT = 2;  // Entrada ao vivo, somente por escolha explícita
 
     // Foco de frequência do detector
     static constexpr int SYNC_BAND_FULL = 0;  // Full Mix (Graves + Médios + Agudos)
@@ -85,6 +85,7 @@ public:
     float getVsPositionSec() const;
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }
+    bool isVsBeatMapReady() const { return mActiveBeatMap.load(std::memory_order_acquire) != nullptr; }
 
     // Master, Monitoração Direta e DSP da Entrada
     void setMasterVolume(float volume);
@@ -139,11 +140,19 @@ private:
     void updateDetectorFilters(float sampleRate);
     void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
     void evaluateOnsetTempo();
+    void beatAnalysisLoop();
+    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
     void pushRecordSamples(const int16_t* samples, int count);
     void pushOutBusFrame(float left, float right);
     bool popOutBusFrame(float& outLeft, float& outRight);
     void pushMonitorFrame(float left, float right);
     bool popMonitorFrame(float& outLeft, float& outRight);
+
+    // Mapa imutável depois de publicado. Os frames estão na linha do tempo original do VS (48 kHz).
+    struct BeatMap {
+        float bpm = 0.0f;
+        std::vector<double> beatFrames;
+    };
 
     struct BiquadState {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
@@ -218,9 +227,23 @@ private:
     float mCandidateBpm = 0.0f;
     int mCandidateStableHits = 0;
 
+    // Análise offline do VS: o worker nunca executa dentro do callback de áudio.
+    std::mutex mBeatAnalysisMutex;
+    std::condition_variable mBeatAnalysisCv;
+    std::thread mBeatAnalysisThread;
+    bool mStopBeatAnalysis = false;
+    bool mBeatAnalysisPending = false;
+    std::shared_ptr<const std::vector<int16_t>> mBeatAnalysisPcm;
+    int mBeatAnalysisChannels = 2;
+    uint64_t mBeatAnalysisGeneration = 0;
+    std::vector<std::unique_ptr<BeatMap>> mBeatMapVersions; // Mantém ponteiros publicados válidos até o fim do motor.
+    std::atomic<const BeatMap*> mActiveBeatMap{nullptr};
+    std::atomic<int> mNextBeatMapIndex{0};
+    std::atomic<int> mMapSubdivisionTick{0}; // Posição da subdivisão dentro do intervalo de batidas atual.
+
     // Backing Track / VS
     std::mutex mVsLock;
-    std::vector<int16_t> mVsBuffer;
+    std::shared_ptr<const std::vector<int16_t>> mVsBuffer; // Buffer imutável compartilhado sem cópia de análise adicional.
     int mVsChannels = 2;
     int mVsTotalFrames = 0;
     std::atomic<bool> mVsPlaying{false};
