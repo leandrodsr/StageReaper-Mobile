@@ -1,132 +1,209 @@
 #include "AudioEngine.h"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <sstream>
+#include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 namespace {
-    constexpr float kPi = 3.14159265358979323846f;
-    constexpr float kTwoPi = 6.28318530717958647692f;
-    constexpr size_t kPitchBufferSize = 2048;
+constexpr float kTwoPi = 6.28318530717958647692f;
+constexpr size_t kPitchBufferSize = 2048;
 
-    // Estado interno de amortecimento para o Auto-Sync seguir apenas oscilações reais de andamento
-    // sem dobrar/dividir o tempo (anti-oitava) e sem alterar a figura rítmica do metrônomo.
-    float gSyncAnchorBpm = 0.0f;
-    float gSmoothedSyncBpm = 0.0f;
+// Estado atômico thread-safe para o Auto-Sync seguir apenas oscilações reais de andamento
+// sem data races entre UI thread e Audio thread, sem dobrar/dividir o tempo (anti-oitava)
+// e sem nunca alterar a figura rítmica escolhida pelo usuário.
+std::atomic<float> gSyncAnchorBpm{120.0f};
+std::atomic<float> gSmoothedSyncBpm{120.0f};
+std::atomic<int> gLastDetSourceMode{-1};
+std::atomic<int> gLastMapMasterTick{-1};
+std::atomic<double> gLastMapPlayhead{-1.0};
 
-    inline float clampf(float v, float lo, float hi) {
-        return std::max(lo, std::min(hi, v));
-    }
+// ---------------------------------------------------------------------------
+// Comunicação UI -> thread de áudio sem data race.
+// A UI nunca escreve em estado "dono" do callback (contadores do click, playhead,
+// DSP do detector). Ela apenas registra um pedido, e o callback aplica no início
+// do próximo ciclo.
+// ---------------------------------------------------------------------------
+constexpr uint32_t kClickSubReset = 1u;   // mClickSubCounter = 0
+constexpr uint32_t kClickFullReset = 2u;  // zera sub-contador, contador de amostras e beep
+constexpr uint32_t kClickAlign = 4u;      // realinha o click ao playhead do VS
 
-    inline double clampd(double v, double lo, double hi) {
-        return std::max(lo, std::min(hi, v));
-    }
+std::atomic<uint32_t> gClickRequests{0};
+std::atomic<double> gPendingSeekFrame{-1.0};     // frame 48k pendente (<0 = nenhum)
+std::atomic<bool> gDetDspResetPending{false};    // reset do DSP do detector pendente
 
-    inline int16_t floatToInt16(float sample) {
-        float clamped = clampf(sample, -1.0f, 1.0f);
-        return static_cast<int16_t>(clamped * 32767.0f);
-    }
-
-    void configureBandPass(float centerHz, float q, float sampleRate,
-                           float& b0, float& b1, float& b2, float& a1, float& a2) {
-        float w0 = kTwoPi * centerHz / std::max(8000.0f, sampleRate);
-        float alpha = std::sin(w0) / (2.0f * q);
-        float cosw0 = std::cos(w0);
-        float a0 = 1.0f + alpha;
-        b0 = alpha / a0;
-        b1 = 0.0f;
-        b2 = -alpha / a0;
-        a1 = (-2.0f * cosw0) / a0;
-        a2 = (1.0f - alpha) / a0;
-    }
-
-    // Utilitarios JSON leves e sem excecoes para .beatmap.json
-    size_t findJsonKeyValuePos(const std::string& json, const std::string& key) {
-        const std::string needle = "\"" + key + "\"";
-        size_t pos = json.find(needle);
-        if (pos == std::string::npos) return std::string::npos;
-        pos = json.find(':', pos + needle.size());
-        if (pos == std::string::npos) return std::string::npos;
-        ++pos;
-        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r')) {
-            ++pos;
-        }
-        return (pos < json.size()) ? pos : std::string::npos;
-    }
-
-    double extractJsonNumber(const std::string& json, const std::string& key, double defaultVal) {
-        size_t pos = findJsonKeyValuePos(json, key);
-        if (pos == std::string::npos) return defaultVal;
-        const char* start = json.c_str() + pos;
-        char* endPtr = nullptr;
-        double val = std::strtod(start, &endPtr);
-        if (endPtr == start || !std::isfinite(val)) return defaultVal;
-        return val;
-    }
-
-    bool extractJsonBool(const std::string& json, const std::string& key, bool defaultVal) {
-        size_t pos = findJsonKeyValuePos(json, key);
-        if (pos == std::string::npos) return defaultVal;
-        if (json.compare(pos, 4, "true") == 0) return true;
-        if (json.compare(pos, 5, "false") == 0) return false;
-        return defaultVal;
-    }
-
-    std::vector<double> extractJsonDoubleArray(const std::string& json, const std::string& key) {
-        std::vector<double> out;
-        size_t pos = findJsonKeyValuePos(json, key);
-        if (pos == std::string::npos || json[pos] != '[') return out;
-        size_t closePos = json.find(']', pos + 1);
-        if (closePos == std::string::npos) return out;
-
-        const char* ptr = json.c_str() + pos + 1;
-        const char* endLimit = json.c_str() + closePos;
-        while (ptr < endLimit) {
-            while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
-                ++ptr;
-            }
-            if (ptr >= endLimit) break;
-            char* nextPtr = nullptr;
-            double v = std::strtod(ptr, &nextPtr);
-            if (nextPtr == ptr) {
-                ++ptr;
-            } else {
-                if (std::isfinite(v)) out.push_back(v);
-                ptr = nextPtr;
-            }
-        }
-        return out;
-    }
-
-    std::vector<int> extractJsonIntArray(const std::string& json, const std::string& key) {
-        std::vector<int> out;
-        size_t pos = findJsonKeyValuePos(json, key);
-        if (pos == std::string::npos || json[pos] != '[') return out;
-        size_t closePos = json.find(']', pos + 1);
-        if (closePos == std::string::npos) return out;
-
-        const char* ptr = json.c_str() + pos + 1;
-        const char* endLimit = json.c_str() + closePos;
-        while (ptr < endLimit) {
-            while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
-                ++ptr;
-            }
-            if (ptr >= endLimit) break;
-            char* nextPtr = nullptr;
-            long v = std::strtol(ptr, &nextPtr, 10);
-            if (nextPtr == ptr) {
-                ++ptr;
-            } else {
-                out.push_back(static_cast<int>(v));
-                ptr = nextPtr;
-            }
-        }
-        return out;
-    }
+inline void requestClick(uint32_t bits) {
+    gClickRequests.fetch_or(bits, std::memory_order_acq_rel);
 }
+
+// Guarda leve do detector/flywheel (nada de mutex bloqueante no callback).
+// Áudio: tenta entrar e, se estiver ocupado, descarta a amostra.
+// UI: gira por alguns microssegundos (a seção crítica do áudio é de 1 amostra).
+std::atomic<bool> gDetBusy{false};
+
+struct DetTryLock {
+    bool ok;
+    DetTryLock() : ok(!gDetBusy.exchange(true, std::memory_order_acquire)) {}
+    ~DetTryLock() { if (ok) gDetBusy.store(false, std::memory_order_release); }
+    DetTryLock(const DetTryLock&) = delete;
+    DetTryLock& operator=(const DetTryLock&) = delete;
+};
+
+struct DetSpinLock {
+    DetSpinLock() {
+        int spins = 0;
+        while (gDetBusy.exchange(true, std::memory_order_acquire)) {
+            if (++spins > 64) std::this_thread::yield();
+        }
+    }
+    ~DetSpinLock() { gDetBusy.store(false, std::memory_order_release); }
+    DetSpinLock(const DetSpinLock&) = delete;
+    DetSpinLock& operator=(const DetSpinLock&) = delete;
+};
+
+// Mapas de batida aposentados: ficam vivos por um período de graça para que o
+// callback de áudio nunca use um ponteiro já destruído.
+struct RetiredMap {
+    std::shared_ptr<void> map;
+    std::chrono::steady_clock::time_point at;
+};
+std::mutex gRetiredMutex;
+std::vector<RetiredMap> gRetiredMaps;
+
+void retireBeatMap(std::shared_ptr<void> map) {
+    using clock = std::chrono::steady_clock;
+    const auto now = clock::now();
+    std::lock_guard<std::mutex> lock(gRetiredMutex);
+    gRetiredMaps.erase(
+        std::remove_if(gRetiredMaps.begin(), gRetiredMaps.end(),
+                       [&](const RetiredMap& r) {
+                           return now - r.at > std::chrono::seconds(3);
+                       }),
+        gRetiredMaps.end());
+    gRetiredMaps.push_back({std::move(map), now});
+}
+
+inline float clampf(float v, float lo, float hi) {
+    return std::max(lo, std::min(hi, v));
+}
+
+inline double clampd(double v, double lo, double hi) {
+    return std::max(lo, std::min(hi, v));
+}
+
+inline int16_t floatToInt16(float sample) {
+    float clamped = clampf(sample, -1.0f, 1.0f);
+    return static_cast<int16_t>(std::lrintf(clamped * 32767.0f));
+}
+
+void configureBandPass(float centerHz, float q, float sampleRate,
+                       float& b0, float& b1, float& b2, float& a1, float& a2) {
+    float w0 = kTwoPi * centerHz / std::max(8000.0f, sampleRate);
+    float alpha = std::sin(w0) / (2.0f * q);
+    float cosw0 = std::cos(w0);
+    float a0 = 1.0f + alpha;
+    b0 = alpha / a0;
+    b1 = 0.0f;
+    b2 = -alpha / a0;
+    a1 = (-2.0f * cosw0) / a0;
+    a2 = (1.0f - alpha) / a0;
+}
+
+// Utilitarios JSON leves e sem excecoes para .beatmap.json
+size_t findJsonKeyValuePos(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return std::string::npos;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return std::string::npos;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r')) {
+        ++pos;
+    }
+    return (pos < json.size()) ? pos : std::string::npos;
+}
+
+double extractJsonNumber(const std::string& json, const std::string& key, double defaultVal) {
+    size_t pos = findJsonKeyValuePos(json, key);
+    if (pos == std::string::npos) return defaultVal;
+    const char* start = json.c_str() + pos;
+    char* endPtr = nullptr;
+    double val = std::strtod(start, &endPtr);
+    if (endPtr == start || !std::isfinite(val)) return defaultVal;
+    return val;
+}
+
+bool extractJsonBool(const std::string& json, const std::string& key, bool defaultVal) {
+    size_t pos = findJsonKeyValuePos(json, key);
+    if (pos == std::string::npos) return defaultVal;
+    if (json.compare(pos, 4, "true") == 0) return true;
+    if (json.compare(pos, 5, "false") == 0) return false;
+    return defaultVal;
+}
+
+std::vector<double> extractJsonDoubleArray(const std::string& json, const std::string& key) {
+    std::vector<double> out;
+    size_t pos = findJsonKeyValuePos(json, key);
+    if (pos == std::string::npos || json[pos] != '[') return out;
+    size_t closePos = json.find(']', pos + 1);
+    if (closePos == std::string::npos) return out;
+
+    const char* ptr = json.c_str() + pos + 1;
+    const char* endLimit = json.c_str() + closePos;
+    while (ptr < endLimit) {
+        while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
+            ++ptr;
+        }
+        if (ptr >= endLimit) break;
+        char* nextPtr = nullptr;
+        double v = std::strtod(ptr, &nextPtr);
+        if (nextPtr == ptr) {
+            ++ptr;
+        } else {
+            if (std::isfinite(v)) out.push_back(v);
+            ptr = nextPtr;
+        }
+    }
+    return out;
+}
+
+std::vector<int> extractJsonIntArray(const std::string& json, const std::string& key) {
+    std::vector<int> out;
+    size_t pos = findJsonKeyValuePos(json, key);
+    if (pos == std::string::npos || json[pos] != '[') return out;
+    size_t closePos = json.find(']', pos + 1);
+    if (closePos == std::string::npos) return out;
+
+    const char* ptr = json.c_str() + pos + 1;
+    const char* endLimit = json.c_str() + closePos;
+    while (ptr < endLimit) {
+        while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
+            ++ptr;
+        }
+        if (ptr >= endLimit) break;
+        char* nextPtr = nullptr;
+        long v = std::strtol(ptr, &nextPtr, 10);
+        if (nextPtr == ptr) {
+            ++ptr;
+        } else {
+            out.push_back(static_cast<int>(v));
+            ptr = nextPtr;
+        }
+    }
+    return out;
+}
+}  // namespace
 
 AudioEngine::AudioEngine()
     : mPitchWindow(kPitchBufferSize, 0.0f),
@@ -185,15 +262,15 @@ bool AudioEngine::openOutputStream() {
 
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
-           ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-           ->setSharingMode(oboe::SharingMode::Shared)
-           ->setFormat(oboe::AudioFormat::Float)
-           ->setChannelCount(oboe::ChannelCount::Stereo)
-           ->setSampleRate(48000)
-           ->setUsage(oboe::Usage::Media)
-           ->setContentType(oboe::ContentType::Music)
-           ->setDataCallback(this)
-           ->setErrorCallback(this);
+        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setSharingMode(oboe::SharingMode::Shared)
+        ->setFormat(oboe::AudioFormat::Float)
+        ->setChannelCount(oboe::ChannelCount::Stereo)
+        ->setSampleRate(48000)
+        ->setUsage(oboe::Usage::Media)
+        ->setContentType(oboe::ContentType::Music)
+        ->setDataCallback(this)
+        ->setErrorCallback(this);
 
     oboe::Result result = builder.openStream(mOutputStream);
     if (result != oboe::Result::OK || !mOutputStream) {
@@ -210,27 +287,21 @@ bool AudioEngine::openOutputStream() {
 bool AudioEngine::openInputStream() {
     closeInputStream();
 
-    oboe::AudioStreamBuilder builder;
-    builder.setDirection(oboe::Direction::Input)
-           ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-           ->setSharingMode(oboe::SharingMode::Shared)
-           ->setFormat(oboe::AudioFormat::I16)
-           ->setInputPreset(oboe::InputPreset::Unprocessed)
-           ->setDataCallback(this)
-           ->setErrorCallback(this);
+    auto tryOpen = [this](oboe::InputPreset preset) {
+        oboe::AudioStreamBuilder builder;
+        builder.setDirection(oboe::Direction::Input)
+            ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+            ->setSharingMode(oboe::SharingMode::Shared)
+            ->setFormat(oboe::AudioFormat::I16)
+            ->setInputPreset(preset)
+            ->setDataCallback(this)
+            ->setErrorCallback(this);
+        oboe::Result r = builder.openStream(mInputStream);
+        return r == oboe::Result::OK && mInputStream;
+    };
 
-    oboe::Result result = builder.openStream(mInputStream);
-    if (result != oboe::Result::OK || !mInputStream) {
-        oboe::AudioStreamBuilder fallbackBuilder;
-        fallbackBuilder.setDirection(oboe::Direction::Input)
-                       ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-                       ->setSharingMode(oboe::SharingMode::Shared)
-                       ->setFormat(oboe::AudioFormat::I16)
-                       ->setInputPreset(oboe::InputPreset::Generic)
-                       ->setDataCallback(this)
-                       ->setErrorCallback(this);
-        result = fallbackBuilder.openStream(mInputStream);
-        if (result != oboe::Result::OK || !mInputStream) {
+    if (!tryOpen(oboe::InputPreset::Unprocessed)) {
+        if (!tryOpen(oboe::InputPreset::Generic)) {
             return false;
         }
     }
@@ -241,7 +312,7 @@ bool AudioEngine::openInputStream() {
     mMonWriteIdx.store(0);
     mMonReadIdx.store(0);
 
-    result = mInputStream->requestStart();
+    oboe::Result result = mInputStream->requestStart();
     return result == oboe::Result::OK;
 }
 
@@ -287,31 +358,19 @@ void AudioEngine::setOutputEnabled(bool enabled) {
     mOutputEnabled.store(enabled);
 }
 
+// Pode ser chamado de qualquer thread (UI, análise ou áudio):
+// só mexe em atômicos. O reset do DSP (filtros, acumuladores, flywheel) é
+// pedido por flag e executado dentro de feedBeatDetectorSample, que é onde
+// esse estado é usado.
 void AudioEngine::resetBeatDetector() {
     float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
-    mFlywheel.resetLiveState(curBpm);
     mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
-    gSyncAnchorBpm = curBpm;
-    gSmoothedSyncBpm = curBpm;
-
-    mDetLowBpf.reset();
-    mDetMidBpf.reset();
-    mDetHighBpf.reset();
-    mDetClockSec = 0.0;
-    mDetHopCounter = 0;
-    mDetLowSqAccum = 0.0f;
-    mDetMidSqAccum = 0.0f;
-    mDetHighSqAccum = 0.0f;
-    mDetLowMean = 0.0f;
-    mDetMidMean = 0.0f;
-    mDetHighMean = 0.0f;
-    mDetPrevFlux = 0.0f;
-    mDetFluxThreshold = 0.02f;
-    mDetLastOnsetSec = -10.0;
-    mOnsetCount = 0;
-    mOnsetWriteIdx = 0;
-    mCandidateBpm = 0.0f;
-    mCandidateStableHits = 0;
+    gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
+    gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
+    gLastDetSourceMode.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
+    gDetDspResetPending.store(true, std::memory_order_release);
 
     if (!mActiveBeatMap.load(std::memory_order_acquire)) {
         mDetectedBpm.store(0.0f, std::memory_order_relaxed);
@@ -346,7 +405,7 @@ void AudioEngine::beatAnalysisLoop() {
 }
 
 std::unique_ptr<AudioEngine::BeatMap> AudioEngine::buildBeatMapFromVsMap(
-        const stagereaper::VsBeatMap& vsMap) const {
+    const stagereaper::VsBeatMap& vsMap) const {
     if (!vsMap.valid || vsMap.beatSamples.size() < 4) return nullptr;
 
     auto map = std::make_unique<BeatMap>();
@@ -399,13 +458,18 @@ std::unique_ptr<AudioEngine::BeatMap> AudioEngine::buildBeatMapFromVsMap(
     return map;
 }
 
+// Sempre chamada com mBeatAnalysisMutex seguro (serializa mBeatMapVersions).
 void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately) {
     if (!map || map->beatFrames.size() < 4) return;
 
     const BeatMap* published = map.get();
+    if (mBeatMapVersions.size() >= 4) {
+        // Não destrói na hora: o callback pode ainda estar lendo o ponteiro.
+        retireBeatMap(std::shared_ptr<void>(std::move(mBeatMapVersions.front())));
+        mBeatMapVersions.erase(mBeatMapVersions.begin());
+    }
     mBeatMapVersions.push_back(std::move(map));
 
-    // Telemetria apenas informativa: nunca troca a figura rítmica (mSubdivision) automaticamente
     mDetectedBpm.store(published->bpm, std::memory_order_relaxed);
     mDetectedSubdivision.store(published->suggestedSubdivision, std::memory_order_relaxed);
     mDetectedTimeSigNumerator.store(published->primaryTimeSigNumerator, std::memory_order_relaxed);
@@ -421,23 +485,26 @@ void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmedia
 
     if (applyImmediately || autoSync) {
         mBpm.store(published->bpm, std::memory_order_relaxed);
-        gSyncAnchorBpm = published->bpm;
-        gSmoothedSyncBpm = published->bpm;
+        gSyncAnchorBpm.store(published->bpm, std::memory_order_relaxed);
+        gSmoothedSyncBpm.store(published->bpm, std::memory_order_relaxed);
+        DetSpinLock guard;
         mFlywheel.resetLiveState(published->bpm);
     }
 
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     mActiveBeatMap.store(published, std::memory_order_release);
 
     if (mMetronomePlaying.load(std::memory_order_relaxed) && mVsPlaying.load(std::memory_order_relaxed)) {
-        alignClickToVsPosition(mVsPlayheadFrame.load(std::memory_order_relaxed));
+        requestClick(kClickAlign);
     }
 }
 
 void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation) {
     constexpr double kSampleRate = 48000.0;
-    if (channels <= 0 || pcm.size() < static_cast<size_t>(channels * 48000 * 2)) return;
+    if (channels <= 0 || pcm.size() < static_cast<size_t>(channels) * 48000u * 2u) return;
 
     const size_t totalSamples = pcm.size();
     const int64_t frameCount = static_cast<int64_t>(totalSamples / static_cast<size_t>(channels));
@@ -484,7 +551,8 @@ std::string AudioEngine::exportVsBeatMapJson() const {
     oss << "  \"rhythmicConfidenceHigh\": " << (map->rhythmicConfidenceHigh ? "true" : "false") << ",\n";
     oss << "  \"ternaryGroup\": " << (map->ternaryGroup ? "true" : "false") << ",\n";
 
-    auto writeDoubleArr = [&](const char* name, const std::vector<double>& arr, bool trailingComma) {
+    // Um único template substitui os três lambdas idênticos (double/float/int).
+    auto writeArr = [&oss](const char* name, const auto& arr, bool trailingComma) {
         oss << "  \"" << name << "\": [";
         for (size_t i = 0; i < arr.size(); ++i) {
             if (i > 0) oss << ",";
@@ -493,31 +561,13 @@ std::string AudioEngine::exportVsBeatMapJson() const {
         oss << "]" << (trailingComma ? ",\n" : "\n");
     };
 
-    auto writeFloatArr = [&](const char* name, const std::vector<float>& arr, bool trailingComma) {
-        oss << "  \"" << name << "\": [";
-        for (size_t i = 0; i < arr.size(); ++i) {
-            if (i > 0) oss << ",";
-            oss << arr[i];
-        }
-        oss << "]" << (trailingComma ? ",\n" : "\n");
-    };
-
-    auto writeIntArr = [&](const char* name, const std::vector<int>& arr, bool trailingComma) {
-        oss << "  \"" << name << "\": [";
-        for (size_t i = 0; i < arr.size(); ++i) {
-            if (i > 0) oss << ",";
-            oss << arr[i];
-        }
-        oss << "]" << (trailingComma ? ",\n" : "\n");
-    };
-
-    writeDoubleArr("beatFrames", map->beatFrames, true);
-    writeFloatArr("localBpms", map->localBpms, true);
-    writeIntArr("barNumbers", map->barNumbers, true);
-    writeIntArr("beatInBars", map->beatInBars, true);
-    writeIntArr("timeSigNumerators", map->timeSigNumerators, true);
-    writeIntArr("timeSigDenominators", map->timeSigDenominators, true);
-    writeIntArr("localSubdivisions", map->localSubdivisions, false);
+    writeArr("beatFrames", map->beatFrames, true);
+    writeArr("localBpms", map->localBpms, true);
+    writeArr("barNumbers", map->barNumbers, true);
+    writeArr("beatInBars", map->beatInBars, true);
+    writeArr("timeSigNumerators", map->timeSigNumerators, true);
+    writeArr("timeSigDenominators", map->timeSigDenominators, true);
+    writeArr("localSubdivisions", map->localSubdivisions, false);
     oss << "}";
 
     return oss.str();
@@ -528,6 +578,8 @@ bool AudioEngine::importVsBeatMapJson(const std::string& jsonStr) {
 
     std::vector<double> beatFrames = extractJsonDoubleArray(jsonStr, "beatFrames");
     if (beatFrames.size() < 4) return false;
+    // lower_bound no callback exige frames em ordem crescente.
+    if (!std::is_sorted(beatFrames.begin(), beatFrames.end())) return false;
 
     stagereaper::VsBeatMap vsMap;
     vsMap.primaryBpm = clampf(static_cast<float>(extractJsonNumber(jsonStr, "primaryBpm", 120.0)), 45.0f, 240.0f);
@@ -599,6 +651,54 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         return;
     }
 
+    // Exclusão mútua entre callback de entrada, de saída e UI. Se ocupado, descarta a amostra.
+    DetTryLock guard;
+    if (!guard.ok) return;
+
+    // Reset de DSP pedido por outra thread: executado aqui, onde o estado é "dono".
+    if (gDetDspResetPending.exchange(false, std::memory_order_acquire)) {
+        mFlywheel.resetLiveState(clampf(gSyncAnchorBpm.load(std::memory_order_relaxed), 30.0f, 300.0f));
+        mDetLowBpf.reset();
+        mDetMidBpf.reset();
+        mDetHighBpf.reset();
+        mDetFilterSampleRate = 0.0f;
+        mDetClockSec = 0.0;
+        mDetHopCounter = 0;
+        mDetLowSqAccum = 0.0f;
+        mDetMidSqAccum = 0.0f;
+        mDetHighSqAccum = 0.0f;
+        mDetLowMean = 0.0f;
+        mDetMidMean = 0.0f;
+        mDetHighMean = 0.0f;
+        mDetPrevFlux = 0.0f;
+        mDetFluxThreshold = 0.02f;
+        mDetLastOnsetSec = -10.0;
+        mOnsetCount = 0;
+        mOnsetWriteIdx = 0;
+        mCandidateBpm = 0.0f;
+        mCandidateStableHits = 0;
+    }
+
+    const int sourceTag = isVsSource ? 1 : 2;
+    if (gLastDetSourceMode.exchange(sourceTag, std::memory_order_relaxed) != sourceTag) {
+        float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
+        mFlywheel.resetLiveState(curBpm);
+        gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
+        gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
+        mDetLowBpf.reset();
+        mDetMidBpf.reset();
+        mDetHighBpf.reset();
+        mDetHopCounter = 0;
+        mDetLowSqAccum = 0.0f;
+        mDetMidSqAccum = 0.0f;
+        mDetHighSqAccum = 0.0f;
+        mDetLowMean = 0.0f;
+        mDetMidMean = 0.0f;
+        mDetHighMean = 0.0f;
+        mDetPrevFlux = 0.0f;
+        mDetFluxThreshold = 0.02f;
+    }
+
     updateDetectorFilters(sampleRate);
 
     float lowS = mDetLowBpf.process(monoSample);
@@ -615,10 +715,13 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         focusedSample = 0.85f * highS + 0.15f * monoSample;
     }
 
-    // Alimenta o SmartBeatFlywheel em tempo real (zero alocacao de memoria, lock-free)
-    mFlywheel.processLiveMonoFrames(&focusedSample, 1);
+    const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
+    const bool hasActiveVsBeatMap = isVsSource && beatMap && beatMap->beatFrames.size() >= 4;
 
-    // Telemetria de transientes (pulso visual do detector)
+    if (!hasActiveVsBeatMap) {
+        mFlywheel.processLiveMonoFrames(&focusedSample, 1);
+    }
+
     mDetLowSqAccum += lowS * lowS;
     mDetMidSqAccum += midS * midS;
     mDetHighSqAccum += highS * highS;
@@ -675,37 +778,40 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     }
     mDetPrevFlux = totalFlux;
 
-    // Acompanha apenas oscilações naturais dentro da janela de +/- 12% do BPM âncora (anti-oitava)
+    if (hasActiveVsBeatMap) return;
+
     if (mFlywheel.isLiveLocked()) {
         float currentBpm = mBpm.load(std::memory_order_relaxed);
-        if (gSyncAnchorBpm <= 30.0f) {
-            gSyncAnchorBpm = currentBpm;
-            gSmoothedSyncBpm = currentBpm;
+        float anchorBpm = gSyncAnchorBpm.load(std::memory_order_relaxed);
+        if (anchorBpm <= 30.0f) {
+            anchorBpm = currentBpm;
+            gSyncAnchorBpm.store(anchorBpm, std::memory_order_relaxed);
+            gSmoothedSyncBpm.store(anchorBpm, std::memory_order_relaxed);
         }
 
         float rawFwBpm = clampf(mFlywheel.getLiveBpm(), 45.0f, 240.0f);
-        // Corrige automaticamente se o detector tentar dobrar (2x) ou dividir (0.5x) o tempo
-        if (rawFwBpm > gSyncAnchorBpm * 1.75f && rawFwBpm * 0.5f >= 45.0f) {
+        if (rawFwBpm > anchorBpm * 1.75f && rawFwBpm * 0.5f >= 45.0f) {
             rawFwBpm *= 0.5f;
-        } else if (rawFwBpm < gSyncAnchorBpm * 0.58f && rawFwBpm * 2.0f <= 240.0f) {
+        } else if (rawFwBpm < anchorBpm * 0.58f && rawFwBpm * 2.0f <= 240.0f) {
             rawFwBpm *= 2.0f;
         }
 
-        float minAllowed = std::max(30.0f, gSyncAnchorBpm * 0.88f);
-        float maxAllowed = std::min(300.0f, gSyncAnchorBpm * 1.12f);
+        float minAllowed = std::max(30.0f, anchorBpm * 0.88f);
+        float maxAllowed = std::min(300.0f, anchorBpm * 1.12f);
         float boundedBpm = clampf(rawFwBpm, minAllowed, maxAllowed);
 
-        if (gSmoothedSyncBpm <= 30.0f) gSmoothedSyncBpm = currentBpm;
-        gSmoothedSyncBpm = 0.88f * gSmoothedSyncBpm + 0.12f * boundedBpm;
-        float roundedBpm = std::round(gSmoothedSyncBpm * 10.0f) / 10.0f;
+        float prevSmooth = gSmoothedSyncBpm.load(std::memory_order_relaxed);
+        if (prevSmooth <= 30.0f) prevSmooth = currentBpm;
+        float nextSmooth = 0.96f * prevSmooth + 0.04f * boundedBpm;
+        gSmoothedSyncBpm.store(nextSmooth, std::memory_order_relaxed);
+
+        float roundedBpm = std::round(nextSmooth * 10.0f) / 10.0f;
         mDetectedBpm.store(roundedBpm, std::memory_order_relaxed);
 
-        const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
-        const bool usingBeatMap = isVsSource && beatMap && beatMap->beatFrames.size() >= 4;
-        if (!usingBeatMap && mAutoSyncBpmEnabled.load(std::memory_order_relaxed) && !mFlywheel.isCoasting()) {
+        if (mAutoSyncBpmEnabled.load(std::memory_order_relaxed) && !mFlywheel.isCoasting()) {
             float diff = roundedBpm - currentBpm;
             if (std::abs(diff) >= 0.2f) {
-                float stepBpm = clampf(diff, -1.5f, 1.5f);
+                float stepBpm = clampf(diff, -1.0f, 1.0f);
                 float nextBpm = std::round((currentBpm + stepBpm) * 10.0f) / 10.0f;
                 mBpm.store(nextBpm, std::memory_order_relaxed);
             }
@@ -725,25 +831,28 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
 }
 
 void AudioEngine::evaluateOnsetTempo() {
-    // Mantido por compatibilidade de assinatura; o calculo ao vivo e executado
-    // diretamente pelo SmartBeatFlywheel em feedBeatDetectorSample().
 }
 
+// Deve rodar SOMENTE na thread de áudio (escreve nos contadores do click).
+// Outras threads usam requestClick(kClickAlign).
 void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
     const double sr = static_cast<double>(std::max(8000, mOutputSampleRate.load()));
     const double rate = std::max(0.1, static_cast<double>(mVsPlaybackRate.load()));
     const int num = std::max(1, mTimeSigNumerator.load());
     const int den = (mTimeSigDenominator.load() == 8) ? 8 : 4;
-    const int activeSubdiv = std::max(1, mSubdivision.load());
+    const int activeSubdiv = std::max(1, std::min(4, mSubdivision.load()));
 
     const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
-    if (beatMap && !beatMap->beatFrames.empty()) {
+    if (beatMap && beatMap->beatFrames.size() >= 2) {
+        const int mapSize = static_cast<int>(beatMap->beatFrames.size());
         const auto it = std::lower_bound(beatMap->beatFrames.begin(), beatMap->beatFrames.end(), vsFrame48k);
         const int idx = static_cast<int>(it - beatMap->beatFrames.begin());
-        const int prevIdx = std::max(0, std::min(static_cast<int>(beatMap->beatFrames.size()) - 1, idx - 1));
+        const int prevIdx = std::max(0, std::min(mapSize - 1, idx - 1));
 
         mNextBeatMapIndex.store(idx, std::memory_order_release);
         mMapSubdivisionTick.store(0, std::memory_order_release);
+        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
 
         if (prevIdx < static_cast<int>(beatMap->barNumbers.size())) {
             mCurrentBarNumber.store(beatMap->barNumbers[static_cast<size_t>(prevIdx)], std::memory_order_relaxed);
@@ -757,29 +866,51 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
             mDetectedSubdivision.store(beatMap->localSubdivisions[static_cast<size_t>(prevIdx)], std::memory_order_relaxed);
         }
 
-        // Calcula o tempo atual dentro do compasso do usuário e a fase exata da figura única escolhida
-        const int beatInUserBar = (prevIdx % num) + 1;
-        mCurrentBeat.store((idx == 0 && vsFrame48k < beatMap->beatFrames[0] - 240.0) ? 0 : beatInUserBar, std::memory_order_relaxed);
+        const double beat0 = beatMap->beatFrames[0];
+        const double beat1 = beatMap->beatFrames[1];
+        const double firstSpan = std::max(1000.0, beat1 - beat0);
 
-        if (idx < static_cast<int>(beatMap->beatFrames.size())) {
-            const double prevBeat48k = (idx > 0) ? beatMap->beatFrames[static_cast<size_t>(idx - 1)] : 0.0;
-            const double nextBeat48k = beatMap->beatFrames[static_cast<size_t>(idx)];
-            const double span48k = std::max(1000.0, nextBeat48k - prevBeat48k);
-            const double progressInBeat = clampd((vsFrame48k - prevBeat48k) / span48k, 0.0, 0.9999);
+        if (vsFrame48k < beat0) {
+            const double beatsBefore0 = (beat0 - vsFrame48k) / firstSpan;
+            const double ticksBefore0 = beatsBefore0 * static_cast<double>(activeSubdiv);
+            const int ceilTicks = static_cast<int>(std::ceil(ticksBefore0));
+            const double fracToNextTick = static_cast<double>(ceilTicks) - ticksBefore0;
 
-            const double subPos = progressInBeat * static_cast<double>(activeSubdiv);
-            const int curSubTick = static_cast<int>(std::floor(subPos));
-            const double fracInTick = subPos - static_cast<double>(curSubTick);
+            int remMod = ceilTicks % activeSubdiv;
+            mClickSubCounter = (remMod == 0) ? 0 : (activeSubdiv - remMod);
+            mCurrentBeat.store(0, std::memory_order_relaxed);
 
-            const double totalBeatOutSamples = (span48k / 48000.0) * sr / rate;
-            const double samplesPerTick = totalBeatOutSamples / static_cast<double>(activeSubdiv);
-
-            mClickSubCounter = (curSubTick + 1) % activeSubdiv;
-            mClickSampleCounter = (1.0 - fracInTick) * samplesPerTick;
-        } else {
-            mClickSampleCounter = 0.0;
-            mClickSubCounter = 0;
+            const double samplesPerTick = ((firstSpan / 48000.0) * sr / rate) / static_cast<double>(activeSubdiv);
+            mClickSampleCounter = fracToNextTick * samplesPerTick;
+            return;
         }
+
+        const int beatInUserBar = (prevIdx % num) + 1;
+        mCurrentBeat.store(beatInUserBar, std::memory_order_relaxed);
+
+        double span48k = firstSpan;
+        double beatStart48k = beat0;
+        if (idx < mapSize) {
+            beatStart48k = beatMap->beatFrames[static_cast<size_t>(prevIdx)];
+            span48k = std::max(1000.0, beatMap->beatFrames[static_cast<size_t>(idx)] - beatStart48k);
+        } else {
+            const double lastSpan = std::max(1000.0, beatMap->beatFrames[static_cast<size_t>(mapSize - 1)] -
+                                                     beatMap->beatFrames[static_cast<size_t>(mapSize - 2)]);
+            span48k = lastSpan;
+            const double extraBeats = std::floor((vsFrame48k - beatMap->beatFrames[static_cast<size_t>(mapSize - 1)]) / lastSpan);
+            beatStart48k = beatMap->beatFrames[static_cast<size_t>(mapSize - 1)] + extraBeats * lastSpan;
+        }
+
+        const double progressInBeat = clampd((vsFrame48k - beatStart48k) / span48k, 0.0, 0.9999);
+        const double subPos = progressInBeat * static_cast<double>(activeSubdiv);
+        const int curSubTick = static_cast<int>(std::floor(subPos));
+        const double fracInTick = subPos - static_cast<double>(curSubTick);
+
+        const double totalBeatOutSamples = (span48k / 48000.0) * sr / rate;
+        const double samplesPerTick = totalBeatOutSamples / static_cast<double>(activeSubdiv);
+
+        mClickSubCounter = (curSubTick + 1) % activeSubdiv;
+        mClickSampleCounter = (1.0 - fracInTick) * samplesPerTick;
         return;
     }
 
@@ -815,27 +946,29 @@ void AudioEngine::setMetronomePlaying(bool playing) {
     if (playing && !wasPlaying) {
         mCountInBeatsRemaining.store(0);
         mCountInPrerollActive.store(false);
-        mClickSubCounter = 0;
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
+        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
         if (mVsPlaying.load() && mVsTotalFrames > 0) {
-            alignClickToVsPosition(mVsPlayheadFrame.load());
+            requestClick(kClickFullReset | kClickAlign);
         } else {
-            mClickSampleCounter = 0.0;
+            requestClick(kClickFullReset);
             mCurrentBeat.store(0);
         }
     } else if (!playing) {
         mCountInBeatsRemaining.store(0);
         mCountInPrerollActive.store(false);
         mCurrentBeat.store(0);
-        mClickSubCounter = 0;
-        mClickBeepRemaining = 0;
+        requestClick(kClickFullReset);
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
+        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     }
 }
 
 void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter) {
     const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
-    const bool hasMap = (beatMap && !beatMap->beatFrames.empty());
+    const bool hasMap = (beatMap && beatMap->beatFrames.size() >= 2);
 
     const int bar1Num = std::max(1, mTimeSigNumerator.load());
     const int bar1Den = (mTimeSigDenominator.load() == 8) ? 8 : 4;
@@ -844,24 +977,21 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
     mStartVsAfterCountIn.store(startVsAfter);
     mKeepClickAfterCountIn.store(keepClickAfter);
     mCountInBeatsRemaining.store(totalBeats);
-    mClickSampleCounter = 0.0;
-    mClickSubCounter = 0;
+    requestClick(kClickFullReset);
     mCurrentBeat.store(0);
-    mClickBeepRemaining = 0;
     mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
     mCountInPrerollActive.store(false);
     mCountInPrerollTargetFrame.store(0.0);
+    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
 
-    // Pre-rolamento exato ate beatFrames[0] (Compasso 1 do mapa)
     if (startVsAfter && hasMap && mVsTotalFrames > 0) {
         const double beat0Frame48k = std::max(0.0, beatMap->beatFrames[0]);
         double bar1BeatFrames48k = (60.0 / std::max(15.0, static_cast<double>(mBpm.load()))) *
                                    (4.0 / static_cast<double>(bar1Den)) * 48000.0;
-        if (beatMap->beatFrames.size() >= 2) {
-            const double span = beatMap->beatFrames[1] - beatMap->beatFrames[0];
-            if (span > 2000.0) {
-                bar1BeatFrames48k = span;
-            }
+        const double span = beatMap->beatFrames[1] - beatMap->beatFrames[0];
+        if (span > 2000.0) {
+            bar1BeatFrames48k = span;
         }
 
         const double countInSpan48k = static_cast<double>(totalBeats) * bar1BeatFrames48k;
@@ -870,10 +1000,12 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
 
         if (beat0Frame48k >= countInSpan48k) {
             const double startFrame = beat0Frame48k - countInSpan48k;
+            gPendingSeekFrame.store(startFrame, std::memory_order_release);
             mVsPlayheadFrame.store(startFrame, std::memory_order_relaxed);
             mNextBeatMapIndex.store(0, std::memory_order_relaxed);
             mVsPlaying.store(true, std::memory_order_relaxed);
         } else {
+            gPendingSeekFrame.store(0.0, std::memory_order_release);
             mVsPlayheadFrame.store(0.0, std::memory_order_relaxed);
             mNextBeatMapIndex.store(0, std::memory_order_relaxed);
             mVsPlaying.store(false, std::memory_order_relaxed);
@@ -886,28 +1018,33 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
 void AudioEngine::setBpm(float bpm) {
     float clamped = clampf(bpm, 30.0f, 300.0f);
     mBpm.store(clamped);
-    gSyncAnchorBpm = clamped;
-    gSmoothedSyncBpm = clamped;
+    gSyncAnchorBpm.store(clamped, std::memory_order_relaxed);
+    gSmoothedSyncBpm.store(clamped, std::memory_order_relaxed);
     if (!mAutoSyncBpmEnabled.load(std::memory_order_relaxed)) {
-        mFlywheel.forceLockBpm(clamped);
+        {
+            DetSpinLock guard;
+            mFlywheel.forceLockBpm(clamped);
+        }
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
     }
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
 void AudioEngine::setManualBpm(float bpm) {
-    // Desativa o Auto-Sync imediatamente e trava o BPM no volante
     mAutoSyncBpmEnabled.store(false, std::memory_order_release);
     float clamped = clampf(bpm, 30.0f, 300.0f);
     mBpm.store(clamped, std::memory_order_release);
-    gSyncAnchorBpm = clamped;
-    gSmoothedSyncBpm = clamped;
-    mFlywheel.forceLockBpm(clamped);
+    gSyncAnchorBpm.store(clamped, std::memory_order_relaxed);
+    gSmoothedSyncBpm.store(clamped, std::memory_order_relaxed);
+    {
+        DetSpinLock guard;
+        mFlywheel.forceLockBpm(clamped);
+    }
     mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
@@ -915,38 +1052,51 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
     bool wasEnabled = mAutoSyncBpmEnabled.exchange(enabled);
     if (enabled && !wasEnabled) {
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
+        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
         const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
         const int srcMode = mAutoSyncSource.load(std::memory_order_relaxed);
         if (srcMode != SYNC_SRC_INPUT && beatMap && beatMap->bpm >= 45.0f && beatMap->bpm <= 240.0f) {
             mBpm.store(beatMap->bpm);
-            gSyncAnchorBpm = beatMap->bpm;
-            gSmoothedSyncBpm = beatMap->bpm;
-            mFlywheel.resetLiveState(beatMap->bpm);
+            gSyncAnchorBpm.store(beatMap->bpm, std::memory_order_relaxed);
+            gSmoothedSyncBpm.store(beatMap->bpm, std::memory_order_relaxed);
+            {
+                DetSpinLock guard;
+                mFlywheel.resetLiveState(beatMap->bpm);
+            }
             if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-                alignClickToVsPosition(mVsPlayheadFrame.load());
+                requestClick(kClickAlign);
             }
             return;
         }
 
         float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
-        gSyncAnchorBpm = curBpm;
-        gSmoothedSyncBpm = curBpm;
+        gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
+        gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
 
+        DetSpinLock guard;
         if (mFlywheel.isLiveLocked()) {
             float fwBpm = clampf(mFlywheel.getLiveBpm(), 55.0f, 220.0f);
             if (std::abs(fwBpm - curBpm) <= curBpm * 0.12f) {
                 float rounded = std::round(fwBpm * 10.0f) / 10.0f;
                 mBpm.store(rounded);
-                gSmoothedSyncBpm = rounded;
+                gSmoothedSyncBpm.store(rounded, std::memory_order_relaxed);
             }
-            return;
         }
     } else if (!enabled && wasEnabled) {
         float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
-        gSyncAnchorBpm = curBpm;
-        gSmoothedSyncBpm = curBpm;
-        mFlywheel.forceLockBpm(curBpm);
+        gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
+        gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
+        {
+            DetSpinLock guard;
+            mFlywheel.forceLockBpm(curBpm);
+        }
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
+        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
+        if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
+            requestClick(kClickAlign);
+        }
     }
 }
 
@@ -972,7 +1122,7 @@ void AudioEngine::setTimeSignature(int numerator, int denominator) {
     mTimeSigNumerator.store(std::max(1, std::min(16, numerator)));
     mTimeSigDenominator.store(denominator == 8 ? 8 : 4);
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
@@ -983,9 +1133,9 @@ void AudioEngine::setManualTimeSignature(int numerator, int denominator) {
 
 void AudioEngine::setSubdivision(int subdivision) {
     mSubdivision.store(std::max(1, std::min(4, subdivision)));
-    mClickSubCounter = 0;
+    requestClick(kClickSubReset);
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
@@ -997,11 +1147,10 @@ void AudioEngine::setManualSubdivision(int subdivision) {
 void AudioEngine::clearManualRhythmOverrides() {
     mUserTimeSigOverride.store(false, std::memory_order_release);
     mUserSubdivOverride.store(false, std::memory_order_release);
-    // Restaura figura unica padrao (seminima 1x) ao limpar travas manuais
     mSubdivision.store(1, std::memory_order_relaxed);
-    mClickSubCounter = 0;
+    requestClick(kClickSubReset);
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
@@ -1018,16 +1167,28 @@ void AudioEngine::setClickRouting(int mode) {
 }
 
 void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int channels) {
+    const bool valid = interleavedData && numFrames > 0 && channels > 0;
+
+    // Cópia fora do mVsLock: o callback de áudio não fica sem VS durante o memcpy.
+    std::shared_ptr<std::vector<int16_t>> pcm;
+    if (valid) {
+        size_t totalSamples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
+        pcm = std::make_shared<std::vector<int16_t>>(interleavedData, interleavedData + totalSamples);
+    }
+
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
     mVsPlayheadFrame.store(0.0);
+    gPendingSeekFrame.store(0.0, std::memory_order_release);
     mCountInPrerollActive.store(false);
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
 
-    if (!interleavedData || numFrames <= 0 || channels <= 0) {
+    if (!valid) {
         mVsBuffer.reset();
         mVsTotalFrames = 0;
         mVsChannels = 2;
@@ -1039,8 +1200,6 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     }
     mVsChannels = channels;
     mVsTotalFrames = numFrames;
-    size_t totalSamples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
-    auto pcm = std::make_shared<std::vector<int16_t>>(interleavedData, interleavedData + totalSamples);
     mVsBuffer = pcm;
     {
         std::lock_guard<std::mutex> analysisLock(mBeatAnalysisMutex);
@@ -1056,12 +1215,15 @@ void AudioEngine::unloadVsTrack() {
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
     mVsPlayheadFrame.store(0.0);
+    gPendingSeekFrame.store(0.0, std::memory_order_release);
     mCountInPrerollActive.store(false);
     mVsBuffer.reset();
     mVsTotalFrames = 0;
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
     std::lock_guard<std::mutex> analysisLock(mBeatAnalysisMutex);
     ++mBeatAnalysisGeneration;
@@ -1086,12 +1248,12 @@ void AudioEngine::setVsPlaying(bool playing) {
             if (mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                 mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT) {
                 mBpm.store(map->bpm, std::memory_order_relaxed);
-                gSyncAnchorBpm = map->bpm;
-                gSmoothedSyncBpm = map->bpm;
+                gSyncAnchorBpm.store(map->bpm, std::memory_order_relaxed);
+                gSmoothedSyncBpm.store(map->bpm, std::memory_order_relaxed);
             }
         }
         if (mMetronomePlaying.load() && mCountInBeatsRemaining.load() <= 0) {
-            alignClickToVsPosition(mVsPlayheadFrame.load());
+            requestClick(kClickAlign);
         }
     } else if (!playing && wasPlaying) {
         mCountInPrerollActive.store(false);
@@ -1101,6 +1263,9 @@ void AudioEngine::setVsPlaying(bool playing) {
 
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
+    // O callback aplica o seek no início do próximo ciclo; assim ele não é
+    // sobrescrito pelo playhead local que o callback já estava avançando.
+    gPendingSeekFrame.store(targetFrame, std::memory_order_release);
     mVsPlayheadFrame.store(targetFrame);
     mCountInPrerollActive.store(false);
     resetBeatDetector();
@@ -1112,7 +1277,7 @@ void AudioEngine::seekVs(float positionSec) {
         mDetectedTernaryGroup.store(map->ternaryGroup, std::memory_order_relaxed);
     }
     if (mMetronomePlaying.load()) {
-        alignClickToVsPosition(targetFrame);
+        requestClick(kClickAlign);
     }
 }
 
@@ -1127,7 +1292,7 @@ void AudioEngine::setVsRouting(int mode) {
 void AudioEngine::setVsPlaybackRate(float rate) {
     mVsPlaybackRate.store(clampf(rate, 0.5f, 1.5f));
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
-        alignClickToVsPosition(mVsPlayheadFrame.load());
+        requestClick(kClickAlign);
     }
 }
 
@@ -1201,6 +1366,8 @@ void AudioEngine::playStartupRockRiff() {
 }
 
 void AudioEngine::startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo) {
+    // Para a gravação antes de mexer nos índices, para os callbacks não escreverem no meio do reset.
+    mIsRecording.store(false);
     mRecWriteIdx.store(0);
     mRecReadIdx.store(0);
     mOutBusWriteIdx.store(0);
@@ -1243,11 +1410,14 @@ void AudioEngine::pushRecordSamples(const int16_t* samples, int count) {
     mRecWriteIdx.store(writeIdx + toWrite, std::memory_order_release);
 }
 
+// Anéis SPSC: quando cheios, o produtor descarta o frame mais antigo.
+// Como produtor e consumidor podem mexer no índice de leitura ao mesmo tempo,
+// ambos usam compare_exchange (sem "perder" incrementos).
 void AudioEngine::pushOutBusFrame(float left, float right) {
     size_t w = mOutBusWriteIdx.load(std::memory_order_relaxed);
     size_t r = mOutBusReadIdx.load(std::memory_order_acquire);
     if ((w - r) >= kOutBusRingFrames) {
-        mOutBusReadIdx.store(r + 1, std::memory_order_release);
+        mOutBusReadIdx.compare_exchange_strong(r, r + 1, std::memory_order_acq_rel);
     }
     size_t slot = (w % kOutBusRingFrames) * 2;
     mOutBusRing[slot] = left;
@@ -1256,25 +1426,30 @@ void AudioEngine::pushOutBusFrame(float left, float right) {
 }
 
 bool AudioEngine::popOutBusFrame(float& outLeft, float& outRight) {
-    size_t w = mOutBusWriteIdx.load(std::memory_order_acquire);
-    size_t r = mOutBusReadIdx.load(std::memory_order_relaxed);
-    if (w == r) {
-        outLeft = 0.0f;
-        outRight = 0.0f;
-        return false;
+    for (;;) {
+        size_t w = mOutBusWriteIdx.load(std::memory_order_acquire);
+        size_t r = mOutBusReadIdx.load(std::memory_order_acquire);
+        if (w == r) {
+            outLeft = 0.0f;
+            outRight = 0.0f;
+            return false;
+        }
+        size_t slot = (r % kOutBusRingFrames) * 2;
+        float l = mOutBusRing[slot];
+        float rr = mOutBusRing[slot + 1];
+        if (mOutBusReadIdx.compare_exchange_weak(r, r + 1, std::memory_order_acq_rel)) {
+            outLeft = l;
+            outRight = rr;
+            return true;
+        }
     }
-    size_t slot = (r % kOutBusRingFrames) * 2;
-    outLeft = mOutBusRing[slot];
-    outRight = mOutBusRing[slot + 1];
-    mOutBusReadIdx.store(r + 1, std::memory_order_release);
-    return true;
 }
 
 void AudioEngine::pushMonitorFrame(float left, float right) {
     size_t w = mMonWriteIdx.load(std::memory_order_relaxed);
     size_t r = mMonReadIdx.load(std::memory_order_acquire);
     if ((w - r) >= kMonitorRingFrames) {
-        mMonReadIdx.store(r + 1, std::memory_order_release);
+        mMonReadIdx.compare_exchange_strong(r, r + 1, std::memory_order_acq_rel);
     }
     size_t slot = (w % kMonitorRingFrames) * 2;
     mMonitorRing[slot] = left;
@@ -1283,24 +1458,29 @@ void AudioEngine::pushMonitorFrame(float left, float right) {
 }
 
 bool AudioEngine::popMonitorFrame(float& outLeft, float& outRight) {
-    size_t w = mMonWriteIdx.load(std::memory_order_acquire);
-    size_t r = mMonReadIdx.load(std::memory_order_relaxed);
-    if (w == r) {
-        outLeft = 0.0f;
-        outRight = 0.0f;
-        return false;
+    for (;;) {
+        size_t w = mMonWriteIdx.load(std::memory_order_acquire);
+        size_t r = mMonReadIdx.load(std::memory_order_acquire);
+        if (w == r) {
+            outLeft = 0.0f;
+            outRight = 0.0f;
+            return false;
+        }
+        size_t slot = (r % kMonitorRingFrames) * 2;
+        float l = mMonitorRing[slot];
+        float rr = mMonitorRing[slot + 1];
+        if (mMonReadIdx.compare_exchange_weak(r, r + 1, std::memory_order_acq_rel)) {
+            outLeft = l;
+            outRight = rr;
+            return true;
+        }
     }
-    size_t slot = (r % kMonitorRingFrames) * 2;
-    outLeft = mMonitorRing[slot];
-    outRight = mMonitorRing[slot + 1];
-    mMonReadIdx.store(r + 1, std::memory_order_release);
-    return true;
 }
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(
-        oboe::AudioStream* audioStream,
-        void* audioData,
-        int32_t numFrames) {
+    oboe::AudioStream* audioStream,
+    void* audioData,
+    int32_t numFrames) {
     if (!audioStream || !audioData || numFrames <= 0) {
         return oboe::DataCallbackResult::Continue;
     }
@@ -1309,9 +1489,9 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         renderOutputFrames(static_cast<float*>(audioData), numFrames);
     } else {
         processInputFrames(
-                static_cast<const int16_t*>(audioData),
-                numFrames,
-                std::max(1, static_cast<int>(audioStream->getChannelCount())));
+            static_cast<const int16_t*>(audioData),
+            numFrames,
+            std::max(1, static_cast<int>(audioStream->getChannelCount())));
     }
     return oboe::DataCallbackResult::Continue;
 }
@@ -1325,11 +1505,29 @@ void AudioEngine::onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result
 void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     std::memset(outStereo, 0, sizeof(float) * static_cast<size_t>(numFrames) * 2);
 
+    // Aplica pedidos da UI aqui, na thread dona do estado do click/playhead.
+    {
+        const double pendingSeek = gPendingSeekFrame.exchange(-1.0, std::memory_order_acq_rel);
+        if (pendingSeek >= 0.0) {
+            mVsPlayheadFrame.store(pendingSeek, std::memory_order_relaxed);
+        }
+        const uint32_t clickReq = gClickRequests.exchange(0, std::memory_order_acq_rel);
+        if (clickReq & kClickFullReset) {
+            mClickSubCounter = 0;
+            mClickSampleCounter = 0.0;
+            mClickBeepRemaining = 0;
+        } else if (clickReq & kClickSubReset) {
+            mClickSubCounter = 0;
+        }
+        if (clickReq & kClickAlign) {
+            alignClickToVsPosition(mVsPlayheadFrame.load(std::memory_order_relaxed));
+        }
+    }
+
     const float sr = static_cast<float>(std::max(8000, mOutputSampleRate.load()));
     const bool outEnabled = mOutputEnabled.load();
     const float masterVol = outEnabled ? mMasterVolume.load() : 0.0f;
 
-    // Figura única e fórmula de compasso travadas durante todo o bloco (nunca misturam colcheia + semicolcheia)
     const int num = std::max(1, mTimeSigNumerator.load(std::memory_order_relaxed));
     const int den = (mTimeSigDenominator.load(std::memory_order_relaxed) == 8) ? 8 : 4;
     const int lockedSubdiv = std::max(1, std::min(4, mSubdivision.load(std::memory_order_relaxed)));
@@ -1361,7 +1559,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     std::unique_lock<std::mutex> vsLock(mVsLock, std::try_to_lock);
     double playhead = mVsPlayheadFrame.load();
 
-    // Consome micro-correção de fase suave (modo Ao Vivo) sem saltar batidas
     int64_t livePhaseNudge = mPendingPhaseNudgeSamples.exchange(0, std::memory_order_relaxed);
 
     int16_t directRecBuf[512];
@@ -1376,40 +1573,81 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         float isolatedClickL = 0.0f;
         float isolatedClickR = 0.0f;
 
-        // 1. Metrônomo contínuo com figura única e Auto-Sync apenas das oscilações de andamento
         if (mMetronomePlaying.load(std::memory_order_relaxed)) {
             const bool vsNow = mVsPlaying.load(std::memory_order_relaxed) && mVsTotalFrames > 0;
             const int countInRem = mCountInBeatsRemaining.load(std::memory_order_relaxed);
             const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
             const bool autoMapActive = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
-                    mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT &&
-                    beatMap && beatMap->beatFrames.size() >= 2;
-            const bool useMapCadence = autoMapActive && vsNow && countInRem <= 0;
+                                       mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT &&
+                                       beatMap && beatMap->beatFrames.size() >= 2;
+            const bool useMapMasterClock = autoMapActive && vsNow && countInRem <= 0;
 
             double effectiveBpm = (vsNow ? static_cast<double>(mBpm.load(std::memory_order_relaxed)) * vsRate
-                                       : static_cast<double>(mBpm.load(std::memory_order_relaxed)));
+                                         : static_cast<double>(mBpm.load(std::memory_order_relaxed)));
 
-            // Durante Count-In com BeatMap ativo, usa o intervalo do Compasso 1
             if (countInRem > 0 && beatMap && beatMap->beatFrames.size() >= 2) {
                 const double span48k = beatMap->beatFrames[1] - beatMap->beatFrames[0];
                 if (span48k > 2000.0) {
-                    const double bar1Bpm = clampd(
-                        (60.0 / (span48k / 48000.0)) * (4.0 / static_cast<double>(den)),
-                        30.0, 300.0);
+                    const double bar1Bpm = clampd(60.0 / (span48k / 48000.0), 30.0, 300.0);
                     effectiveBpm = bar1Bpm * static_cast<double>(vsRate);
                 }
             }
 
-            int beatIndex = mNextBeatMapIndex.load(std::memory_order_relaxed);
-            int curMapBeatIdx = 0;
-            if (useMapCadence) {
-                const int mapSize = static_cast<int>(beatMap->beatFrames.size());
-                while (beatIndex < mapSize && beatMap->beatFrames[static_cast<size_t>(beatIndex)] < playhead - 1.0) {
-                    ++beatIndex;
+            if (mCountInPrerollActive.load(std::memory_order_relaxed) &&
+                !vsNow && mStartVsAfterCountIn.load(std::memory_order_relaxed) && mVsTotalFrames > 0) {
+                const double samplesPerBeatCountIn = (60.0 / std::max(15.0, effectiveBpm)) * static_cast<double>(sr);
+                const double targetFrame0 = mCountInPrerollTargetFrame.load(std::memory_order_relaxed);
+                const double remOutSamples = (static_cast<double>(countInRem) * samplesPerBeatCountIn) +
+                                             std::max(0.0, mClickSampleCounter);
+                const double remVsFrames48k = (remOutSamples / static_cast<double>(sr)) * 48000.0 * static_cast<double>(vsRate);
+                if (remVsFrames48k <= targetFrame0) {
+                    playhead = std::max(0.0, targetFrame0 - remVsFrames48k);
+                    mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
+                    mVsPlaying.store(true, std::memory_order_relaxed);
                 }
-                curMapBeatIdx = std::max(0, std::min(mapSize - 1, beatIndex - 1));
+            }
 
-                // Atualiza apenas telemetria (compasso atual e sugestões informativas)
+            if (useMapMasterClock) {
+                const int mapSize = static_cast<int>(beatMap->beatFrames.size());
+                int beatIndex = mNextBeatMapIndex.load(std::memory_order_relaxed);
+                if (beatIndex < 0 || beatIndex > mapSize || playhead < gLastMapPlayhead.load(std::memory_order_relaxed) - 100.0) {
+                    const auto it = std::lower_bound(beatMap->beatFrames.begin(), beatMap->beatFrames.end(), playhead);
+                    beatIndex = static_cast<int>(it - beatMap->beatFrames.begin());
+                } else {
+                    while (beatIndex < mapSize && beatMap->beatFrames[static_cast<size_t>(beatIndex)] <= playhead) {
+                        ++beatIndex;
+                    }
+                }
+                gLastMapPlayhead.store(playhead, std::memory_order_relaxed);
+                mNextBeatMapIndex.store(beatIndex, std::memory_order_relaxed);
+
+                const double beat0 = beatMap->beatFrames[0];
+                const double beat1 = beatMap->beatFrames[1];
+                const double firstSpan = std::max(1000.0, beat1 - beat0);
+
+                double continuousBeatPos = 0.0;
+                double activeSpan48k = firstSpan;
+                int curMapBeatIdx = 0;
+
+                if (playhead < beat0) {
+                    continuousBeatPos = (playhead - beat0) / firstSpan;
+                    activeSpan48k = firstSpan;
+                    curMapBeatIdx = 0;
+                } else if (beatIndex < mapSize) {
+                    curMapBeatIdx = std::max(0, beatIndex - 1);
+                    const double startF = beatMap->beatFrames[static_cast<size_t>(curMapBeatIdx)];
+                    const double endF = beatMap->beatFrames[static_cast<size_t>(beatIndex)];
+                    activeSpan48k = std::max(1000.0, endF - startF);
+                    const double frac = clampd((playhead - startF) / activeSpan48k, 0.0, 0.999999);
+                    continuousBeatPos = static_cast<double>(curMapBeatIdx) + frac;
+                } else {
+                    curMapBeatIdx = mapSize - 1;
+                    const double lastStart = beatMap->beatFrames[static_cast<size_t>(mapSize - 2)];
+                    const double lastEnd = beatMap->beatFrames[static_cast<size_t>(mapSize - 1)];
+                    activeSpan48k = std::max(1000.0, lastEnd - lastStart);
+                    continuousBeatPos = static_cast<double>(mapSize - 1) + ((playhead - lastEnd) / activeSpan48k);
+                }
+
                 if (curMapBeatIdx < static_cast<int>(beatMap->barNumbers.size())) {
                     mCurrentBarNumber.store(beatMap->barNumbers[static_cast<size_t>(curMapBeatIdx)], std::memory_order_relaxed);
                 }
@@ -1422,133 +1660,119 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     mDetectedSubdivision.store(beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)], std::memory_order_relaxed);
                 }
 
-                // Sincroniza APENAS as oscilações suaves ao redor do BPM âncora (+/- 12%), usando o intervalo já concluído
-                const float anchorBpm = clampf(beatMap->bpm, 45.0f, 240.0f);
-                float targetOscBpm = anchorBpm;
-                if (curMapBeatIdx >= 1 && curMapBeatIdx < mapSize) {
-                    const double completedSpan48k = beatMap->beatFrames[static_cast<size_t>(curMapBeatIdx)] -
-                                                    beatMap->beatFrames[static_cast<size_t>(curMapBeatIdx - 1)];
-                    if (completedSpan48k > 1000.0) {
-                        float instBpm = static_cast<float>((60.0 / (completedSpan48k / 48000.0)) * (4.0 / static_cast<double>(den)));
-                        // Rejeita saltos de viradas/dobro/metade fora de +/- 12%
-                        if (std::abs(instBpm - anchorBpm) <= anchorBpm * 0.12f) {
-                            targetOscBpm = instBpm;
+                const int masterTick = static_cast<int>(std::floor(continuousBeatPos * static_cast<double>(lockedSubdiv) + 1e-6));
+                const int prevMasterTick = gLastMapMasterTick.load(std::memory_order_relaxed);
+
+                if (masterTick != prevMasterTick) {
+                    gLastMapMasterTick.store(masterTick, std::memory_order_relaxed);
+
+                    int subIndex = masterTick % lockedSubdiv;
+                    if (subIndex < 0) subIndex += lockedSubdiv;
+                    const bool mainBeat = (subIndex == 0);
+
+                    if (mainBeat) {
+                        const int beatIndexWhole = static_cast<int>(std::floor(continuousBeatPos + 1e-6));
+                        int beatInBar = ((beatIndexWhole % num) + num) % num + 1;
+                        mCurrentBeat.store(beatInBar, std::memory_order_relaxed);
+
+                        const bool accented = (beatInBar == 1) && accentFirst;
+                        mClickFreq = accented ? 1500.0f : 1000.0f;
+                        mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
+
+                        const float anchorBpm = clampf(beatMap->bpm, 45.0f, 240.0f);
+                        float instBpm = static_cast<float>(60.0 / (activeSpan48k / 48000.0));
+                        if (std::abs(instBpm - anchorBpm) > anchorBpm * 0.12f) {
+                            instBpm = anchorBpm;
                         }
+                        float prevSmooth = gSmoothedSyncBpm.load(std::memory_order_relaxed);
+                        if (prevSmooth <= 30.0f) prevSmooth = anchorBpm;
+                        float nextSmooth = 0.80f * prevSmooth + 0.20f * instBpm;
+                        gSmoothedSyncBpm.store(nextSmooth, std::memory_order_relaxed);
+                        float roundedOscBpm = std::round(nextSmooth * 10.0f) / 10.0f;
+                        mBpm.store(roundedOscBpm, std::memory_order_relaxed);
+                        mDetectedBpm.store(roundedOscBpm, std::memory_order_relaxed);
+                    } else {
+                        mClickFreq = 780.0f;
+                        mClickBeepTotal = static_cast<int>(sr * 0.020f);
                     }
-                }
-                if (gSmoothedSyncBpm <= 30.0f) gSmoothedSyncBpm = anchorBpm;
-                gSmoothedSyncBpm = 0.92f * gSmoothedSyncBpm + 0.08f * targetOscBpm;
-                const float roundedOscBpm = std::round(gSmoothedSyncBpm * 10.0f) / 10.0f;
-                mBpm.store(roundedOscBpm, std::memory_order_relaxed);
-                mDetectedBpm.store(roundedOscBpm, std::memory_order_relaxed);
-                effectiveBpm = static_cast<double>(roundedOscBpm) * static_cast<double>(vsRate);
 
-                mNextBeatMapIndex.store(beatIndex, std::memory_order_relaxed);
-            }
-
-            const int activeSubdiv = (countInRem > 0) ? 1 : lockedSubdiv;
-            const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) *
-                    (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
-            const double samplesPerTick = samplesPerBeat / static_cast<double>(activeSubdiv);
-
-            // Pré-rolamento de anacruse: dispara o VS no instante exato para cravar beatFrames[0]
-            if (countInRem > 0 && mCountInPrerollActive.load(std::memory_order_relaxed) &&
-                !vsNow && mStartVsAfterCountIn.load(std::memory_order_relaxed) && mVsTotalFrames > 0) {
-                const double targetFrame0 = mCountInPrerollTargetFrame.load(std::memory_order_relaxed);
-                const double remOutSamples = (static_cast<double>(countInRem - 1) * samplesPerBeat) +
-                                             std::max(0.0, mClickSampleCounter);
-                const double remVsFrames48k = (remOutSamples / static_cast<double>(sr)) * 48000.0 * static_cast<double>(vsRate);
-                if (remVsFrames48k <= targetFrame0) {
-                    playhead = std::max(0.0, targetFrame0 - remVsFrames48k);
-                    mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
-                    mVsPlaying.store(true, std::memory_order_relaxed);
-                }
-            }
-
-            if (livePhaseNudge != 0 && !vsNow && countInRem <= 0) {
-                const double maxNudge = samplesPerTick * 0.15;
-                const double applied = clampd(static_cast<double>(livePhaseNudge), -maxNudge, maxNudge);
-                mClickSampleCounter += applied;
-                livePhaseNudge = 0;
-            }
-
-            if (mClickSampleCounter <= 0.0) {
-                if (countInRem > 0) {
-                    const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
-                    mCurrentBeat.store(nextBeat, std::memory_order_relaxed);
-                    mCountInBeatsRemaining.store(countInRem - 1, std::memory_order_relaxed);
-                    const bool accented = (nextBeat == 1) && accentFirst;
-                    mClickFreq = accented ? 1500.0f : 1000.0f;
-                    mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
                     mClickBeepRemaining = mClickBeepTotal;
                     mClickPhase = 0.0f;
-                    mClickSampleCounter += samplesPerBeat;
-                } else {
-                    const bool prerollWasActive = mCountInPrerollActive.exchange(false, std::memory_order_relaxed);
-                    if (mStartVsAfterCountIn.exchange(false)) {
-                        if (prerollWasActive && beatMap && !beatMap->beatFrames.empty()) {
-                            playhead = beatMap->beatFrames[0];
-                            mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
-                            mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-                            beatIndex = 0;
-                        }
-                        mVsPlaying.store(true, std::memory_order_relaxed);
-                        if (!mKeepClickAfterCountIn.load()) {
-                            mMetronomePlaying.store(false);
-                            mCurrentBeat.store(0);
-                            mClickSubCounter = 0;
-                            mClickBeepRemaining = 0;
-                        }
-                    }
-                    if (mMetronomePlaying.load()) {
-                        const bool mainBeat = (mClickSubCounter == 0);
-                        if (mainBeat) {
-                            const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
-                            mCurrentBeat.store(nextBeat, std::memory_order_relaxed);
-                            const bool accented = (nextBeat == 1) && accentFirst;
-                            mClickFreq = accented ? 1500.0f : 1000.0f;
-                            mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
-                        } else {
-                            mClickFreq = 780.0f;
-                            mClickBeepTotal = static_cast<int>(sr * 0.020f);
-                        }
+                    mClickSubCounter = (subIndex + 1) % lockedSubdiv;
+                }
+            } else {
+                const int activeSubdiv = (countInRem > 0) ? 1 : lockedSubdiv;
+                const BeatMap* mapForUnit = mActiveBeatMap.load(std::memory_order_acquire);
+                const bool useQuarterUnit = (vsNow && mapForUnit && mapForUnit->beatFrames.size() >= 2);
+                const double beatUnitFactor = useQuarterUnit ? 1.0 : (4.0 / static_cast<double>(den));
+
+                const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * beatUnitFactor * static_cast<double>(sr);
+                const double samplesPerTick = samplesPerBeat / static_cast<double>(activeSubdiv);
+
+                if (livePhaseNudge != 0 && !vsNow && countInRem <= 0) {
+                    const double maxNudge = samplesPerTick * 0.15;
+                    const double applied = clampd(static_cast<double>(livePhaseNudge), -maxNudge, maxNudge);
+                    mClickSampleCounter += applied;
+                    livePhaseNudge = 0;
+                }
+
+                if (mClickSampleCounter <= 0.0) {
+                    if (countInRem > 0) {
+                        const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
+                        mCurrentBeat.store(nextBeat, std::memory_order_relaxed);
+                        mCountInBeatsRemaining.store(countInRem - 1, std::memory_order_relaxed);
+                        const bool accented = (nextBeat == 1) && accentFirst;
+                        mClickFreq = accented ? 1500.0f : 1000.0f;
+                        mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
                         mClickBeepRemaining = mClickBeepTotal;
                         mClickPhase = 0.0f;
-                        mClickSubCounter = (mClickSubCounter + 1) % activeSubdiv;
-
-                        // Micro-correção proporcional de fase (PLL suave) na cabeça do tempo:
-                        // mantém o tempo 1 cravado nas oscilações do VS sem nunca duplicar ou pular clique
-                        double phaseCorrectionOut = 0.0;
-                        if (useMapCadence && mainBeat && !beatMap->beatFrames.empty()) {
-                            const int mapSize = static_cast<int>(beatMap->beatFrames.size());
-                            const double prevFrame = beatMap->beatFrames[static_cast<size_t>(curMapBeatIdx)];
-                            const double nextFrame = (beatIndex < mapSize)
-                                    ? beatMap->beatFrames[static_cast<size_t>(beatIndex)]
-                                    : prevFrame;
-                            const double errPrev48k = playhead - prevFrame;
-                            const double errNext48k = playhead - nextFrame;
-                            const double closestErr48k = (std::abs(errNext48k) < std::abs(errPrev48k))
-                                    ? errNext48k
-                                    : errPrev48k;
-                            const double errOutSamples = (closestErr48k / 48000.0) *
-                                    static_cast<double>(sr) / std::max(0.1, static_cast<double>(vsRate));
-                            if (std::abs(errOutSamples) < samplesPerBeat * 0.45) {
-                                const double maxStep = samplesPerTick * 0.18;
-                                phaseCorrectionOut = clampd(-errOutSamples * 0.35, -maxStep, maxStep);
+                        mClickSampleCounter += samplesPerBeat;
+                    } else {
+                        const bool prerollWasActive = mCountInPrerollActive.exchange(false, std::memory_order_relaxed);
+                        if (mStartVsAfterCountIn.exchange(false)) {
+                            if (prerollWasActive && beatMap && !beatMap->beatFrames.empty()) {
+                                playhead = beatMap->beatFrames[0];
+                                mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
+                                mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+                            }
+                            mVsPlaying.store(true, std::memory_order_relaxed);
+                            gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+                            gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
+                            if (!mKeepClickAfterCountIn.load()) {
+                                mMetronomePlaying.store(false);
+                                mCurrentBeat.store(0);
+                                mClickSubCounter = 0;
+                                mClickBeepRemaining = 0;
                             }
                         }
-
-                        mClickSampleCounter += samplesPerTick + phaseCorrectionOut;
+                        if (mMetronomePlaying.load()) {
+                            const bool mainBeat = (mClickSubCounter == 0);
+                            if (mainBeat) {
+                                const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
+                                mCurrentBeat.store(nextBeat, std::memory_order_relaxed);
+                                const bool accented = (nextBeat == 1) && accentFirst;
+                                mClickFreq = accented ? 1500.0f : 1000.0f;
+                                mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
+                            } else {
+                                mClickFreq = 780.0f;
+                                mClickBeepTotal = static_cast<int>(sr * 0.020f);
+                            }
+                            mClickBeepRemaining = mClickBeepTotal;
+                            mClickPhase = 0.0f;
+                            mClickSubCounter = (mClickSubCounter + 1) % activeSubdiv;
+                            mClickSampleCounter += samplesPerTick;
+                        }
                     }
                 }
+                mClickSampleCounter -= 1.0;
             }
-            mClickSampleCounter -= 1.0;
 
             if (mClickBeepRemaining > 0) {
+                const int visualSubdiv = (countInRem > 0) ? 1 : lockedSubdiv;
                 const float progress = 1.0f - (static_cast<float>(mClickBeepRemaining) /
-                        static_cast<float>(std::max(1, mClickBeepTotal)));
+                                               static_cast<float>(std::max(1, mClickBeepTotal)));
                 const float env = std::exp(-progress * 5.5f);
-                const float subGain = (mClickSubCounter == 1 || activeSubdiv == 1) ? 0.75f : 0.45f;
+                const float subGain = (mClickSubCounter == 1 || visualSubdiv == 1) ? 0.75f : 0.45f;
                 const float clickSample = std::sin(mClickPhase) * env * clickVol * subGain;
                 mClickPhase += (kTwoPi * mClickFreq) / sr;
                 if (mClickPhase > kTwoPi) mClickPhase -= kTwoPi;
@@ -1568,13 +1792,12 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
-        // 2. Reprodução do VS
         const bool hasVsData = vsLock.owns_lock() && mVsPlaying.load() && mVsTotalFrames > 0 && mVsBuffer && !mVsBuffer->empty();
         if (hasVsData) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
                 if (mMetronomePlaying.load()) {
-                    alignClickToVsPosition(playhead);
+                    alignClickToVsPosition(playhead);  // já estamos na thread de áudio
                 }
             }
             if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
@@ -1588,25 +1811,22 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     mClickBeepRemaining = 0;
                 }
             } else {
-                int idx0 = static_cast<int>(playhead);
-                int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
-                float frac = static_cast<float>(playhead - static_cast<double>(idx0));
+                const size_t ch = static_cast<size_t>(std::max(1, mVsChannels));
+                const std::vector<int16_t>& buf = *mVsBuffer;
+                const int idx0 = static_cast<int>(playhead);
+                const int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
+                const float frac = static_cast<float>(playhead - static_cast<double>(idx0));
+                const size_t i0 = static_cast<size_t>(idx0) * ch;
+                const size_t i1 = static_cast<size_t>(idx1) * ch;
 
-                float rawL = 0.0f, rawR = 0.0f;
-                if (mVsChannels == 1) {
-                    float v0 = (*mVsBuffer)[static_cast<size_t>(idx0)] / 32768.0f;
-                    float v1 = (*mVsBuffer)[static_cast<size_t>(idx1)] / 32768.0f;
-                    rawL = rawR = v0 + (v1 - v0) * frac;
-                } else {
-                    float l0 = (*mVsBuffer)[static_cast<size_t>(idx0 * 2)] / 32768.0f;
-                    float l1 = (*mVsBuffer)[static_cast<size_t>(idx1 * 2)] / 32768.0f;
-                    float r0 = (*mVsBuffer)[static_cast<size_t>(idx0 * 2 + 1)] / 32768.0f;
-                    float r1 = (*mVsBuffer)[static_cast<size_t>(idx1 * 2 + 1)] / 32768.0f;
-                    rawL = l0 + (l1 - l0) * frac;
-                    rawR = r0 + (r1 - r0) * frac;
-                }
+                // Suporta qualquer número de canais (usa os dois primeiros como L/R).
+                const float l0 = buf[i0] / 32768.0f;
+                const float l1 = buf[i1] / 32768.0f;
+                const float r0 = (ch > 1) ? buf[i0 + 1] / 32768.0f : l0;
+                const float r1 = (ch > 1) ? buf[i1 + 1] / 32768.0f : l1;
+                const float rawL = l0 + (l1 - l0) * frac;
+                const float rawR = r0 + (r1 - r0) * frac;
 
-                // Alimenta o detector espectral e o pulso visual também durante a reprodução do VS
                 feedBeatDetectorSample(0.5f * (rawL + rawR), sr, true);
 
                 float sL = rawL * vsVol;
@@ -1635,7 +1855,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
-        // 3. Monitoração direta da entrada
         if (monitorOn) {
             float monL = 0.0f, monR = 0.0f;
             if (popMonitorFrame(monL, monR)) {
@@ -1644,7 +1863,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
-        // 4. Tom de referência do afinador
         int refRem = mRefToneSamplesRemaining.load();
         if (refRem > 0) {
             float refSample = std::sin(mRefTonePhase) * 0.35f;
@@ -1655,7 +1873,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mixR += refSample;
         }
 
-        // 5. Vinheta Rock de Abertura
         int riffRem = mStartupRiffSamplesRemaining.load();
         if (riffRem > 0) {
             float elapsed = 1.0f - (static_cast<float>(riffRem) / static_cast<float>(mStartupRiffTotalSamples));
@@ -1685,7 +1902,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mixR += driven * 1.00f + kick;
         }
 
-        // 6. Alimenta barramento de gravação
         if (recording) {
             float busL = (recVs ? isolatedVsL : 0.0f) + (recClick ? isolatedClickL : 0.0f);
             float busR = (recVs ? isolatedVsR : 0.0f) + (recClick ? isolatedClickR : 0.0f);
@@ -1833,7 +2049,7 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
 
         if (compOn) {
             mCompEnv = 0.995f * mCompEnv + 0.005f * peak;
-            constexpr float thresh = 0.251f; // -12 dBFS
+            constexpr float thresh = 0.251f;  // -12 dBFS
             if (mCompEnv > thresh) {
                 float overDb = 20.0f * std::log10(mCompEnv / thresh);
                 float grDb = overDb * (1.0f - (1.0f / 3.0f));
@@ -1845,7 +2061,7 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
         }
 
         if (limiterOn) {
-            constexpr float ceilLin = 0.841f; // -1.5 dBFS
+            constexpr float ceilLin = 0.841f;  // -1.5 dBFS
             inL = clampf(inL, -ceilLin, ceilLin);
             inR = clampf(inR, -ceilLin, ceilLin);
         }
@@ -1893,34 +2109,56 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     mInputLevelDb.store(clampf(levelDb, -96.0f, 0.0f));
     mCompressorGrDb.store(maxGrDb);
 
+    // Detecção de pitch (autocorrelação normalizada), agora:
+    //  - limitada a ~50 análises/s (antes rodava em todo callback);
+    //  - sobre as amostras MAIS RECENTES da janela;
+    //  - com janela linearizada (sem módulo no laço interno) e normA calculado uma vez.
+    static thread_local int pitchFramesSinceRun = 0;
+    pitchFramesSinceRun += numFrames;
+
     if (levelDb > -48.0f) {
-        int sr = std::max(8000, mInputSampleRate.load());
-        int minLag = sr / 1000;
-        int maxLag = std::min(static_cast<int>(kPitchBufferSize / 2), sr / 45);
-        float bestCorr = 0.0f;
-        int bestLag = 0;
+        const int sr = std::max(8000, mInputSampleRate.load());
+        if (pitchFramesSinceRun >= sr / 50) {
+            pitchFramesSinceRun = 0;
 
-        for (int lag = minLag; lag < maxLag; ++lag) {
-            float corr = 0.0f;
+            const int minLag = sr / 1000;
+            const int maxLag = std::min(static_cast<int>(kPitchBufferSize / 2), sr / 45);
+            const int span = 2 * maxLag;
+
+            float win[kPitchBufferSize];
+            const size_t base = (static_cast<size_t>(mPitchWritePos) + kPitchBufferSize -
+                                 static_cast<size_t>(span)) % kPitchBufferSize;
+            for (int k = 0; k < span; ++k) {
+                win[k] = mPitchWindow[(base + static_cast<size_t>(k)) % kPitchBufferSize];
+            }
+
             float normA = 0.0f;
-            float normB = 0.0f;
             for (int j = 0; j < maxLag; j += 2) {
-                float a = mPitchWindow[(mPitchWritePos + j) % kPitchBufferSize];
-                float b = mPitchWindow[(mPitchWritePos + j + lag) % kPitchBufferSize];
-                corr += a * b;
-                normA += a * a;
-                normB += b * b;
+                normA += win[j] * win[j];
             }
-            float denom = std::sqrt(normA * normB) + 1e-9f;
-            float nCorr = corr / denom;
-            if (nCorr > bestCorr) {
-                bestCorr = nCorr;
-                bestLag = lag;
-            }
-        }
 
-        if (bestCorr > 0.72f && bestLag > 0) {
-            mDetectedPitchHz.store(static_cast<float>(sr) / static_cast<float>(bestLag));
+            float bestCorr = 0.0f;
+            int bestLag = 0;
+
+            for (int lag = minLag; lag < maxLag; ++lag) {
+                float corr = 0.0f;
+                float normB = 0.0f;
+                for (int j = 0; j < maxLag; j += 2) {
+                    const float b = win[j + lag];
+                    corr += win[j] * b;
+                    normB += b * b;
+                }
+                float denom = std::sqrt(normA * normB) + 1e-9f;
+                float nCorr = corr / denom;
+                if (nCorr > bestCorr) {
+                    bestCorr = nCorr;
+                    bestLag = lag;
+                }
+            }
+
+            if (bestCorr > 0.72f && bestLag > 0) {
+                mDetectedPitchHz.store(static_cast<float>(sr) / static_cast<float>(bestLag));
+            }
         }
     } else {
         mDetectedPitchHz.store(0.0f);
