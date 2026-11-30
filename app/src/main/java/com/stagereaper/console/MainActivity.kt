@@ -1619,9 +1619,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
                             onToggleAutoSyncBpm = {
                                 val next = !autoSyncBpmEnabled
-                                if (next && !inputEnabled) {
-                                    requestEnableInputSafe()
-                                }
+                                // Auto-Sync do VS não deve ligar nem solicitar permissão do microfone.
+                                // O mic continua sendo ativado explicitamente pelo afinador/gravação/controle de entrada.
                                 if (NativeAudioBridge.isLoaded) {
                                     if (next) {
                                         NativeAudioBridge.resetBeatDetector()
@@ -1630,7 +1629,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 }
                                 autoSyncBpmEnabled = next
                                 statusToastBanner = if (next) {
-                                    "Auto-Sync BPM ativado (escutando pulso da banda/VS)"
+                                    "Auto-Sync BPM ativado (sem ativar o microfone)"
                                 } else {
                                     "Auto-Sync BPM desativado (tempo manual)"
                                 }
