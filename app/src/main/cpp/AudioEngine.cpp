@@ -1,7 +1,10 @@
 #include "AudioEngine.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <utility>
 
 namespace {
@@ -29,6 +32,90 @@ namespace {
         b2 = -alpha / a0;
         a1 = (-2.0f * cosw0) / a0;
         a2 = (1.0f - alpha) / a0;
+    }
+
+    // Utilitarios JSON leves e sem excecoes para .beatmap.json
+    size_t findJsonKeyValuePos(const std::string& json, const std::string& key) {
+        const std::string needle = "\"" + key + "\"";
+        size_t pos = json.find(needle);
+        if (pos == std::string::npos) return std::string::npos;
+        pos = json.find(':', pos + needle.size());
+        if (pos == std::string::npos) return std::string::npos;
+        ++pos;
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\n' || json[pos] == '\r')) {
+            ++pos;
+        }
+        return (pos < json.size()) ? pos : std::string::npos;
+    }
+
+    double extractJsonNumber(const std::string& json, const std::string& key, double defaultVal) {
+        size_t pos = findJsonKeyValuePos(json, key);
+        if (pos == std::string::npos) return defaultVal;
+        const char* start = json.c_str() + pos;
+        char* endPtr = nullptr;
+        double val = std::strtod(start, &endPtr);
+        if (endPtr == start || !std::isfinite(val)) return defaultVal;
+        return val;
+    }
+
+    bool extractJsonBool(const std::string& json, const std::string& key, bool defaultVal) {
+        size_t pos = findJsonKeyValuePos(json, key);
+        if (pos == std::string::npos) return defaultVal;
+        if (json.compare(pos, 4, "true") == 0) return true;
+        if (json.compare(pos, 5, "false") == 0) return false;
+        return defaultVal;
+    }
+
+    std::vector<double> extractJsonDoubleArray(const std::string& json, const std::string& key) {
+        std::vector<double> out;
+        size_t pos = findJsonKeyValuePos(json, key);
+        if (pos == std::string::npos || json[pos] != '[') return out;
+        size_t closePos = json.find(']', pos + 1);
+        if (closePos == std::string::npos) return out;
+
+        const char* ptr = json.c_str() + pos + 1;
+        const char* endLimit = json.c_str() + closePos;
+        while (ptr < endLimit) {
+            while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
+                ++ptr;
+            }
+            if (ptr >= endLimit) break;
+            char* nextPtr = nullptr;
+            double v = std::strtod(ptr, &nextPtr);
+            if (nextPtr == ptr) {
+                ++ptr;
+            } else {
+                if (std::isfinite(v)) out.push_back(v);
+                ptr = nextPtr;
+            }
+        }
+        return out;
+    }
+
+    std::vector<int> extractJsonIntArray(const std::string& json, const std::string& key) {
+        std::vector<int> out;
+        size_t pos = findJsonKeyValuePos(json, key);
+        if (pos == std::string::npos || json[pos] != '[') return out;
+        size_t closePos = json.find(']', pos + 1);
+        if (closePos == std::string::npos) return out;
+
+        const char* ptr = json.c_str() + pos + 1;
+        const char* endLimit = json.c_str() + closePos;
+        while (ptr < endLimit) {
+            while (ptr < endLimit && (*ptr == ' ' || *ptr == '\t' || *ptr == '\n' || *ptr == '\r' || *ptr == ',')) {
+                ++ptr;
+            }
+            if (ptr >= endLimit) break;
+            char* nextPtr = nullptr;
+            long v = std::strtol(ptr, &nextPtr, 10);
+            if (nextPtr == ptr) {
+                ++ptr;
+            } else {
+                out.push_back(static_cast<int>(v));
+                ptr = nextPtr;
+            }
+        }
+        return out;
     }
 }
 
@@ -69,6 +156,7 @@ void AudioEngine::stopEngine() {
     std::lock_guard<std::mutex> lock(mStreamLock);
     mIsRecording.store(false);
     mCountInBeatsRemaining.store(0);
+    mCountInPrerollActive.store(false);
     closeInputStream();
     closeOutputStream();
 }
@@ -212,9 +300,18 @@ void AudioEngine::resetBeatDetector() {
     mOnsetWriteIdx = 0;
     mCandidateBpm = 0.0f;
     mCandidateStableHits = 0;
-    mDetectedBpm.store(0.0f, std::memory_order_relaxed);
-    mDetectedSubdivision.store(1, std::memory_order_relaxed);
-    mDetectedTernaryGroup.store(false, std::memory_order_relaxed);
+
+    if (!mActiveBeatMap.load(std::memory_order_acquire)) {
+        mDetectedBpm.store(0.0f, std::memory_order_relaxed);
+        mDetectedSubdivision.store(1, std::memory_order_relaxed);
+        mDetectedTimeSigNumerator.store(4, std::memory_order_relaxed);
+        mDetectedTimeSigDenominator.store(4, std::memory_order_relaxed);
+        mCurrentBarNumber.store(1, std::memory_order_relaxed);
+        mMapHasMeterChanges.store(false, std::memory_order_relaxed);
+        mMapHasSubdivisionChanges.store(false, std::memory_order_relaxed);
+        mMapRhythmicConfidenceHigh.store(true, std::memory_order_relaxed);
+        mDetectedTernaryGroup.store(false, std::memory_order_relaxed);
+    }
     mDetectedBeatCounter.store(0, std::memory_order_relaxed);
 }
 
@@ -236,9 +333,105 @@ void AudioEngine::beatAnalysisLoop() {
     }
 }
 
+std::unique_ptr<AudioEngine::BeatMap> AudioEngine::buildBeatMapFromVsMap(
+        const stagereaper::VsBeatMap& vsMap) const {
+    if (!vsMap.valid || vsMap.beatSamples.size() < 4) return nullptr;
+
+    auto map = std::make_unique<BeatMap>();
+    map->bpm = clampf(vsMap.primaryBpm, 45.0f, 240.0f);
+    map->suggestedSubdivision = std::max(1, std::min(4, vsMap.detectedSubdivision));
+    map->primaryTimeSigNumerator = std::max(1, std::min(16, vsMap.primaryTimeSigNumerator));
+    map->primaryTimeSigDenominator = (vsMap.primaryTimeSigDenominator == 8) ? 8 : 4;
+    map->hasMeterChanges = vsMap.hasMeterChanges;
+    map->hasSubdivisionChanges = vsMap.hasSubdivisionChanges;
+    map->rhythmicConfidenceHigh = vsMap.rhythmicConfidenceHigh;
+    map->ternaryGroup = (map->primaryTimeSigDenominator == 8 && map->primaryTimeSigNumerator == 6) ||
+                        (map->suggestedSubdivision == 3);
+
+    const size_t n = vsMap.beatSamples.size();
+    map->beatFrames.reserve(n);
+    for (int64_t s : vsMap.beatSamples) {
+        map->beatFrames.push_back(static_cast<double>(std::max<int64_t>(0, s)));
+    }
+
+    map->localBpms.resize(n, map->bpm);
+    for (size_t i = 0; i < n && i < vsMap.localBpms.size(); ++i) {
+        map->localBpms[i] = clampf(vsMap.localBpms[i], 30.0f, 300.0f);
+    }
+
+    map->barNumbers.resize(n, 1);
+    for (size_t i = 0; i < n && i < vsMap.barNumbers.size(); ++i) {
+        map->barNumbers[i] = std::max(1, vsMap.barNumbers[i]);
+    }
+
+    map->beatInBars.resize(n, 1);
+    for (size_t i = 0; i < n && i < vsMap.beatInBars.size(); ++i) {
+        map->beatInBars[i] = std::max(1, vsMap.beatInBars[i]);
+    }
+
+    map->timeSigNumerators.resize(n, map->primaryTimeSigNumerator);
+    for (size_t i = 0; i < n && i < vsMap.timeSigNumerators.size(); ++i) {
+        map->timeSigNumerators[i] = std::max(1, std::min(16, vsMap.timeSigNumerators[i]));
+    }
+
+    map->timeSigDenominators.resize(n, map->primaryTimeSigDenominator);
+    for (size_t i = 0; i < n && i < vsMap.timeSigDenominators.size(); ++i) {
+        map->timeSigDenominators[i] = (vsMap.timeSigDenominators[i] == 8) ? 8 : 4;
+    }
+
+    map->localSubdivisions.resize(n, map->suggestedSubdivision);
+    for (size_t i = 0; i < n && i < vsMap.localSubdivisions.size(); ++i) {
+        map->localSubdivisions[i] = std::max(1, std::min(4, vsMap.localSubdivisions[i]));
+    }
+
+    return map;
+}
+
+void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately) {
+    if (!map || map->beatFrames.size() < 4) return;
+
+    const BeatMap* published = map.get();
+    mBeatMapVersions.push_back(std::move(map));
+
+    mDetectedBpm.store(published->bpm, std::memory_order_relaxed);
+    mDetectedSubdivision.store(published->suggestedSubdivision, std::memory_order_relaxed);
+    mDetectedTimeSigNumerator.store(published->primaryTimeSigNumerator, std::memory_order_relaxed);
+    mDetectedTimeSigDenominator.store(published->primaryTimeSigDenominator, std::memory_order_relaxed);
+    mCurrentBarNumber.store(1, std::memory_order_relaxed);
+    mMapHasMeterChanges.store(published->hasMeterChanges, std::memory_order_relaxed);
+    mMapHasSubdivisionChanges.store(published->hasSubdivisionChanges, std::memory_order_relaxed);
+    mMapRhythmicConfidenceHigh.store(published->rhythmicConfidenceHigh, std::memory_order_relaxed);
+    mDetectedTernaryGroup.store(published->ternaryGroup, std::memory_order_relaxed);
+
+    const bool autoSync = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
+                          mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT;
+
+    if (applyImmediately || autoSync) {
+        mBpm.store(published->bpm, std::memory_order_relaxed);
+        mFlywheel.resetLiveState(published->bpm);
+
+        if (!mUserTimeSigOverride.load(std::memory_order_relaxed)) {
+            mTimeSigNumerator.store(published->primaryTimeSigNumerator, std::memory_order_relaxed);
+            mTimeSigDenominator.store(published->primaryTimeSigDenominator, std::memory_order_relaxed);
+        }
+        if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
+            mSubdivision.store(published->suggestedSubdivision, std::memory_order_relaxed);
+        }
+    }
+
+    mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+    mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    mActiveBeatMap.store(published, std::memory_order_release);
+
+    if (mMetronomePlaying.load(std::memory_order_relaxed) && mVsPlaying.load(std::memory_order_relaxed)) {
+        alignClickToVsPosition(mVsPlayheadFrame.load(std::memory_order_relaxed));
+    }
+}
+
 void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation) {
-    // Análise offline em 48 kHz usando o motor híbrido SmartBeatFlywheel:
-    // 4 bandas logarítmicas + SuperFlux + Volante de Inércia + Viterbi DP + Pé do Ataque.
+    // Análise offline em 48 kHz em duas passadas usando SmartBeatFlywheel:
+    // Passada 1: Grade de pulso blindada contra pedal duplo + intros sem bateria
+    // Passada 2: Compasso dinamico (4/4, 3/4, 6/8, 5/4) com histerese de 2 compassos + subdivisao por trecho
     constexpr double kSampleRate = 48000.0;
     if (channels <= 0 || pcm.size() < static_cast<size_t>(channels * 48000 * 2)) return;
 
@@ -257,81 +450,128 @@ void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels
         kSampleRate
     );
 
-    if (!vsMap.valid || vsMap.beatSamples.size() < 4) return;
-
-    auto map = std::make_unique<BeatMap>();
-    map->bpm = clampf(vsMap.primaryBpm, 45.0f, 240.0f);
-    map->suggestedSubdivision = std::max(1, std::min(4, vsMap.detectedSubdivision));
-    map->ternaryGroup = (map->suggestedSubdivision == 3);
-
-    map->beatFrames.reserve(vsMap.beatSamples.size());
-    for (int64_t s : vsMap.beatSamples) {
-        map->beatFrames.push_back(static_cast<double>(std::max<int64_t>(0, s)));
-    }
-
-    // Verifica agrupamento ternário na acentuação das batidas rastreadas (ex.: 3/4, 6/8)
-    if (map->beatFrames.size() >= 8) {
-        auto groupAccentStrength = [&](int groupSize) -> double {
-            std::vector<double> beatEnergies;
-            beatEnergies.reserve(map->beatFrames.size());
-            const int winSamples = 960; // 20 ms ao redor do pé do ataque
-            for (double bf : map->beatFrames) {
-                int64_t center = static_cast<int64_t>(std::llround(bf));
-                int64_t s0 = std::max<int64_t>(0, center - 240);
-                int64_t s1 = std::min<int64_t>(frameCount, s0 + winSamples);
-                if (s1 <= s0) continue;
-                double sq = 0.0;
-                for (int64_t f = s0; f < s1; ++f) {
-                    double m = 0.0;
-                    for (int c = 0; c < channels; ++c) {
-                        m += static_cast<double>(floatPcm[static_cast<size_t>(f * channels + c)]);
-                    }
-                    m /= static_cast<double>(channels);
-                    sq += m * m;
-                }
-                beatEnergies.push_back(std::sqrt(sq / static_cast<double>(s1 - s0)));
-            }
-            if (static_cast<int>(beatEnergies.size()) < groupSize * 2) return 0.0;
-            double meanAll = 0.0;
-            for (double e : beatEnergies) meanAll += e;
-            meanAll /= static_cast<double>(beatEnergies.size());
-
-            double maxGrp = 0.0;
-            for (int off = 0; off < groupSize; ++off) {
-                double gSum = 0.0;
-                size_t gCnt = 0;
-                for (size_t i = static_cast<size_t>(off); i < beatEnergies.size(); i += static_cast<size_t>(groupSize)) {
-                    gSum += beatEnergies[i];
-                    ++gCnt;
-                }
-                if (gCnt > 0) {
-                    maxGrp = std::max(maxGrp, gSum / static_cast<double>(gCnt));
-                }
-            }
-            return std::max(0.0, maxGrp - meanAll);
-        };
-
-        if (groupAccentStrength(3) > (groupAccentStrength(4) * 1.15 + 0.012)) {
-            map->ternaryGroup = true;
-        }
-    }
+    auto map = buildBeatMapFromVsMap(vsMap);
+    if (!map) return;
 
     {
         std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
         if (mStopBeatAnalysis || generation != mBeatAnalysisGeneration) return;
-        const BeatMap* published = map.get();
-        mBeatMapVersions.push_back(std::move(map));
-        mDetectedBpm.store(published->bpm, std::memory_order_relaxed);
-        mDetectedSubdivision.store(published->suggestedSubdivision, std::memory_order_relaxed);
-        mDetectedTernaryGroup.store(published->ternaryGroup, std::memory_order_relaxed);
-        if (mAutoSyncBpmEnabled.load(std::memory_order_relaxed)) {
-            mBpm.store(published->bpm, std::memory_order_relaxed);
-            mFlywheel.resetLiveState(published->bpm);
-        }
-        mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-        mMapSubdivisionTick.store(0, std::memory_order_relaxed);
-        mActiveBeatMap.store(published, std::memory_order_release);
+        publishBeatMap(std::move(map), false);
     }
+}
+
+std::string AudioEngine::exportVsBeatMapJson() const {
+    const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire);
+    if (!map || map->beatFrames.size() < 4) {
+        return "";
+    }
+
+    std::ostringstream oss;
+    oss.precision(6);
+    oss << std::fixed;
+    oss << "{\n";
+    oss << "  \"version\": 2,\n";
+    oss << "  \"primaryBpm\": " << map->bpm << ",\n";
+    oss << "  \"detectedSubdivision\": " << map->suggestedSubdivision << ",\n";
+    oss << "  \"primaryTimeSigNumerator\": " << map->primaryTimeSigNumerator << ",\n";
+    oss << "  \"primaryTimeSigDenominator\": " << map->primaryTimeSigDenominator << ",\n";
+    oss << "  \"hasMeterChanges\": " << (map->hasMeterChanges ? "true" : "false") << ",\n";
+    oss << "  \"hasSubdivisionChanges\": " << (map->hasSubdivisionChanges ? "true" : "false") << ",\n";
+    oss << "  \"rhythmicConfidenceHigh\": " << (map->rhythmicConfidenceHigh ? "true" : "false") << ",\n";
+    oss << "  \"ternaryGroup\": " << (map->ternaryGroup ? "true" : "false") << ",\n";
+
+    auto writeDoubleArr = [&](const char* name, const std::vector<double>& arr, bool trailingComma) {
+        oss << "  \"" << name << "\": [";
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << arr[i];
+        }
+        oss << "]" << (trailingComma ? ",\n" : "\n");
+    };
+
+    auto writeFloatArr = [&](const char* name, const std::vector<float>& arr, bool trailingComma) {
+        oss << "  \"" << name << "\": [";
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << arr[i];
+        }
+        oss << "]" << (trailingComma ? ",\n" : "\n");
+    };
+
+    auto writeIntArr = [&](const char* name, const std::vector<int>& arr, bool trailingComma) {
+        oss << "  \"" << name << "\": [";
+        for (size_t i = 0; i < arr.size(); ++i) {
+            if (i > 0) oss << ",";
+            oss << arr[i];
+        }
+        oss << "]" << (trailingComma ? ",\n" : "\n");
+    };
+
+    writeDoubleArr("beatFrames", map->beatFrames, true);
+    writeFloatArr("localBpms", map->localBpms, true);
+    writeIntArr("barNumbers", map->barNumbers, true);
+    writeIntArr("beatInBars", map->beatInBars, true);
+    writeIntArr("timeSigNumerators", map->timeSigNumerators, true);
+    writeIntArr("timeSigDenominators", map->timeSigDenominators, true);
+    writeIntArr("localSubdivisions", map->localSubdivisions, false);
+    oss << "}";
+
+    return oss.str();
+}
+
+bool AudioEngine::importVsBeatMapJson(const std::string& jsonStr) {
+    if (jsonStr.empty()) return false;
+
+    std::vector<double> beatFrames = extractJsonDoubleArray(jsonStr, "beatFrames");
+    if (beatFrames.size() < 4) return false;
+
+    stagereaper::VsBeatMap vsMap;
+    vsMap.primaryBpm = clampf(static_cast<float>(extractJsonNumber(jsonStr, "primaryBpm", 120.0)), 45.0f, 240.0f);
+    vsMap.detectedSubdivision = std::max(1, std::min(4, static_cast<int>(extractJsonNumber(jsonStr, "detectedSubdivision", 1.0))));
+    vsMap.primaryTimeSigNumerator = std::max(1, std::min(16, static_cast<int>(extractJsonNumber(jsonStr, "primaryTimeSigNumerator", 4.0))));
+    int den = static_cast<int>(extractJsonNumber(jsonStr, "primaryTimeSigDenominator", 4.0));
+    vsMap.primaryTimeSigDenominator = (den == 8) ? 8 : 4;
+    vsMap.hasMeterChanges = extractJsonBool(jsonStr, "hasMeterChanges", false);
+    vsMap.hasSubdivisionChanges = extractJsonBool(jsonStr, "hasSubdivisionChanges", false);
+    vsMap.rhythmicConfidenceHigh = extractJsonBool(jsonStr, "rhythmicConfidenceHigh", true);
+
+    const size_t n = beatFrames.size();
+    vsMap.beatSamples.reserve(n);
+    for (double f : beatFrames) {
+        vsMap.beatSamples.push_back(static_cast<int64_t>(std::llround(std::max(0.0, f))));
+    }
+
+    std::vector<double> localBpmsD = extractJsonDoubleArray(jsonStr, "localBpms");
+    vsMap.localBpms.resize(n, vsMap.primaryBpm);
+    for (size_t i = 0; i < n && i < localBpmsD.size(); ++i) {
+        vsMap.localBpms[i] = clampf(static_cast<float>(localBpmsD[i]), 30.0f, 300.0f);
+    }
+
+    vsMap.barNumbers = extractJsonIntArray(jsonStr, "barNumbers");
+    vsMap.beatInBars = extractJsonIntArray(jsonStr, "beatInBars");
+    vsMap.timeSigNumerators = extractJsonIntArray(jsonStr, "timeSigNumerators");
+    vsMap.timeSigDenominators = extractJsonIntArray(jsonStr, "timeSigDenominators");
+    vsMap.localSubdivisions = extractJsonIntArray(jsonStr, "localSubdivisions");
+
+    if (vsMap.barNumbers.size() != n || vsMap.beatInBars.size() != n ||
+        vsMap.timeSigNumerators.size() != n || vsMap.timeSigDenominators.size() != n ||
+        vsMap.localSubdivisions.size() != n) {
+        stagereaper::SmartBeatFlywheel::rebuildBarMetadata(vsMap);
+    }
+
+    vsMap.valid = true;
+    auto map = buildBeatMapFromVsMap(vsMap);
+    if (!map) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
+        // Cancela analise redundante em segundo plano se o JSON em cache ja foi carregado
+        ++mBeatAnalysisGeneration;
+        mBeatAnalysisPending = false;
+        mBeatAnalysisPcm.reset();
+        publishBeatMap(std::move(map), false);
+    }
+    return true;
 }
 
 void AudioEngine::updateDetectorFilters(float sampleRate) {
@@ -372,10 +612,10 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         focusedSample = 0.85f * highS + 0.15f * monoSample;
     }
 
-    // Alimenta o SmartBeatFlywheel em tempo real (zero alocação de memória, lock-free)
+    // Alimenta o SmartBeatFlywheel em tempo real (zero alocacao de memoria, lock-free)
     mFlywheel.processLiveMonoFrames(&focusedSample, 1);
 
-    // Mantém telemetria de transientes (pulso visual do detector)
+    // Mantem telemetria de transientes (pulso visual do detector)
     mDetLowSqAccum += lowS * lowS;
     mDetMidSqAccum += midS * midS;
     mDetHighSqAccum += highS * highS;
@@ -432,7 +672,7 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     }
     mDetPrevFlux = totalFlux;
 
-    // Atualiza BPM e micro-fase a partir do Volante de Inércia + Janela Gaussiana
+    // Atualiza BPM e micro-fase a partir do Volante de Inercia + Janela Gaussiana
     if (mFlywheel.isLiveLocked()) {
         float fwBpm = clampf(mFlywheel.getLiveBpm(), 55.0f, 220.0f);
         float roundedBpm = std::round(fwBpm * 10.0f) / 10.0f;
@@ -462,7 +702,7 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
 }
 
 void AudioEngine::evaluateOnsetTempo() {
-    // Mantido por compatibilidade de assinatura; o cálculo ao vivo agora é executado
+    // Mantido por compatibilidade de assinatura; o calculo ao vivo agora e executado
     // diretamente pelo SmartBeatFlywheel em feedBeatDetectorSample().
 }
 
@@ -471,10 +711,40 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
     if (beatMap && !beatMap->beatFrames.empty()) {
         const auto it = std::lower_bound(beatMap->beatFrames.begin(), beatMap->beatFrames.end(), vsFrame48k);
         const int idx = static_cast<int>(it - beatMap->beatFrames.begin());
+        const int prevIdx = std::max(0, std::min(static_cast<int>(beatMap->beatFrames.size()) - 1, idx - 1));
+
         mNextBeatMapIndex.store(idx, std::memory_order_release);
         mMapSubdivisionTick.store(0, std::memory_order_release);
 
-        // Calcula o restante exato em amostras de saída até a próxima batida sem travar o contador
+        if (prevIdx < static_cast<int>(beatMap->barNumbers.size())) {
+            mCurrentBarNumber.store(beatMap->barNumbers[static_cast<size_t>(prevIdx)], std::memory_order_relaxed);
+        }
+        if (prevIdx < static_cast<int>(beatMap->timeSigNumerators.size()) &&
+            prevIdx < static_cast<int>(beatMap->timeSigDenominators.size())) {
+            const int mapNum = beatMap->timeSigNumerators[static_cast<size_t>(prevIdx)];
+            const int mapDen = beatMap->timeSigDenominators[static_cast<size_t>(prevIdx)];
+            mDetectedTimeSigNumerator.store(mapNum, std::memory_order_relaxed);
+            mDetectedTimeSigDenominator.store(mapDen, std::memory_order_relaxed);
+            if (!mUserTimeSigOverride.load(std::memory_order_relaxed)) {
+                mTimeSigNumerator.store(mapNum, std::memory_order_relaxed);
+                mTimeSigDenominator.store(mapDen, std::memory_order_relaxed);
+            }
+        }
+        if (prevIdx < static_cast<int>(beatMap->localSubdivisions.size())) {
+            const int mapSub = beatMap->localSubdivisions[static_cast<size_t>(prevIdx)];
+            mDetectedSubdivision.store(mapSub, std::memory_order_relaxed);
+            if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
+                mSubdivision.store(mapSub, std::memory_order_relaxed);
+            }
+        }
+        if (prevIdx < static_cast<int>(beatMap->beatInBars.size())) {
+            const int curBeatInBar = (idx == 0 && vsFrame48k < beatMap->beatFrames[0] - 240.0)
+                ? 0
+                : beatMap->beatInBars[static_cast<size_t>(prevIdx)];
+            mCurrentBeat.store(curBeatInBar, std::memory_order_relaxed);
+        }
+
+        // Calcula o restante exato em amostras de saida ate a proxima batida sem travar o contador
         const double sr = static_cast<double>(std::max(8000, mOutputSampleRate.load()));
         const double rate = std::max(0.1, static_cast<double>(mVsPlaybackRate.load()));
         const int activeSubdiv = std::max(1, mSubdivision.load());
@@ -519,6 +789,7 @@ void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
     if (playing && !wasPlaying) {
         mCountInBeatsRemaining.store(0);
+        mCountInPrerollActive.store(false);
         mClickSubCounter = 0;
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
         if (mVsPlaying.load() && mVsTotalFrames > 0) {
@@ -529,6 +800,7 @@ void AudioEngine::setMetronomePlaying(bool playing) {
         }
     } else if (!playing) {
         mCountInBeatsRemaining.store(0);
+        mCountInPrerollActive.store(false);
         mCurrentBeat.store(0);
         mClickSubCounter = 0;
         mClickBeepRemaining = 0;
@@ -537,8 +809,29 @@ void AudioEngine::setMetronomePlaying(bool playing) {
 }
 
 void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter) {
-    int num = std::max(1, mTimeSigNumerator.load());
-    int totalBeats = std::max(1, bars) * num;
+    const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
+    const bool hasMap = (beatMap && !beatMap->beatFrames.empty());
+
+    int bar1Num = std::max(1, mTimeSigNumerator.load());
+    int bar1Den = mTimeSigDenominator.load();
+
+    if (hasMap && !mUserTimeSigOverride.load(std::memory_order_relaxed)) {
+        if (!beatMap->timeSigNumerators.empty()) {
+            bar1Num = std::max(1, beatMap->timeSigNumerators[0]);
+            mTimeSigNumerator.store(bar1Num, std::memory_order_relaxed);
+        }
+        if (!beatMap->timeSigDenominators.empty()) {
+            bar1Den = (beatMap->timeSigDenominators[0] == 8) ? 8 : 4;
+            mTimeSigDenominator.store(bar1Den, std::memory_order_relaxed);
+        }
+    }
+    if (hasMap && !mUserSubdivOverride.load(std::memory_order_relaxed)) {
+        if (!beatMap->localSubdivisions.empty()) {
+            mSubdivision.store(std::max(1, std::min(4, beatMap->localSubdivisions[0])), std::memory_order_relaxed);
+        }
+    }
+
+    int totalBeats = std::max(1, bars) * bar1Num;
     mStartVsAfterCountIn.store(startVsAfter);
     mKeepClickAfterCountIn.store(keepClickAfter);
     mCountInBeatsRemaining.store(totalBeats);
@@ -547,6 +840,41 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
     mCurrentBeat.store(0);
     mClickBeepRemaining = 0;
     mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
+    mCountInPrerollActive.store(false);
+    mCountInPrerollTargetFrame.store(0.0);
+
+    // Pre-rolamento exato ate beatFrames[0] (Compasso 1 do mapa)
+    if (startVsAfter && hasMap && mVsTotalFrames > 0) {
+        const double beat0Frame48k = std::max(0.0, beatMap->beatFrames[0]);
+        double bar1BeatFrames48k = (60.0 / std::max(15.0, static_cast<double>(mBpm.load()))) *
+                                   (4.0 / static_cast<double>(bar1Den)) * 48000.0;
+        if (beatMap->beatFrames.size() >= 2) {
+            const double span = beatMap->beatFrames[1] - beatMap->beatFrames[0];
+            if (span > 2000.0) {
+                bar1BeatFrames48k = span;
+            }
+        }
+
+        const double countInSpan48k = static_cast<double>(totalBeats) * bar1BeatFrames48k;
+        mCountInPrerollTargetFrame.store(beat0Frame48k, std::memory_order_relaxed);
+        mCountInPrerollActive.store(true, std::memory_order_relaxed);
+
+        if (beat0Frame48k >= countInSpan48k) {
+            // O VS tem silencio/intro antes do Tempo 1 maior ou igual ao Count-In:
+            // inicia o VS antecipado para que o Tempo 1 caia cravado em beatFrames[0].
+            const double startFrame = beat0Frame48k - countInSpan48k;
+            mVsPlayheadFrame.store(startFrame, std::memory_order_relaxed);
+            mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+            mVsPlaying.store(true, std::memory_order_relaxed);
+        } else {
+            // O VS inicia no frame 0 e aguarda o instante exato durante a contagem regressiva
+            // para disparar anacruse/intro e cravar beatFrames[0] no Tempo 1 pos-contagem.
+            mVsPlayheadFrame.store(0.0, std::memory_order_relaxed);
+            mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+            mVsPlaying.store(false, std::memory_order_relaxed);
+        }
+    }
+
     mMetronomePlaying.store(true);
 }
 
@@ -583,6 +911,13 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
         if (srcMode != SYNC_SRC_INPUT && beatMap && beatMap->bpm >= 45.0f && beatMap->bpm <= 240.0f) {
             mBpm.store(beatMap->bpm);
             mFlywheel.resetLiveState(beatMap->bpm);
+            if (!mUserTimeSigOverride.load(std::memory_order_relaxed)) {
+                mTimeSigNumerator.store(beatMap->primaryTimeSigNumerator, std::memory_order_relaxed);
+                mTimeSigDenominator.store(beatMap->primaryTimeSigDenominator, std::memory_order_relaxed);
+            }
+            if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
+                mSubdivision.store(beatMap->suggestedSubdivision, std::memory_order_relaxed);
+            }
             if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
                 alignClickToVsPosition(mVsPlayheadFrame.load());
             }
@@ -634,9 +969,32 @@ void AudioEngine::setTimeSignature(int numerator, int denominator) {
     }
 }
 
+void AudioEngine::setManualTimeSignature(int numerator, int denominator) {
+    mUserTimeSigOverride.store(true, std::memory_order_release);
+    setTimeSignature(numerator, denominator);
+}
+
 void AudioEngine::setSubdivision(int subdivision) {
     mSubdivision.store(std::max(1, std::min(4, subdivision)));
     mClickSubCounter = 0;
+}
+
+void AudioEngine::setManualSubdivision(int subdivision) {
+    mUserSubdivOverride.store(true, std::memory_order_release);
+    setSubdivision(subdivision);
+}
+
+void AudioEngine::clearManualRhythmOverrides() {
+    mUserTimeSigOverride.store(false, std::memory_order_release);
+    mUserSubdivOverride.store(false, std::memory_order_release);
+    if (const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire)) {
+        mTimeSigNumerator.store(map->primaryTimeSigNumerator, std::memory_order_relaxed);
+        mTimeSigDenominator.store(map->primaryTimeSigDenominator, std::memory_order_relaxed);
+        mSubdivision.store(map->suggestedSubdivision, std::memory_order_relaxed);
+        if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
+            alignClickToVsPosition(mVsPlayheadFrame.load());
+        }
+    }
 }
 
 void AudioEngine::setAccentFirstBeat(bool enabled) {
@@ -655,10 +1013,14 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
     mVsPlayheadFrame.store(0.0);
-    resetBeatDetector();
+    mCountInPrerollActive.store(false);
+    mUserTimeSigOverride.store(false, std::memory_order_relaxed);
+    mUserSubdivOverride.store(false, std::memory_order_relaxed);
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    resetBeatDetector();
+
     if (!interleavedData || numFrames <= 0 || channels <= 0) {
         mVsBuffer.reset();
         mVsTotalFrames = 0;
@@ -688,6 +1050,7 @@ void AudioEngine::unloadVsTrack() {
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
     mVsPlayheadFrame.store(0.0);
+    mCountInPrerollActive.store(false);
     mVsBuffer.reset();
     mVsTotalFrames = 0;
     mActiveBeatMap.store(nullptr, std::memory_order_release);
@@ -707,16 +1070,30 @@ void AudioEngine::setVsPlaying(bool playing) {
         if (const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire)) {
             mDetectedBpm.store(map->bpm, std::memory_order_relaxed);
             mDetectedSubdivision.store(map->suggestedSubdivision, std::memory_order_relaxed);
+            mDetectedTimeSigNumerator.store(map->primaryTimeSigNumerator, std::memory_order_relaxed);
+            mDetectedTimeSigDenominator.store(map->primaryTimeSigDenominator, std::memory_order_relaxed);
+            mMapHasMeterChanges.store(map->hasMeterChanges, std::memory_order_relaxed);
+            mMapHasSubdivisionChanges.store(map->hasSubdivisionChanges, std::memory_order_relaxed);
+            mMapRhythmicConfidenceHigh.store(map->rhythmicConfidenceHigh, std::memory_order_relaxed);
             mDetectedTernaryGroup.store(map->ternaryGroup, std::memory_order_relaxed);
+
             if (mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                 mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT) {
                 mBpm.store(map->bpm, std::memory_order_relaxed);
+                if (!mUserTimeSigOverride.load(std::memory_order_relaxed)) {
+                    mTimeSigNumerator.store(map->primaryTimeSigNumerator, std::memory_order_relaxed);
+                    mTimeSigDenominator.store(map->primaryTimeSigDenominator, std::memory_order_relaxed);
+                }
+                if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
+                    mSubdivision.store(map->suggestedSubdivision, std::memory_order_relaxed);
+                }
             }
         }
         if (mMetronomePlaying.load() && mCountInBeatsRemaining.load() <= 0) {
             alignClickToVsPosition(mVsPlayheadFrame.load());
         }
     } else if (!playing && wasPlaying) {
+        mCountInPrerollActive.store(false);
         resetBeatDetector();
     }
 }
@@ -724,10 +1101,13 @@ void AudioEngine::setVsPlaying(bool playing) {
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
     mVsPlayheadFrame.store(targetFrame);
+    mCountInPrerollActive.store(false);
     resetBeatDetector();
     if (const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire)) {
         mDetectedBpm.store(map->bpm, std::memory_order_relaxed);
         mDetectedSubdivision.store(map->suggestedSubdivision, std::memory_order_relaxed);
+        mDetectedTimeSigNumerator.store(map->primaryTimeSigNumerator, std::memory_order_relaxed);
+        mDetectedTimeSigDenominator.store(map->primaryTimeSigDenominator, std::memory_order_relaxed);
         mDetectedTernaryGroup.store(map->ternaryGroup, std::memory_order_relaxed);
     }
     if (mMetronomePlaying.load()) {
@@ -948,9 +1328,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool outEnabled = mOutputEnabled.load();
     const float masterVol = outEnabled ? mMasterVolume.load() : 0.0f;
 
-    const int num = mTimeSigNumerator.load();
-    const int den = mTimeSigDenominator.load();
-    const int subdiv = std::max(1, mSubdivision.load());
+    int num = mTimeSigNumerator.load();
+    int den = mTimeSigDenominator.load();
+    int subdiv = std::max(1, mSubdivision.load());
     const bool accentFirst = mAccentFirstBeat.load();
     const float clickVol = mClickVolume.load();
     const int clickRoute = mClickRouting.load();
@@ -972,10 +1352,13 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool monitorOn = mInputMonitorEnabled.load(std::memory_order_relaxed) && inputStreamActive;
     const float monitorVol = mInputMonitorVolume.load(std::memory_order_relaxed);
 
+    const bool userTimeSigLock = mUserTimeSigOverride.load(std::memory_order_relaxed);
+    const bool userSubdivLock = mUserSubdivOverride.load(std::memory_order_relaxed);
+
     std::unique_lock<std::mutex> vsLock(mVsLock, std::try_to_lock);
     double playhead = mVsPlayheadFrame.load();
 
-    // Consome micro-correção de fase da janela gaussiana (modo Ao Vivo) sem saltar batidas
+    // Consome micro-correcao de fase da janela gaussiana (modo Ao Vivo) sem saltar batidas
     int64_t livePhaseNudge = mPendingPhaseNudgeSamples.exchange(0, std::memory_order_relaxed);
 
     int16_t directRecBuf[512];
@@ -990,19 +1373,29 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         float isolatedClickL = 0.0f;
         float isolatedClickR = 0.0f;
 
-        // 1. Pulso contínuo e sem engasgos: acumulador sample-a-sample sempre ativo quando tocando,
-        // com trava de fase exata no BeatMap Viterbi (VS) ou janela gaussiana (Ao Vivo).
+        // 1. Pulso continuo com rastreamento dinamico de compasso, subdivisao e pre-contagem
         if (mMetronomePlaying.load(std::memory_order_relaxed)) {
             const bool vsNow = mVsPlaying.load(std::memory_order_relaxed) && mVsTotalFrames > 0;
             const int countInRem = mCountInBeatsRemaining.load(std::memory_order_relaxed);
             const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
-            const bool useMapCadence = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
+            const bool autoMapActive = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                     mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT &&
-                    vsNow && beatMap && beatMap->beatFrames.size() >= 2 && countInRem <= 0;
+                    beatMap && beatMap->beatFrames.size() >= 2;
+            const bool useMapCadence = autoMapActive && vsNow && countInRem <= 0;
 
-            const int activeSubdiv = (countInRem > 0) ? 1 : subdiv;
             double effectiveBpm = (vsNow ? static_cast<double>(mBpm.load()) * vsRate
                                        : static_cast<double>(mBpm.load()));
+
+            // Durante Count-In com BeatMap ativo, usa o intervalo exato do Compasso 1
+            if (countInRem > 0 && beatMap && beatMap->beatFrames.size() >= 2) {
+                const double span48k = beatMap->beatFrames[1] - beatMap->beatFrames[0];
+                if (span48k > 2000.0) {
+                    const double bar1Bpm = clampf(
+                        static_cast<float>((60.0 / (span48k / 48000.0)) * (4.0 / static_cast<double>(den))),
+                        30.0f, 300.0f);
+                    effectiveBpm = bar1Bpm * static_cast<double>(vsRate);
+                }
+            }
 
             int beatIndex = mNextBeatMapIndex.load(std::memory_order_relaxed);
             if (useMapCadence) {
@@ -1010,23 +1403,67 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 while (beatIndex < mapSize && beatMap->beatFrames[static_cast<size_t>(beatIndex)] < playhead - 1.0) {
                     ++beatIndex;
                 }
+                const int curMapBeatIdx = std::max(0, std::min(mapSize - 1, beatIndex - 1));
+
+                // Atualiza telemetria e compasso/subdivisao dinamicos na posicao atual do VS
+                if (curMapBeatIdx < static_cast<int>(beatMap->barNumbers.size())) {
+                    mCurrentBarNumber.store(beatMap->barNumbers[static_cast<size_t>(curMapBeatIdx)], std::memory_order_relaxed);
+                }
+                if (curMapBeatIdx < static_cast<int>(beatMap->timeSigNumerators.size()) &&
+                    curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size())) {
+                    const int mapNum = beatMap->timeSigNumerators[static_cast<size_t>(curMapBeatIdx)];
+                    const int mapDen = beatMap->timeSigDenominators[static_cast<size_t>(curMapBeatIdx)];
+                    mDetectedTimeSigNumerator.store(mapNum, std::memory_order_relaxed);
+                    mDetectedTimeSigDenominator.store(mapDen, std::memory_order_relaxed);
+                    if (!userTimeSigLock) {
+                        num = mapNum;
+                        den = mapDen;
+                        mTimeSigNumerator.store(num, std::memory_order_relaxed);
+                        mTimeSigDenominator.store(den, std::memory_order_relaxed);
+                    }
+                }
+                if (curMapBeatIdx < static_cast<int>(beatMap->localSubdivisions.size())) {
+                    const int mapSub = beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)];
+                    mDetectedSubdivision.store(mapSub, std::memory_order_relaxed);
+                    if (!userSubdivLock) {
+                        subdiv = mapSub;
+                        mSubdivision.store(subdiv, std::memory_order_relaxed);
+                    }
+                }
+
                 if (beatIndex < mapSize - 1) {
                     const double intervalFrames48k = std::max(
                             1000.0,
                             beatMap->beatFrames[static_cast<size_t>(beatIndex + 1)] -
                             beatMap->beatFrames[static_cast<size_t>(beatIndex)]);
                     const double baseMapBpm = clampf(
-                            static_cast<float>(60.0 / (intervalFrames48k / 48000.0)),
+                            static_cast<float>((60.0 / (intervalFrames48k / 48000.0)) * (4.0 / static_cast<double>(den))),
                             30.0f, 300.0f);
                     mBpm.store(static_cast<float>(std::round(baseMapBpm * 10.0) / 10.0), std::memory_order_relaxed);
+                    mDetectedBpm.store(static_cast<float>(std::round(baseMapBpm * 10.0) / 10.0), std::memory_order_relaxed);
                     effectiveBpm = baseMapBpm * static_cast<double>(vsRate);
                 }
                 mNextBeatMapIndex.store(beatIndex, std::memory_order_relaxed);
             }
 
+            const int activeSubdiv = (countInRem > 0) ? 1 : subdiv;
             const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) *
                     (4.0 / static_cast<double>(den)) * static_cast<double>(sr);
             const double samplesPerTick = samplesPerBeat / static_cast<double>(activeSubdiv);
+
+            // Pre-rolamento de anacruse: dispara o VS no instante exato para cravar beatFrames[0]
+            if (countInRem > 0 && mCountInPrerollActive.load(std::memory_order_relaxed) &&
+                !vsNow && mStartVsAfterCountIn.load(std::memory_order_relaxed) && mVsTotalFrames > 0) {
+                const double targetFrame0 = mCountInPrerollTargetFrame.load(std::memory_order_relaxed);
+                const double remOutSamples = (static_cast<double>(countInRem - 1) * samplesPerBeat) +
+                                             std::max(0.0, mClickSampleCounter);
+                const double remVsFrames48k = (remOutSamples / static_cast<double>(sr)) * 48000.0 * static_cast<double>(vsRate);
+                if (remVsFrames48k <= targetFrame0) {
+                    playhead = std::max(0.0, targetFrame0 - remVsFrames48k);
+                    mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
+                    mVsPlaying.store(true, std::memory_order_relaxed);
+                }
+            }
 
             if (livePhaseNudge != 0 && !vsNow && countInRem <= 0) {
                 const double maxNudge = samplesPerTick * 0.20;
@@ -1047,8 +1484,15 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     mClickPhase = 0.0f;
                     mClickSampleCounter += samplesPerBeat;
                 } else {
+                    const bool prerollWasActive = mCountInPrerollActive.exchange(false, std::memory_order_relaxed);
                     if (mStartVsAfterCountIn.exchange(false)) {
-                        mVsPlaying.store(true);
+                        if (prerollWasActive && beatMap && !beatMap->beatFrames.empty()) {
+                            playhead = beatMap->beatFrames[0];
+                            mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
+                            mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+                            beatIndex = 0;
+                        }
+                        mVsPlaying.store(true, std::memory_order_relaxed);
                         if (!mKeepClickAfterCountIn.load()) {
                             mMetronomePlaying.store(false);
                             mCurrentBeat.store(0);
@@ -1059,7 +1503,24 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     if (mMetronomePlaying.load()) {
                         const bool mainBeat = (mClickSubCounter == 0);
                         if (mainBeat) {
-                            const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
+                            int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % num) + 1;
+                            if (useMapCadence && !userTimeSigLock &&
+                                beatIndex < static_cast<int>(beatMap->beatInBars.size())) {
+                                nextBeat = beatMap->beatInBars[static_cast<size_t>(beatIndex)];
+                                if (beatIndex < static_cast<int>(beatMap->timeSigNumerators.size()) &&
+                                    beatIndex < static_cast<int>(beatMap->timeSigDenominators.size())) {
+                                    num = beatMap->timeSigNumerators[static_cast<size_t>(beatIndex)];
+                                    den = beatMap->timeSigDenominators[static_cast<size_t>(beatIndex)];
+                                    mTimeSigNumerator.store(num, std::memory_order_relaxed);
+                                    mTimeSigDenominator.store(den, std::memory_order_relaxed);
+                                }
+                            }
+                            if (useMapCadence && !userSubdivLock &&
+                                beatIndex < static_cast<int>(beatMap->localSubdivisions.size())) {
+                                subdiv = beatMap->localSubdivisions[static_cast<size_t>(beatIndex)];
+                                mSubdivision.store(subdiv, std::memory_order_relaxed);
+                            }
+
                             mCurrentBeat.store(nextBeat, std::memory_order_relaxed);
                             const bool accented = (nextBeat == 1) && accentFirst;
                             mClickFreq = accented ? 1500.0f : 1000.0f;
@@ -1068,22 +1529,23 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                             mClickFreq = 780.0f;
                             mClickBeepTotal = static_cast<int>(sr * 0.020f);
                         }
+                        const int currentActiveSubdiv = std::max(1, subdiv);
                         mClickBeepRemaining = mClickBeepTotal;
                         mClickPhase = 0.0f;
-                        mClickSubCounter = (mClickSubCounter + 1) % activeSubdiv;
+                        mClickSubCounter = (mClickSubCounter + 1) % currentActiveSubdiv;
 
-                        // No modo BeatMap Viterbi, trava a fase na próxima batida exata do mapa
+                        // No modo BeatMap Viterbi, trava a fase na proxima batida exata do mapa
                         if (useMapCadence && mainBeat && beatIndex < static_cast<int>(beatMap->beatFrames.size())) {
                             const double deltaFrames48k = beatMap->beatFrames[static_cast<size_t>(beatIndex)] - playhead;
                             const double exactSamplesToNext = (deltaFrames48k / 48000.0) *
                                     static_cast<double>(sr) / std::max(0.1, static_cast<double>(vsRate));
                             if (exactSamplesToNext > samplesPerTick * 0.35 && exactSamplesToNext < samplesPerBeat * 1.65) {
-                                mClickSampleCounter = exactSamplesToNext / static_cast<double>(activeSubdiv);
+                                mClickSampleCounter = exactSamplesToNext / static_cast<double>(currentActiveSubdiv);
                             } else {
-                                mClickSampleCounter += samplesPerTick;
+                                mClickSampleCounter += samplesPerBeat / static_cast<double>(currentActiveSubdiv);
                             }
                         } else {
-                            mClickSampleCounter += samplesPerTick;
+                            mClickSampleCounter += samplesPerBeat / static_cast<double>(currentActiveSubdiv);
                         }
                     }
                 }
@@ -1126,6 +1588,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
                 mVsPlaying.store(false);
                 mVsPlayheadFrame.store(0.0);
+                mCountInPrerollActive.store(false);
                 resetBeatDetector();
                 if (mMetronomePlaying.load()) {
                     mMetronomePlaying.store(false);
