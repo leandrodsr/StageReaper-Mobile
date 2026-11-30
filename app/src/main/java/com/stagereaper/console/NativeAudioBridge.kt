@@ -7,6 +7,17 @@ object NativeAudioBridge {
     const val ROUTE_R = 2
     const val ROUTE_LR = 3
 
+    // Fontes do Auto-Sync do Metrônomo
+    const val SYNC_SRC_AUTO = 0   // VS se tocando; senão Entrada (Mic/USB) se ativa
+    const val SYNC_SRC_VS = 1     // Exclusivo do VS importado (padrão seguro)
+    const val SYNC_SRC_INPUT = 2  // Exclusivo da Entrada ao vivo (Mic S25 / Joyo Momix)
+
+    // Foco de frequência do detector
+    const val SYNC_BAND_FULL = 0  // Full Mix (Graves + Médios + Agudos)
+    const val SYNC_BAND_LOW = 1   // Graves (40-150 Hz - Bumbo / Baixo)
+    const val SYNC_BAND_MID = 2   // Médios (250 Hz - 1.5 kHz - Caixa / Base)
+    const val SYNC_BAND_HIGH = 3  // Agudos (3-8 kHz - Pratos / Ataque)
+
     var isLoaded: Boolean = false
         private set
 
@@ -49,7 +60,7 @@ object NativeAudioBridge {
     fun isOutputStreamActive(): Boolean = isLoaded && nativeIsOutputStreamActive()
     fun isInputStreamActive(): Boolean = isLoaded && nativeIsInputStreamActive()
 
-    // Metrônomo e Auto-Sync Multi-Banda
+    // Metrônomo e Auto-Sync Multi-Banda Estabilizado
     fun setMetronomePlaying(playing: Boolean) {
         if (isLoaded) nativeSetMetronomePlaying(playing)
     }
@@ -67,6 +78,24 @@ object NativeAudioBridge {
     }
 
     fun isAutoSyncBpmEnabled(): Boolean = isLoaded && nativeIsAutoSyncBpmEnabled()
+
+    fun setAutoSyncSource(sourceMode: Int) {
+        if (isLoaded) nativeSetAutoSyncSource(sourceMode)
+    }
+
+    fun getAutoSyncSource(): Int = if (isLoaded) nativeGetAutoSyncSource() else SYNC_SRC_VS
+
+    fun setAutoSyncBandMode(bandMode: Int) {
+        if (isLoaded) nativeSetAutoSyncBandMode(bandMode)
+    }
+
+    fun getAutoSyncBandMode(): Int = if (isLoaded) nativeGetAutoSyncBandMode() else SYNC_BAND_FULL
+
+    fun setAutoSyncSensitivity(sensitivity: Float) {
+        if (isLoaded) nativeSetAutoSyncSensitivity(sensitivity)
+    }
+
+    fun getAutoSyncSensitivity(): Float = if (isLoaded) nativeGetAutoSyncSensitivity() else 0.55f
 
     fun getBpm(): Float = if (isLoaded) nativeGetBpm() else 120f
 
@@ -89,6 +118,12 @@ object NativeAudioBridge {
     fun setTimeSignature(numerator: Int, denominator: Int) {
         if (isLoaded) nativeSetTimeSignature(numerator, denominator)
     }
+
+    fun setSubdivision(subdivision: Int) {
+        if (isLoaded) nativeSetSubdivision(subdivision)
+    }
+
+    fun getSubdivision(): Int = if (isLoaded) nativeGetSubdivision() else 1
 
     fun setAccentFirstBeat(enabled: Boolean) {
         if (isLoaded) nativeSetAccentFirstBeat(enabled)
@@ -144,10 +179,22 @@ object NativeAudioBridge {
     fun getVsDurationSec(): Float = if (isLoaded) nativeGetVsDurationSec() else 0f
     fun isVsPlaying(): Boolean = isLoaded && nativeIsVsPlaying()
 
-    // Master e DSP da Entrada
+    // Master, Monitoração Direta e DSP da Entrada
     fun setMasterVolume(volume: Float) {
         if (isLoaded) nativeSetMasterVolume(volume)
     }
+
+    fun setInputMonitorEnabled(enabled: Boolean) {
+        if (isLoaded) nativeSetInputMonitorEnabled(enabled)
+    }
+
+    fun isInputMonitorEnabled(): Boolean = isLoaded && nativeIsInputMonitorEnabled()
+
+    fun setInputMonitorVolume(volume: Float) {
+        if (isLoaded) nativeSetInputMonitorVolume(volume)
+    }
+
+    fun getInputMonitorVolume(): Float = if (isLoaded) nativeGetInputMonitorVolume() else 0.80f
 
     fun setInputGainDb(gainDb: Float) {
         if (isLoaded) nativeSetInputGainDb(gainDb)
@@ -160,6 +207,12 @@ object NativeAudioBridge {
     fun setDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean) {
         if (isLoaded) nativeSetDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
     }
+
+    fun setGateThresholdDb(thresholdDb: Float) {
+        if (isLoaded) nativeSetGateThresholdDb(thresholdDb)
+    }
+
+    fun getGateThresholdDb(): Float = if (isLoaded) nativeGetGateThresholdDb() else -50f
 
     // Telemetria e Afinador
     fun getInputLevelDb(): Float = if (isLoaded) nativeGetInputLevelDb() else -96f
@@ -208,6 +261,12 @@ object NativeAudioBridge {
     private external fun nativeSetManualBpm(bpm: Float)
     private external fun nativeSetAutoSyncBpmEnabled(enabled: Boolean)
     private external fun nativeIsAutoSyncBpmEnabled(): Boolean
+    private external fun nativeSetAutoSyncSource(sourceMode: Int)
+    private external fun nativeGetAutoSyncSource(): Int
+    private external fun nativeSetAutoSyncBandMode(bandMode: Int)
+    private external fun nativeGetAutoSyncBandMode(): Int
+    private external fun nativeSetAutoSyncSensitivity(sensitivity: Float)
+    private external fun nativeGetAutoSyncSensitivity(): Float
     private external fun nativeGetBpm(): Float
     private external fun nativeGetDetectedBpm(): Float
     private external fun nativeGetDetectedBeatCounter(): Int
@@ -216,6 +275,8 @@ object NativeAudioBridge {
     private external fun nativeIsCountingIn(): Boolean
     private external fun nativeGetCountInBeatsRemaining(): Int
     private external fun nativeSetTimeSignature(numerator: Int, denominator: Int)
+    private external fun nativeSetSubdivision(subdivision: Int)
+    private external fun nativeGetSubdivision(): Int
     private external fun nativeSetAccentFirstBeat(enabled: Boolean)
     private external fun nativeIsAccentFirstBeat(): Boolean
     private external fun nativeSetClickVolume(volume: Float)
@@ -236,9 +297,15 @@ object NativeAudioBridge {
     private external fun nativeIsVsPlaying(): Boolean
 
     private external fun nativeSetMasterVolume(volume: Float)
+    private external fun nativeSetInputMonitorEnabled(enabled: Boolean)
+    private external fun nativeIsInputMonitorEnabled(): Boolean
+    private external fun nativeSetInputMonitorVolume(volume: Float)
+    private external fun nativeGetInputMonitorVolume(): Float
     private external fun nativeSetInputGainDb(gainDb: Float)
     private external fun nativeSetEqBandsDb(lowDb: Float, midDb: Float, highDb: Float)
     private external fun nativeSetDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean)
+    private external fun nativeSetGateThresholdDb(thresholdDb: Float)
+    private external fun nativeGetGateThresholdDb(): Float
 
     private external fun nativeGetInputLevelDb(): Float
     private external fun nativeGetCompressorGrDb(): Float
