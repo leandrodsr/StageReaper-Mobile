@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <condition_variable>
+#include <string>
 #include <thread>
 #include <vector>
 #include <oboe/Oboe.h>
@@ -58,6 +59,12 @@ public:
     float getBpm() const { return mBpm.load(); }
     float getDetectedBpm() const { return mDetectedBpm.load(); }
     int getDetectedSubdivision() const { return mDetectedSubdivision.load(); }
+    int getDetectedTimeSigNumerator() const { return mDetectedTimeSigNumerator.load(); }
+    int getDetectedTimeSigDenominator() const { return mDetectedTimeSigDenominator.load(); }
+    int getCurrentBarNumber() const { return mCurrentBarNumber.load(); }
+    bool hasBeatMapMeterChanges() const { return mMapHasMeterChanges.load(); }
+    bool hasBeatMapSubdivisionChanges() const { return mMapHasSubdivisionChanges.load(); }
+    bool isBeatMapConfidenceHigh() const { return mMapRhythmicConfidenceHigh.load(); }
     bool isDetectedTernaryGroup() const { return mDetectedTernaryGroup.load(); }
     int getDetectedBeatCounter() const { return mDetectedBeatCounter.load(); }
     void resetBeatDetector();
@@ -67,8 +74,13 @@ public:
     int getCountInBeatsRemaining() const { return mCountInBeatsRemaining.load(); }
 
     void setTimeSignature(int numerator, int denominator);
+    void setManualTimeSignature(int numerator, int denominator);
+    int getTimeSigNumerator() const { return mTimeSigNumerator.load(); }
+    int getTimeSigDenominator() const { return mTimeSigDenominator.load(); }
     void setSubdivision(int subdivision);
+    void setManualSubdivision(int subdivision);
     int getSubdivision() const { return mSubdivision.load(); }
+    void clearManualRhythmOverrides();
     void setAccentFirstBeat(bool enabled);
     void setClickVolume(float volume);
     void setClickRouting(int mode);
@@ -76,7 +88,7 @@ public:
     bool isMetronomePlaying() const { return mMetronomePlaying.load(); }
     bool isAccentFirstBeat() const { return mAccentFirstBeat.load(); }
 
-    // Backing Track / VS (PCM 16-bit interleaved)
+    // Backing Track / VS (PCM 16-bit interleaved) e Cache .beatmap.json
     void loadVsTrack(const int16_t* interleavedData, int numFrames, int channels);
     void unloadVsTrack();
     void setVsPlaying(bool playing);
@@ -89,6 +101,8 @@ public:
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }
     bool isVsBeatMapReady() const { return mActiveBeatMap.load(std::memory_order_acquire) != nullptr; }
+    std::string exportVsBeatMapJson() const;
+    bool importVsBeatMapJson(const std::string& jsonStr);
 
     // Master, Monitoração Direta e DSP da Entrada
     void setMasterVolume(float volume);
@@ -131,32 +145,24 @@ public:
             oboe::Result error) override;
 
 private:
-    bool openOutputStream();
-    bool openInputStream();
-    void closeOutputStream();
-    void closeInputStream();
-
-    void alignClickToVsPosition(double vsFrame48k);
-    void renderOutputFrames(float* outStereo, int32_t numFrames);
-    void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
-    void updateBiquadCoefficients();
-    void updateDetectorFilters(float sampleRate);
-    void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
-    void evaluateOnsetTempo();
-    void beatAnalysisLoop();
-    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
-    void pushRecordSamples(const int16_t* samples, int count);
-    void pushOutBusFrame(float left, float right);
-    bool popOutBusFrame(float& outLeft, float& outRight);
-    void pushMonitorFrame(float left, float right);
-    bool popMonitorFrame(float& outLeft, float& outRight);
-
     // Mapa imutável depois de publicado. Os frames estão na linha do tempo original do VS (48 kHz).
     struct BeatMap {
         float bpm = 0.0f;
         int suggestedSubdivision = 1;
+        int primaryTimeSigNumerator = 4;
+        int primaryTimeSigDenominator = 4;
+        bool hasMeterChanges = false;
+        bool hasSubdivisionChanges = false;
+        bool rhythmicConfidenceHigh = true;
         bool ternaryGroup = false;
+
         std::vector<double> beatFrames;
+        std::vector<float> localBpms;
+        std::vector<int> barNumbers;
+        std::vector<int> beatInBars;
+        std::vector<int> timeSigNumerators;
+        std::vector<int> timeSigDenominators;
+        std::vector<int> localSubdivisions;
     };
 
     struct BiquadState {
@@ -171,6 +177,28 @@ private:
         void reset() { z1 = z2 = 0.0f; }
     };
 
+    bool openOutputStream();
+    bool openInputStream();
+    void closeOutputStream();
+    void closeInputStream();
+
+    void alignClickToVsPosition(double vsFrame48k);
+    void renderOutputFrames(float* outStereo, int32_t numFrames);
+    void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
+    void updateBiquadCoefficients();
+    void updateDetectorFilters(float sampleRate);
+    void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
+    void evaluateOnsetTempo();
+    void beatAnalysisLoop();
+    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
+    std::unique_ptr<BeatMap> buildBeatMapFromVsMap(const stagereaper::VsBeatMap& vsMap) const;
+    void publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately);
+    void pushRecordSamples(const int16_t* samples, int count);
+    void pushOutBusFrame(float left, float right);
+    bool popOutBusFrame(float& outLeft, float& outRight);
+    void pushMonitorFrame(float left, float right);
+    bool popMonitorFrame(float& outLeft, float& outRight);
+
     std::mutex mStreamLock;
     std::shared_ptr<oboe::AudioStream> mOutputStream;
     std::shared_ptr<oboe::AudioStream> mInputStream;
@@ -181,7 +209,7 @@ private:
     std::atomic<int> mInputSampleRate{48000};
     std::atomic<int> mInputChannelCount{2};
 
-    // Metrônomo
+    // Metrônomo e Telemetria Rítmica Dinâmica
     std::atomic<bool> mMetronomePlaying{false};
     std::atomic<bool> mAutoSyncBpmEnabled{false};
     std::atomic<int> mAutoSyncSource{SYNC_SRC_VS};
@@ -190,11 +218,19 @@ private:
     std::atomic<float> mBpm{120.0f};
     std::atomic<float> mDetectedBpm{0.0f};
     std::atomic<int> mDetectedSubdivision{1};
+    std::atomic<int> mDetectedTimeSigNumerator{4};
+    std::atomic<int> mDetectedTimeSigDenominator{4};
+    std::atomic<int> mCurrentBarNumber{1};
+    std::atomic<bool> mMapHasMeterChanges{false};
+    std::atomic<bool> mMapHasSubdivisionChanges{false};
+    std::atomic<bool> mMapRhythmicConfidenceHigh{true};
     std::atomic<bool> mDetectedTernaryGroup{false};
     std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
     std::atomic<int> mTimeSigDenominator{4};
     std::atomic<int> mSubdivision{1}; // 1=Semínima, 2=Colcheia, 3=Tercina, 4=Semicolcheia
+    std::atomic<bool> mUserTimeSigOverride{false};
+    std::atomic<bool> mUserSubdivOverride{false};
     std::atomic<bool> mAccentFirstBeat{true};
     std::atomic<float> mClickVolume{0.85f};
     std::atomic<int> mClickRouting{ROUTE_LR};
@@ -202,6 +238,8 @@ private:
     std::atomic<int> mCountInBeatsRemaining{0};
     std::atomic<bool> mStartVsAfterCountIn{false};
     std::atomic<bool> mKeepClickAfterCountIn{true};
+    std::atomic<double> mCountInPrerollTargetFrame{0.0};
+    std::atomic<bool> mCountInPrerollActive{false};
 
     // Acumulador contínuo em amostras de saída para manter pulso estável sem engasgos/lags
     double mClickSampleCounter = 0.0;
