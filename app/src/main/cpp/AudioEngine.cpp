@@ -216,10 +216,14 @@ void AudioEngine::updateDetectorFilters(float sampleRate) {
 }
 
 void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource) {
-    // Respeita a fonte escolhida pelo usuário (VS exclusivo, Entrada exclusiva ou Auto)
-    int srcMode = mAutoSyncSource.load(std::memory_order_relaxed);
-    if (srcMode == SYNC_SRC_VS && !isVsSource) return;
-    if (srcMode == SYNC_SRC_INPUT && isVsSource) return;
+    // A entrada ao vivo só participa quando o usuário seleciona INPUT explicitamente.
+    // AUTO não usa o microfone: nesse modo, a análise continua restrita ao VS.
+    const int srcMode = mAutoSyncSource.load(std::memory_order_relaxed);
+    if (isVsSource) {
+        if (srcMode == SYNC_SRC_INPUT) return;
+    } else {
+        if (srcMode != SYNC_SRC_INPUT) return;
+    }
 
     updateDetectorFilters(sampleRate);
 
