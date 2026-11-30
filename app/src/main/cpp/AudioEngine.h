@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 #include <oboe/Oboe.h>
+#include "SmartBeatFlywheel.hpp"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -209,6 +210,10 @@ private:
     int mClickBeepTotal = 1;
     float mClickPhase = 0.0f;
     float mClickFreq = 1000.0f;
+
+    // Motor Híbrido SmartBeatFlywheel (Volante de Inércia + Viterbi + Janela Gaussiana)
+    stagereaper::SmartBeatFlywheel mFlywheel;
+    std::atomic<int64_t> mPendingPhaseNudgeSamples{0};
 
     // Detector Multi-Banda de BPM Estabilizado (Histórico longo + trava anti-tranco)
     static constexpr int kMaxOnsetHistory = 32;
