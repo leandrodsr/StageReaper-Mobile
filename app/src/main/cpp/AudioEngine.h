@@ -140,8 +140,6 @@ private:
     void updateDetectorFilters(float sampleRate);
     void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
     void evaluateOnsetTempo();
-    void resetBeatDetectorState();
-    void alignClickToVsPositionOnAudioThread(double vsFrame48k);
     void beatAnalysisLoop();
     void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
     void pushRecordSamples(const int16_t* samples, int count);
@@ -204,10 +202,6 @@ private:
     int mClickBeepTotal = 1;
     float mClickPhase = 0.0f;
     float mClickFreq = 1000.0f;
-    // A interface publica pedidos; o callback altera os contadores não atômicos.
-    std::atomic<bool> mClickStateResetPending{false};
-    std::atomic<bool> mClickAlignmentPending{false};
-    std::atomic<double> mPendingClickAlignmentFrame{0.0};
 
     // Detector Multi-Banda de BPM Estabilizado (Histórico longo + trava anti-tranco)
     static constexpr int kMaxOnsetHistory = 32;
@@ -232,7 +226,6 @@ private:
     int mOnsetWriteIdx = 0;
     float mCandidateBpm = 0.0f;
     int mCandidateStableHits = 0;
-    std::atomic<bool> mBeatDetectorResetPending{false};
 
     // Análise offline do VS: o worker nunca executa dentro do callback de áudio.
     std::mutex mBeatAnalysisMutex;
@@ -252,7 +245,7 @@ private:
     std::mutex mVsLock;
     std::shared_ptr<const std::vector<int16_t>> mVsBuffer; // Buffer imutável compartilhado sem cópia de análise adicional.
     int mVsChannels = 2;
-    std::atomic<int> mVsTotalFrames{0};
+    int mVsTotalFrames = 0;
     std::atomic<bool> mVsPlaying{false};
     std::atomic<double> mVsPlayheadFrame{0.0};
     std::atomic<float> mVsVolume{0.85f};
