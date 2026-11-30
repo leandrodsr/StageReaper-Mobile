@@ -56,6 +56,8 @@ public:
     float getAutoSyncSensitivity() const { return mAutoSyncSensitivity.load(); }
     float getBpm() const { return mBpm.load(); }
     float getDetectedBpm() const { return mDetectedBpm.load(); }
+    int getDetectedSubdivision() const { return mDetectedSubdivision.load(); }
+    bool isDetectedTernaryGroup() const { return mDetectedTernaryGroup.load(); }
     int getDetectedBeatCounter() const { return mDetectedBeatCounter.load(); }
     void resetBeatDetector();
 
@@ -151,6 +153,8 @@ private:
     // Mapa imutável depois de publicado. Os frames estão na linha do tempo original do VS (48 kHz).
     struct BeatMap {
         float bpm = 0.0f;
+        int suggestedSubdivision = 1;
+        bool ternaryGroup = false;
         std::vector<double> beatFrames;
     };
 
@@ -184,6 +188,8 @@ private:
     std::atomic<float> mAutoSyncSensitivity{0.55f};
     std::atomic<float> mBpm{120.0f};
     std::atomic<float> mDetectedBpm{0.0f};
+    std::atomic<int> mDetectedSubdivision{1};
+    std::atomic<bool> mDetectedTernaryGroup{false};
     std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
     std::atomic<int> mTimeSigDenominator{4};
@@ -196,6 +202,7 @@ private:
     std::atomic<bool> mStartVsAfterCountIn{false};
     std::atomic<bool> mKeepClickAfterCountIn{true};
 
+    // Acumulador contínuo em amostras de saída para manter pulso estável sem engasgos/lags
     double mClickSampleCounter = 0.0;
     int mClickSubCounter = 0;
     int mClickBeepRemaining = 0;
@@ -236,14 +243,14 @@ private:
     std::shared_ptr<const std::vector<int16_t>> mBeatAnalysisPcm;
     int mBeatAnalysisChannels = 2;
     uint64_t mBeatAnalysisGeneration = 0;
-    std::vector<std::unique_ptr<BeatMap>> mBeatMapVersions; // Mantém ponteiros publicados válidos até o fim do motor.
+    std::vector<std::unique_ptr<BeatMap>> mBeatMapVersions;
     std::atomic<const BeatMap*> mActiveBeatMap{nullptr};
     std::atomic<int> mNextBeatMapIndex{0};
-    std::atomic<int> mMapSubdivisionTick{0}; // Posição da subdivisão dentro do intervalo de batidas atual.
+    std::atomic<int> mMapSubdivisionTick{0};
 
     // Backing Track / VS
     std::mutex mVsLock;
-    std::shared_ptr<const std::vector<int16_t>> mVsBuffer; // Buffer imutável compartilhado sem cópia de análise adicional.
+    std::shared_ptr<const std::vector<int16_t>> mVsBuffer;
     int mVsChannels = 2;
     int mVsTotalFrames = 0;
     std::atomic<bool> mVsPlaying{false};
