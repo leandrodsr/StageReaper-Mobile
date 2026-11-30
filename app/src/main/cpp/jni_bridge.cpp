@@ -69,7 +69,7 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputStreamActive(
     return getEngine()->isInputStreamActive() ? JNI_TRUE : JNI_FALSE;
 }
 
-// Metrônomo e Auto-Sync Multi-Banda
+// Metrônomo e Auto-Sync Multi-Banda Estabilizado
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronomePlaying(
         JNIEnv* /*env*/, jobject /*thiz*/, jboolean playing) {
@@ -98,6 +98,42 @@ JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeIsAutoSyncBpmEnabled(
         JNIEnv* /*env*/, jobject /*thiz*/) {
     return getEngine()->isAutoSyncBpmEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetAutoSyncSource(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint sourceMode) {
+    getEngine()->setAutoSyncSource(sourceMode);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetAutoSyncSource(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getAutoSyncSource();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetAutoSyncBandMode(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint bandMode) {
+    getEngine()->setAutoSyncBandMode(bandMode);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetAutoSyncBandMode(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getAutoSyncBandMode();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetAutoSyncSensitivity(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat sensitivity) {
+    getEngine()->setAutoSyncSensitivity(sensitivity);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetAutoSyncSensitivity(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getAutoSyncSensitivity();
 }
 
 JNIEXPORT jfloat JNICALL
@@ -146,6 +182,18 @@ JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetTimeSignature(
         JNIEnv* /*env*/, jobject /*thiz*/, jint numerator, jint denominator) {
     getEngine()->setTimeSignature(numerator, denominator);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetSubdivision(
+        JNIEnv* /*env*/, jobject /*thiz*/, jint subdivision) {
+    getEngine()->setSubdivision(subdivision);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetSubdivision(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getSubdivision();
 }
 
 JNIEXPORT void JNICALL
@@ -255,11 +303,35 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(
     return getEngine()->isVsPlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
-// Master e DSP da Entrada
+// Master, Monitoração Direta e DSP da Entrada
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetMasterVolume(
         JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
     getEngine()->setMasterVolume(volume);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetInputMonitorEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/, jboolean enabled) {
+    getEngine()->setInputMonitorEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputMonitorEnabled(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->isInputMonitorEnabled() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetInputMonitorVolume(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat volume) {
+    getEngine()->setInputMonitorVolume(volume);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputMonitorVolume(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getInputMonitorVolume();
 }
 
 JNIEXPORT void JNICALL
@@ -282,6 +354,18 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetDynamics(
             gateEnabled == JNI_TRUE,
             compEnabled == JNI_TRUE,
             limiterEnabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetGateThresholdDb(
+        JNIEnv* /*env*/, jobject /*thiz*/, jfloat thresholdDb) {
+    getEngine()->setGateThresholdDb(thresholdDb);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetGateThresholdDb(
+        JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine()->getGateThresholdDb();
 }
 
 // Telemetria e Afinador
