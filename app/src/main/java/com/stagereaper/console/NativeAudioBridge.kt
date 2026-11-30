@@ -7,10 +7,12 @@ object NativeAudioBridge {
     const val ROUTE_R = 2
     const val ROUTE_LR = 3
 
-    // Fontes do Auto-Sync do Metrônomo
-    const val SYNC_SRC_AUTO = 0   // VS se tocando; senão Entrada (Mic/USB) se ativa
-    const val SYNC_SRC_VS = 1     // Exclusivo do VS importado (padrão seguro)
-    const val SYNC_SRC_INPUT = 2  // Exclusivo da Entrada ao vivo (Mic S25 / Joyo Momix)
+    // Fontes do Auto-Sync do Metrônomo.
+    // AUTO e VS analisam somente o VS; AUTO não seleciona nem liga o microfone.
+    // Para analisar a entrada ao vivo, a tela deve selecionar INPUT explicitamente.
+    const val SYNC_SRC_AUTO = 0   // Automático sem microfone: usa o VS quando disponível
+    const val SYNC_SRC_VS = 1     // Exclusivamente o VS importado
+    const val SYNC_SRC_INPUT = 2  // Exclusivamente a entrada ao vivo (seleção explícita)
 
     // Foco de frequência do detector
     const val SYNC_BAND_FULL = 0  // Full Mix (Graves + Médios + Agudos)
