@@ -1,9 +1,7 @@
 #include "AudioEngine.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstring>
-#include <complex>
 #include <utility>
 
 namespace {
@@ -194,20 +192,17 @@ void AudioEngine::setOutputEnabled(bool enabled) {
 }
 
 void AudioEngine::resetBeatDetector() {
-    // A thread da interface apenas solicita. Os filtros/históricos são exclusivos
-    // do callback de entrada, que consome a flag antes de processar amostras.
-    mDetectedBpm.store(0.0f, std::memory_order_relaxed);
-    mBeatDetectorResetPending.store(true, std::memory_order_release);
-}
-
-void AudioEngine::resetBeatDetectorState() {
     mDetLowBpf.reset();
     mDetMidBpf.reset();
     mDetHighBpf.reset();
     mDetClockSec = 0.0;
     mDetHopCounter = 0;
-    mDetLowSqAccum = mDetMidSqAccum = mDetHighSqAccum = 0.0f;
-    mDetLowMean = mDetMidMean = mDetHighMean = 0.0f;
+    mDetLowSqAccum = 0.0f;
+    mDetMidSqAccum = 0.0f;
+    mDetHighSqAccum = 0.0f;
+    mDetLowMean = 0.0f;
+    mDetMidMean = 0.0f;
+    mDetHighMean = 0.0f;
     mDetPrevFlux = 0.0f;
     mDetFluxThreshold = 0.02f;
     mDetLastOnsetSec = -10.0;
@@ -215,6 +210,7 @@ void AudioEngine::resetBeatDetectorState() {
     mOnsetWriteIdx = 0;
     mCandidateBpm = 0.0f;
     mCandidateStableHits = 0;
+    mDetectedBpm.store(0.0f);
 }
 
 void AudioEngine::beatAnalysisLoop() {
@@ -231,392 +227,95 @@ void AudioEngine::beatAnalysisLoop() {
             generation = mBeatAnalysisGeneration;
             mBeatAnalysisPending = false;
         }
-        if (pcm) {
-            try {
-                analyzeVsBeatMap(*pcm, channels, generation);
-            } catch (...) {
-                // Uma falha de alocação/limite de faixa não pode encerrar o processo
-                // a partir da thread de análise; a reprodução continua sem mapa.
-                std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
-                if (generation == mBeatAnalysisGeneration) {
-                    mDetectedBpm.store(0.0f, std::memory_order_relaxed);
-                }
-            }
-        }
+        if (pcm) analyzeVsBeatMap(*pcm, channels, generation);
     }
 }
 
 void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation) {
-    // Análise offline: FIR anti-alias -> fluxo espectral multibanda -> tempo local -> DP.
-    // O mapa final fica em frames do VS original a 48 kHz; o callback não executa FFT.
-    constexpr int kOriginalRate = 48000;
-    constexpr int kAnalysisRate = 12000;
-    constexpr int kDecimation = 4;
-    constexpr int kFftSize = 512;
-    constexpr int kHop = 120;                 // 10 ms a 12 kHz
-    constexpr int kBands = 32;
-    constexpr int kTempoMin = 50;
-    constexpr int kTempoMax = 210;
-    constexpr int kFramesPerSecond = 100;
-    constexpr int kAnchorStep = 200;          // atualiza hipótese local a cada 2 s
-    constexpr int kWindowFrames = 800;        // 8 s de contexto
-    constexpr int kFirTaps = 63;
-    constexpr int kFirHalf = kFirTaps / 2;
+    // Esta primeira versão estima BPM constante e fase inicial a partir do arquivo inteiro.
+    // O áudio está em 48 kHz; envelope de energia mono com hop de 5 ms.
+    constexpr int kSampleRate = 48000;
+    constexpr int kHopFrames = 240;
+    constexpr double kEnvelopeRate = static_cast<double>(kSampleRate) / kHopFrames;
+    if (channels <= 0 || pcm.size() < static_cast<size_t>(channels * kHopFrames * 8)) return;
 
-    if (channels <= 0 || pcm.size() < static_cast<size_t>(channels) * kOriginalRate * 3) return;
-    const size_t sourceFrames = pcm.size() / static_cast<size_t>(channels);
-    const size_t reducedFrames = (sourceFrames + kDecimation - 1) / kDecimation;
-    if (reducedFrames < static_cast<size_t>(kFftSize * 2)) return;
-    const int analysisChannels = std::max(1, std::min(channels, 2));
-    double sourceSqSum = 0.0;
-    for (size_t frame = 0; frame < sourceFrames; ++frame) {
-        for (int ch = 0; ch < analysisChannels; ++ch) {
-            const double x = static_cast<double>(pcm[frame * static_cast<size_t>(channels) + ch]) / 32768.0;
-            sourceSqSum += x * x;
-        }
-    }
-    const double sourceRms = std::sqrt(sourceSqSum /
-            std::max(1.0, static_cast<double>(sourceFrames) * analysisChannels));
-
-    // FIR passa-baixa Blackman, cutoff 5.2 kHz antes de reduzir 48 kHz para 12 kHz.
-    // Isso evita que conteúdo acima do novo Nyquist vire falsas frequências de batida.
-    std::array<double, kFirTaps> fir{};
-    double firSum = 0.0;
-    const double cutoff = 5200.0 / static_cast<double>(kOriginalRate);
-    for (int i = 0; i < kFirTaps; ++i) {
-        const int x = i - kFirHalf;
-        const double ideal = (x == 0) ? (2.0 * cutoff)
-                : std::sin(2.0 * kPi * cutoff * x) / (kPi * x);
-        const double window = 0.42 - 0.50 * std::cos(2.0 * kPi * i / (kFirTaps - 1))
-                + 0.08 * std::cos(4.0 * kPi * i / (kFirTaps - 1));
-        fir[static_cast<size_t>(i)] = ideal * window;
-        firSum += fir[static_cast<size_t>(i)];
-    }
-    if (std::abs(firSum) < 1e-12) return;
-    for (double& c : fir) c /= firSum;
-
-    // A reprodução suporta mono/estéreo. Se chegar multicanal, a fronteira de carga
-    // normaliza a faixa para no máximo dois canais; aqui também não assumimos soma mono.
-    double filteredSqSum = 0.0;
-    size_t filteredSamples = 0;
-    std::vector<std::vector<int16_t>> reduced(static_cast<size_t>(analysisChannels),
-                                               std::vector<int16_t>(reducedFrames, 0));
-    for (size_t i = 0; i < reducedFrames; ++i) {
-        const long long center = static_cast<long long>(i * kDecimation);
-        for (int ch = 0; ch < analysisChannels; ++ch) {
-            double value = 0.0;
-            for (int tap = 0; tap < kFirTaps; ++tap) {
-                long long src = center + tap - kFirHalf;
-                src = std::max(0LL, std::min(src, static_cast<long long>(sourceFrames - 1)));
-                value += fir[static_cast<size_t>(tap)] *
-                         static_cast<double>(pcm[static_cast<size_t>(src) * channels + ch]);
+    const size_t frameCount = pcm.size() / static_cast<size_t>(channels);
+    const size_t hopCount = (frameCount + kHopFrames - 1) / kHopFrames;
+    std::vector<float> onset(hopCount, 0.0f);
+    double previousRms = 0.0;
+    for (size_t h = 0; h < hopCount; ++h) {
+        const size_t first = h * kHopFrames;
+        const size_t last = std::min(frameCount, first + kHopFrames);
+        double sumSq = 0.0;
+        size_t count = 0;
+        for (size_t f = first; f < last; ++f) {
+            double mono = 0.0;
+            for (int ch = 0; ch < channels; ++ch) {
+                mono += static_cast<double>(pcm[f * static_cast<size_t>(channels) + static_cast<size_t>(ch)]) / 32768.0;
             }
-            const double bounded = std::max(-32768.0, std::min(32767.0, value));
-            reduced[static_cast<size_t>(ch)][i] = static_cast<int16_t>(std::lrint(bounded));
-            const double normalized = bounded / 32768.0;
-            filteredSqSum += normalized * normalized;
-            ++filteredSamples;
+            mono /= static_cast<double>(channels);
+            sumSq += mono * mono;
+            ++count;
         }
-    }
-    const double filteredRms = std::sqrt(filteredSqSum / std::max<size_t>(1, filteredSamples));
-    // Não amplificar numericamente um sinal que o anti-alias praticamente removeu.
-    if (sourceRms > 1e-7 && filteredRms < sourceRms * 0.05) return;
-
-    const size_t frameCount = 1 + (reducedFrames - static_cast<size_t>(kFftSize)) / kHop;
-    if (frameCount < static_cast<size_t>(kFramesPerSecond * 3)) return;
-    std::vector<float> hann(static_cast<size_t>(kFftSize));
-    for (int i = 0; i < kFftSize; ++i) {
-        hann[static_cast<size_t>(i)] = 0.5f - 0.5f * std::cos(
-                6.28318530717958647692f * static_cast<float>(i) / static_cast<float>(kFftSize - 1));
+        const double rms = count ? std::sqrt(sumSq / static_cast<double>(count)) : 0.0;
+        onset[h] = static_cast<float>(std::max(0.0, rms - previousRms));
+        previousRms = rms;
     }
 
-    // Radix-2 FFT sem biblioteca adicional.
-    auto fft = [](std::vector<std::complex<float>>& data) {
-        const size_t n = data.size();
-        for (size_t i = 1, j = 0; i < n; ++i) {
-            size_t bit = n >> 1;
-            for (; j & bit; bit >>= 1) j ^= bit;
-            j ^= bit;
-            if (i < j) std::swap(data[i], data[j]);
-        }
-        for (size_t len = 2; len <= n; len <<= 1) {
-            const float angle = -6.28318530717958647692f / static_cast<float>(len);
-            const std::complex<float> step(std::cos(angle), std::sin(angle));
-            for (size_t i = 0; i < n; i += len) {
-                std::complex<float> phase(1.0f, 0.0f);
-                for (size_t j = 0; j < len / 2; ++j) {
-                    const auto even = data[i + j];
-                    const auto odd = data[i + j + len / 2] * phase;
-                    data[i + j] = even + odd;
-                    data[i + j + len / 2] = even - odd;
-                    phase *= step;
-                }
-            }
-        }
-    };
-
-    std::vector<float> bandFlux(frameCount * static_cast<size_t>(kBands), 0.0f);
-    std::vector<float> previous(static_cast<size_t>(kBands), 0.0f);
-    std::vector<std::complex<float>> spectrum(static_cast<size_t>(kFftSize));
-    std::array<float, kBands> current{};
-    std::array<float, kBands> channelBands{};
-    std::array<int, kBands> binCounts{};
-    std::array<int, kFftSize / 2 + 1> binBand{};
-    binBand.fill(-1);
-    const float minHz = 35.0f;
-    const float maxHz = 5800.0f;
-    const float logRange = std::log(maxHz / minHz);
-    for (int bin = 1; bin <= kFftSize / 2; ++bin) {
-        const float hz = static_cast<float>(bin) * static_cast<float>(kAnalysisRate) / static_cast<float>(kFftSize);
-        if (hz < minHz || hz > maxHz) continue;
-        const int band = std::max(0, std::min(kBands - 1,
-                static_cast<int>(std::floor(std::log(hz / minHz) / logRange * kBands))));
-        binBand[static_cast<size_t>(bin)] = band;
-        ++binCounts[static_cast<size_t>(band)];
-    }
-
-    for (size_t t = 0; t < frameCount; ++t) {
-        current.fill(0.0f);
-        for (int ch = 0; ch < analysisChannels; ++ch) {
-            const auto& signal = reduced[static_cast<size_t>(ch)];
-            const size_t offset = t * kHop;
-            for (int i = 0; i < kFftSize; ++i) {
-                spectrum[static_cast<size_t>(i)] = std::complex<float>(
-                        static_cast<float>(signal[offset + static_cast<size_t>(i)]) / 32768.0f * hann[static_cast<size_t>(i)], 0.0f);
-            }
-            fft(spectrum);
-            channelBands.fill(0.0f);
-            for (int bin = 1; bin <= kFftSize / 2; ++bin) {
-                const int band = binBand[static_cast<size_t>(bin)];
-                if (band < 0) continue;
-                const float magnitude = std::abs(spectrum[static_cast<size_t>(bin)]) / kFftSize;
-                channelBands[static_cast<size_t>(band)] += std::log1p(magnitude * 80.0f);
-            }
-            for (int b = 0; b < kBands; ++b) {
-                if (binCounts[static_cast<size_t>(b)] > 0) {
-                    current[static_cast<size_t>(b)] += channelBands[static_cast<size_t>(b)] /
-                            static_cast<float>(binCounts[static_cast<size_t>(b)] * analysisChannels);
-                }
-            }
-        }
-        for (int b = 0; b < kBands; ++b) {
-            const float rise = std::max(0.0f, current[static_cast<size_t>(b)] - previous[static_cast<size_t>(b)]);
-            bandFlux[t * static_cast<size_t>(kBands) + static_cast<size_t>(b)] = rise;
-            previous[static_cast<size_t>(b)] = current[static_cast<size_t>(b)];
-        }
-    }
-    // Libera já o buffer temporário grande; o resto da análise usa somente os envelopes.
-    reduced.clear();
-    reduced.shrink_to_fit();
-
-    // Escala pelo percentil 95 de cada banda, mais estável que o maior pico isolado.
-    std::array<float, kBands> bandScale{};
-    std::vector<float> percentileValues(frameCount);
-    for (int b = 0; b < kBands; ++b) {
-        if (binCounts[static_cast<size_t>(b)] == 0) continue;
-        for (size_t t = 0; t < frameCount; ++t) {
-            percentileValues[t] = bandFlux[t * static_cast<size_t>(kBands) + static_cast<size_t>(b)];
-        }
-        // Ataques curtos podem ocupar menos de 5% dos frames; use P99 e,
-        // se ainda cair no silêncio, o máximo daquela banda como fallback.
-        const size_t q = std::min(frameCount - 1, static_cast<size_t>(0.99 * (frameCount - 1)));
-        std::nth_element(percentileValues.begin(), percentileValues.begin() + q, percentileValues.end());
-        float scale = percentileValues[q];
-        if (scale < 1e-7f) scale = *std::max_element(percentileValues.begin(), percentileValues.end());
-        bandScale[static_cast<size_t>(b)] = scale;
-    }
-    std::vector<float> onset(frameCount, 0.0f);
-    float totalWeight = 0.0f;
-    for (int b = 0; b < kBands; ++b) {
-        const float scale = bandScale[static_cast<size_t>(b)];
-        if (scale < 1e-7f) continue;
-        const float weight = (b < 7) ? 1.25f : ((b < 20) ? 1.0f : 0.78f);
-        totalWeight += weight;
-        for (size_t t = 0; t < frameCount; ++t) {
-            const float v = bandFlux[t * static_cast<size_t>(kBands) + static_cast<size_t>(b)] / scale;
-            onset[t] += weight * std::min(1.0f, v);
-        }
-    }
-    if (totalWeight <= 0.0f) return;
+    // Normaliza levemente o fluxo para que o volume global não determine o resultado.
     float maxOnset = 0.0f;
-    for (float& v : onset) {
-        v /= totalWeight;
-        maxOnset = std::max(maxOnset, v);
-    }
+    for (float v : onset) maxOnset = std::max(maxOnset, v);
     if (maxOnset < 1e-5f) return;
     for (float& v : onset) v /= maxOnset;
-    if (onset.size() > 2) {
-        std::vector<float> smooth(onset.size());
-        smooth.front() = onset.front();
-        smooth.back() = onset.back();
-        for (size_t i = 1; i + 1 < onset.size(); ++i) {
-            smooth[i] = 0.25f * onset[i - 1] + 0.50f * onset[i] + 0.25f * onset[i + 1];
-        }
-        onset.swap(smooth);
-    }
 
-    const int minLag = std::max(1, static_cast<int>(std::floor(kFramesPerSecond * 60.0 / kTempoMax)));
-    const int maxLag = static_cast<int>(std::ceil(kFramesPerSecond * 60.0 / kTempoMin));
-    struct PeriodEstimate { double period = 0.0; double peak = 0.0; double prominence = 0.0; };
-    auto estimatePeriod = [&](size_t begin, size_t end) {
-        PeriodEstimate result;
-        if (end <= begin + static_cast<size_t>(maxLag * 2)) return result;
-        std::array<double, 128> scores{};
-        scores.fill(-1.0);
-        for (int lag = minLag; lag <= maxLag; ++lag) {
-            if (end - begin <= static_cast<size_t>(lag)) continue;
-            double sumA = 0.0, sumB = 0.0, sumAA = 0.0, sumBB = 0.0, sumAB = 0.0;
-            size_t count = 0;
-            for (size_t i = begin + static_cast<size_t>(lag); i < end; ++i) {
-                const double a = onset[i];
-                const double b = onset[i - static_cast<size_t>(lag)];
-                sumA += a; sumB += b; sumAA += a * a; sumBB += b * b; sumAB += a * b;
-                ++count;
-            }
-            if (count < 2) continue;
-            const double n = static_cast<double>(count);
-            const double covariance = sumAB - sumA * sumB / n;
-            const double varianceA = std::max(1e-12, sumAA - sumA * sumA / n);
-            const double varianceB = std::max(1e-12, sumBB - sumB * sumB / n);
-            scores[static_cast<size_t>(lag)] = covariance / std::sqrt(varianceA * varianceB);
+    // Procura o período que maximiza a autocorrelação no intervalo musical plausível.
+    const int minLag = static_cast<int>(std::floor(kEnvelopeRate * 60.0 / 210.0));
+    const int maxLag = static_cast<int>(std::ceil(kEnvelopeRate * 60.0 / 55.0));
+    double bestScore = 0.0;
+    int bestLag = 0;
+    for (int lag = minLag; lag <= maxLag; ++lag) {
+        double cross = 0.0, energyA = 0.0, energyB = 0.0;
+        for (size_t i = static_cast<size_t>(lag); i < onset.size(); ++i) {
+            const double a = onset[i];
+            const double b = onset[i - static_cast<size_t>(lag)];
+            cross += a * b;
+            energyA += a * a;
+            energyB += b * b;
         }
-        int bestLag = 0;
-        double best = -1.0;
-        for (int lag = minLag; lag <= maxLag; ++lag) {
-            if (scores[static_cast<size_t>(lag)] > best) {
-                best = scores[static_cast<size_t>(lag)];
-                bestLag = lag;
-            }
-        }
-        if (bestLag == 0 || best <= 0.0) return result;
-        double runnerUp = 0.0;
-        for (int lag = minLag; lag <= maxLag; ++lag) {
-            if (std::abs(lag - bestLag) <= 3) continue;
-            // Autocorrelação de música costuma ter picos naturais em 1/2x e 2x.
-            // Eles não devem derrubar a confiança do pico principal como se fossem ruído.
-            const int octaveTolerance = std::max(3, bestLag / 16);
-            if (std::abs(lag - 2 * bestLag) <= octaveTolerance ||
-                std::abs(2 * lag - bestLag) <= octaveTolerance) continue;
-            runnerUp = std::max(runnerUp, scores[static_cast<size_t>(lag)]);
-        }
-        result.period = static_cast<double>(bestLag);
-        result.peak = best;
-        result.prominence = std::max(0.0, best - runnerUp);
-        return result;
-    };
+        const double score = cross / (std::sqrt(energyA * energyB) + 1e-12);
+        // Pequena preferência por 90-160 BPM para reduzir erros comuns de metade/dobro.
+        const double bpm = 60.0 * kEnvelopeRate / lag;
+        const double centerPenalty = std::abs(bpm - 120.0) / 1200.0;
+        const double adjusted = score * (1.0 - centerPenalty);
+        if (adjusted > bestScore) { bestScore = adjusted; bestLag = lag; }
+    }
+    if (bestLag <= 0 || bestScore < 0.015) return;
 
-    const PeriodEstimate global = estimatePeriod(0, frameCount);
-    struct TempoAnchor { size_t frame; double period; double peak; double prominence; bool local; };
-    std::vector<TempoAnchor> anchors;
-    const size_t halfWindow = static_cast<size_t>(kWindowFrames / 2);
-    int strongLocalWindows = 0;
-    for (size_t center = 0; center < frameCount; center += kAnchorStep) {
-        const size_t begin = center > halfWindow ? center - halfWindow : 0;
-        const size_t end = std::min(frameCount, center + halfWindow);
-        PeriodEstimate local = estimatePeriod(begin, end);
-        const bool hasLocal = local.period > 0.0;
-        if (!hasLocal) local = global;
-        if (local.period <= 0.0) continue;
-        const size_t windowSize = end - begin;
-        if (hasLocal && windowSize >= 600 && local.peak >= 0.35 && local.prominence >= 0.08) {
-            ++strongLocalWindows;
+    // Escolhe a fase (offset) que coincide com mais ataques; isso evita assumir batida no sample zero.
+    int bestPhase = 0;
+    double bestPhaseScore = -1.0;
+    for (int phase = 0; phase < bestLag; ++phase) {
+        double score = 0.0;
+        for (size_t i = static_cast<size_t>(phase); i < onset.size(); i += static_cast<size_t>(bestLag)) {
+            score += onset[i];
         }
-        anchors.push_back({center, local.period, local.peak, local.prominence, hasLocal});
+        if (score > bestPhaseScore) { bestPhaseScore = score; bestPhase = phase; }
     }
-    // Não publica um mapa a partir de silêncio/ruído com uma autocorrelação casual.
-    // Faixas curtas só passam com pico global muito claro; faixas longas exigem confirmação local.
-    const bool strongGlobal = global.period > 0.0 && global.peak >= 0.40 && global.prominence >= 0.10;
-    if (!strongGlobal && strongLocalWindows < 2) return;
-    if (anchors.empty()) return;
-
-    // Suavização estreita no tempo; reduz alternância de janelas sem borrar demais uma virada.
-    std::vector<double> smoothed(anchors.size());
-    for (size_t i = 0; i < anchors.size(); ++i) {
-        double sum = 0.0, weight = 0.0;
-        const size_t from = i > 1 ? i - 1 : 0;
-        const size_t to = std::min(anchors.size() - 1, i + 1);
-        for (size_t j = from; j <= to; ++j) {
-            const double w = (j == i) ? 2.0 : 1.0;
-            sum += anchors[j].period * w;
-            weight += w;
-        }
-        smoothed[i] = sum / weight;
-    }
-    for (size_t i = 0; i < anchors.size(); ++i) anchors[i].period = smoothed[i];
-
-    std::vector<double> localPeriod(frameCount, anchors.front().period);
-    size_t right = 1;
-    for (size_t t = 0; t < frameCount; ++t) {
-        while (right < anchors.size() && anchors[right].frame < t) ++right;
-        if (right >= anchors.size()) {
-            localPeriod[t] = anchors.back().period;
-        } else if (anchors[right].frame == t || right == 0) {
-            localPeriod[t] = anchors[right].period;
-        } else {
-            const size_t left = right - 1;
-            const double span = static_cast<double>(anchors[right].frame - anchors[left].frame);
-            const double ratio = span > 0.0 ? (static_cast<double>(t - anchors[left].frame) / span) : 0.0;
-            localPeriod[t] = anchors[left].period + (anchors[right].period - anchors[left].period) * ratio;
-        }
-    }
-
-    // Programação dinâmica entre ataques: favorece eventos espectrais e intervalos próximos
-    // ao período local, admitindo variação moderada, mas não pulos arbitrários.
-    std::vector<float> best(frameCount, 0.0f);
-    std::vector<int64_t> predecessor(frameCount, -1);
-    for (size_t t = 0; t < frameCount; ++t) {
-        best[t] = onset[t];
-        const double expected = localPeriod[t];
-        const int minInterval = std::max(1, static_cast<int>(std::floor(expected * 0.68)));
-        const int maxInterval = std::max(minInterval + 1, static_cast<int>(std::ceil(expected * 1.46)));
-        const size_t first = t > static_cast<size_t>(maxInterval) ? t - static_cast<size_t>(maxInterval) : 0;
-        const size_t last = t > static_cast<size_t>(minInterval) ? t - static_cast<size_t>(minInterval) : 0;
-        if (t <= static_cast<size_t>(minInterval)) continue;
-        for (size_t p = first; p <= last; ++p) {
-            const double interval = static_cast<double>(t - p);
-            const double target = 0.5 * (expected + localPeriod[p]);
-            const double logRatio = std::log(interval / target) / std::log(2.0);
-            const double candidate = static_cast<double>(best[p]) + onset[t] - 1.45 * logRatio * logRatio;
-            if (candidate > best[t]) {
-                best[t] = static_cast<float>(candidate);
-                predecessor[t] = static_cast<int64_t>(p);
-            }
-        }
-    }
-
-    size_t endBeat = 0;
-    float bestScore = 0.0f;
-    for (size_t i = 0; i < frameCount; ++i) {
-        if (best[i] > bestScore) { bestScore = best[i]; endBeat = i; }
-    }
-    std::vector<size_t> beatFrames;
-    int64_t cursor = static_cast<int64_t>(endBeat);
-    while (cursor >= 0) {
-        beatFrames.push_back(static_cast<size_t>(cursor));
-        cursor = predecessor[static_cast<size_t>(cursor)];
-    }
-    std::reverse(beatFrames.begin(), beatFrames.end());
-    if (beatFrames.size() < 4) return;
 
     auto map = std::make_unique<BeatMap>();
-    map->beatFrames.reserve(beatFrames.size());
-    // O centro temporal da janela FFT corrige o viés de até ~21 ms para trás.
-    constexpr double kWindowCenterOriginalFrames = (kFftSize / 2.0) * kDecimation;
-    for (size_t frame : beatFrames) {
-        const double pos = static_cast<double>(frame) * kHop * kDecimation + kWindowCenterOriginalFrames;
-        map->beatFrames.push_back(pos);
+    map->bpm = static_cast<float>(60.0 * kEnvelopeRate / static_cast<double>(bestLag));
+    const double beatStepFrames = static_cast<double>(bestLag * kHopFrames);
+    for (double frame = static_cast<double>(bestPhase * kHopFrames);
+         frame < static_cast<double>(frameCount); frame += beatStepFrames) {
+        map->beatFrames.push_back(frame);
     }
-    if (map->beatFrames.size() < 2) return;
-    const double elapsedFrames = map->beatFrames.back() - map->beatFrames.front();
-    if (elapsedFrames <= 0.0) return;
-    map->bpm = static_cast<float>(60.0 * kOriginalRate *
-            static_cast<double>(map->beatFrames.size() - 1) / elapsedFrames);
+    if (map->beatFrames.size() < 4) return;
 
     {
         std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
-        if (mStopBeatAnalysis || generation != mBeatAnalysisGeneration) return;
+        if (mStopBeatAnalysis || generation != mBeatAnalysisGeneration) return; // resultado de uma faixa antiga
         const BeatMap* published = map.get();
-        mBeatMapVersions.push_back(std::move(map));
+        mBeatMapVersions.push_back(std::move(map)); // mantém o mapa vivo para o callback
         mDetectedBpm.store(published->bpm, std::memory_order_relaxed);
         if (mAutoSyncBpmEnabled.load(std::memory_order_relaxed)) {
             mBpm.store(published->bpm, std::memory_order_relaxed);
@@ -824,7 +523,7 @@ void AudioEngine::evaluateOnsetTempo() {
                     float stepBpm = clampf(diff, -3.0f, 3.0f);
                     float nextBpm = std::round(currentBpm + stepBpm);
                     mBpm.store(nextBpm);
-                    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0) {
+                    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
                         alignClickToVsPosition(mVsPlayheadFrame.load());
                     }
                 }
@@ -834,11 +533,6 @@ void AudioEngine::evaluateOnsetTempo() {
 }
 
 void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
-    mPendingClickAlignmentFrame.store(std::max(0.0, vsFrame48k), std::memory_order_relaxed);
-    mClickAlignmentPending.store(true, std::memory_order_release);
-}
-
-void AudioEngine::alignClickToVsPositionOnAudioThread(double vsFrame48k) {
     const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
     if (beatMap && !beatMap->beatFrames.empty()) {
         const auto it = std::lower_bound(beatMap->beatFrames.begin(), beatMap->beatFrames.end(), vsFrame48k);
@@ -880,16 +574,18 @@ void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
     if (playing && !wasPlaying) {
         mCountInBeatsRemaining.store(0);
-        mClickStateResetPending.store(true, std::memory_order_release);
-        if (mVsPlaying.load() && mVsTotalFrames.load() > 0) {
+        mClickSubCounter = 0;
+        if (mVsPlaying.load() && mVsTotalFrames > 0) {
             alignClickToVsPosition(mVsPlayheadFrame.load());
         } else {
+            mClickSampleCounter = 0.0;
             mCurrentBeat.store(0);
         }
     } else if (!playing) {
         mCountInBeatsRemaining.store(0);
         mCurrentBeat.store(0);
-        mClickStateResetPending.store(true, std::memory_order_release);
+        mClickSubCounter = 0;
+        mClickBeepRemaining = 0;
     }
 }
 
@@ -899,14 +595,16 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
     mStartVsAfterCountIn.store(startVsAfter);
     mKeepClickAfterCountIn.store(keepClickAfter);
     mCountInBeatsRemaining.store(totalBeats);
-    mClickStateResetPending.store(true, std::memory_order_release);
+    mClickSampleCounter = 0.0;
+    mClickSubCounter = 0;
     mCurrentBeat.store(0);
+    mClickBeepRemaining = 0;
     mMetronomePlaying.store(true);
 }
 
 void AudioEngine::setBpm(float bpm) {
     mBpm.store(clampf(bpm, 30.0f, 300.0f));
-    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0) {
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
         alignClickToVsPosition(mVsPlayheadFrame.load());
     }
 }
@@ -922,7 +620,7 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
         float detected = mDetectedBpm.load();
         if (detected >= 55.0f && detected <= 210.0f) {
             mBpm.store(detected);
-            if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0) {
+            if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
                 alignClickToVsPosition(mVsPlayheadFrame.load());
             }
         }
@@ -950,14 +648,14 @@ void AudioEngine::setAutoSyncSensitivity(float sensitivity) {
 void AudioEngine::setTimeSignature(int numerator, int denominator) {
     mTimeSigNumerator.store(std::max(1, std::min(16, numerator)));
     mTimeSigDenominator.store(denominator == 8 ? 8 : 4);
-    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0) {
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
         alignClickToVsPosition(mVsPlayheadFrame.load());
     }
 }
 
 void AudioEngine::setSubdivision(int subdivision) {
     mSubdivision.store(std::max(1, std::min(4, subdivision)));
-    mClickStateResetPending.store(true, std::memory_order_release);
+    mClickSubCounter = 0;
 }
 
 void AudioEngine::setAccentFirstBeat(bool enabled) {
@@ -973,58 +671,35 @@ void AudioEngine::setClickRouting(int mode) {
 }
 
 void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int channels) {
-    std::shared_ptr<const std::vector<int16_t>> pcm;
-    int outputChannels = 2;
-    try {
-    if (interleavedData && numFrames > 0 && channels > 0 && channels <= 32) {
-        if (channels <= 2) {
-            outputChannels = channels;
-            const size_t samples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
-            pcm = std::make_shared<const std::vector<int16_t>>(interleavedData, interleavedData + samples);
-        } else {
-            // Layout multicanal não é informado pelo contrato JNI: preserva L/R,
-            // adiciona o canal central com ganho reduzido e ignora os demais de forma segura.
-            auto stereo = std::make_shared<std::vector<int16_t>>(static_cast<size_t>(numFrames) * 2);
-            for (int frame = 0; frame < numFrames; ++frame) {
-                const size_t base = static_cast<size_t>(frame) * static_cast<size_t>(channels);
-                double left = interleavedData[base];
-                double right = interleavedData[base + 1];
-                if (channels > 2) {
-                    left += 0.70710678 * interleavedData[base + 2];
-                    right += 0.70710678 * interleavedData[base + 2];
-                }
-                (*stereo)[static_cast<size_t>(frame) * 2] = static_cast<int16_t>(
-                        std::max(-32768.0, std::min(32767.0, left / 1.70710678)));
-                (*stereo)[static_cast<size_t>(frame) * 2 + 1] = static_cast<int16_t>(
-                        std::max(-32768.0, std::min(32767.0, right / 1.70710678)));
-            }
-            outputChannels = 2;
-            pcm = std::move(stereo);
-        }
+    std::lock_guard<std::mutex> lock(mVsLock);
+    mVsPlaying.store(false);
+    mVsPlayheadFrame.store(0.0);
+    resetBeatDetector();
+    mActiveBeatMap.store(nullptr, std::memory_order_release);
+    mNextBeatMapIndex.store(0, std::memory_order_relaxed);
+    mMapSubdivisionTick.store(0, std::memory_order_relaxed);
+    if (!interleavedData || numFrames <= 0 || channels <= 0) {
+        mVsBuffer.reset();
+        mVsTotalFrames = 0;
+        mVsChannels = 2;
+        std::lock_guard<std::mutex> analysisLock(mBeatAnalysisMutex);
+        ++mBeatAnalysisGeneration;
+        mBeatAnalysisPending = false;
+        mBeatAnalysisPcm.reset();
+        return;
     }
-    } catch (...) {
-        pcm.reset();
-        outputChannels = 2;
-    }
-
+    mVsChannels = channels;
+    mVsTotalFrames = numFrames;
+    size_t totalSamples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
+    auto pcm = std::make_shared<std::vector<int16_t>>(interleavedData, interleavedData + totalSamples);
+    mVsBuffer = pcm;
     {
-        // Mesmo lock order do unload (VS -> análise): se dois imports ocorrerem quase
-        // juntos, buffer publicado e PCM enfileirado continuam sendo da mesma faixa.
-        std::lock_guard<std::mutex> lock(mVsLock);
-        mVsPlaying.store(false, std::memory_order_release);
-        mVsPlayheadFrame.store(0.0, std::memory_order_relaxed);
-        mVsBuffer = pcm;
-        mVsChannels = outputChannels;
-        mVsTotalFrames.store(pcm ? numFrames : 0, std::memory_order_release);
-        mActiveBeatMap.store(nullptr, std::memory_order_release);
-        mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-        mMapSubdivisionTick.store(0, std::memory_order_relaxed);
-        resetBeatDetector();
+        // O buffer fica imutável e é compartilhado com o worker, sem uma segunda cópia da faixa inteira.
         std::lock_guard<std::mutex> analysisLock(mBeatAnalysisMutex);
         ++mBeatAnalysisGeneration;
         mBeatAnalysisPcm = pcm;
-        mBeatAnalysisChannels = outputChannels;
-        mBeatAnalysisPending = static_cast<bool>(pcm);
+        mBeatAnalysisChannels = channels;
+        mBeatAnalysisPending = true;
     }
     mBeatAnalysisCv.notify_one();
 }
@@ -1062,8 +737,6 @@ void AudioEngine::setVsPlaying(bool playing) {
 
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
-    const int totalFrames = mVsTotalFrames.load(std::memory_order_acquire);
-    if (totalFrames > 0) targetFrame = std::min(targetFrame, static_cast<double>(totalFrames - 1));
     mVsPlayheadFrame.store(targetFrame);
     resetBeatDetector();
     if (const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire)) {
@@ -1084,7 +757,7 @@ void AudioEngine::setVsRouting(int mode) {
 
 void AudioEngine::setVsPlaybackRate(float rate) {
     mVsPlaybackRate.store(clampf(rate, 0.5f, 1.5f));
-    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0) {
+    if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
         alignClickToVsPosition(mVsPlayheadFrame.load());
     }
 }
@@ -1100,7 +773,7 @@ float AudioEngine::getVsPositionSec() const {
 }
 
 float AudioEngine::getVsDurationSec() const {
-    return static_cast<float>(mVsTotalFrames.load(std::memory_order_relaxed)) / 48000.0f;
+    return static_cast<float>(mVsTotalFrames) / 48000.0f;
 }
 
 void AudioEngine::setMasterVolume(float volume) {
@@ -1313,16 +986,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
 
     std::unique_lock<std::mutex> vsLock(mVsLock, std::try_to_lock);
     double playhead = mVsPlayheadFrame.load();
-    if (mClickStateResetPending.exchange(false, std::memory_order_acq_rel)) {
-        mClickSampleCounter = 0.0;
-        mClickSubCounter = 0;
-        mClickBeepRemaining = 0;
-        mClickBeepTotal = 1;
-        mClickPhase = 0.0f;
-    }
-    if (mClickAlignmentPending.exchange(false, std::memory_order_acq_rel)) {
-        alignClickToVsPositionOnAudioThread(mPendingClickAlignmentFrame.load(std::memory_order_relaxed));
-    }
 
     int16_t directRecBuf[512];
     int directRecCount = 0;
@@ -1338,7 +1001,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
 
         // 1. Clique: se Auto-Sync e o mapa offline estiverem prontos, segue o playhead do VS.
         if (mMetronomePlaying.load(std::memory_order_relaxed)) {
-            const bool vsNow = mVsPlaying.load(std::memory_order_relaxed) && mVsTotalFrames.load(std::memory_order_relaxed) > 0;
+            const bool vsNow = mVsPlaying.load(std::memory_order_relaxed) && mVsTotalFrames > 0;
             const int countInRem = mCountInBeatsRemaining.load(std::memory_order_relaxed);
             const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
             const bool mapSync = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
@@ -1474,15 +1137,15 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         }
 
         // 2. Reprodução do VS; as batidas do VS já foram analisadas fora do callback.
-        const bool hasVsData = vsLock.owns_lock() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_relaxed) > 0 && mVsBuffer && !mVsBuffer->empty();
+        const bool hasVsData = vsLock.owns_lock() && mVsPlaying.load() && mVsTotalFrames > 0 && mVsBuffer && !mVsBuffer->empty();
         if (hasVsData) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
                 if (mMetronomePlaying.load()) {
-                    alignClickToVsPositionOnAudioThread(playhead);
+                    alignClickToVsPosition(playhead);
                 }
             }
-            if (playhead >= static_cast<double>(mVsTotalFrames.load(std::memory_order_relaxed) - 1)) {
+            if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
                 mVsPlaying.store(false);
                 mVsPlayheadFrame.store(0.0);
                 resetBeatDetector();
@@ -1493,7 +1156,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 }
             } else {
                 int idx0 = static_cast<int>(playhead);
-                int idx1 = std::min(idx0 + 1, mVsTotalFrames.load(std::memory_order_relaxed) - 1);
+                int idx1 = std::min(idx0 + 1, mVsTotalFrames - 1);
                 float frac = static_cast<float>(playhead - static_cast<double>(idx0));
 
                 float rawL = 0.0f, rawR = 0.0f;
@@ -1690,9 +1353,6 @@ void AudioEngine::updateBiquadCoefficients() {
 }
 
 void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount) {
-    if (mBeatDetectorResetPending.exchange(false, std::memory_order_acq_rel)) {
-        resetBeatDetectorState();
-    }
     if (mEqDirty.exchange(false)) {
         updateBiquadCoefficients();
     }
