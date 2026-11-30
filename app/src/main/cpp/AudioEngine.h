@@ -15,10 +15,12 @@ public:
     static constexpr int ROUTE_R = 2;
     static constexpr int ROUTE_LR = 3;
 
-    // Fontes do Auto-Sync do Metrônomo
-    static constexpr int SYNC_SRC_AUTO = 0;   // VS se tocando; senão Entrada (Mic/USB) se ativa
-    static constexpr int SYNC_SRC_VS = 1;     // Exclusivo do VS importado (padrão seguro)
-    static constexpr int SYNC_SRC_INPUT = 2;  // Exclusivo da Entrada ao vivo (Mic S25 / Joyo Momix)
+    // Fontes do Auto-Sync do Metrônomo.
+    // AUTO e VS analisam somente o VS; AUTO nunca ativa nem seleciona o microfone.
+    // A entrada ao vivo só é analisada quando SYNC_SRC_INPUT é selecionado explicitamente.
+    static constexpr int SYNC_SRC_AUTO = 0;   // Automático sem microfone: usa o VS quando há áudio VS
+    static constexpr int SYNC_SRC_VS = 1;     // Exclusivamente o VS importado
+    static constexpr int SYNC_SRC_INPUT = 2;  // Exclusivamente a entrada ao vivo (seleção explícita)
 
     // Foco de frequência do detector
     static constexpr int SYNC_BAND_FULL = 0;  // Full Mix (Graves + Médios + Agudos)
