@@ -125,6 +125,10 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.system.exitProcess
 
+private fun prevWiredLabelEquals(prevLabel: String, nextLabel: String): Boolean {
+    return prevLabel.trim().equals(nextLabel.trim(), ignoreCase = true)
+}
+
 class MainActivity : ComponentActivity() {
 
     private val requestPermissionsLauncher = registerForActivityResult(
@@ -757,7 +761,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 activeSongId = nextActiveSongId
                             )
                         )
-                        statusToastBanner = "Playlist "${res.playlistTitle}": +${toAdd.size} músicas no Setlist!"
+                        statusToastBanner = "Playlist \"${res.playlistTitle}\": +${toAdd.size} músicas no Setlist!"
                     }
                 }
             }
@@ -2122,7 +2126,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     )
                                 )
                                 statusToastBanner = if (resolvedSong != null && meta.linkedSongId.isNullOrBlank()) {
-                                    "Salvo e vinculado automaticamente a "${resolvedSong.title}"!"
+                                    "Salvo e vinculado automaticamente a \"${resolvedSong.title}\"!"
                                 } else {
                                     "Informações da gravação salvas!"
                                 }
