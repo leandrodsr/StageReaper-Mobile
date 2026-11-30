@@ -70,6 +70,7 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputStreamActive(
 }
 
 // Metrônomo e Auto-Sync Multi-Banda Estabilizado
+// A seleção da fonte é apenas encaminhada ao AudioEngine; não ativa a captura do mic.
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetMetronomePlaying(
         JNIEnv* /*env*/, jobject /*thiz*/, jboolean playing) {
