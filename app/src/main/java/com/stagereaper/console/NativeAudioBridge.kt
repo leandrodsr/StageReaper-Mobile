@@ -1,28 +1,39 @@
 package com.stagereaper.console
 
+/**
+ * Ponte JNI blindada entre a interface Compose (Kotlin) e o motor de áudio C++ Oboe (stagereaper_audio).
+ * Todos os métodos validam se a biblioteca nativa foi carregada com sucesso e aplicam faixas seguras.
+ */
 object NativeAudioBridge {
 
+    // Modos de roteamento estéreo (Click e VS)
     const val ROUTE_MUTE = 0
     const val ROUTE_L = 1
     const val ROUTE_R = 2
     const val ROUTE_LR = 3
 
-    // Fontes do Auto-Sync do Metrônomo.
-    // AUTO e VS analisam somente o VS; AUTO não seleciona nem liga o microfone.
-    // Para analisar a entrada ao vivo, a tela deve selecionar INPUT explicitamente.
-    const val SYNC_SRC_AUTO = 0   // Automático sem microfone: usa o VS quando disponível
-    const val SYNC_SRC_VS = 1     // Exclusivamente o VS importado
-    const val SYNC_SRC_INPUT = 2  // Exclusivamente a entrada ao vivo (seleção explícita)
+    // Fontes do Auto-Sync BPM
+    const val AUTO_SYNC_SOURCE_AUTO = 0
+    const val AUTO_SYNC_SOURCE_VS = 1
+    const val AUTO_SYNC_SOURCE_INPUT = 2
 
-    // Foco de frequência do detector
-    const val SYNC_BAND_FULL = 0  // Full Mix (Graves + Médios + Agudos)
-    const val SYNC_BAND_LOW = 1   // Graves (40-150 Hz - Bumbo / Baixo)
-    const val SYNC_BAND_MID = 2   // Médios (250 Hz - 1.5 kHz - Caixa / Base)
-    const val SYNC_BAND_HIGH = 3  // Agudos (3-8 kHz - Pratos / Ataque)
+    // Bandas espectrais para detecção de batida em tempo real
+    const val AUTO_SYNC_BAND_FULL = 0
+    const val AUTO_SYNC_BAND_LOWS = 1   // 40 - 150 Hz (Bumbo / Baixo)
+    const val AUTO_SYNC_BAND_MIDS = 2   // 250 Hz - 1.5 kHz (Caixa / Guitarras / Voz)
+    const val AUTO_SYNC_BAND_HIGHS = 3  // 3 - 8 kHz (Chimbal / Pratos / Ataque)
 
+    // Subdivisões do metrônomo
+    const val SUBDIV_QUARTER = 1        // Semínima (1x)
+    const val SUBDIV_EIGHTH = 2         // Colcheia (2x)
+    const val SUBDIV_TRIPLET = 3        // Tercina (3x)
+    const val SUBDIV_SIXTEENTH = 4      // Semicolcheia (4x)
+
+    @Volatile
     var isLoaded: Boolean = false
         private set
 
+    @Volatile
     var loadError: String? = null
         private set
 
@@ -30,223 +41,490 @@ object NativeAudioBridge {
         try {
             System.loadLibrary("stagereaper_audio")
             isLoaded = true
+            loadError = null
         } catch (t: Throwable) {
             isLoaded = false
-            loadError = t.message ?: t.toString()
+            loadError = t.message ?: t.javaClass.simpleName
         }
     }
 
+    // ========================================================================
+    // 1. Ciclo de Vida e Streams Oboe
+    // ========================================================================
+
     fun startEngine(enableInput: Boolean, enableOutput: Boolean): Boolean {
         if (!isLoaded) return false
-        return nativeStartEngine(enableInput, enableOutput)
+        return runCatching { nativeStartEngine(enableInput, enableOutput) }.getOrDefault(false)
     }
 
     fun stopEngine() {
-        if (isLoaded) nativeStopEngine()
+        if (!isLoaded) return
+        runCatching { nativeStopEngine() }
     }
 
     fun restartOnDeviceChange() {
-        if (isLoaded) nativeRestartOnDeviceChange()
+        if (!isLoaded) return
+        runCatching { nativeRestartOnDeviceChange() }
     }
 
     fun setInputEnabled(enabled: Boolean) {
-        if (isLoaded) nativeSetInputEnabled(enabled)
+        if (!isLoaded) return
+        runCatching { nativeSetInputEnabled(enabled) }
     }
 
     fun setOutputEnabled(enabled: Boolean) {
-        if (isLoaded) nativeSetOutputEnabled(enabled)
+        if (!isLoaded) return
+        runCatching { nativeSetOutputEnabled(enabled) }
     }
 
-    fun isInputEnabled(): Boolean = isLoaded && nativeIsInputEnabled()
-    fun isOutputEnabled(): Boolean = isLoaded && nativeIsOutputEnabled()
-    fun isOutputStreamActive(): Boolean = isLoaded && nativeIsOutputStreamActive()
-    fun isInputStreamActive(): Boolean = isLoaded && nativeIsInputStreamActive()
+    fun isInputEnabled(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsInputEnabled() }.getOrDefault(false)
+    }
 
-    // Metrônomo e Auto-Sync Multi-Banda Estabilizado
+    fun isOutputEnabled(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsOutputEnabled() }.getOrDefault(false)
+    }
+
+    fun isOutputStreamActive(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsOutputStreamActive() }.getOrDefault(false)
+    }
+
+    fun isInputStreamActive(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsInputStreamActive() }.getOrDefault(false)
+    }
+
+    // ========================================================================
+    // 2. Metrônomo Inteligente, Travas Manuais e Auto-Sync Multi-Banda
+    // ========================================================================
+
     fun setMetronomePlaying(playing: Boolean) {
-        if (isLoaded) nativeSetMetronomePlaying(playing)
+        if (!isLoaded) return
+        runCatching { nativeSetMetronomePlaying(playing) }
     }
 
     fun setBpm(bpm: Float) {
-        if (isLoaded) nativeSetBpm(bpm)
+        if (!isLoaded) return
+        runCatching { nativeSetBpm(bpm.coerceIn(30f, 300f)) }
     }
 
     fun setManualBpm(bpm: Float) {
-        if (isLoaded) nativeSetManualBpm(bpm)
+        if (!isLoaded) return
+        runCatching { nativeSetManualBpm(bpm.coerceIn(30f, 300f)) }
     }
 
     fun setAutoSyncBpmEnabled(enabled: Boolean) {
-        if (isLoaded) nativeSetAutoSyncBpmEnabled(enabled)
+        if (!isLoaded) return
+        runCatching { nativeSetAutoSyncBpmEnabled(enabled) }
     }
 
-    fun isAutoSyncBpmEnabled(): Boolean = isLoaded && nativeIsAutoSyncBpmEnabled()
+    fun isAutoSyncBpmEnabled(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsAutoSyncBpmEnabled() }.getOrDefault(false)
+    }
 
     fun setAutoSyncSource(sourceMode: Int) {
-        if (isLoaded) nativeSetAutoSyncSource(sourceMode)
+        if (!isLoaded) return
+        runCatching { nativeSetAutoSyncSource(sourceMode.coerceIn(0, 2)) }
     }
 
-    fun getAutoSyncSource(): Int = if (isLoaded) nativeGetAutoSyncSource() else SYNC_SRC_VS
+    fun getAutoSyncSource(): Int {
+        if (!isLoaded) return AUTO_SYNC_SOURCE_AUTO
+        return runCatching { nativeGetAutoSyncSource() }.getOrDefault(AUTO_SYNC_SOURCE_AUTO)
+    }
 
     fun setAutoSyncBandMode(bandMode: Int) {
-        if (isLoaded) nativeSetAutoSyncBandMode(bandMode)
+        if (!isLoaded) return
+        runCatching { nativeSetAutoSyncBandMode(bandMode.coerceIn(0, 3)) }
     }
 
-    fun getAutoSyncBandMode(): Int = if (isLoaded) nativeGetAutoSyncBandMode() else SYNC_BAND_FULL
+    fun getAutoSyncBandMode(): Int {
+        if (!isLoaded) return AUTO_SYNC_BAND_FULL
+        return runCatching { nativeGetAutoSyncBandMode() }.getOrDefault(AUTO_SYNC_BAND_FULL)
+    }
 
     fun setAutoSyncSensitivity(sensitivity: Float) {
-        if (isLoaded) nativeSetAutoSyncSensitivity(sensitivity)
+        if (!isLoaded) return
+        runCatching { nativeSetAutoSyncSensitivity(sensitivity.coerceIn(0.1f, 3.0f)) }
     }
 
-    fun getAutoSyncSensitivity(): Float = if (isLoaded) nativeGetAutoSyncSensitivity() else 0.55f
+    fun getAutoSyncSensitivity(): Float {
+        if (!isLoaded) return 1.0f
+        return runCatching { nativeGetAutoSyncSensitivity() }.getOrDefault(1.0f)
+    }
 
-    fun getBpm(): Float = if (isLoaded) nativeGetBpm() else 120f
+    fun getBpm(): Float {
+        if (!isLoaded) return 120f
+        return runCatching { nativeGetBpm() }.getOrDefault(120f)
+    }
 
-    fun getDetectedBpm(): Float = if (isLoaded) nativeGetDetectedBpm() else 0f
+    fun getDetectedBpm(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetDetectedBpm() }.getOrDefault(0f)
+    }
 
-    fun getDetectedBeatCounter(): Int = if (isLoaded) nativeGetDetectedBeatCounter() else 0
+    fun getDetectedSubdivision(): Int {
+        if (!isLoaded) return SUBDIV_QUARTER
+        return runCatching { nativeGetDetectedSubdivision() }.getOrDefault(SUBDIV_QUARTER)
+    }
+
+    fun getDetectedTimeSigNumerator(): Int {
+        if (!isLoaded) return 4
+        return runCatching { nativeGetDetectedTimeSigNumerator() }.getOrDefault(4)
+    }
+
+    fun getDetectedTimeSigDenominator(): Int {
+        if (!isLoaded) return 4
+        return runCatching { nativeGetDetectedTimeSigDenominator() }.getOrDefault(4)
+    }
+
+    fun getCurrentBarNumber(): Int {
+        if (!isLoaded) return 1
+        return runCatching { nativeGetCurrentBarNumber() }.getOrDefault(1)
+    }
+
+    fun hasBeatMapMeterChanges(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeHasBeatMapMeterChanges() }.getOrDefault(false)
+    }
+
+    fun hasBeatMapSubdivisionChanges(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeHasBeatMapSubdivisionChanges() }.getOrDefault(false)
+    }
+
+    fun isBeatMapConfidenceHigh(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsBeatMapConfidenceHigh() }.getOrDefault(false)
+    }
+
+    fun isDetectedTernaryGroup(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsDetectedTernaryGroup() }.getOrDefault(false)
+    }
+
+    fun getDetectedBeatCounter(): Int {
+        if (!isLoaded) return 0
+        return runCatching { nativeGetDetectedBeatCounter() }.getOrDefault(0)
+    }
 
     fun resetBeatDetector() {
-        if (isLoaded) nativeResetBeatDetector()
+        if (!isLoaded) return
+        runCatching { nativeResetBeatDetector() }
     }
 
-    fun startCountIn(bars: Int = 1, startVsAfter: Boolean = false, keepClickAfter: Boolean = true) {
-        if (isLoaded) nativeStartCountIn(bars, startVsAfter, keepClickAfter)
+    fun startCountIn(bars: Int, startVsAfter: Boolean, keepClickAfter: Boolean) {
+        if (!isLoaded) return
+        runCatching { nativeStartCountIn(bars.coerceIn(1, 8), startVsAfter, keepClickAfter) }
     }
 
-    fun isCountingIn(): Boolean = isLoaded && nativeIsCountingIn()
+    fun isCountingIn(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsCountingIn() }.getOrDefault(false)
+    }
 
-    fun getCountInBeatsRemaining(): Int = if (isLoaded) nativeGetCountInBeatsRemaining() else 0
+    fun getCountInBeatsRemaining(): Int {
+        if (!isLoaded) return 0
+        return runCatching { nativeGetCountInBeatsRemaining() }.getOrDefault(0)
+    }
 
     fun setTimeSignature(numerator: Int, denominator: Int) {
-        if (isLoaded) nativeSetTimeSignature(numerator, denominator)
+        if (!isLoaded) return
+        runCatching { nativeSetTimeSignature(numerator.coerceIn(1, 16), denominator) }
+    }
+
+    fun setManualTimeSignature(numerator: Int, denominator: Int) {
+        if (!isLoaded) return
+        runCatching { nativeSetManualTimeSignature(numerator.coerceIn(1, 16), denominator) }
+    }
+
+    fun getTimeSigNumerator(): Int {
+        if (!isLoaded) return 4
+        return runCatching { nativeGetTimeSigNumerator() }.getOrDefault(4)
+    }
+
+    fun getTimeSigDenominator(): Int {
+        if (!isLoaded) return 4
+        return runCatching { nativeGetTimeSigDenominator() }.getOrDefault(4)
     }
 
     fun setSubdivision(subdivision: Int) {
-        if (isLoaded) nativeSetSubdivision(subdivision)
+        if (!isLoaded) return
+        runCatching { nativeSetSubdivision(subdivision.coerceIn(1, 4)) }
     }
 
-    fun getSubdivision(): Int = if (isLoaded) nativeGetSubdivision() else 1
+    fun setManualSubdivision(subdivision: Int) {
+        if (!isLoaded) return
+        runCatching { nativeSetManualSubdivision(subdivision.coerceIn(1, 4)) }
+    }
+
+    fun getSubdivision(): Int {
+        if (!isLoaded) return SUBDIV_QUARTER
+        return runCatching { nativeGetSubdivision() }.getOrDefault(SUBDIV_QUARTER)
+    }
+
+    fun clearManualRhythmOverrides() {
+        if (!isLoaded) return
+        runCatching { nativeClearManualRhythmOverrides() }
+    }
 
     fun setAccentFirstBeat(enabled: Boolean) {
-        if (isLoaded) nativeSetAccentFirstBeat(enabled)
+        if (!isLoaded) return
+        runCatching { nativeSetAccentFirstBeat(enabled) }
     }
 
-    fun isAccentFirstBeat(): Boolean = if (isLoaded) nativeIsAccentFirstBeat() else true
-
     fun setClickVolume(volume: Float) {
-        if (isLoaded) nativeSetClickVolume(volume)
+        if (!isLoaded) return
+        runCatching { nativeSetClickVolume(volume.coerceIn(0f, 1.5f)) }
     }
 
     fun setClickRouting(mode: Int) {
-        if (isLoaded) nativeSetClickRouting(mode)
+        if (!isLoaded) return
+        runCatching { nativeSetClickRouting(mode.coerceIn(0, 3)) }
     }
 
-    fun getCurrentBeat(): Int = if (isLoaded) nativeGetCurrentBeat() else 0
-    fun isMetronomePlaying(): Boolean = isLoaded && nativeIsMetronomePlaying()
+    fun getCurrentBeat(): Int {
+        if (!isLoaded) return 0
+        return runCatching { nativeGetCurrentBeat() }.getOrDefault(0)
+    }
 
-    // Backing Track / VS
+    fun isMetronomePlaying(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsMetronomePlaying() }.getOrDefault(false)
+    }
+
+    fun isAccentFirstBeat(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsAccentFirstBeat() }.getOrDefault(false)
+    }
+
+    // ========================================================================
+    // 3. Backing Track / VS e Cache .beatmap.json
+    // ========================================================================
+
     fun loadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int) {
-        if (isLoaded) nativeLoadVsTrack(pcmData, numFrames, channels)
+        if (!isLoaded) return
+        if (pcmData.isEmpty() || numFrames <= 0 || channels <= 0) {
+            unloadVsTrack()
+            return
+        }
+        runCatching { nativeLoadVsTrack(pcmData, numFrames, channels) }
     }
 
     fun unloadVsTrack() {
-        if (isLoaded) nativeUnloadVsTrack()
+        if (!isLoaded) return
+        runCatching { nativeUnloadVsTrack() }
     }
 
     fun setVsPlaying(playing: Boolean) {
-        if (isLoaded) nativeSetVsPlaying(playing)
+        if (!isLoaded) return
+        runCatching { nativeSetVsPlaying(playing) }
     }
 
     fun seekVs(positionSec: Float) {
-        if (isLoaded) nativeSeekVs(positionSec)
+        if (!isLoaded) return
+        runCatching { nativeSeekVs(maxOf(0f, positionSec)) }
     }
 
     fun setVsVolume(volume: Float) {
-        if (isLoaded) nativeSetVsVolume(volume)
+        if (!isLoaded) return
+        runCatching { nativeSetVsVolume(volume.coerceIn(0f, 1.5f)) }
     }
 
     fun setVsRouting(mode: Int) {
-        if (isLoaded) nativeSetVsRouting(mode)
+        if (!isLoaded) return
+        runCatching { nativeSetVsRouting(mode.coerceIn(0, 3)) }
     }
 
     fun setVsPlaybackRate(rate: Float) {
-        if (isLoaded) nativeSetVsPlaybackRate(rate)
+        if (!isLoaded) return
+        runCatching { nativeSetVsPlaybackRate(rate.coerceIn(0.5f, 1.5f)) }
     }
 
     fun setVsLoop(enabled: Boolean, startSec: Float, endSec: Float) {
-        if (isLoaded) nativeSetVsLoop(enabled, startSec, endSec)
+        if (!isLoaded) return
+        runCatching { nativeSetVsLoop(enabled, maxOf(0f, startSec), maxOf(0f, endSec)) }
     }
 
-    fun getVsPositionSec(): Float = if (isLoaded) nativeGetVsPositionSec() else 0f
-    fun getVsDurationSec(): Float = if (isLoaded) nativeGetVsDurationSec() else 0f
-    fun isVsPlaying(): Boolean = isLoaded && nativeIsVsPlaying()
+    fun getVsPositionSec(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetVsPositionSec() }.getOrDefault(0f)
+    }
 
-    // Master, Monitoração Direta e DSP da Entrada
+    fun getVsDurationSec(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetVsDurationSec() }.getOrDefault(0f)
+    }
+
+    fun isVsPlaying(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsVsPlaying() }.getOrDefault(false)
+    }
+
+    fun isVsBeatMapReady(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsVsBeatMapReady() }.getOrDefault(false)
+    }
+
+    fun exportVsBeatMapJson(): String {
+        if (!isLoaded) return ""
+        return runCatching { nativeExportVsBeatMapJson() }.getOrDefault("")
+    }
+
+    fun importVsBeatMapJson(jsonStr: String): Boolean {
+        if (!isLoaded || jsonStr.isBlank()) return false
+        return runCatching { nativeImportVsBeatMapJson(jsonStr) }.getOrDefault(false)
+    }
+
+    // ========================================================================
+    // 4. Master, Monitoração Direta e DSP da Entrada
+    // ========================================================================
+
     fun setMasterVolume(volume: Float) {
-        if (isLoaded) nativeSetMasterVolume(volume)
+        if (!isLoaded) return
+        runCatching { nativeSetMasterVolume(volume.coerceIn(0f, 1.5f)) }
     }
 
     fun setInputMonitorEnabled(enabled: Boolean) {
-        if (isLoaded) nativeSetInputMonitorEnabled(enabled)
+        if (!isLoaded) return
+        runCatching { nativeSetInputMonitorEnabled(enabled) }
     }
 
-    fun isInputMonitorEnabled(): Boolean = isLoaded && nativeIsInputMonitorEnabled()
+    fun isInputMonitorEnabled(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsInputMonitorEnabled() }.getOrDefault(false)
+    }
 
     fun setInputMonitorVolume(volume: Float) {
-        if (isLoaded) nativeSetInputMonitorVolume(volume)
+        if (!isLoaded) return
+        runCatching { nativeSetInputMonitorVolume(volume.coerceIn(0f, 1.5f)) }
     }
 
-    fun getInputMonitorVolume(): Float = if (isLoaded) nativeGetInputMonitorVolume() else 0.80f
+    fun getInputMonitorVolume(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetInputMonitorVolume() }.getOrDefault(0f)
+    }
 
     fun setInputGainDb(gainDb: Float) {
-        if (isLoaded) nativeSetInputGainDb(gainDb)
+        if (!isLoaded) return
+        runCatching { nativeSetInputGainDb(gainDb.coerceIn(-24f, 24f)) }
     }
 
     fun setEqBandsDb(lowDb: Float, midDb: Float, highDb: Float) {
-        if (isLoaded) nativeSetEqBandsDb(lowDb, midDb, highDb)
+        if (!isLoaded) return
+        runCatching {
+            nativeSetEqBandsDb(
+                lowDb.coerceIn(-15f, 15f),
+                midDb.coerceIn(-15f, 15f),
+                highDb.coerceIn(-15f, 15f)
+            )
+        }
     }
 
-    fun setDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean) {
-        if (isLoaded) nativeSetDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+    fun setDynamics(
+        hpfEnabled: Boolean,
+        gateEnabled: Boolean,
+        compEnabled: Boolean,
+        limiterEnabled: Boolean
+    ) {
+        if (!isLoaded) return
+        runCatching { nativeSetDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled) }
     }
 
     fun setGateThresholdDb(thresholdDb: Float) {
-        if (isLoaded) nativeSetGateThresholdDb(thresholdDb)
+        if (!isLoaded) return
+        runCatching { nativeSetGateThresholdDb(thresholdDb.coerceIn(-80f, -10f)) }
     }
 
-    fun getGateThresholdDb(): Float = if (isLoaded) nativeGetGateThresholdDb() else -50f
+    fun getGateThresholdDb(): Float {
+        if (!isLoaded) return -48f
+        return runCatching { nativeGetGateThresholdDb() }.getOrDefault(-48f)
+    }
 
-    // Telemetria e Afinador
-    fun getInputLevelDb(): Float = if (isLoaded) nativeGetInputLevelDb() else -96f
-    fun getCompressorGrDb(): Float = if (isLoaded) nativeGetCompressorGrDb() else 0f
-    fun getDetectedPitchHz(): Float = if (isLoaded) nativeGetDetectedPitchHz() else 0f
-    fun getOutputSampleRate(): Int = if (isLoaded) nativeGetOutputSampleRate() else 48000
-    fun getInputSampleRate(): Int = if (isLoaded) nativeGetInputSampleRate() else 48000
-    fun getInputChannelCount(): Int = if (isLoaded) nativeGetInputChannelCount() else 2
+    // ========================================================================
+    // 5. Telemetria e Afinador
+    // ========================================================================
 
-    fun playReferenceTone(freqHz: Float, durationSec: Float = 1.5f) {
-        if (isLoaded) nativePlayReferenceTone(freqHz, durationSec)
+    fun getInputLevelDb(): Float {
+        if (!isLoaded) return -96f
+        return runCatching { nativeGetInputLevelDb() }.getOrDefault(-96f)
+    }
+
+    fun getCompressorGrDb(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetCompressorGrDb() }.getOrDefault(0f)
+    }
+
+    fun getDetectedPitchHz(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetDetectedPitchHz() }.getOrDefault(0f)
+    }
+
+    fun getOutputSampleRate(): Int {
+        if (!isLoaded) return 48000
+        return runCatching { nativeGetOutputSampleRate() }.getOrDefault(48000)
+    }
+
+    fun getInputSampleRate(): Int {
+        if (!isLoaded) return 48000
+        return runCatching { nativeGetInputSampleRate() }.getOrDefault(48000)
+    }
+
+    fun getInputChannelCount(): Int {
+        if (!isLoaded) return 1
+        return runCatching { nativeGetInputChannelCount() }.getOrDefault(1)
+    }
+
+    // ========================================================================
+    // 6. Tom de Referência e Vinheta Rock de Abertura
+    // ========================================================================
+
+    fun playReferenceTone(freqHz: Float, durationSec: Float) {
+        if (!isLoaded) return
+        runCatching { nativePlayReferenceTone(freqHz.coerceIn(40f, 4000f), durationSec.coerceIn(0.05f, 5f)) }
     }
 
     fun playStartupRockRiff() {
-        if (isLoaded) nativePlayStartupRockRiff()
+        if (!isLoaded) return
+        runCatching { nativePlayStartupRockRiff() }
     }
 
-    // Gravação WAV (Matriz 3 Fontes Independentes: Entrada / VS / Click)
-    fun startRecording(includeInput: Boolean, includeVs: Boolean, includeClick: Boolean, stereo: Boolean) {
-        if (isLoaded) nativeStartRecording(includeInput, includeVs, includeClick, stereo)
+    // ========================================================================
+    // 7. Gravação WAV Lock-Free (Matriz 3 Fontes Independentes: Entrada / VS / Click)
+    // ========================================================================
+
+    fun startRecording(
+        includeInput: Boolean,
+        includeVs: Boolean,
+        includeClick: Boolean,
+        stereo: Boolean
+    ) {
+        if (!isLoaded) return
+        runCatching { nativeStartRecording(includeInput, includeVs, includeClick, stereo) }
     }
 
     fun stopRecording() {
-        if (isLoaded) nativeStopRecording()
+        if (!isLoaded) return
+        runCatching { nativeStopRecording() }
     }
 
-    fun isRecording(): Boolean = isLoaded && nativeIsRecording()
+    fun isRecording(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsRecording() }.getOrDefault(false)
+    }
 
     fun drainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int {
-        if (!isLoaded) return 0
-        return nativeDrainRecordingBuffer(outBuffer, maxSamples)
+        if (!isLoaded || outBuffer.isEmpty() || maxSamples <= 0) return 0
+        val safeMax = minOf(maxSamples, outBuffer.size)
+        return runCatching { nativeDrainRecordingBuffer(outBuffer, safeMax) }.getOrDefault(0)
     }
+
+    // ========================================================================
+    // Declarações JNI Externas (Mapeadas em jni_bridge.cpp)
+    // ========================================================================
 
     private external fun nativeStartEngine(enableInput: Boolean, enableOutput: Boolean): Boolean
     private external fun nativeStopEngine()
@@ -271,20 +549,33 @@ object NativeAudioBridge {
     private external fun nativeGetAutoSyncSensitivity(): Float
     private external fun nativeGetBpm(): Float
     private external fun nativeGetDetectedBpm(): Float
+    private external fun nativeGetDetectedSubdivision(): Int
+    private external fun nativeGetDetectedTimeSigNumerator(): Int
+    private external fun nativeGetDetectedTimeSigDenominator(): Int
+    private external fun nativeGetCurrentBarNumber(): Int
+    private external fun nativeHasBeatMapMeterChanges(): Boolean
+    private external fun nativeHasBeatMapSubdivisionChanges(): Boolean
+    private external fun nativeIsBeatMapConfidenceHigh(): Boolean
+    private external fun nativeIsDetectedTernaryGroup(): Boolean
     private external fun nativeGetDetectedBeatCounter(): Int
     private external fun nativeResetBeatDetector()
     private external fun nativeStartCountIn(bars: Int, startVsAfter: Boolean, keepClickAfter: Boolean)
     private external fun nativeIsCountingIn(): Boolean
     private external fun nativeGetCountInBeatsRemaining(): Int
     private external fun nativeSetTimeSignature(numerator: Int, denominator: Int)
+    private external fun nativeSetManualTimeSignature(numerator: Int, denominator: Int)
+    private external fun nativeGetTimeSigNumerator(): Int
+    private external fun nativeGetTimeSigDenominator(): Int
     private external fun nativeSetSubdivision(subdivision: Int)
+    private external fun nativeSetManualSubdivision(subdivision: Int)
     private external fun nativeGetSubdivision(): Int
+    private external fun nativeClearManualRhythmOverrides()
     private external fun nativeSetAccentFirstBeat(enabled: Boolean)
-    private external fun nativeIsAccentFirstBeat(): Boolean
     private external fun nativeSetClickVolume(volume: Float)
     private external fun nativeSetClickRouting(mode: Int)
     private external fun nativeGetCurrentBeat(): Int
     private external fun nativeIsMetronomePlaying(): Boolean
+    private external fun nativeIsAccentFirstBeat(): Boolean
 
     private external fun nativeLoadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int)
     private external fun nativeUnloadVsTrack()
@@ -297,6 +588,9 @@ object NativeAudioBridge {
     private external fun nativeGetVsPositionSec(): Float
     private external fun nativeGetVsDurationSec(): Float
     private external fun nativeIsVsPlaying(): Boolean
+    private external fun nativeIsVsBeatMapReady(): Boolean
+    private external fun nativeExportVsBeatMapJson(): String
+    private external fun nativeImportVsBeatMapJson(jsonStr: String): Boolean
 
     private external fun nativeSetMasterVolume(volume: Float)
     private external fun nativeSetInputMonitorEnabled(enabled: Boolean)
@@ -305,7 +599,12 @@ object NativeAudioBridge {
     private external fun nativeGetInputMonitorVolume(): Float
     private external fun nativeSetInputGainDb(gainDb: Float)
     private external fun nativeSetEqBandsDb(lowDb: Float, midDb: Float, highDb: Float)
-    private external fun nativeSetDynamics(hpfEnabled: Boolean, gateEnabled: Boolean, compEnabled: Boolean, limiterEnabled: Boolean)
+    private external fun nativeSetDynamics(
+        hpfEnabled: Boolean,
+        gateEnabled: Boolean,
+        compEnabled: Boolean,
+        limiterEnabled: Boolean
+    )
     private external fun nativeSetGateThresholdDb(thresholdDb: Float)
     private external fun nativeGetGateThresholdDb(): Float
 
@@ -315,10 +614,16 @@ object NativeAudioBridge {
     private external fun nativeGetOutputSampleRate(): Int
     private external fun nativeGetInputSampleRate(): Int
     private external fun nativeGetInputChannelCount(): Int
+
     private external fun nativePlayReferenceTone(freqHz: Float, durationSec: Float)
     private external fun nativePlayStartupRockRiff()
 
-    private external fun nativeStartRecording(includeInput: Boolean, includeVs: Boolean, includeClick: Boolean, stereo: Boolean)
+    private external fun nativeStartRecording(
+        includeInput: Boolean,
+        includeVs: Boolean,
+        includeClick: Boolean,
+        stereo: Boolean
+    )
     private external fun nativeStopRecording()
     private external fun nativeIsRecording(): Boolean
     private external fun nativeDrainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int
