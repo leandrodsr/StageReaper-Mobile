@@ -148,12 +148,12 @@ object NativeAudioBridge {
 
     fun setAutoSyncSensitivity(sensitivity: Float) {
         if (!isLoaded) return
-        runCatching { nativeSetAutoSyncSensitivity(sensitivity.coerceIn(0.1f, 3.0f)) }
+        runCatching { nativeSetAutoSyncSensitivity(sensitivity.coerceIn(0.1f, 1.0f)) }
     }
 
     fun getAutoSyncSensitivity(): Float {
-        if (!isLoaded) return 1.0f
-        return runCatching { nativeGetAutoSyncSensitivity() }.getOrDefault(1.0f)
+        if (!isLoaded) return 0.55f
+        return runCatching { nativeGetAutoSyncSensitivity() }.getOrDefault(0.55f)
     }
 
     fun getBpm(): Float {
@@ -233,12 +233,12 @@ object NativeAudioBridge {
 
     fun setTimeSignature(numerator: Int, denominator: Int) {
         if (!isLoaded) return
-        runCatching { nativeSetTimeSignature(numerator.coerceIn(1, 16), denominator) }
+        runCatching { nativeSetTimeSignature(numerator.coerceIn(1, 16), if (denominator == 8) 8 else 4) }
     }
 
     fun setManualTimeSignature(numerator: Int, denominator: Int) {
         if (!isLoaded) return
-        runCatching { nativeSetManualTimeSignature(numerator.coerceIn(1, 16), denominator) }
+        runCatching { nativeSetManualTimeSignature(numerator.coerceIn(1, 16), if (denominator == 8) 8 else 4) }
     }
 
     fun getTimeSigNumerator(): Int {
@@ -436,12 +436,12 @@ object NativeAudioBridge {
 
     fun setGateThresholdDb(thresholdDb: Float) {
         if (!isLoaded) return
-        runCatching { nativeSetGateThresholdDb(thresholdDb.coerceIn(-80f, -10f)) }
+        runCatching { nativeSetGateThresholdDb(thresholdDb.coerceIn(-75f, -20f)) }
     }
 
     fun getGateThresholdDb(): Float {
-        if (!isLoaded) return -48f
-        return runCatching { nativeGetGateThresholdDb() }.getOrDefault(-48f)
+        if (!isLoaded) return -50f
+        return runCatching { nativeGetGateThresholdDb() }.getOrDefault(-50f)
     }
 
     // ========================================================================
@@ -484,7 +484,7 @@ object NativeAudioBridge {
 
     fun playReferenceTone(freqHz: Float, durationSec: Float) {
         if (!isLoaded) return
-        runCatching { nativePlayReferenceTone(freqHz.coerceIn(40f, 4000f), durationSec.coerceIn(0.05f, 5f)) }
+        runCatching { nativePlayReferenceTone(freqHz.coerceIn(30f, 2000f), durationSec.coerceIn(0.1f, 5f)) }
     }
 
     fun playStartupRockRiff() {
