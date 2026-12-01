@@ -494,7 +494,6 @@ void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmedia
     }
 
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-    mMapSubdivisionTick.store(0, std::memory_order_relaxed);
     gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     mActiveBeatMap.store(published, std::memory_order_release);
@@ -508,9 +507,7 @@ void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels
     constexpr double kSampleRate = 48000.0;
     if (channels <= 0 || pcm.size() < static_cast<size_t>(channels) * 48000u * 2u) return;
 
-    const size_t totalSamples = pcm.size();
-    const int64_t frameCount = static_cast<int64_t>(totalSamples / static_cast<size_t>(channels));
-
+    const int64_t frameCount = static_cast<int64_t>(pcm.size() / static_cast<size_t>(channels));
     const size_t ch = static_cast<size_t>(channels);
     std::vector<float> monoPcm(static_cast<size_t>(frameCount));
     const float invCh = 1.0f / (32768.0f * static_cast<float>(channels));
@@ -522,7 +519,6 @@ void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels
         }
         monoPcm[f] = acc * invCh;
     }
-    (void)totalSamples;
 
     stagereaper::VsBeatMap vsMap = stagereaper::SmartBeatFlywheel::analyzeVsPcm(
         monoPcm.data(),
@@ -679,10 +675,6 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         mDetPrevFlux = 0.0f;
         mDetFluxThreshold = 0.02f;
         mDetLastOnsetSec = -10.0;
-        mOnsetCount = 0;
-        mOnsetWriteIdx = 0;
-        mCandidateBpm = 0.0f;
-        mCandidateStableHits = 0;
     }
 
     const int sourceTag = isVsSource ? 1 : 2;
@@ -836,9 +828,6 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     }
 }
 
-void AudioEngine::evaluateOnsetTempo() {
-}
-
 // Deve rodar SOMENTE na thread de áudio (escreve nos contadores do click).
 // Outras threads usam requestClick(kClickAlign).
 void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
@@ -856,8 +845,9 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
         const int prevIdx = std::max(0, std::min(mapSize - 1, idx - 1));
 
         mNextBeatMapIndex.store(idx, std::memory_order_release);
-        mMapSubdivisionTick.store(0, std::memory_order_release);
-        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
+        // No frame 0 do início da faixa, inicializa como -1 para o Tempo 1 disparar imediatamente;
+        // no meio da faixa, usa kUninitMasterTick para aguardar a próxima batida sem clique fantasma.
+        gLastMapMasterTick.store((vsFrame48k <= 120.0) ? -1 : kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
 
         if (prevIdx < static_cast<int>(beatMap->barNumbers.size())) {
@@ -1190,7 +1180,6 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     mCountInPrerollActive.store(false);
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-    mMapSubdivisionTick.store(0, std::memory_order_relaxed);
     gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
@@ -1228,7 +1217,6 @@ void AudioEngine::unloadVsTrack() {
     mVsTotalFrames = 0;
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
-    mMapSubdivisionTick.store(0, std::memory_order_relaxed);
     gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
@@ -1498,6 +1486,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result error) {
+    (void)audioStream;
     if (error == oboe::Result::ErrorDisconnected) {
         restartOnDeviceChange();
     }
@@ -1665,7 +1654,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 const int prevMasterTick = gLastMapMasterTick.load(std::memory_order_relaxed);
 
                 if (prevMasterTick == kUninitMasterTick) {
-                    // Sincroniza o estado do tick sem disparar um clique fantasma no meio da batida
                     gLastMapMasterTick.store(masterTick, std::memory_order_relaxed);
                 } else if (masterTick != prevMasterTick) {
                     gLastMapMasterTick.store(masterTick, std::memory_order_relaxed);
@@ -1740,8 +1728,8 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                                 mNextBeatMapIndex.store(0, std::memory_order_relaxed);
                             }
                             mVsPlaying.store(true, std::memory_order_relaxed);
-                            // Evita flam (duplo clique) na amostra seguinte quando o relógio mestre do mapa assumir no tick 0
-                            gLastMapMasterTick.store(0, std::memory_order_relaxed);
+                            // Inicializa em -1 para que o Tempo 1 do compasso 1 dispare imediatamente no beatFrames[0]
+                            gLastMapMasterTick.store(-1, std::memory_order_relaxed);
                             gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
                             if (!mKeepClickAfterCountIn.load()) {
                                 mMetronomePlaying.store(false);
