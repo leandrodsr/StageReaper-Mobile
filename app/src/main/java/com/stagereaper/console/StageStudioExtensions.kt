@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import android.annotation.SuppressLint
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -69,7 +70,8 @@ data class LyricSearchCandidate(
 data class SpotifyImportedTrack(
     val title: String,
     val artist: String,
-    val trackUrl: String
+    val trackUrl: String,
+    val referenceBpm: Float? = null
 )
 
 sealed class SpotifyPlaylistImportResult {
@@ -80,6 +82,12 @@ sealed class SpotifyPlaylistImportResult {
 
     data class Error(val message: String) : SpotifyPlaylistImportResult()
 }
+
+data class VsRankedCandidate(
+    val track: VsTrackItem,
+    val similarity: Float,
+    val isSuggestedTopMatch: Boolean
+)
 
 data class PitchReadout(
     val noteName: String,
@@ -293,7 +301,7 @@ object StageStudioExtensions {
     }
 
     // =========================================================================
-    // NORMALIZAÇÃO E SIMILARIDADE ESTRITA (>= 85%) PARA AUTO-LINK SEGURO
+    // NORMALIZAÇÃO, SIMILARIDADE E RANKING MANUAL DE VS (>= 80% NO TOPO)
     // =========================================================================
 
     fun normalizeTitleForMatch(raw: String): String {
@@ -319,6 +327,30 @@ object StageStudioExtensions {
         val maxLen = maxOf(normA.length, normB.length)
         val dist = levenshteinDistance(normA, normB)
         return (1.0f - (dist.toFloat() / maxLen.toFloat())).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Ordena a biblioteca de VS para seleção estritamente manual na UI:
+     * faixas com >= 80% de similaridade ficam no topo ordenadas por score.
+     */
+    fun rankVsCandidatesForSong(
+        songTitle: String,
+        vsLibrary: List<VsTrackItem>,
+        topThreshold: Float = 0.80f
+    ): List<VsRankedCandidate> {
+        if (vsLibrary.isEmpty()) return emptyList()
+        return vsLibrary.map { vs ->
+            val score = if (songTitle.isBlank()) 0f else computeTitleSimilarity(songTitle, vs.title)
+            VsRankedCandidate(
+                track = vs,
+                similarity = score,
+                isSuggestedTopMatch = score >= topThreshold
+            )
+        }.sortedWith(
+            compareByDescending<VsRankedCandidate> { it.isSuggestedTopMatch }
+                .thenByDescending { if (it.isSuggestedTopMatch) it.similarity else 0f }
+                .thenBy { it.track.title.lowercase(Locale.getDefault()) }
+        )
     }
 
     fun <T> findBestStrictMatch(
@@ -576,6 +608,9 @@ object StageStudioExtensions {
                             val trackId = extractSpotifyTrackId(uri)
                                 ?: item.optString("uid", "").takeIf { it.length >= 15 }
                                 ?: item.optString("id", "").takeIf { it.length >= 15 }
+                            val rawTempo = item.optDouble("tempo", item.optDouble("bpm", 0.0)).toFloat()
+                            val refBpm = rawTempo.takeIf { it in 40f..280f }
+
                             if (title.isNotBlank()) {
                                 val fullTrackUrl = if (!trackId.isNullOrBlank()) {
                                     "https://open.spotify.com/track/$trackId"
@@ -588,7 +623,8 @@ object StageStudioExtensions {
                                         SpotifyImportedTrack(
                                             title = title,
                                             artist = artist,
-                                            trackUrl = fullTrackUrl
+                                            trackUrl = fullTrackUrl,
+                                            referenceBpm = refBpm
                                         )
                                     )
                                 }
@@ -611,7 +647,14 @@ object StageStudioExtensions {
                         val artist = subtitleFieldRegex.find(block)?.groupValues?.get(1)?.let { decodeHtmlEntities(it) }.orEmpty()
                         val fullTrackUrl = "https://open.spotify.com/track/$id"
                         if (title.isNotBlank() && seenUrls.add(fullTrackUrl)) {
-                            tracks.add(SpotifyImportedTrack(title = title, artist = artist, trackUrl = fullTrackUrl))
+                            tracks.add(
+                                SpotifyImportedTrack(
+                                    title = title,
+                                    artist = artist,
+                                    trackUrl = fullTrackUrl,
+                                    referenceBpm = null
+                                )
+                            )
                         }
                     }
                 }
@@ -629,64 +672,108 @@ object StageStudioExtensions {
             }
         }
 
+    fun buildBeatMapPayloadJson(
+        bpm: Float,
+        durationSec: Float,
+        timeSigNum: Int = 4,
+        timeSigDen: Int = 4,
+        subdivision: Int = 1
+    ): String {
+        if (bpm !in 30f..300f || durationSec <= 0f) return ""
+        return try {
+            val beatIntervalSec = 60.0 / bpm.toDouble()
+            val totalBeats = (durationSec.toDouble() / beatIntervalSec).toInt().coerceIn(0, 4096)
+            val beatsArr = JSONArray()
+            for (b in 0 until totalBeats) {
+                val timeSec = b * beatIntervalSec
+                val beatInBar = (b % timeSigNum.coerceAtLeast(1)) + 1
+                beatsArr.put(
+                    JSONObject().apply {
+                        put("index", b)
+                        put("timeSec", String.format(Locale.US, "%.4f", timeSec).toDouble())
+                        put("beatInBar", beatInBar)
+                        put("downbeat", beatInBar == 1)
+                    }
+                )
+            }
+            JSONObject().apply {
+                put("version", 1)
+                put("bpm", bpm.toDouble())
+                put("timeSigNum", timeSigNum)
+                put("timeSigDen", timeSigDen)
+                put("subdivision", subdivision)
+                put("durationSec", durationSec.toDouble())
+                put("beats", beatsArr)
+            }.toString()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun detectBpmFromStereo48k(stereo48k: ShortArray): Float? {
+        val totalShorts = stereo48k.size
+        val totalFrames = totalShorts / 2
+        if (totalFrames < 48000 * 6) return null
+
+        val sampleRate = 48000
+        val hop = 480
+        val envRate = sampleRate / hop
+        val maxFrames = minOf(totalFrames, sampleRate * 45)
+        val envLen = maxFrames / hop
+        val env = FloatArray(envLen)
+
+        for (i in 0 until envLen) {
+            var sum = 0f
+            val base = i * hop * 2
+            var k = 0
+            while (k < hop * 2 && base + k + 1 < totalShorts) {
+                val mono = (abs(stereo48k[base + k].toInt()) + abs(stereo48k[base + k + 1].toInt())) * 0.5f
+                sum += mono
+                k += 8
+            }
+            env[i] = sum
+        }
+
+        val onset = FloatArray(envLen)
+        for (i in 1 until envLen) {
+            val diff = env[i] - env[i - 1]
+            onset[i] = if (diff > 0f) diff else 0f
+        }
+
+        val minLag = (envRate * 60f / 195f).roundToInt().coerceAtLeast(1)
+        val maxLag = (envRate * 60f / 68f).roundToInt().coerceAtMost(envLen / 2)
+
+        var bestLag = 0
+        var bestScore = -1f
+        for (lag in minLag..maxLag) {
+            var corr = 0f
+            val limit = envLen - lag
+            for (i in 0 until limit) {
+                corr += onset[i] * onset[i + lag]
+            }
+            if (corr > bestScore) {
+                bestScore = corr
+                bestLag = lag
+            }
+        }
+
+        if (bestLag <= 0) return null
+        var detected = (60f * envRate) / bestLag.toFloat()
+        while (detected < 75f) detected *= 2f
+        while (detected > 185f) detected *= 0.5f
+        return detected.roundToInt().toFloat()
+    }
+
     suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
         if (track == null || track.filePath.isBlank()) return@withContext null
+        if (track.detectedBpm in 30f..300f) return@withContext track.detectedBpm
         val file = File(track.filePath)
         if (!file.exists()) return@withContext null
         try {
             val bytes = FileInputStream(file).use { it.readBytes() }
-            val totalShorts = bytes.size / 2
-            val totalFrames = totalShorts / 2
-            if (totalFrames < 48000 * 6) return@withContext null
-
-            val sBuf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-            val sampleRate = 48000
-            val hop = 480
-            val envRate = sampleRate / hop
-            val maxFrames = minOf(totalFrames, sampleRate * 45)
-            val envLen = maxFrames / hop
-            val env = FloatArray(envLen)
-
-            for (i in 0 until envLen) {
-                var sum = 0f
-                val base = i * hop * 2
-                var k = 0
-                while (k < hop * 2 && base + k + 1 < totalShorts) {
-                    val mono = (abs(sBuf.get(base + k).toInt()) + abs(sBuf.get(base + k + 1).toInt())) * 0.5f
-                    sum += mono
-                    k += 8
-                }
-                env[i] = sum
-            }
-
-            val onset = FloatArray(envLen)
-            for (i in 1 until envLen) {
-                val diff = env[i] - env[i - 1]
-                onset[i] = if (diff > 0f) diff else 0f
-            }
-
-            val minLag = (envRate * 60f / 195f).roundToInt().coerceAtLeast(1)
-            val maxLag = (envRate * 60f / 68f).roundToInt().coerceAtMost(envLen / 2)
-
-            var bestLag = 0
-            var bestScore = -1f
-            for (lag in minLag..maxLag) {
-                var corr = 0f
-                val limit = envLen - lag
-                for (i in 0 until limit) {
-                    corr += onset[i] * onset[i + lag]
-                }
-                if (corr > bestScore) {
-                    bestScore = corr
-                    bestLag = lag
-                }
-            }
-
-            if (bestLag <= 0) return@withContext null
-            var detected = (60f * envRate) / bestLag.toFloat()
-            while (detected < 75f) detected *= 2f
-            while (detected > 185f) detected *= 0.5f
-            detected.roundToInt().toFloat()
+            val shorts = ShortArray(bytes.size / 2)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+            detectBpmFromStereo48k(shorts)
         } catch (_: Exception) {
             null
         }
@@ -911,12 +998,25 @@ object StageStudioExtensions {
                         Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
                 }
-                val displayName = overrideTitle ?: resolveDisplayName(context, uri)
+                val rawFileName = resolveRawFileName(context, uri)
+                val displayName = overrideTitle ?: rawFileName.substringBeforeLast('.')
                 val stereo48k = decodeUriToStereo48k(context, uri)
                     ?: return@withContext VsImportResult.Error("Falha ao decodificar o áudio selecionado.")
 
                 val outFrames = stereo48k.size / 2
                 val durationSec = outFrames / 48000f
+                val detectedBpm = detectBpmFromStereo48k(stereo48k) ?: 0f
+                val beatMapPayload = if (detectedBpm in 30f..300f) {
+                    buildBeatMapPayloadJson(
+                        bpm = detectedBpm,
+                        durationSec = durationSec,
+                        timeSigNum = 4,
+                        timeSigDen = 4,
+                        subdivision = 1
+                    )
+                } else {
+                    ""
+                }
 
                 val vsDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
                 val trackId = UUID.randomUUID().toString()
@@ -933,9 +1033,15 @@ object StageStudioExtensions {
                         id = trackId,
                         title = displayName,
                         filePath = outFile.absolutePath,
+                        originalFileName = rawFileName,
                         durationSec = durationSec,
                         sampleRate = 48000,
-                        formatInfo = "48 kHz Estéreo"
+                        formatInfo = "48 kHz Estéreo",
+                        detectedBpm = detectedBpm,
+                        detectedTimeSigNum = 4,
+                        detectedTimeSigDen = 4,
+                        detectedSubdivision = 1,
+                        beatMapPayload = beatMapPayload
                     )
                 )
             } catch (e: Exception) {
@@ -1079,7 +1185,7 @@ object StageStudioExtensions {
         return output
     }
 
-    private fun resolveDisplayName(context: Context, uri: Uri): String {
+    private fun resolveRawFileName(context: Context, uri: Uri): String {
         var name: String? = null
         try {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -1090,8 +1196,7 @@ object StageStudioExtensions {
             }
         } catch (_: Exception) {
         }
-        val raw = name ?: uri.lastPathSegment ?: "Backing Track"
-        return raw.substringBeforeLast('.')
+        return name ?: uri.lastPathSegment ?: "Backing_Track.wav"
     }
 
     fun listRecordings(context: Context): List<File> {
@@ -1239,13 +1344,11 @@ object StageStudioExtensions {
         var mp4Count = 0
 
         ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
-            // 1. workspace.json (perfis, bandas, logos/avatares em Base64, setlists, letras, mixer)
             val jsonBytes = workspace.toJsonString().toByteArray(Charsets.UTF_8)
             zos.putNextEntry(ZipEntry("workspace.json"))
             zos.write(jsonBytes)
             zos.closeEntry()
 
-            // 2. Arquivos de VS (.pcm / .wav / .mp3)
             val addedVsNames = mutableSetOf<String>()
             val vsCacheDir = File(context.filesDir, "vs_cache")
             if (vsCacheDir.exists()) {
@@ -1266,7 +1369,6 @@ object StageStudioExtensions {
                 }
             }
 
-            // 3. Áudios gravados (.wav)
             listRecordings(context).forEach { wav ->
                 if (wav.exists() && wav.isFile) {
                     writeFileToZip(zos, wav, "recordings/${wav.name}")
@@ -1274,7 +1376,6 @@ object StageStudioExtensions {
                 }
             }
 
-            // 4. Vídeos gravados (.mp4)
             if (includeVideos) {
                 listRecordedVideos(context).forEach { mp4 ->
                     if (mp4.exists() && mp4.isFile) {
