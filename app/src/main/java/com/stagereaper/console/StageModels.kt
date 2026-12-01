@@ -109,7 +109,12 @@ data class VsTrackItem(
     val originalFileName: String = "",
     val durationSec: Float = 0f,
     val sampleRate: Int = 48000,
-    val formatInfo: String = "WAV/PCM"
+    val formatInfo: String = "WAV/PCM",
+    val detectedBpm: Float = 0f,
+    val detectedTimeSigNum: Int = 4,
+    val detectedTimeSigDen: Int = 4,
+    val detectedSubdivision: Int = 1,
+    val beatMapPayload: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -119,6 +124,11 @@ data class VsTrackItem(
         put("durationSec", durationSec.toDouble())
         put("sampleRate", sampleRate)
         put("formatInfo", formatInfo)
+        put("detectedBpm", detectedBpm.toDouble())
+        put("detectedTimeSigNum", detectedTimeSigNum)
+        put("detectedTimeSigDen", detectedTimeSigDen)
+        put("detectedSubdivision", detectedSubdivision)
+        if (beatMapPayload.isNotEmpty()) put("beatMapPayload", beatMapPayload)
     }
 
     companion object {
@@ -134,7 +144,12 @@ data class VsTrackItem(
                 originalFileName = rawOrigName,
                 durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
                 sampleRate = obj.optInt("sampleRate", 48000),
-                formatInfo = obj.optString("formatInfo", "WAV/PCM")
+                formatInfo = obj.optString("formatInfo", "WAV/PCM"),
+                detectedBpm = obj.optDouble("detectedBpm", 0.0).toFloat().coerceIn(0f, 320f),
+                detectedTimeSigNum = obj.optInt("detectedTimeSigNum", 4).coerceIn(2, 12),
+                detectedTimeSigDen = obj.optInt("detectedTimeSigDen", 4).let { if (it == 8) 8 else 4 },
+                detectedSubdivision = obj.optInt("detectedSubdivision", 1).coerceIn(1, 4),
+                beatMapPayload = obj.optString("beatMapPayload", "")
             )
         }
     }
@@ -145,7 +160,7 @@ data class RecordingMetadata(
     val customTitle: String = "",
     val linkedSongId: String? = null,
     val linkedSongTitle: String = "",
-    val qualityLabel: String = "Estéreo 48 kHz"
+    val qualityLabel: String = "EstÃŠreo 48 kHz"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("fileName", fileName)
@@ -162,7 +177,7 @@ data class RecordingMetadata(
                 customTitle = obj.optString("customTitle", ""),
                 linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
                 linkedSongTitle = obj.optString("linkedSongTitle", ""),
-                qualityLabel = obj.optString("qualityLabel", "Estéreo 48 kHz")
+                qualityLabel = obj.optString("qualityLabel", "EstÃŠreo 48 kHz")
             )
         }
     }
@@ -181,7 +196,8 @@ data class SetlistSong(
     val vsTrackId: String? = null,
     val linkedRecordingFileName: String? = null,
     val syncedLines: List<SyncedLyricLine> = emptyList(),
-    val lyricOffsetSec: Float = 0f
+    val lyricOffsetSec: Float = 0f,
+    val subdivision: Int = 1
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -199,6 +215,7 @@ data class SetlistSong(
         syncedLines.forEach { arr.put(it.toJson()) }
         put("syncedLines", arr)
         put("lyricOffsetSec", lyricOffsetSec.toDouble())
+        put("subdivision", subdivision)
     }
 
     companion object {
@@ -223,7 +240,8 @@ data class SetlistSong(
                 vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
                 linkedRecordingFileName = obj.optString("linkedRecordingFileName", "").ifBlank { null },
                 syncedLines = synced,
-                lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f)
+                lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f),
+                subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4)
             )
         }
     }
@@ -324,7 +342,7 @@ data class StageWorkspace(
     val mixerState: MixerState = MixerState()
 ) {
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 10)
+        put("version", 11)
         put("profile", profile.toJson())
         put("mixerState", mixerState.toJson())
         val bArr = JSONArray()
@@ -339,7 +357,7 @@ data class StageWorkspace(
     }.toString(2)
 
     /**
-     * Re-vincula automaticamente arquivos VS cujo caminho antigo expirou ou mudou após reinstalação/backup.
+     * Re-vincula automaticamente arquivos VS cujo caminho antigo expirou ou mudou apÃŗs reinstalaÃ§ÃŖo/backup.
      */
     fun relinkMissingFiles(context: Context): StageWorkspace {
         val candidateDirs = buildList {
