@@ -19,6 +19,7 @@
 namespace {
 constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr size_t kPitchBufferSize = 2048;
+constexpr int kUninitMasterTick = -2147483647;
 
 // Estado atômico thread-safe para o Auto-Sync seguir apenas oscilações reais de andamento
 // sem data races entre UI thread e Audio thread, sem dobrar/dividir o tempo (anti-oitava)
@@ -26,7 +27,7 @@ constexpr size_t kPitchBufferSize = 2048;
 std::atomic<float> gSyncAnchorBpm{120.0f};
 std::atomic<float> gSmoothedSyncBpm{120.0f};
 std::atomic<int> gLastDetSourceMode{-1};
-std::atomic<int> gLastMapMasterTick{-1};
+std::atomic<int> gLastMapMasterTick{kUninitMasterTick};
 std::atomic<double> gLastMapPlayhead{-1.0};
 
 // ---------------------------------------------------------------------------
@@ -293,6 +294,7 @@ bool AudioEngine::openInputStream() {
             ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
             ->setSharingMode(oboe::SharingMode::Shared)
             ->setFormat(oboe::AudioFormat::I16)
+            ->setSampleRate(48000)  // o SmartBeatFlywheel assume 48 kHz fixo
             ->setInputPreset(preset)
             ->setDataCallback(this)
             ->setErrorCallback(this);
@@ -368,7 +370,7 @@ void AudioEngine::resetBeatDetector() {
     gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
     gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
     gLastDetSourceMode.store(-1, std::memory_order_relaxed);
-    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     gDetDspResetPending.store(true, std::memory_order_release);
 
@@ -493,7 +495,7 @@ void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmedia
 
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
-    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     mActiveBeatMap.store(published, std::memory_order_release);
 
@@ -509,15 +511,23 @@ void AudioEngine::analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels
     const size_t totalSamples = pcm.size();
     const int64_t frameCount = static_cast<int64_t>(totalSamples / static_cast<size_t>(channels));
 
-    std::vector<float> floatPcm(totalSamples);
-    for (size_t i = 0; i < totalSamples; ++i) {
-        floatPcm[i] = static_cast<float>(pcm[i]) / 32768.0f;
+    const size_t ch = static_cast<size_t>(channels);
+    std::vector<float> monoPcm(static_cast<size_t>(frameCount));
+    const float invCh = 1.0f / (32768.0f * static_cast<float>(channels));
+    for (size_t f = 0; f < monoPcm.size(); ++f) {
+        float acc = 0.0f;
+        const size_t base = f * ch;
+        for (size_t c = 0; c < ch; ++c) {
+            acc += static_cast<float>(pcm[base + c]);
+        }
+        monoPcm[f] = acc * invCh;
     }
+    (void)totalSamples;
 
     stagereaper::VsBeatMap vsMap = stagereaper::SmartBeatFlywheel::analyzeVsPcm(
-        floatPcm.data(),
+        monoPcm.data(),
         frameCount,
-        channels,
+        1,
         kSampleRate
     );
 
@@ -551,7 +561,6 @@ std::string AudioEngine::exportVsBeatMapJson() const {
     oss << "  \"rhythmicConfidenceHigh\": " << (map->rhythmicConfidenceHigh ? "true" : "false") << ",\n";
     oss << "  \"ternaryGroup\": " << (map->ternaryGroup ? "true" : "false") << ",\n";
 
-    // Um único template substitui os três lambdas idênticos (double/float/int).
     auto writeArr = [&oss](const char* name, const auto& arr, bool trailingComma) {
         oss << "  \"" << name << "\": [";
         for (size_t i = 0; i < arr.size(); ++i) {
@@ -578,7 +587,6 @@ bool AudioEngine::importVsBeatMapJson(const std::string& jsonStr) {
 
     std::vector<double> beatFrames = extractJsonDoubleArray(jsonStr, "beatFrames");
     if (beatFrames.size() < 4) return false;
-    // lower_bound no callback exige frames em ordem crescente.
     if (!std::is_sorted(beatFrames.begin(), beatFrames.end())) return false;
 
     stagereaper::VsBeatMap vsMap;
@@ -651,11 +659,9 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         return;
     }
 
-    // Exclusão mútua entre callback de entrada, de saída e UI. Se ocupado, descarta a amostra.
     DetTryLock guard;
     if (!guard.ok) return;
 
-    // Reset de DSP pedido por outra thread: executado aqui, onde o estado é "dono".
     if (gDetDspResetPending.exchange(false, std::memory_order_acquire)) {
         mFlywheel.resetLiveState(clampf(gSyncAnchorBpm.load(std::memory_order_relaxed), 30.0f, 300.0f));
         mDetLowBpf.reset();
@@ -851,7 +857,7 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
 
         mNextBeatMapIndex.store(idx, std::memory_order_release);
         mMapSubdivisionTick.store(0, std::memory_order_release);
-        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
 
         if (prevIdx < static_cast<int>(beatMap->barNumbers.size())) {
@@ -947,7 +953,7 @@ void AudioEngine::setMetronomePlaying(bool playing) {
         mCountInBeatsRemaining.store(0);
         mCountInPrerollActive.store(false);
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
-        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
         if (mVsPlaying.load() && mVsTotalFrames > 0) {
             requestClick(kClickFullReset | kClickAlign);
@@ -961,7 +967,7 @@ void AudioEngine::setMetronomePlaying(bool playing) {
         mCurrentBeat.store(0);
         requestClick(kClickFullReset);
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
-        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     }
 }
@@ -982,7 +988,7 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
     mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
     mCountInPrerollActive.store(false);
     mCountInPrerollTargetFrame.store(0.0);
-    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
 
     if (startVsAfter && hasMap && mVsTotalFrames > 0) {
@@ -1052,7 +1058,7 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
     bool wasEnabled = mAutoSyncBpmEnabled.exchange(enabled);
     if (enabled && !wasEnabled) {
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
-        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
         const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
         const int srcMode = mAutoSyncSource.load(std::memory_order_relaxed);
@@ -1092,7 +1098,7 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
             mFlywheel.forceLockBpm(curBpm);
         }
         mPendingPhaseNudgeSamples.store(0, std::memory_order_relaxed);
-        gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+        gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
         gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
         if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames > 0) {
             requestClick(kClickAlign);
@@ -1101,14 +1107,16 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
 }
 
 void AudioEngine::setAutoSyncSource(int sourceMode) {
-    int clamped = std::max(SYNC_SRC_AUTO, std::min(SYNC_SRC_INPUT, sourceMode));
+    int clamped = std::max(static_cast<int>(SYNC_SRC_AUTO),
+                           std::min(static_cast<int>(SYNC_SRC_INPUT), sourceMode));
     if (mAutoSyncSource.exchange(clamped) != clamped) {
         resetBeatDetector();
     }
 }
 
 void AudioEngine::setAutoSyncBandMode(int bandMode) {
-    int clamped = std::max(SYNC_BAND_FULL, std::min(SYNC_BAND_HIGH, bandMode));
+    int clamped = std::max(static_cast<int>(SYNC_BAND_FULL),
+                           std::min(static_cast<int>(SYNC_BAND_HIGH), bandMode));
     if (mAutoSyncBandMode.exchange(clamped) != clamped) {
         resetBeatDetector();
     }
@@ -1169,7 +1177,6 @@ void AudioEngine::setClickRouting(int mode) {
 void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int channels) {
     const bool valid = interleavedData && numFrames > 0 && channels > 0;
 
-    // Cópia fora do mVsLock: o callback de áudio não fica sem VS durante o memcpy.
     std::shared_ptr<std::vector<int16_t>> pcm;
     if (valid) {
         size_t totalSamples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
@@ -1184,7 +1191,7 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
-    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
 
@@ -1222,7 +1229,7 @@ void AudioEngine::unloadVsTrack() {
     mActiveBeatMap.store(nullptr, std::memory_order_release);
     mNextBeatMapIndex.store(0, std::memory_order_relaxed);
     mMapSubdivisionTick.store(0, std::memory_order_relaxed);
-    gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+    gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
     std::lock_guard<std::mutex> analysisLock(mBeatAnalysisMutex);
@@ -1263,8 +1270,6 @@ void AudioEngine::setVsPlaying(bool playing) {
 
 void AudioEngine::seekVs(float positionSec) {
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
-    // O callback aplica o seek no início do próximo ciclo; assim ele não é
-    // sobrescrito pelo playhead local que o callback já estava avançando.
     gPendingSeekFrame.store(targetFrame, std::memory_order_release);
     mVsPlayheadFrame.store(targetFrame);
     mCountInPrerollActive.store(false);
@@ -1366,7 +1371,6 @@ void AudioEngine::playStartupRockRiff() {
 }
 
 void AudioEngine::startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo) {
-    // Para a gravação antes de mexer nos índices, para os callbacks não escreverem no meio do reset.
     mIsRecording.store(false);
     mRecWriteIdx.store(0);
     mRecReadIdx.store(0);
@@ -1410,9 +1414,6 @@ void AudioEngine::pushRecordSamples(const int16_t* samples, int count) {
     mRecWriteIdx.store(writeIdx + toWrite, std::memory_order_release);
 }
 
-// Anéis SPSC: quando cheios, o produtor descarta o frame mais antigo.
-// Como produtor e consumidor podem mexer no índice de leitura ao mesmo tempo,
-// ambos usam compare_exchange (sem "perder" incrementos).
 void AudioEngine::pushOutBusFrame(float left, float right) {
     size_t w = mOutBusWriteIdx.load(std::memory_order_relaxed);
     size_t r = mOutBusReadIdx.load(std::memory_order_acquire);
@@ -1663,7 +1664,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 const int masterTick = static_cast<int>(std::floor(continuousBeatPos * static_cast<double>(lockedSubdiv) + 1e-6));
                 const int prevMasterTick = gLastMapMasterTick.load(std::memory_order_relaxed);
 
-                if (masterTick != prevMasterTick) {
+                if (prevMasterTick == kUninitMasterTick) {
+                    // Sincroniza o estado do tick sem disparar um clique fantasma no meio da batida
+                    gLastMapMasterTick.store(masterTick, std::memory_order_relaxed);
+                } else if (masterTick != prevMasterTick) {
                     gLastMapMasterTick.store(masterTick, std::memory_order_relaxed);
 
                     int subIndex = masterTick % lockedSubdiv;
@@ -1736,7 +1740,8 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                                 mNextBeatMapIndex.store(0, std::memory_order_relaxed);
                             }
                             mVsPlaying.store(true, std::memory_order_relaxed);
-                            gLastMapMasterTick.store(-1, std::memory_order_relaxed);
+                            // Evita flam (duplo clique) na amostra seguinte quando o relógio mestre do mapa assumir no tick 0
+                            gLastMapMasterTick.store(0, std::memory_order_relaxed);
                             gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
                             if (!mKeepClickAfterCountIn.load()) {
                                 mMetronomePlaying.store(false);
@@ -1797,7 +1802,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
                 if (mMetronomePlaying.load()) {
-                    alignClickToVsPosition(playhead);  // já estamos na thread de áudio
+                    alignClickToVsPosition(playhead);
                 }
             }
             if (playhead >= static_cast<double>(mVsTotalFrames - 1)) {
@@ -1819,7 +1824,6 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 const size_t i0 = static_cast<size_t>(idx0) * ch;
                 const size_t i1 = static_cast<size_t>(idx1) * ch;
 
-                // Suporta qualquer número de canais (usa os dois primeiros como L/R).
                 const float l0 = buf[i0] / 32768.0f;
                 const float l1 = buf[i1] / 32768.0f;
                 const float r0 = (ch > 1) ? buf[i0 + 1] / 32768.0f : l0;
@@ -2016,7 +2020,6 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     const bool recStereo = mRecStereo.load();
     const bool monitorOn = mInputMonitorEnabled.load();
     const int syncSrc = mAutoSyncSource.load();
-    const bool vsActive = mVsPlaying.load();
     const float inSr = static_cast<float>(std::max(8000, mInputSampleRate.load()));
 
     float sumSq = 0.0f;
@@ -2069,7 +2072,7 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
         float mono = 0.5f * (inL + inR);
         sumSq += mono * mono;
 
-        if (syncSrc == SYNC_SRC_INPUT || (syncSrc == SYNC_SRC_AUTO && !vsActive)) {
+        if (syncSrc == SYNC_SRC_INPUT) {
             feedBeatDetectorSample(mono, inSr, false);
         }
 
@@ -2109,10 +2112,6 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     mInputLevelDb.store(clampf(levelDb, -96.0f, 0.0f));
     mCompressorGrDb.store(maxGrDb);
 
-    // Detecção de pitch (autocorrelação normalizada), agora:
-    //  - limitada a ~50 análises/s (antes rodava em todo callback);
-    //  - sobre as amostras MAIS RECENTES da janela;
-    //  - com janela linearizada (sem módulo no laço interno) e normA calculado uma vez.
     static thread_local int pitchFramesSinceRun = 0;
     pitchFramesSinceRun += numFrames;
 
