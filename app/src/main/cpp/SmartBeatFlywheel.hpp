@@ -178,7 +178,6 @@ public:
         }
         std::vector<float> onset(static_cast<size_t>(hopCount), 0.0f);
         std::vector<float> anchorOnset(static_cast<size_t>(hopCount), 0.0f);
-        std::vector<float> hopRms(static_cast<size_t>(hopCount), 0.0f);
 
         std::array<std::array<float, 8>, 4> hist{};
         int hPtr = 0;
@@ -215,7 +214,6 @@ public:
             }
 
             const float rmsAll = static_cast<float>(std::sqrt(totalSq / static_cast<double>(len)));
-            hopRms[static_cast<size_t>(h)] = rmsAll;
             if (rmsAll > 0.0025f) { // > -52 dBFS
                 if (firstAudibleHop < 0) firstAudibleHop = h;
                 lastAudibleHop = h;
@@ -489,7 +487,6 @@ public:
             const double stdDevBpm = (validCount > 4) ? std::sqrt(sqDiffSum / static_cast<double>(validCount)) : 99.0;
             if (stdDevBpm < 0.60) {
                 const double exactPeriodSamples = (60.0 / static_cast<double>(medianBpm)) * sampleRate;
-                // Calcula fase mediana ancorada a todos os ataques reais
                 std::vector<double> phaseOffsets;
                 phaseOffsets.reserve(rawBeatSamples.size());
                 for (size_t i = 0; i < rawBeatSamples.size(); ++i) {
@@ -531,7 +528,6 @@ public:
         result.rhythmicConfidenceHigh = (beatContrast >= 0.14f);
 
         if (!result.rhythmicConfidenceHigh) {
-            // Trecho puramente ambiental sem ataques claros: mantem 4/4 e subdivisao 1
             result.detectedSubdivision = 1;
             result.primaryTimeSigNumerator = 4;
             result.primaryTimeSigDenominator = 4;
@@ -611,11 +607,10 @@ public:
             const float totPk = localWindowPeak(onset, h, 3);
 
             beatWeights[i] = 1.35f * lowPk + 1.25f * midPk + 0.65f * highPk + 0.85f * totPk;
-            // Tempo 1 costuma ter bumbo/baixo mais pesado que caixa isolada
             downbeatBias[i] = 1.55f * lowPk + 0.65f * totPk - 0.35f * midPk;
         }
 
-        // Determina o compasso inicial nos primeiros 2 compassos (8-10 batidas)
+        // Determina o compasso inicial nos primeiros 2 compassos (8-12 batidas)
         MeterSpec activeMeter = estimateLocalMeter(
             beatWeights,
             downbeatBias,
@@ -635,7 +630,6 @@ public:
         int consecutiveConfirmBars = 0;
 
         for (size_t i = 0; i < nBeats; ++i) {
-            // Na cabeca de cada compasso (exceto o 1o), avalia mudanca real com histerese de 2 compassos
             if (beatCounterInBar == 1 && i >= 4 && (i + 6) < nBeats) {
                 const size_t lookahead = std::min<size_t>(nBeats, i + 10);
                 const MeterSpec candMeter = estimateLocalMeter(
@@ -670,7 +664,6 @@ public:
             result.timeSigNumerators[i] = activeMeter.num;
             result.timeSigDenominators[i] = activeMeter.den;
 
-            // Pulso efetivo por compasso: em 6/8 no pulso composto, cada compasso agrupa 2 tempos ternarios
             const int beatsPerBar = (activeMeter.den == 8 && activeMeter.num == 6) ? 2 : activeMeter.num;
             if (beatCounterInBar >= beatsPerBar) {
                 currentBar++;
@@ -680,7 +673,7 @@ public:
             }
         }
 
-        // Expande trechos em 6/8 composto (2 pulsos ternarios -> 6 colcheias exatas) para alinhamento 1:1 com AudioEngine
+        // Expande trechos em 6/8 composto (2 pulsos ternarios -> 6 colcheias exatas)
         expandCompoundSixEightSections(result, sampleRate);
 
         // Consolida estatisticas finais do mapa
@@ -897,7 +890,6 @@ private:
         const int span = b1 - b0;
         if (span < 12 || span > 220 || b1 >= static_cast<int>(onset.size())) return 1;
 
-        // Verifica rajada de pedal duplo dentro desta batida (> 7 ataques/s no grave)
         if (b1 < static_cast<int>(lowOnset.size())) {
             if (hasDoublePedalBurst(lowOnset.data() + b0, span, envRate)) {
                 return 4;
@@ -926,7 +918,6 @@ private:
             return best;
         }
 
-        // Verifica se o trecho tem pulso composto ternario (6/8: grupos de 2 tempos com subdivisao 3)
         int tripletVotes = 0;
         int totalVotes = 0;
         for (size_t i = startIdx; i < endIdx; ++i) {
@@ -934,7 +925,6 @@ private:
             totalVotes++;
         }
         if (totalVotes >= 4 && tripletVotes * 2 >= totalVotes) {
-            // Verifica acentuacao binaria (tempo 1 forte, tempo 2 medio) tipica de 6/8
             double evenSum = 0.0, oddSum = 0.0;
             int evenCnt = 0, oddCnt = 0;
             for (size_t i = startIdx; i < endIdx; ++i) {
@@ -966,9 +956,9 @@ private:
             return (downbeatWeight / static_cast<double>(bars)) / (totalWeight / static_cast<double>(endIdx - startIdx));
         };
 
-        const double s4 = scoreGrouping(4) * 1.12; // Prioridade natural para 4/4 em rock/metal
+        const double s4 = scoreGrouping(4) * 1.12;
         const double s3 = scoreGrouping(3);
-        const double s5 = scoreGrouping(5) * 0.94; // Exige evidencia clara para compasso impar 5/4
+        const double s5 = scoreGrouping(5) * 0.94;
 
         double bestScore = s4;
         best = MeterSpec{4, 4};
@@ -984,9 +974,6 @@ private:
     }
 
     static void expandCompoundSixEightSections(VsBeatMap& map, double sampleRate) {
-        // Quando um trecho e 6/8 composto (2 pulsos pontuados por compasso),
-        // subdivide cada pulso em 3 colcheias para que samplesPerBeat (4/8) em AudioEngine
-        // coincida 1:1 com beatSamples.
         bool any68 = false;
         for (size_t i = 0; i < map.beatSamples.size(); ++i) {
             if (map.timeSigNumerators[i] == 6 && map.timeSigDenominators[i] == 8) {
@@ -1058,7 +1045,6 @@ private:
             maxVal = std::max(maxVal, seg[i]);
             sumVal += static_cast<double>(seg[i]);
         }
-        // Silencio ou ponte ambiente sem ataques -> retorna 0 (ativa modo inercia)
         if (maxVal < 0.03f || (sumVal / static_cast<double>(len)) < 0.004) {
             return 0.0f;
         }
@@ -1098,7 +1084,6 @@ private:
 
         if (bestLag <= 0 || bestScore < 0.10f) return 0.0f;
 
-        // Desambiguacao de oitava: evita cair na metade do tempo (kick-to-kick)
         const int halfLag = static_cast<int>(std::lround(bestLag * 0.5f));
         if (halfLag >= minLag && halfLag <= safeMaxLag) {
             const int loH = std::max(minLag, halfLag - 2);
@@ -1115,7 +1100,6 @@ private:
             }
         }
 
-        // Interpolacao parabolica sub-hop (precisao decimal)
         float fracLag = static_cast<float>(bestLag);
         if (bestLag > minLag && bestLag < safeMaxLag) {
             const float y0 = scores[bestLag - 1];
@@ -1170,8 +1154,6 @@ private:
                 const double sigmaSamples = 0.09 * static_cast<double>(mBeatPeriodSamples);
                 const double gauss = std::exp(-0.5 * (errSamples * errSamples) / (sigmaSamples * sigmaSamples));
 
-                // So corrige se o ataque caiu dentro da janela gaussiana (ignora contratempos)
-                // e ignora micro-desvios < 4 ms (192 samples) para manter o clique firme
                 if (gauss > 0.35 && std::abs(errSamples) > 192) {
                     const double step = 0.18 * gauss * static_cast<double>(errSamples);
                     mExpectedBeatSample += static_cast<int64_t>(std::llround(step));
@@ -1199,7 +1181,6 @@ private:
             const float estPeriod = estimateWindowPeriod(contiguous.data(), n, minLag, maxLag, kEnvRate);
 
             if (estPeriod <= 0.0f) {
-                // Silencio / ponte ambiente -> entra em modo Inercia (Coast)
                 mCoasting.store(true, std::memory_order_relaxed);
                 return;
             }
@@ -1213,7 +1194,6 @@ private:
                 mExpectedBeatSample = mTotalLiveSamples;
             } else {
                 const float curLocked = mLockedBpm.load(std::memory_order_relaxed);
-                // Trava anti-oitava
                 const float ratio = estBpm / curLocked;
                 if (ratio >= 0.48f && ratio <= 0.52f) {
                     estBpm *= 2.0f;
