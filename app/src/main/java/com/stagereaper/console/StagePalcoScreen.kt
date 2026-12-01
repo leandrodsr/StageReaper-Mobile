@@ -88,6 +88,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import java.io.File
 import java.io.RandomAccessFile
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
 
@@ -118,7 +119,7 @@ internal val StageColorScheme = darkColorScheme(
 )
 
 // ============================================================================
-// HELPERS COMPARTILHADOS DE ROTEAMENTO, SPOTIFY E WAV
+// HELPERS COMPARTILHADOS DE ROTEAMENTO, SPOTIFY, SIMILARIDADE E WAV
 // ============================================================================
 
 internal fun isSpotifyCollectionUrl(rawUrl: String): Boolean {
@@ -161,6 +162,51 @@ internal fun routeShortLabel(mode: Int): String = when (mode) {
     NativeAudioBridge.ROUTE_R -> "R"
     NativeAudioBridge.ROUTE_LR -> "L+R"
     else -> "Mudo"
+}
+
+internal fun autoSyncBandShortLabel(mode: Int): String = when (mode) {
+    1 -> "Graves"
+    2 -> "Médios"
+    3 -> "Agudos"
+    else -> "Full"
+}
+
+private fun normalizeMatchToken(raw: String): String {
+    val noExtension = raw.substringBeforeLast('.')
+    val decomposed = Normalizer.normalize(noExtension, Normalizer.Form.NFD)
+    val ascii = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    return ascii
+        .lowercase(Locale.US)
+        .replace(Regex("\\b(vs|click|playback|backing|track|guia|ensaio|ao vivo|live|oficial|official)\\b"), " ")
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+}
+
+private fun computeTitleSimilarity(aRaw: String, bRaw: String): Float {
+    val a = normalizeMatchToken(aRaw)
+    val b = normalizeMatchToken(bRaw)
+    if (a.isBlank() || b.isBlank()) return 0f
+    if (a == b) return 1f
+    if (a.length >= 4 && b.contains(a)) return 0.92f
+    if (b.length >= 4 && a.contains(b)) return 0.92f
+
+    val maxLen = maxOf(a.length, b.length)
+    val prev = IntArray(b.length + 1) { it }
+    val curr = IntArray(b.length + 1)
+    for (i in 1..a.length) {
+        curr[0] = i
+        for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            curr[j] = minOf(
+                curr[j - 1] + 1,
+                prev[j] + 1,
+                prev[j - 1] + cost
+            )
+        }
+        for (j in 0..b.length) prev[j] = curr[j]
+    }
+    return (1f - (prev[b.length].toFloat() / maxLen.toFloat())).coerceIn(0f, 1f)
 }
 
 internal fun estimateWavDurationMs(file: File): Int {
@@ -242,12 +288,25 @@ internal fun PalcoTab(
     onLinkVsToSong: (String, String) -> Unit,
     onDeleteVsTrack: (VsTrackItem) -> Unit,
     onSaveSpotifyUrl: (String) -> Unit,
-    onGoToSetlist: () -> Unit
+    onGoToSetlist: () -> Unit,
+    clickSubdivision: Int = 1,
+    autoSyncBandMode: Int = 0,
+    onChangeClickSubdivision: (Int) -> Unit = {},
+    onChangeAutoSyncBandMode: (Int) -> Unit = {}
 ) {
     var tapTimes by remember { mutableStateOf(listOf<Long>()) }
     var karaokeMode by remember { mutableStateOf(true) }
     var showTimeSigSubmenu by remember { mutableStateOf(false) }
     var showClickRouteSubmenu by remember { mutableStateOf(false) }
+    var showSubdivisionSubmenu by remember { mutableStateOf(false) }
+    var showAutoSyncBandSubmenu by remember { mutableStateOf(false) }
+
+    var localSubdivision by remember(clickSubdivision) {
+        mutableIntStateOf(clickSubdivision.coerceIn(1, 4))
+    }
+    var localAutoSyncBandMode by remember(autoSyncBandMode) {
+        mutableIntStateOf(autoSyncBandMode.coerceIn(0, 3))
+    }
 
     var showVsManagerSubmenu by remember { mutableStateOf(false) }
     var showVsOptionsSubmenu by remember { mutableStateOf(false) }
@@ -269,6 +328,28 @@ internal fun PalcoTab(
     val isKaraokeEligible = activeSong != null && activeSong.syncedLines.isNotEmpty() && hasStageAudio
     val safeToggleMetronome = rememberDebouncedAction(350L, onToggleMetronome)
     val safeToggleVsPlay = rememberDebouncedAction(350L, onToggleVsPlay)
+
+    val sortedVsLibrary = remember(vsLibrary, activeSong?.id, activeSong?.title, activeSong?.vsTrackId) {
+        if (activeSong == null) {
+            vsLibrary
+        } else {
+            vsLibrary.sortedWith(
+                compareByDescending<VsTrackItem> {
+                    it.id == activeSong.vsTrackId
+                }.thenByDescending {
+                    val sim = computeTitleSimilarity(it.title, activeSong.title)
+                    if (sim >= 0.80f) sim else -1f
+                }
+            )
+        }
+    }
+
+    val closeMetronomeSubmenus = {
+        showTimeSigSubmenu = false
+        showClickRouteSubmenu = false
+        showSubdivisionSubmenu = false
+        showAutoSyncBandSubmenu = false
+    }
 
     Column(
         modifier = Modifier
@@ -329,7 +410,10 @@ internal fun PalcoTab(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            SmallSquareButton("-1") { onChangeBpm(bpm - 1f) }
+                            SmallSquareButton("-1") {
+                                tapTimes = emptyList()
+                                onChangeBpm(bpm - 1f)
+                            }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
                                     text = String.format(Locale.US, "%.0f", bpm),
@@ -337,9 +421,17 @@ internal fun PalcoTab(
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
-                                Text("BPM", color = TextSecondary, fontSize = 10.sp)
+                                Text(
+                                    text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
+                                    color = if (localSubdivision > 1) AccentCyan else TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal
+                                )
                             }
-                            SmallSquareButton("+1") { onChangeBpm(bpm + 1f) }
+                            SmallSquareButton("+1") {
+                                tapTimes = emptyList()
+                                onChangeBpm(bpm + 1f)
+                            }
                         }
 
                         Row(
@@ -395,6 +487,17 @@ internal fun PalcoTab(
                                 activeColor = AccentCyan,
                                 onClick = onToggleAutoSyncBpm
                             )
+                            SubmenuPill(
+                                text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
+                                active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
+                                activeColor = AccentCyan,
+                                showArrow = true,
+                                onClick = {
+                                    val next = !showAutoSyncBandSubmenu
+                                    closeMetronomeSubmenus()
+                                    showAutoSyncBandSubmenu = next
+                                }
+                            )
                             if (detectedBpm >= 45f) {
                                 val beatPulse = (detectedBeatCounter % 2) == 1
                                 SubmenuPill(
@@ -404,6 +507,17 @@ internal fun PalcoTab(
                                     onClick = { onChangeBpm(detectedBpm) }
                                 )
                             }
+                            SubmenuPill(
+                                text = "Sub: ${localSubdivision}x",
+                                active = showSubdivisionSubmenu || localSubdivision > 1,
+                                activeColor = AccentAmber,
+                                showArrow = true,
+                                onClick = {
+                                    val next = !showSubdivisionSubmenu
+                                    closeMetronomeSubmenus()
+                                    showSubdivisionSubmenu = next
+                                }
+                            )
                             SubmenuPill(
                                 text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
                                 active = accentFirstBeat,
@@ -416,8 +530,9 @@ internal fun PalcoTab(
                                 activeColor = AccentCyan,
                                 showArrow = true,
                                 onClick = {
-                                    showTimeSigSubmenu = !showTimeSigSubmenu
-                                    showClickRouteSubmenu = false
+                                    val next = !showTimeSigSubmenu
+                                    closeMetronomeSubmenus()
+                                    showTimeSigSubmenu = next
                                 }
                             )
                             SubmenuPill(
@@ -426,8 +541,31 @@ internal fun PalcoTab(
                                 activeColor = AccentGreen,
                                 showArrow = true,
                                 onClick = {
-                                    showClickRouteSubmenu = !showClickRouteSubmenu
-                                    showTimeSigSubmenu = false
+                                    val next = !showClickRouteSubmenu
+                                    closeMetronomeSubmenus()
+                                    showClickRouteSubmenu = next
+                                }
+                            )
+                        }
+
+                        if (showAutoSyncBandSubmenu) {
+                            AutoSyncBandSubmenuBox(
+                                selectedBand = localAutoSyncBandMode,
+                                onSelectBand = { mode ->
+                                    localAutoSyncBandMode = mode
+                                    onChangeAutoSyncBandMode(mode)
+                                    showAutoSyncBandSubmenu = false
+                                }
+                            )
+                        }
+
+                        if (showSubdivisionSubmenu) {
+                            ClickSubdivisionSubmenuBox(
+                                selectedSubdivision = localSubdivision,
+                                onSelectSubdivision = { sub ->
+                                    localSubdivision = sub
+                                    onChangeClickSubdivision(sub)
+                                    showSubdivisionSubmenu = false
                                 }
                             )
                         }
@@ -496,6 +634,17 @@ internal fun PalcoTab(
                             activeColor = AccentCyan,
                             onClick = onToggleAutoSyncBpm
                         )
+                        SubmenuPill(
+                            text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
+                            active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
+                            activeColor = AccentCyan,
+                            showArrow = true,
+                            onClick = {
+                                val next = !showAutoSyncBandSubmenu
+                                closeMetronomeSubmenus()
+                                showAutoSyncBandSubmenu = next
+                            }
+                        )
                         if (detectedBpm >= 45f) {
                             val beatPulse = (detectedBeatCounter % 2) == 1
                             SubmenuPill(
@@ -505,6 +654,17 @@ internal fun PalcoTab(
                                 onClick = { onChangeBpm(detectedBpm) }
                             )
                         }
+                        SubmenuPill(
+                            text = "Sub: ${localSubdivision}x",
+                            active = showSubdivisionSubmenu || localSubdivision > 1,
+                            activeColor = AccentAmber,
+                            showArrow = true,
+                            onClick = {
+                                val next = !showSubdivisionSubmenu
+                                closeMetronomeSubmenus()
+                                showSubdivisionSubmenu = next
+                            }
+                        )
                         SubmenuPill(
                             text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
                             active = accentFirstBeat,
@@ -517,8 +677,9 @@ internal fun PalcoTab(
                             activeColor = AccentCyan,
                             showArrow = true,
                             onClick = {
-                                showTimeSigSubmenu = !showTimeSigSubmenu
-                                showClickRouteSubmenu = false
+                                val next = !showTimeSigSubmenu
+                                closeMetronomeSubmenus()
+                                showTimeSigSubmenu = next
                             }
                         )
                         SubmenuPill(
@@ -527,11 +688,36 @@ internal fun PalcoTab(
                             activeColor = AccentGreen,
                             showArrow = true,
                             onClick = {
-                                showClickRouteSubmenu = !showClickRouteSubmenu
-                                showTimeSigSubmenu = false
+                                val next = !showClickRouteSubmenu
+                                closeMetronomeSubmenus()
+                                showClickRouteSubmenu = next
                             }
                         )
                     }
+                }
+
+                if (showAutoSyncBandSubmenu) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AutoSyncBandSubmenuBox(
+                        selectedBand = localAutoSyncBandMode,
+                        onSelectBand = { mode ->
+                            localAutoSyncBandMode = mode
+                            onChangeAutoSyncBandMode(mode)
+                            showAutoSyncBandSubmenu = false
+                        }
+                    )
+                }
+
+                if (showSubdivisionSubmenu) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ClickSubdivisionSubmenuBox(
+                        selectedSubdivision = localSubdivision,
+                        onSelectSubdivision = { sub ->
+                            localSubdivision = sub
+                            onChangeClickSubdivision(sub)
+                            showSubdivisionSubmenu = false
+                        }
+                    )
                 }
 
                 if (showTimeSigSubmenu) {
@@ -606,7 +792,10 @@ internal fun PalcoTab(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        SmallSquareButton("-1") { onChangeBpm(bpm - 1f) }
+                        SmallSquareButton("-1") {
+                            tapTimes = emptyList()
+                            onChangeBpm(bpm - 1f)
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
@@ -615,10 +804,18 @@ internal fun PalcoTab(
                                 fontSize = 32.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
-                            Text("BPM", color = TextSecondary, fontSize = 10.sp)
+                            Text(
+                                text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
+                                color = if (localSubdivision > 1) AccentCyan else TextSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal
+                            )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        SmallSquareButton("+1") { onChangeBpm(bpm + 1f) }
+                        SmallSquareButton("+1") {
+                            tapTimes = emptyList()
+                            onChangeBpm(bpm + 1f)
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -757,13 +954,13 @@ internal fun PalcoTab(
                             fontSize = 12.sp
                         )
                         Text(
-                            text = "Toque para carregar no Palco",
+                            text = "Vínculo 100% manual",
                             color = TextSecondary,
                             fontSize = 10.sp
                         )
                     }
 
-                    if (vsLibrary.isEmpty()) {
+                    if (sortedVsLibrary.isEmpty()) {
                         Text(
                             text = "Nenhum áudio importado ainda. Toque em + Importar acima.",
                             color = TextSecondary,
@@ -771,10 +968,14 @@ internal fun PalcoTab(
                         )
                     } else {
                         val songsList = activeBand?.songs ?: emptyList()
-                        vsLibrary.forEach { track ->
+                        sortedVsLibrary.forEach { track ->
                             val isCurrent = track.id == activeVsTrack?.id
                             val isRenaming = renamingVsId == track.id
                             val isLinking = linkingVsId == track.id
+                            val songSimilarity = activeSong?.let { computeTitleSimilarity(track.title, it.title) } ?: 0f
+                            val isStrongSongMatch = activeSong != null &&
+                                track.id != activeSong.vsTrackId &&
+                                songSimilarity >= 0.80f
 
                             Column(
                                 modifier = Modifier
@@ -798,14 +999,26 @@ internal fun PalcoTab(
                                                 showVsManagerSubmenu = false
                                             }
                                     ) {
-                                        Text(
-                                            text = track.title,
-                                            color = if (isCurrent) AccentGreen else TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = track.title,
+                                                color = if (isCurrent) AccentGreen else TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (isStrongSongMatch) {
+                                                BadgePill(
+                                                    text = "Sugestão ${(songSimilarity * 100).toInt()}%",
+                                                    color = AccentCyan
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = "${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}",
                                             color = TextSecondary,
@@ -886,12 +1099,20 @@ internal fun PalcoTab(
                                 }
 
                                 if (isLinking) {
+                                    val sortedSongsForTrack = remember(songsList, track.title) {
+                                        songsList.sortedByDescending { s ->
+                                            val sim = computeTitleSimilarity(track.title, s.title)
+                                            if (sim >= 0.80f) sim else -1f
+                                        }
+                                    }
                                     Text("Vincular este VS a qual música?", color = AccentAmber, fontSize = 11.sp)
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        songsList.forEach { s ->
+                                        sortedSongsForTrack.forEach { s ->
+                                            val sim = computeTitleSimilarity(track.title, s.title)
+                                            val highMatch = sim >= 0.80f
                                             Surface(
                                                 onClick = {
                                                     onLinkVsToSong(track.id, s.id)
@@ -899,12 +1120,13 @@ internal fun PalcoTab(
                                                     showVsManagerSubmenu = false
                                                 },
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = CardDark,
-                                                border = BorderStroke(1.dp, AccentAmber)
+                                                color = if (highMatch) AccentGreen.copy(alpha = 0.16f) else CardDark,
+                                                border = BorderStroke(1.dp, if (highMatch) AccentGreen else AccentAmber)
                                             ) {
                                                 Text(
-                                                    text = s.title,
-                                                    color = TextPrimary,
+                                                    text = if (highMatch) "${s.title} (${(sim * 100).toInt()}%)" else s.title,
+                                                    color = if (highMatch) AccentGreen else TextPrimary,
+                                                    fontWeight = if (highMatch) FontWeight.Bold else FontWeight.Normal,
                                                     fontSize = 11.sp,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                                 )
@@ -1274,6 +1496,100 @@ internal fun PalcoTab(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClickSubdivisionSubmenuBox(
+    selectedSubdivision: Int,
+    onSelectSubdivision: (Int) -> Unit
+) {
+    val options = listOf(
+        1 to "1x (Semínima)",
+        2 to "2x (Colcheia)",
+        3 to "3x (Tercina)",
+        4 to "4x (Semicolcheia)"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0B1115))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Subdivisão do Click", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEach { (sub, label) ->
+                val selected = selectedSubdivision == sub
+                Surface(
+                    onClick = { onSelectSubdivision(sub) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (selected) AccentAmber else CardElevated,
+                    border = BorderStroke(1.dp, if (selected) AccentAmber else BorderSubtle)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.Black else TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutoSyncBandSubmenuBox(
+    selectedBand: Int,
+    onSelectBand: (Int) -> Unit
+) {
+    val bands = listOf(
+        0 to "Full (Espectro Total)",
+        1 to "Graves (40–150 Hz)",
+        2 to "Médios (250 Hz–1.5 kHz)",
+        3 to "Agudos (3–8 kHz)"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0B1115))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Filtro de Frequência do Auto-Sync", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            bands.forEach { (mode, label) ->
+                val selected = selectedBand == mode
+                Surface(
+                    onClick = { onSelectBand(mode) },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (selected) AccentCyan else CardElevated,
+                    border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.Black else TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
             }
         }
