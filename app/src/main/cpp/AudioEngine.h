@@ -188,7 +188,6 @@ private:
     void updateBiquadCoefficients();
     void updateDetectorFilters(float sampleRate);
     void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
-    void evaluateOnsetTempo();
     void beatAnalysisLoop();
     void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
     std::unique_ptr<BeatMap> buildBeatMapFromVsMap(const stagereaper::VsBeatMap& vsMap) const;
@@ -253,8 +252,7 @@ private:
     stagereaper::SmartBeatFlywheel mFlywheel;
     std::atomic<int64_t> mPendingPhaseNudgeSamples{0};
 
-    // Detector Multi-Banda de BPM Estabilizado (Histórico longo + trava anti-tranco)
-    static constexpr int kMaxOnsetHistory = 32;
+    // Detector Multi-Banda de Ataques
     BiquadState mDetLowBpf;
     BiquadState mDetMidBpf;
     BiquadState mDetHighBpf;
@@ -270,12 +268,6 @@ private:
     float mDetPrevFlux = 0.0f;
     float mDetFluxThreshold = 0.02f;
     double mDetLastOnsetSec = -10.0;
-    double mOnsetTimesSec[kMaxOnsetHistory]{};
-    float mOnsetWeights[kMaxOnsetHistory]{};
-    int mOnsetCount = 0;
-    int mOnsetWriteIdx = 0;
-    float mCandidateBpm = 0.0f;
-    int mCandidateStableHits = 0;
 
     // Análise offline do VS: o worker nunca executa dentro do callback de áudio.
     std::mutex mBeatAnalysisMutex;
@@ -289,7 +281,6 @@ private:
     std::vector<std::unique_ptr<BeatMap>> mBeatMapVersions;
     std::atomic<const BeatMap*> mActiveBeatMap{nullptr};
     std::atomic<int> mNextBeatMapIndex{0};
-    std::atomic<int> mMapSubdivisionTick{0};
 
     // Backing Track / VS
     std::mutex mVsLock;
