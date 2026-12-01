@@ -416,18 +416,21 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeLoadVsTrack(
         return;
     }
 
-    jshort* elements = env->GetShortArrayElements(pcmData, nullptr);
+    // GetShortArrayElements pode copiar o array inteiro (dezenas de MB) so para entregar o ponteiro.
+    // GetPrimitiveArrayCritical normalmente fixa o array sem copiar; o unico memcpy fica no
+    // AudioEngine::loadVsTrack. A regiao critica e curta (so essa copia) e nao chama o JNI.
+    void* elements = env->GetPrimitiveArrayCritical(pcmData, nullptr);
     if (!elements) {
         getEngine().unloadVsTrack();
         return;
     }
 
     getEngine().loadVsTrack(
-            reinterpret_cast<const int16_t*>(elements),
+            static_cast<const int16_t*>(elements),
             static_cast<int>(numFrames),
             static_cast<int>(channels));
 
-    env->ReleaseShortArrayElements(pcmData, elements, JNI_ABORT);
+    env->ReleasePrimitiveArrayCritical(pcmData, elements, JNI_ABORT);
 }
 
 JNIEXPORT void JNICALL
