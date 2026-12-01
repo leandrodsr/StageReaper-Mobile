@@ -533,6 +533,7 @@ fun VideoTabScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    val hadAutoPlayback = isRecording && autoStartPlaybackOnRec && (includeVs || includeClick)
                     countdownRemaining = 0
                     pendingAutoStartPlayback = false
                     videoController.cancelFlashPulse()
@@ -541,6 +542,9 @@ fun VideoTabScreen(
                         isTouchLockedDuringRec = false
                         onVideoRecordingStateChanged(false)
                         elapsedSec = 0
+                        if (hadAutoPlayback) {
+                            onStopClickAndVs()
+                        }
                     }
                     videoController.pauseForBackground()
                 }
@@ -621,7 +625,11 @@ fun VideoTabScreen(
     )
 
     fun stopCurrentVideoRecording() {
+        val shouldStopAutoPlayback = isRecording && autoStartPlaybackOnRec && (includeVs || includeClick)
         pendingAutoStartPlayback = false
+        if (shouldStopAutoPlayback) {
+            onStopClickAndVs()
+        }
         videoController.stopRecording {
             scope.launch {
                 isRecording = false
