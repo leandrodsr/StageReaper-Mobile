@@ -179,7 +179,7 @@ fun VideoTabScreen(
     defaultIncludeClick: Boolean = false,
     defaultStereo: Boolean = true,
     onEnableInput: () -> Unit = {},
-    onStartClickAndVs: () -> Unit = {},
+    onStartClickAndVs: (Boolean, Boolean) -> Unit = { _, _ -> },
     onStopClickAndVs: () -> Unit = {},
     onStatusMessage: (String) -> Unit = {},
     onVideoRecordingStateChanged: (Boolean) -> Unit = {}
@@ -578,7 +578,7 @@ fun VideoTabScreen(
         videoController.onFirstVideoFrameReady = {
             if (pendingAutoStartPlayback) {
                 pendingAutoStartPlayback = false
-                onStartClickAndVs()
+                onStartClickAndVs(includeVs, includeClick)
             }
         }
         videoController.onStopClickAndVs = {
