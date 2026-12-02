@@ -54,8 +54,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class HardwareRouteStatus(
     val isUsbConnected: Boolean,
@@ -346,8 +348,6 @@ object StageStudioExtensions {
         val intersectionCount = setA.intersect(setB).size
         val minTokenCount = minOf(setA.size, setB.size)
 
-        // Se todos os termos principais da música aparecem no nome do VS (ex: "Banda - Música (VS)"),
-        // garante pontuação >= 0.85 para destacar no topo da seleção manual.
         val containmentBonus = if (minTokenCount >= 2 && intersectionCount == minTokenCount) {
             0.85f + (0.15f * (minTokenCount.toFloat() / maxOf(setA.size, setB.size).toFloat()))
         } else if (minTokenCount == 1 && intersectionCount == 1 && (normB.contains(normA) || normA.contains(normB))) {
@@ -360,10 +360,6 @@ object StageStudioExtensions {
         return maxOf(editSim, containmentBonus).coerceIn(0f, 1f)
     }
 
-    /**
-     * Ordena a biblioteca de VS para seleção estritamente manual na UI:
-     * faixas com >= 80% de compatibilidade ficam no topo ordenadas por score.
-     */
     fun rankVsCandidatesForSong(
         songTitle: String,
         vsLibrary: List<VsTrackItem>,
@@ -669,12 +665,6 @@ object StageStudioExtensions {
         }
     }
 
-    /**
-     * Converte as faixas importadas do Spotify em itens de setlist prontos para o perfil da banda:
-     * - Preserva o link individual da faixa no Spotify (`spotifyUrl`)
-     * - Usa o BPM de referência da faixa quando disponível (fallback para `defaultBpm`)
-     * - Mantém `vsTrackId = null` (vínculo de VS estritamente manual)
-     */
     fun createSetlistSongsFromSpotify(
         tracks: List<SpotifyImportedTrack>,
         defaultBpm: Float = 120f,
@@ -819,7 +809,6 @@ object StageStudioExtensions {
                     return@withContext SpotifyPlaylistImportResult.Error("Nenhuma música encontrada. Confira se a playlist é pública.")
                 }
 
-                // Enriquece faixas sem BPM explícito usando o BPM de referência online como baseline inicial
                 val semaphore = Semaphore(4)
                 val enrichedTracks = coroutineScope {
                     rawTracks.mapIndexed { index, track ->
@@ -890,7 +879,7 @@ object StageStudioExtensions {
 
         val sampleRate = 48000
         val hop = 480
-        val envRate = sampleRate / hop
+        val envRate = sampleRate / hop // 100 Hz
         val maxFrames = minOf(totalFrames, sampleRate * 45)
         val envLen = maxFrames / hop
         val env = FloatArray(envLen)
@@ -914,26 +903,63 @@ object StageStudioExtensions {
         }
 
         val minLag = (envRate * 60f / 195f).roundToInt().coerceAtLeast(1)
-        val maxLag = (envRate * 60f / 68f).roundToInt().coerceAtMost(envLen / 2)
+        val maxLag = (envRate * 60f / 60f).roundToInt().coerceAtMost(envLen / 2)
+        if (maxLag <= minLag) return null
 
+        val rawCorr = FloatArray(maxLag + 1)
         var bestLag = 0
         var bestScore = -1f
+
         for (lag in minLag..maxLag) {
-            var corr = 0f
+            var dot = 0.0
+            var normA = 0.0
+            var normB = 0.0
             val limit = envLen - lag
             for (i in 0 until limit) {
-                corr += onset[i] * onset[i + lag]
+                val a = onset[i].toDouble()
+                val b = onset[i + lag].toDouble()
+                dot += a * b
+                normA += a * a
+                normB += b * b
             }
-            if (corr > bestScore) {
-                bestScore = corr
+            val normCorr = (dot / (sqrt(normA * normB) + 1e-12)).toFloat()
+            rawCorr[lag] = normCorr
+
+            // Prior centrado no pulso humano natural (114 BPM) para evitar dobrar para 200 BPM
+            val candBpm = (60f * envRate) / lag.toFloat()
+            val z = (candBpm - 114f) / 34f
+            val prior = exp(-0.5f * z * z)
+            val weighted = normCorr * (0.62f + 0.38f * prior)
+
+            if (weighted > bestScore) {
+                bestScore = weighted
                 bestLag = lag
             }
         }
 
         if (bestLag <= 0) return null
+
+        // Se o pico escolhido estiver muito rapido (> 156 BPM), verifica se o dobro do periodo
+        // (metade do BPM) tem correlação forte (>= 72%), evitando cravar 200 BPM em musicas de 100 BPM.
+        val initialBpm = (60f * envRate) / bestLag.toFloat()
+        if (initialBpm > 156f) {
+            val doubleLag = bestLag * 2
+            if (doubleLag <= maxLag) {
+                val lo = maxOf(minLag, doubleLag - 1)
+                val hi = minOf(maxLag, doubleLag + 1)
+                var subBest = lo
+                for (k in (lo + 1)..hi) {
+                    if (rawCorr[k] > rawCorr[subBest]) subBest = k
+                }
+                if (rawCorr[subBest] >= 0.72f * rawCorr[bestLag]) {
+                    bestLag = subBest
+                }
+            }
+        }
+
         var detected = (60f * envRate) / bestLag.toFloat()
-        while (detected < 75f) detected *= 2f
-        while (detected > 185f) detected *= 0.5f
+        while (detected < 68f) detected *= 2f
+        while (detected > 175f) detected *= 0.5f
         return detected.roundToInt().toFloat()
     }
 
