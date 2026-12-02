@@ -176,6 +176,13 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeGetAutoSyncSensitivity(
 }
 
 JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetAutoSyncConfidence(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jfloat>(getEngine().getAutoSyncConfidence());
+}
+
+JNIEXPORT jfloat JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeGetBpm(
         JNIEnv* /*env*/,
         jobject /*thiz*/) {
@@ -484,9 +491,7 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeLoadVsTrack(
         return;
     }
 
-    // GetShortArrayElements pode copiar o array inteiro (dezenas de MB) so para entregar o ponteiro.
-    // GetPrimitiveArrayCritical normalmente fixa o array sem copiar; o unico memcpy fica no
-    // AudioEngine::loadVsTrack. A regiao critica e curta (so essa copia) e nao chama o JNI.
+    // GetPrimitiveArrayCritical evita copiar dezenas de MB; a regiao critica faz apenas o memcpy interno.
     void* elements = env->GetPrimitiveArrayCritical(pcmData, nullptr);
     if (!elements) {
         getEngine().unloadVsTrack();
