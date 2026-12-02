@@ -20,7 +20,9 @@ data class VsBeatMapAnalysis(
     val hasMeterChanges: Boolean,
     val hasSubdivisionChanges: Boolean,
     val isTernaryGroup: Boolean,
-    val isUserVerified: Boolean
+    val isUserVerified: Boolean,
+    val liveConfidence: Float = 0f,
+    val intervalOutlierRatio: Float = 0f
 )
 
 /**
@@ -185,6 +187,11 @@ object NativeAudioBridge {
     fun getAutoSyncSensitivity(): Float {
         if (!isLoaded) return 0.55f
         return runCatching { nativeGetAutoSyncSensitivity() }.getOrDefault(0.55f)
+    }
+
+    fun getAutoSyncConfidence(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetAutoSyncConfidence().coerceIn(0f, 1f) }.getOrDefault(0f)
     }
 
     fun getBpm(): Float {
@@ -467,21 +474,34 @@ object NativeAudioBridge {
             val rawJson = exportVsBeatMapJson()
             val obj = if (rawJson.isNotBlank()) JSONObject(rawJson) else JSONObject()
 
-            val bpmFromJson = obj.optDouble("bpm", 0.0).toFloat()
-            val resolvedBpm = if (bpmFromJson > 0f) bpmFromJson else getDetectedBpm()
+            val primaryBpmJson = obj.optDouble("primaryBpm", 0.0).toFloat()
+            val legacyBpmJson = obj.optDouble("bpm", 0.0).toFloat()
+            val resolvedBpm = when {
+                primaryBpmJson > 0f -> primaryBpmJson
+                legacyBpmJson > 0f -> legacyBpmJson
+                else -> getDetectedBpm()
+            }
 
             val numFromJson = obj.optInt("primaryTimeSigNumerator", 0)
             val denFromJson = obj.optInt("primaryTimeSigDenominator", 0)
             val resolvedNum = if (numFromJson > 0) numFromJson else getDetectedTimeSigNumerator()
             val resolvedDen = if (denFromJson > 0) denFromJson else getDetectedTimeSigDenominator()
 
-            val subFromJson = obj.optInt("suggestedSubdivision", 0)
-            val resolvedSub = if (subFromJson in 1..4) subFromJson else getDetectedSubdivision()
+            val detectedSubJson = obj.optInt("detectedSubdivision", 0)
+            val suggestedSubJson = obj.optInt("suggestedSubdivision", 0)
+            val resolvedSub = when {
+                detectedSubJson in 1..4 -> detectedSubJson
+                suggestedSubJson in 1..4 -> suggestedSubJson
+                else -> getDetectedSubdivision()
+            }
 
             val firstBeatSample = obj.optLong("firstBeatSample", 0L).coerceAtLeast(0L)
             val firstBeatSec = (firstBeatSample.toDouble() / 48000.0).toFloat()
 
             val regScore = obj.optDouble("regularityScore", getBeatMapRegularityScore().toDouble())
+                .toFloat()
+                .coerceIn(0f, 1f)
+            val outlierRatio = obj.optDouble("intervalOutlierRatio", 0.0)
                 .toFloat()
                 .coerceIn(0f, 1f)
 
@@ -499,7 +519,9 @@ object NativeAudioBridge {
                 hasMeterChanges = hasBeatMapMeterChanges(),
                 hasSubdivisionChanges = hasBeatMapSubdivisionChanges(),
                 isTernaryGroup = isDetectedTernaryGroup(),
-                isUserVerified = obj.optBoolean("isUserVerified", false)
+                isUserVerified = obj.optBoolean("isUserVerified", false),
+                liveConfidence = getAutoSyncConfidence(),
+                intervalOutlierRatio = outlierRatio
             )
         }.getOrNull()
     }
@@ -672,6 +694,7 @@ object NativeAudioBridge {
     private external fun nativeGetAutoSyncBandMode(): Int
     private external fun nativeSetAutoSyncSensitivity(sensitivity: Float)
     private external fun nativeGetAutoSyncSensitivity(): Float
+    private external fun nativeGetAutoSyncConfidence(): Float
     private external fun nativeGetBpm(): Float
     private external fun nativeGetDetectedBpm(): Float
     private external fun nativeGetDetectedSubdivision(): Int
