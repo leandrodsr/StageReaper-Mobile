@@ -121,6 +121,7 @@ public:
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }
     bool isVsBeatMapReady() const { return mActiveBeatMap.load(std::memory_order_acquire) != nullptr; }
+    bool isVsBeatMapAnalysisBusy() const;
     std::string exportVsBeatMapJson() const;
     bool importVsBeatMapJson(const std::string& jsonStr);
 
@@ -308,11 +309,12 @@ private:
     double mDetLastOnsetSec = -10.0;
 
     // Análise offline do VS: o worker nunca executa dentro do callback de áudio.
-    std::mutex mBeatAnalysisMutex;
+    mutable std::mutex mBeatAnalysisMutex;
     std::condition_variable mBeatAnalysisCv;
     std::thread mBeatAnalysisThread;
     bool mStopBeatAnalysis = false;
     bool mBeatAnalysisPending = false;
+    bool mBeatAnalysisInProgress = false;
     bool mBeatAnalysisForceVariable = false;
     std::shared_ptr<const std::vector<int16_t>> mBeatAnalysisPcm;
     int mBeatAnalysisChannels = 2;
