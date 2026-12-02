@@ -88,7 +88,7 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsInputStreamActive(
 }
 
 // ============================================================================
-// 2. Metronomo Inteligente, Travas Manuais e Auto-Sync Multi-Banda
+// 2. Metronomo Inteligente, Travas Manuais, Auto-Sync e Edicao Cirurgica
 // ============================================================================
 
 JNIEXPORT void JNICALL
@@ -238,6 +238,27 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsBeatMapConfidenceHigh(
     return getEngine().isBeatMapConfidenceHigh() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jfloat JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetBeatMapRegularityScore(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jfloat>(getEngine().getBeatMapRegularityScore());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetBeatMapLockMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jint>(getEngine().getBeatMapLockMode());
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetSixEightFeelMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jint>(getEngine().getSixEightFeelMode());
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeIsDetectedTernaryGroup(
         JNIEnv* /*env*/,
@@ -257,6 +278,53 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeResetBeatDetector(
         JNIEnv* /*env*/,
         jobject /*thiz*/) {
     getEngine().resetBeatDetector();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetBeatMapLockMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jint lockMode) {
+    getEngine().setBeatMapLockMode(static_cast<int>(lockMode));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetSixEightFeelMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jint feelMode) {
+    getEngine().setSixEightFeelMode(static_cast<int>(feelMode));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetBeatMapDownbeatAtCurrentPos(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    getEngine().setBeatMapDownbeatAtCurrentPos();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeShiftBeatMapPhaseMs(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jfloat deltaMs) {
+    getEngine().shiftBeatMapPhaseMs(static_cast<float>(deltaMs));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeScaleBeatMapTempo(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jfloat factor) {
+    getEngine().scaleBeatMapTempo(static_cast<float>(factor));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeReanalyzeCurrentVs(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jboolean forceVariableMap) {
+    getEngine().reanalyzeCurrentVs(forceVariableMap == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL
