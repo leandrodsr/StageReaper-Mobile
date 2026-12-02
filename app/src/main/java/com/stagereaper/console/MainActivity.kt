@@ -595,6 +595,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: activeBand?.defaultBpm ?: 120f) }
     var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
     var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
+    var clickSubdivision by remember { mutableIntStateOf(1) }
+    var autoSyncBandMode by remember { mutableIntStateOf(0) }
     var accentFirstBeat by remember { mutableStateOf(activeBand?.accentFirstBeat ?: false) }
     var currentBeat by remember { mutableIntStateOf(0) }
     var clickVolume by remember { mutableFloatStateOf(activeBand?.clickVolume ?: 0.85f) }
@@ -636,6 +638,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setClickRouting(band.clickRouting)
             NativeAudioBridge.setVsVolume(band.vsVolume)
             NativeAudioBridge.setVsRouting(band.vsRouting)
+            NativeAudioBridge.setManualSubdivision(clickSubdivision)
             if (activeSong == null) {
                 NativeAudioBridge.setBpm(band.defaultBpm)
                 NativeAudioBridge.setTimeSignature(band.defaultTimeSigNum, band.defaultTimeSigDen)
@@ -735,11 +738,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         val alreadyExists = track.trackUrl in existingUrls ||
                             (normTitle.length >= 3 && normTitle in existingNormTitles)
                         if (!alreadyExists) {
+                            val initialBpm = (track.referenceBpm ?: targetBand.defaultBpm).coerceIn(30f, 300f)
                             toAdd.add(
                                 SetlistSong(
                                     title = track.title,
                                     artist = track.artist,
-                                    bpm = targetBand.defaultBpm,
+                                    bpm = initialBpm,
                                     timeSigNum = targetBand.defaultTimeSigNum,
                                     timeSigDen = targetBand.defaultTimeSigDen,
                                     spotifyUrl = track.trackUrl
@@ -784,6 +788,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setClickRouting(clickRouting)
             NativeAudioBridge.setVsVolume(vsVolume)
             NativeAudioBridge.setVsRouting(vsRouting)
+            NativeAudioBridge.setManualSubdivision(clickSubdivision)
             NativeAudioBridge.setMasterVolume(masterVolume)
             NativeAudioBridge.setInputGainDb(inputGainDb)
             NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
@@ -1117,6 +1122,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             if (NativeAudioBridge.isLoaded) {
                 NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+                NativeAudioBridge.setManualSubdivision(clickSubdivision)
             }
         }
 
@@ -1774,9 +1780,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                         }
                                         updateWorkspace(workspace.copy(bands = updatedBands))
                                     } else {
+                                        val initialVsBpm = chosenVs.detectedBpm.takeIf { it in 30f..300f } ?: bpm
+                                        bpm = initialVsBpm
+                                        if (NativeAudioBridge.isLoaded) {
+                                            NativeAudioBridge.setManualBpm(initialVsBpm)
+                                        }
                                         val autoSong = SetlistSong(
                                             title = chosenVs.title,
-                                            bpm = bpm,
+                                            bpm = initialVsBpm,
                                             timeSigNum = timeSigNum,
                                             timeSigDen = timeSigDen,
                                             vsTrackId = chosenVs.id
@@ -1864,7 +1875,27 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     }
                                 }
                             },
-                            onGoToSetlist = { currentTab = 2 }
+                            onGoToSetlist = { currentTab = 2 },
+                            clickSubdivision = clickSubdivision,
+                            autoSyncBandMode = autoSyncBandMode,
+                            onChangeClickSubdivision = { sub ->
+                                val safeSub = sub.coerceIn(1, 4)
+                                clickSubdivision = safeSub
+                                if (NativeAudioBridge.isLoaded) {
+                                    NativeAudioBridge.setManualSubdivision(safeSub)
+                                }
+                            },
+                            onChangeAutoSyncBandMode = { mode ->
+                                val safeMode = mode.coerceIn(0, 3)
+                                autoSyncBandMode = safeMode
+                                if (NativeAudioBridge.isLoaded) {
+                                    runCatching {
+                                        NativeAudioBridge::class.java
+                                            .getMethod("setAutoSyncBandMode", Int::class.javaPrimitiveType)
+                                            .invoke(NativeAudioBridge, safeMode)
+                                    }
+                                }
+                            }
                         )
 
                         1 -> MixerTab(
