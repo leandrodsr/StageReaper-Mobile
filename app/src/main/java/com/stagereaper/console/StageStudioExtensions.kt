@@ -1028,6 +1028,22 @@ object StageStudioExtensions {
      * 2. Prova real de BPM (anti-dobro / anti-metade)
      * 3. Fórmula de compasso (4/4, 3/4, 6/8) e Ponto Zero (Tempo 1)
      */
+    suspend fun awaitVsBeatMapAnalysis(
+        timeoutMs: Long = 60_000L,
+        waitForCurrentAnalysis: Boolean = false
+    ): VsBeatMapAnalysis? = withContext(Dispatchers.IO) {
+        val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
+        while (System.nanoTime() < deadlineNanos) {
+            val ready = NativeAudioBridge.isVsBeatMapReady()
+            val busy = NativeAudioBridge.isVsBeatMapAnalysisBusy()
+            if (ready && (!waitForCurrentAnalysis || !busy)) {
+                return@withContext NativeAudioBridge.getVsBeatMapAnalysis()
+            }
+            delay(25L)
+        }
+        null
+    }
+
     suspend fun analyzeVsTrackThreePass(
         track: VsTrackItem?,
         forceVariableMap: Boolean = false
@@ -1039,7 +1055,7 @@ object StageStudioExtensions {
         if (forceVariableMap) {
             NativeAudioBridge.reanalyzeCurrentVs(true)
         }
-        NativeAudioBridge.getVsBeatMapAnalysis()
+        awaitVsBeatMapAnalysis(waitForCurrentAnalysis = forceVariableMap)
     }
 
     suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
@@ -1308,7 +1324,7 @@ object StageStudioExtensions {
                 // Carrega no motor nativo e executa o Analisador Offline em 3 Passadas (SmartBeatFlywheel C++)
                 NativeAudioBridge.loadVsTrack(stereo48k, outFrames, 2)
 
-                val threePassAnalysis = NativeAudioBridge.getVsBeatMapAnalysis()
+                val threePassAnalysis = awaitVsBeatMapAnalysis()
                 val nativeJsonPayload = NativeAudioBridge.exportVsBeatMapJson()
 
                 val resolvedBpm = when {
