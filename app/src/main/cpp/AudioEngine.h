@@ -30,6 +30,14 @@ public:
     static constexpr int SYNC_BAND_MID = 2;   // Médios (250 Hz - 1.5 kHz - Caixa / Base)
     static constexpr int SYNC_BAND_HIGH = 3;  // Agudos (3-8 kHz - Pratos / Ataque)
 
+    // Modo de trava do mapa do VS
+    static constexpr int MAP_MODE_LOCKED_GRID = 0;   // Padrão: pulso estável sample-accurate
+    static constexpr int MAP_MODE_VARIABLE_MAP = 1;  // Mapa variável ancorado (rubato / mudanças)
+
+    // Sensação de pulso para compasso composto 6/8
+    static constexpr int SIX_EIGHT_TWO_DOTTED = 1;   // 2 pulsos de semínima pontuada (1 - 2)
+    static constexpr int SIX_EIGHT_SIX_EIGHTHS = 2;  // 6 colcheias (1 - 2 - 3 - 4 - 5 - 6)
+
     AudioEngine();
     ~AudioEngine() override;
 
@@ -65,9 +73,20 @@ public:
     bool hasBeatMapMeterChanges() const { return mMapHasMeterChanges.load(); }
     bool hasBeatMapSubdivisionChanges() const { return mMapHasSubdivisionChanges.load(); }
     bool isBeatMapConfidenceHigh() const { return mMapRhythmicConfidenceHigh.load(); }
+    float getBeatMapRegularityScore() const { return mMapRegularityScore.load(); }
+    int getBeatMapLockMode() const { return mMapLockMode.load(); }
+    int getSixEightFeelMode() const { return mSixEightFeelMode.load(); }
     bool isDetectedTernaryGroup() const { return mDetectedTernaryGroup.load(); }
     int getDetectedBeatCounter() const { return mDetectedBeatCounter.load(); }
     void resetBeatDetector();
+
+    // Edição cirúrgica estilo REAPER simplificado (Tempo 1, ÷2 / ×2, Modo Travado/Variável, 6/8)
+    void setBeatMapLockMode(int lockMode);
+    void setSixEightFeelMode(int feelMode);
+    void setBeatMapDownbeatAtCurrentPos();
+    void shiftBeatMapPhaseMs(float deltaMs);
+    void scaleBeatMapTempo(float factor);
+    void reanalyzeCurrentVs(bool forceVariableMap);
 
     void startCountIn(int bars, bool startVsAfter, bool keepClickAfter);
     bool isCountingIn() const { return mCountInBeatsRemaining.load() > 0; }
@@ -148,9 +167,15 @@ private:
     // Mapa imutável depois de publicado. Os frames estão na linha do tempo original do VS (48 kHz).
     struct BeatMap {
         float bpm = 0.0f;
+        int64_t firstBeatSample = 0;
         int suggestedSubdivision = 1;
         int primaryTimeSigNumerator = 4;
         int primaryTimeSigDenominator = 4;
+        int lockMode = MAP_MODE_LOCKED_GRID;
+        int compoundSixEightFeel = SIX_EIGHT_TWO_DOTTED;
+        float regularityScore = 1.0f;
+        float intervalOutlierRatio = 0.0f;
+        bool isUserVerified = false;
         bool hasMeterChanges = false;
         bool hasSubdivisionChanges = false;
         bool rhythmicConfidenceHigh = true;
@@ -189,8 +214,9 @@ private:
     void updateDetectorFilters(float sampleRate);
     void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
     void beatAnalysisLoop();
-    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation);
+    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation, bool forceVariableMap);
     std::unique_ptr<BeatMap> buildBeatMapFromVsMap(const stagereaper::VsBeatMap& vsMap) const;
+    std::unique_ptr<BeatMap> cloneBeatMap(const BeatMap& src) const;
     void publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately);
     void pushRecordSamples(const int16_t* samples, int count);
     void pushOutBusFrame(float left, float right);
@@ -223,6 +249,9 @@ private:
     std::atomic<bool> mMapHasMeterChanges{false};
     std::atomic<bool> mMapHasSubdivisionChanges{false};
     std::atomic<bool> mMapRhythmicConfidenceHigh{true};
+    std::atomic<float> mMapRegularityScore{1.0f};
+    std::atomic<int> mMapLockMode{MAP_MODE_LOCKED_GRID};
+    std::atomic<int> mSixEightFeelMode{SIX_EIGHT_TWO_DOTTED};
     std::atomic<bool> mDetectedTernaryGroup{false};
     std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
@@ -275,6 +304,7 @@ private:
     std::thread mBeatAnalysisThread;
     bool mStopBeatAnalysis = false;
     bool mBeatAnalysisPending = false;
+    bool mBeatAnalysisForceVariable = false;
     std::shared_ptr<const std::vector<int16_t>> mBeatAnalysisPcm;
     int mBeatAnalysisChannels = 2;
     uint64_t mBeatAnalysisGeneration = 0;
