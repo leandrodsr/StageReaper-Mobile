@@ -1,5 +1,28 @@
 package com.stagereaper.console
 
+import org.json.JSONObject
+
+/**
+ * Snapshot consolidado da análise profunda do VS (BPM real, fórmula de compasso,
+ * parâmetros de confiança e ponto zero da primeira batida) para consumo limpo pela UI.
+ */
+data class VsBeatMapAnalysis(
+    val bpm: Float,
+    val timeSigNumerator: Int,
+    val timeSigDenominator: Int,
+    val subdivision: Int,
+    val firstBeatSample: Long,
+    val firstBeatSec: Float,
+    val regularityScore: Float,
+    val isConfidenceHigh: Boolean,
+    val lockMode: Int,
+    val sixEightFeelMode: Int,
+    val hasMeterChanges: Boolean,
+    val hasSubdivisionChanges: Boolean,
+    val isTernaryGroup: Boolean,
+    val isUserVerified: Boolean
+)
+
 /**
  * Ponte JNI blindada entre a interface Compose (Kotlin) e o motor de áudio C++ Oboe (stagereaper_audio).
  * Todos os métodos validam se a biblioteca nativa foi carregada com sucesso e aplicam faixas seguras.
@@ -28,6 +51,14 @@ object NativeAudioBridge {
     const val SUBDIV_EIGHTH = 2         // Colcheia (2x)
     const val SUBDIV_TRIPLET = 3        // Tercina (3x)
     const val SUBDIV_SIXTEENTH = 4      // Semicolcheia (4x)
+
+    // Modo de trava do mapa do VS
+    const val MAP_MODE_LOCKED_GRID = 0   // Pulso estável sample-accurate
+    const val MAP_MODE_VARIABLE_MAP = 1  // Mapa variável ancorado (rubato / mudanças)
+
+    // Sensação de pulso para compasso composto 6/8
+    const val SIX_EIGHT_TWO_DOTTED = 1   // 2 pulsos de semínima pontuada (1 - 2)
+    const val SIX_EIGHT_SIX_EIGHTHS = 2  // 6 colcheias (1 - 2 - 3 - 4 - 5 - 6)
 
     @Volatile
     var isLoaded: Boolean = false
@@ -98,7 +129,7 @@ object NativeAudioBridge {
     }
 
     // ========================================================================
-    // 2. Metrônomo Inteligente, Travas Manuais e Auto-Sync Multi-Banda
+    // 2. Metrônomo Inteligente, Travas Manuais, Auto-Sync e Edição Cirúrgica
     // ========================================================================
 
     fun setMetronomePlaying(playing: Boolean) {
@@ -201,6 +232,21 @@ object NativeAudioBridge {
         return runCatching { nativeIsBeatMapConfidenceHigh() }.getOrDefault(false)
     }
 
+    fun getBeatMapRegularityScore(): Float {
+        if (!isLoaded) return 0f
+        return runCatching { nativeGetBeatMapRegularityScore().coerceIn(0f, 1f) }.getOrDefault(0f)
+    }
+
+    fun getBeatMapLockMode(): Int {
+        if (!isLoaded) return MAP_MODE_LOCKED_GRID
+        return runCatching { nativeGetBeatMapLockMode() }.getOrDefault(MAP_MODE_LOCKED_GRID)
+    }
+
+    fun getSixEightFeelMode(): Int {
+        if (!isLoaded) return SIX_EIGHT_TWO_DOTTED
+        return runCatching { nativeGetSixEightFeelMode() }.getOrDefault(SIX_EIGHT_TWO_DOTTED)
+    }
+
     fun isDetectedTernaryGroup(): Boolean {
         if (!isLoaded) return false
         return runCatching { nativeIsDetectedTernaryGroup() }.getOrDefault(false)
@@ -214,6 +260,38 @@ object NativeAudioBridge {
     fun resetBeatDetector() {
         if (!isLoaded) return
         runCatching { nativeResetBeatDetector() }
+    }
+
+    fun setBeatMapLockMode(lockMode: Int) {
+        if (!isLoaded) return
+        val safeMode = if (lockMode == MAP_MODE_VARIABLE_MAP) MAP_MODE_VARIABLE_MAP else MAP_MODE_LOCKED_GRID
+        runCatching { nativeSetBeatMapLockMode(safeMode) }
+    }
+
+    fun setSixEightFeelMode(feelMode: Int) {
+        if (!isLoaded) return
+        val safeFeel = if (feelMode == SIX_EIGHT_SIX_EIGHTHS) SIX_EIGHT_SIX_EIGHTHS else SIX_EIGHT_TWO_DOTTED
+        runCatching { nativeSetSixEightFeelMode(safeFeel) }
+    }
+
+    fun setBeatMapDownbeatAtCurrentPos() {
+        if (!isLoaded) return
+        runCatching { nativeSetBeatMapDownbeatAtCurrentPos() }
+    }
+
+    fun shiftBeatMapPhaseMs(deltaMs: Float) {
+        if (!isLoaded) return
+        runCatching { nativeShiftBeatMapPhaseMs(deltaMs.coerceIn(-2000f, 2000f)) }
+    }
+
+    fun scaleBeatMapTempo(factor: Float) {
+        if (!isLoaded || factor <= 0f) return
+        runCatching { nativeScaleBeatMapTempo(factor.coerceIn(0.25f, 4.0f)) }
+    }
+
+    fun reanalyzeCurrentVs(forceVariableMap: Boolean = false) {
+        if (!isLoaded) return
+        runCatching { nativeReanalyzeCurrentVs(forceVariableMap) }
     }
 
     fun startCountIn(bars: Int, startVsAfter: Boolean, keepClickAfter: Boolean) {
@@ -302,7 +380,7 @@ object NativeAudioBridge {
     }
 
     // ========================================================================
-    // 3. Backing Track / VS e Cache .beatmap.json
+    // 3. Backing Track / VS, Análise Profunda e Cache .beatmap.json
     // ========================================================================
 
     fun loadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int) {
@@ -377,6 +455,53 @@ object NativeAudioBridge {
     fun importVsBeatMapJson(jsonStr: String): Boolean {
         if (!isLoaded || jsonStr.isBlank()) return false
         return runCatching { nativeImportVsBeatMapJson(jsonStr) }.getOrDefault(false)
+    }
+
+    /**
+     * Lê de forma segura os resultados da análise profunda publicada no motor nativo:
+     * BPM real, fórmula de compasso, parâmetros de confiança e ponto zero da primeira batida.
+     */
+    fun getVsBeatMapAnalysis(): VsBeatMapAnalysis? {
+        if (!isLoaded || !isVsBeatMapReady()) return null
+        return runCatching {
+            val rawJson = exportVsBeatMapJson()
+            val obj = if (rawJson.isNotBlank()) JSONObject(rawJson) else JSONObject()
+
+            val bpmFromJson = obj.optDouble("bpm", 0.0).toFloat()
+            val resolvedBpm = if (bpmFromJson > 0f) bpmFromJson else getDetectedBpm()
+
+            val numFromJson = obj.optInt("primaryTimeSigNumerator", 0)
+            val denFromJson = obj.optInt("primaryTimeSigDenominator", 0)
+            val resolvedNum = if (numFromJson > 0) numFromJson else getDetectedTimeSigNumerator()
+            val resolvedDen = if (denFromJson > 0) denFromJson else getDetectedTimeSigDenominator()
+
+            val subFromJson = obj.optInt("suggestedSubdivision", 0)
+            val resolvedSub = if (subFromJson in 1..4) subFromJson else getDetectedSubdivision()
+
+            val firstBeatSample = obj.optLong("firstBeatSample", 0L).coerceAtLeast(0L)
+            val firstBeatSec = (firstBeatSample.toDouble() / 48000.0).toFloat()
+
+            val regScore = obj.optDouble("regularityScore", getBeatMapRegularityScore().toDouble())
+                .toFloat()
+                .coerceIn(0f, 1f)
+
+            VsBeatMapAnalysis(
+                bpm = resolvedBpm,
+                timeSigNumerator = resolvedNum,
+                timeSigDenominator = resolvedDen,
+                subdivision = resolvedSub,
+                firstBeatSample = firstBeatSample,
+                firstBeatSec = firstBeatSec,
+                regularityScore = regScore,
+                isConfidenceHigh = isBeatMapConfidenceHigh(),
+                lockMode = getBeatMapLockMode(),
+                sixEightFeelMode = getSixEightFeelMode(),
+                hasMeterChanges = hasBeatMapMeterChanges(),
+                hasSubdivisionChanges = hasBeatMapSubdivisionChanges(),
+                isTernaryGroup = isDetectedTernaryGroup(),
+                isUserVerified = obj.optBoolean("isUserVerified", false)
+            )
+        }.getOrNull()
     }
 
     // ========================================================================
@@ -556,9 +681,18 @@ object NativeAudioBridge {
     private external fun nativeHasBeatMapMeterChanges(): Boolean
     private external fun nativeHasBeatMapSubdivisionChanges(): Boolean
     private external fun nativeIsBeatMapConfidenceHigh(): Boolean
+    private external fun nativeGetBeatMapRegularityScore(): Float
+    private external fun nativeGetBeatMapLockMode(): Int
+    private external fun nativeGetSixEightFeelMode(): Int
     private external fun nativeIsDetectedTernaryGroup(): Boolean
     private external fun nativeGetDetectedBeatCounter(): Int
     private external fun nativeResetBeatDetector()
+    private external fun nativeSetBeatMapLockMode(lockMode: Int)
+    private external fun nativeSetSixEightFeelMode(feelMode: Int)
+    private external fun nativeSetBeatMapDownbeatAtCurrentPos()
+    private external fun nativeShiftBeatMapPhaseMs(deltaMs: Float)
+    private external fun nativeScaleBeatMapTempo(factor: Float)
+    private external fun nativeReanalyzeCurrentVs(forceVariableMap: Boolean)
     private external fun nativeStartCountIn(bars: Int, startVsAfter: Boolean, keepClickAfter: Boolean)
     private external fun nativeIsCountingIn(): Boolean
     private external fun nativeGetCountInBeatsRemaining(): Int
