@@ -124,6 +124,7 @@ public:
         mCoasting.store(false, std::memory_order_relaxed);
         mCandidateBpm = 0.0f;
         mCandidateHits = 0;
+        mLockEpoch.fetch_add(1, std::memory_order_relaxed);
         mPhaseCorrectionSamples.store(0.0, std::memory_order_relaxed);
         mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / clamped) * kSampleRate));
         mExpectedBeatSample = mTotalLiveSamples;
@@ -139,6 +140,10 @@ public:
 
     bool isCoasting() const {
         return mCoasting.load(std::memory_order_relaxed);
+    }
+
+    uint32_t getLockEpoch() const {
+        return mLockEpoch.load(std::memory_order_relaxed);
     }
 
     int64_t consumePhaseCorrectionSamples() {
@@ -288,9 +293,6 @@ public:
             }
         }
 
-        // =====================================================================
-        // PASSADA 1: Estimativa Global do Pulso (Faixa Inteira) + Trava Anti-Oitava
-        // =====================================================================
         const int minLag = static_cast<int>(std::floor(envRate * 60.0 / 205.0));
         const int maxLag = static_cast<int>(std::ceil(envRate * 60.0 / 60.0));
         const int winHops = static_cast<int>(3.6 * envRate);
@@ -319,8 +321,6 @@ public:
 
         if (windowPeriods.empty()) return result;
 
-        // Normaliza todas as janelas para a faixa natural de pulso humano (72..156 BPM)
-        // antes de tirar a mediana, evitando que subdivisoes (170..205 BPM) dominem a votacao.
         std::vector<float> normalizedWinPeriods;
         normalizedWinPeriods.reserve(windowPeriods.size());
         for (float wp : windowPeriods) {
@@ -339,7 +339,6 @@ public:
         std::sort(normalizedWinPeriods.begin(), normalizedWinPeriods.end());
         const float anchorMedianP = normalizedWinPeriods[normalizedWinPeriods.size() / 2];
 
-        // Dobra cada janela bruta para a oitava mais proxima de anchorMedianP
         std::vector<float> foldedWinPeriods = windowPeriods;
         for (float& wp : foldedWinPeriods) {
             const float ratio = wp / anchorMedianP;
@@ -404,7 +403,6 @@ public:
             }
         }
 
-        // Programacao Dinamica (Viterbi)
         std::vector<float> cumScore = onset;
         std::vector<int> backlink(static_cast<size_t>(hopCount), -1);
         const float kTightness = forceVariableMap ? 48.0f : 76.0f;
@@ -620,8 +618,6 @@ public:
             return result;
         }
 
-        // Mantem a subdivisao padrao do mapa em 1 (seminima) para o click pulsar limpo no tempo,
-        // enquanto registra a subdivisao detectada apenas como metadado informativo.
         std::vector<int> rawSubdivs(nBeats, 1);
         for (size_t i = 0; i + 1 < nBeats; ++i) {
             rawSubdivs[i] = detectBeatSubdivision(
@@ -1138,8 +1134,6 @@ private:
             const float c = static_cast<float>(dot / (std::sqrt(normA * normB) + 1e-12));
             rawCorr[lag] = c;
 
-            // Prior centrado no pulso humano natural (114 BPM, sigma 34 BPM)
-            // para evitar preferencia por dobrar (200 BPM) ou dividir por 2 (55 BPM).
             const float bpm = static_cast<float>(60.0 * envRate / static_cast<double>(lag));
             const float z = (bpm - 114.0f) / 34.0f;
             const float prior = std::exp(-0.5f * z * z);
@@ -1154,7 +1148,6 @@ private:
 
         if (bestLag <= 0 || bestScore < 0.10f) return 0.0f;
 
-        // Se o melhor pico estiver lento (< 74 BPM), verifica se o dobro (2x BPM) e o pulso real
         const float bestBpm = static_cast<float>(60.0 * envRate / static_cast<double>(bestLag));
         if (bestBpm < 74.0f) {
             const int halfLag = static_cast<int>(std::lround(bestLag * 0.5f));
@@ -1170,8 +1163,6 @@ private:
                 }
             }
         } else {
-            // Para andamentos normais (>= 74 BPM), so dobra o BPM se a subdivisao tiver >= 90%
-            // da mesma forca do tempo principal (evita dobrar 100 BPM para 200 BPM por colcheias).
             const int halfLag = static_cast<int>(std::lround(bestLag * 0.5f));
             if (halfLag >= minLag && halfLag <= safeMaxLag) {
                 const int loH = std::max(minLag, halfLag - 2);
@@ -1249,7 +1240,8 @@ private:
             }
         }
 
-        if (mRingFilled >= static_cast<int>(2.4 * kEnvRate) && (mHopCounter - mLastEvalHop) >= 160) {
+        // Avalia a cada 100 hops (0.5 s) assim que houver >= 2.0 s de janela valida
+        if (mRingFilled >= static_cast<int>(2.0 * kEnvRate) && (mHopCounter - mLastEvalHop) >= 100) {
             mLastEvalHop = mHopCounter;
 
             std::array<float, kRingHops> contiguous{};
@@ -1275,6 +1267,7 @@ private:
             if (!mIsLocked.load(std::memory_order_relaxed)) {
                 mLockedBpm.store(estBpm, std::memory_order_relaxed);
                 mIsLocked.store(true, std::memory_order_relaxed);
+                mLockEpoch.fetch_add(1, std::memory_order_relaxed);
                 mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / estBpm) * kSampleRate));
                 mExpectedBeatSample = mTotalLiveSamples;
             } else {
@@ -1293,17 +1286,18 @@ private:
                     mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / updated) * kSampleRate));
                     mCandidateHits = 0;
                 } else {
-                    if (mCandidateBpm > 0.0f && std::abs(estBpm - mCandidateBpm) / mCandidateBpm <= 0.04f) {
+                    if (mCandidateBpm > 0.0f && std::abs(estBpm - mCandidateBpm) / mCandidateBpm <= 0.035f) {
                         mCandidateHits++;
                         mCandidateBpm = 0.5f * (mCandidateBpm + estBpm);
                     } else {
                         mCandidateBpm = estBpm;
                         mCandidateHits = 1;
                     }
-                    if (mCandidateHits >= 3) {
+                    if (mCandidateHits >= 2) {
                         mLockedBpm.store(mCandidateBpm, std::memory_order_relaxed);
                         mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / mCandidateBpm) * kSampleRate));
                         mCandidateHits = 0;
+                        mLockEpoch.fetch_add(1, std::memory_order_relaxed);
                         mExpectedBeatSample = mTotalLiveSamples;
                     }
                 }
@@ -1327,6 +1321,7 @@ private:
     std::atomic<float> mLockedBpm{120.0f};
     std::atomic<bool> mIsLocked{false};
     std::atomic<bool> mCoasting{false};
+    std::atomic<uint32_t> mLockEpoch{0};
     float mCandidateBpm = 0.0f;
     int mCandidateHits = 0;
 
