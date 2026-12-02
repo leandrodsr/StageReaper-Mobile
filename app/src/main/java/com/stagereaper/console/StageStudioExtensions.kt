@@ -1,5 +1,6 @@
 package com.stagereaper.console
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -21,13 +22,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
-import android.annotation.SuppressLint
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -220,6 +225,7 @@ object StageStudioExtensions {
     )
 
     private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val SPOTIFY_BASE62_ID_REGEX = Regex("^[a-zA-Z0-9]{22}$")
 
     fun hasEnoughStorage(context: Context, minRequiredBytes: Long = 50L * 1024L * 1024L): Boolean {
         return try {
@@ -306,14 +312,17 @@ object StageStudioExtensions {
 
     fun normalizeTitleForMatch(raw: String): String {
         if (raw.isBlank()) return ""
-        var text = raw.lowercase(Locale.getDefault())
+        var text = Normalizer.normalize(raw.lowercase(Locale.getDefault()), Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         text = text.replace(Regex("\\.(wav|mp3|m4a|aac|ogg|flac|pcm)$"), "")
         text = text.replace(Regex("^stagerec[_\\s-]*\\d*[_\\s-]*"), "")
         text = text.replace(Regex("^\\d{1,3}\\s*[-._)]\\s*"), "")
         text = text.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
-        text = text.replace(Regex("\\b(vs|click|backing\\s*track|playback|master|ensaio|gravacao|demo|instrumental)\\b"), " ")
-        text = Normalizer.normalize(text, Normalizer.Form.NFD)
-            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        text = text.replace(Regex("\\b\\d{2,3}\\s*bpm\\b"), " ")
+        text = text.replace(
+            Regex("\\b(vs|click|backing\\s*track|playback|master|ensaio|gravacao|demo|instrumental|ao\\s*vivo|live|stereo|mono|48khz|44khz|bpm)\\b"),
+            " "
+        )
         text = text.replace(Regex("[^a-z0-9\\s]"), " ")
         return text.trim().replace(Regex("\\s+"), " ")
     }
@@ -321,17 +330,39 @@ object StageStudioExtensions {
     fun computeTitleSimilarity(a: String, b: String): Float {
         val normA = normalizeTitleForMatch(a)
         val normB = normalizeTitleForMatch(b)
-        if (normA.length < 3 || normB.length < 3) return 0f
+        if (normA.length < 2 || normB.length < 2) return 0f
         if (normA == normB) return 1.0f
 
         val maxLen = maxOf(normA.length, normB.length)
         val dist = levenshteinDistance(normA, normB)
-        return (1.0f - (dist.toFloat() / maxLen.toFloat())).coerceIn(0f, 1f)
+        val editSim = (1.0f - (dist.toFloat() / maxLen.toFloat())).coerceIn(0f, 1f)
+
+        val tokensA = normA.split(' ').filter { it.length >= 2 }
+        val tokensB = normB.split(' ').filter { it.length >= 2 }
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return editSim
+
+        val setA = tokensA.toSet()
+        val setB = tokensB.toSet()
+        val intersectionCount = setA.intersect(setB).size
+        val minTokenCount = minOf(setA.size, setB.size)
+
+        // Se todos os termos principais da música aparecem no nome do VS (ex: "Banda - Música (VS)"),
+        // garante pontuação >= 0.85 para destacar no topo da seleção manual.
+        val containmentBonus = if (minTokenCount >= 2 && intersectionCount == minTokenCount) {
+            0.85f + (0.15f * (minTokenCount.toFloat() / maxOf(setA.size, setB.size).toFloat()))
+        } else if (minTokenCount == 1 && intersectionCount == 1 && (normB.contains(normA) || normA.contains(normB))) {
+            0.82f
+        } else {
+            val unionCount = setA.union(setB).size.coerceAtLeast(1)
+            (intersectionCount.toFloat() / unionCount.toFloat())
+        }
+
+        return maxOf(editSim, containmentBonus).coerceIn(0f, 1f)
     }
 
     /**
      * Ordena a biblioteca de VS para seleção estritamente manual na UI:
-     * faixas com >= 80% de similaridade ficam no topo ordenadas por score.
+     * faixas com >= 80% de compatibilidade ficam no topo ordenadas por score.
      */
     fun rankVsCandidatesForSong(
         songTitle: String,
@@ -340,7 +371,14 @@ object StageStudioExtensions {
     ): List<VsRankedCandidate> {
         if (vsLibrary.isEmpty()) return emptyList()
         return vsLibrary.map { vs ->
-            val score = if (songTitle.isBlank()) 0f else computeTitleSimilarity(songTitle, vs.title)
+            val score = if (songTitle.isBlank()) {
+                0f
+            } else {
+                maxOf(
+                    computeTitleSimilarity(songTitle, vs.title),
+                    computeTitleSimilarity(songTitle, vs.originalFileName)
+                )
+            }
             VsRankedCandidate(
                 track = vs,
                 similarity = score,
@@ -351,6 +389,10 @@ object StageStudioExtensions {
                 .thenByDescending { if (it.isSuggestedTopMatch) it.similarity else 0f }
                 .thenBy { it.track.title.lowercase(Locale.getDefault()) }
         )
+    }
+
+    fun getRankedVsForSong(song: SetlistSong, band: BandProfile): List<VsRankedCandidate> {
+        return rankVsCandidatesForSong(song.title, band.vsLibrary, topThreshold = 0.80f)
     }
 
     fun <T> findBestStrictMatch(
@@ -400,13 +442,13 @@ object StageStudioExtensions {
 
         val usbIn = inputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
         }
         val usbOut = outputs.firstOrNull {
             it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
         }
 
         val wiredOut = outputs.firstOrNull {
@@ -449,18 +491,22 @@ object StageStudioExtensions {
         return String.format(Locale.US, "%02d:%02d", mins, secs)
     }
 
+    // =========================================================================
+    // SPOTIFY: LINKS DE FAIXAS, IMPORTAÇÃO DE PLAYLIST E BPM BASELINE
+    // =========================================================================
+
     fun toSpotifyEmbedUrl(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return null
 
-        val uriRegex = Regex("^spotify:(track|album|playlist|episode|show):([a-zA-Z0-9]+)")
+        val uriRegex = Regex("^spotify:(?:user:[^:]+:)?(track|album|playlist|episode|show):([a-zA-Z0-9]+)")
         uriRegex.find(trimmed)?.let { m ->
             val type = m.groupValues[1]
             val id = m.groupValues[2]
             return "https://open.spotify.com/embed/$type/$id?utm_source=generator&theme=0"
         }
 
-        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
+        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(?:user/[^/]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
         webRegex.find(trimmed)?.let { m ->
             val type = m.groupValues[1]
             val id = m.groupValues[2]
@@ -475,7 +521,7 @@ object StageStudioExtensions {
         if (trimmed.isBlank()) return null
         if (trimmed.startsWith("spotify:")) return trimmed
 
-        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
+        val webRegex = Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(?:user/[^/]+/)?(track|album|playlist|episode|show)/([a-zA-Z0-9]+)")
         webRegex.find(trimmed)?.let { m ->
             val type = m.groupValues[1]
             val id = m.groupValues[2]
@@ -486,10 +532,10 @@ object StageStudioExtensions {
 
     private fun extractSpotifyIdAndType(rawUrl: String): Pair<String, String>? {
         val trimmed = rawUrl.trim()
-        Regex("^spotify:(playlist|album):([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("^spotify:(?:user:[^:]+:)?(playlist|album):([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1] to it.groupValues[2]
         }
-        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(playlist|album)/([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(?:user/[^/]+/)?(playlist|album)/([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1] to it.groupValues[2]
         }
         return null
@@ -497,10 +543,12 @@ object StageStudioExtensions {
 
     private fun extractSpotifyTrackId(rawUrl: String): String? {
         val trimmed = rawUrl.trim()
-        Regex("^spotify:track:([a-zA-Z0-9]+)").find(trimmed)?.let {
+        if (trimmed.isBlank()) return null
+        if (SPOTIFY_BASE62_ID_REGEX.matches(trimmed)) return trimmed
+        Regex("spotify:track:([a-zA-Z0-9]{22})").find(trimmed)?.let {
             return it.groupValues[1]
         }
-        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?track/([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?track/([a-zA-Z0-9]{22})").find(trimmed)?.let {
             return it.groupValues[1]
         }
         return null
@@ -542,6 +590,113 @@ object StageStudioExtensions {
         return null
     }
 
+    private fun extractArtistsLabel(item: JSONObject): String {
+        val direct = decodeHtmlEntities(
+            item.optString("subtitle", "")
+                .ifBlank { item.optString("artist", "") }
+                .ifBlank { item.optString("artistName", "") }
+        )
+        if (direct.isNotBlank()) return direct
+
+        val artistsArr = item.optJSONArray("artists") ?: return ""
+        val names = mutableListOf<String>()
+        for (i in 0 until artistsArr.length()) {
+            val aObj = artistsArr.optJSONObject(i)
+            val aName = if (aObj != null) {
+                aObj.optString("name", "")
+            } else {
+                artistsArr.optString(i, "")
+            }
+            val clean = decodeHtmlEntities(aName)
+            if (clean.isNotBlank()) names.add(clean)
+        }
+        return names.joinToString(", ")
+    }
+
+    private fun resolveTrackIdFromItem(item: JSONObject): String? {
+        val candidates = listOf(
+            item.optString("uri", ""),
+            item.optString("href", ""),
+            item.optString("url", ""),
+            item.optJSONObject("external_urls")?.optString("spotify", "").orEmpty(),
+            item.optString("id", ""),
+            item.optString("uid", "")
+        )
+        for (c in candidates) {
+            val id = extractSpotifyTrackId(c)
+            if (!id.isNullOrBlank()) return id
+        }
+        return null
+    }
+
+    private fun lookupReferenceBpmOnline(title: String, artist: String): Float? {
+        if (title.isBlank()) return null
+        val cleanTitle = title.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ").trim()
+        val cleanArtist = artist.substringBefore(',').trim()
+        val query = if (cleanArtist.isNotBlank()) {
+            "track:\"$cleanTitle\" artist:\"$cleanArtist\""
+        } else {
+            "\"$cleanTitle\""
+        }
+
+        return try {
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            val url = URL("https://api.deezer.com/search?q=$encodedQ&limit=3")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 3000
+                readTimeout = 3000
+                setRequestProperty("User-Agent", "StageReaperConsole/1.0")
+            }
+            if (conn.responseCode != 200) {
+                conn.disconnect()
+                return null
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+
+            val data = JSONObject(body).optJSONArray("data") ?: return null
+            for (i in 0 until data.length()) {
+                val trackObj = data.optJSONObject(i) ?: continue
+                val bpm = trackObj.optDouble("bpm", 0.0).toFloat()
+                if (bpm in 40f..280f) {
+                    return bpm.roundToInt().toFloat()
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Converte as faixas importadas do Spotify em itens de setlist prontos para o perfil da banda:
+     * - Preserva o link individual da faixa no Spotify (`spotifyUrl`)
+     * - Usa o BPM de referência da faixa quando disponível (fallback para `defaultBpm`)
+     * - Mantém `vsTrackId = null` (vínculo de VS estritamente manual)
+     */
+    fun createSetlistSongsFromSpotify(
+        tracks: List<SpotifyImportedTrack>,
+        defaultBpm: Float = 120f,
+        defaultTimeSigNum: Int = 4,
+        defaultTimeSigDen: Int = 4
+    ): List<SetlistSong> {
+        val safeDefaultBpm = defaultBpm.coerceIn(30f, 300f)
+        val safeNum = defaultTimeSigNum.coerceIn(2, 12)
+        val safeDen = if (defaultTimeSigDen == 8) 8 else 4
+        return tracks.map { track ->
+            SetlistSong(
+                title = track.title.trim(),
+                artist = track.artist.trim(),
+                bpm = (track.referenceBpm ?: safeDefaultBpm).coerceIn(30f, 300f),
+                timeSigNum = safeNum,
+                timeSigDen = safeDen,
+                spotifyUrl = track.trackUrl.trim(),
+                vsTrackId = null
+            )
+        }
+    }
+
     suspend fun importSpotifyPlaylist(rawUrl: String): SpotifyPlaylistImportResult =
         withContext(Dispatchers.IO) {
             val trimmed = rawUrl.trim()
@@ -550,7 +705,7 @@ object StageStudioExtensions {
             }
 
             var resolvedUrl = trimmed
-            if (resolvedUrl.contains("spotify.link") || resolvedUrl.contains("spoti.fi")) {
+            if (resolvedUrl.contains("spotify.link") || resolvedUrl.contains("spoti.fi") || resolvedUrl.contains("spotify.app.link")) {
                 try {
                     val conn = (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = true
@@ -587,8 +742,8 @@ object StageStudioExtensions {
                 val html = conn.inputStream.bufferedReader().use { it.readText() }
                 conn.disconnect()
 
-                val tracks = mutableListOf<SpotifyImportedTrack>()
-                val seenUrls = mutableSetOf<String>()
+                val rawTracks = mutableListOf<SpotifyImportedTrack>()
+                val seenKeys = mutableSetOf<String>()
                 var playlistTitle = "Playlist Spotify"
 
                 val scriptJsonRegex = Regex("""<script[^>]*type="application/json"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
@@ -603,13 +758,10 @@ object StageStudioExtensions {
                         for (i in 0 until trackList.length()) {
                             val item = trackList.optJSONObject(i) ?: continue
                             val title = decodeHtmlEntities(item.optString("title", "").ifBlank { item.optString("name", "") })
-                            val artist = decodeHtmlEntities(item.optString("subtitle", "").ifBlank { item.optString("artist", "") })
-                            val uri = item.optString("uri", "")
-                            val trackId = extractSpotifyTrackId(uri)
-                                ?: item.optString("uid", "").takeIf { it.length >= 15 }
-                                ?: item.optString("id", "").takeIf { it.length >= 15 }
+                            val artist = extractArtistsLabel(item)
+                            val trackId = resolveTrackIdFromItem(item)
                             val rawTempo = item.optDouble("tempo", item.optDouble("bpm", 0.0)).toFloat()
-                            val refBpm = rawTempo.takeIf { it in 40f..280f }
+                            val refBpm = rawTempo.takeIf { it in 40f..280f }?.roundToInt()?.toFloat()
 
                             if (title.isNotBlank()) {
                                 val fullTrackUrl = if (!trackId.isNullOrBlank()) {
@@ -617,9 +769,13 @@ object StageStudioExtensions {
                                 } else {
                                     "https://open.spotify.com/$collectionType/$collectionId"
                                 }
-                                val uniqueKey = "$title|$artist|$fullTrackUrl"
-                                if (seenUrls.add(uniqueKey)) {
-                                    tracks.add(
+                                val uniqueKey = if (!trackId.isNullOrBlank()) {
+                                    "id:$trackId"
+                                } else {
+                                    "meta:${title.lowercase()}|${artist.lowercase()}"
+                                }
+                                if (seenKeys.add(uniqueKey)) {
+                                    rawTracks.add(
                                         SpotifyImportedTrack(
                                             title = title,
                                             artist = artist,
@@ -630,13 +786,13 @@ object StageStudioExtensions {
                                 }
                             }
                         }
-                        if (tracks.isNotEmpty()) break
+                        if (rawTracks.isNotEmpty()) break
                     } catch (_: Exception) {
                     }
                 }
 
-                if (tracks.isEmpty()) {
-                    val itemBlockRegex = Regex("""\{[^{}]*"uri"\s*:\s*"spotify:track:([a-zA-Z0-9]+)"[^{}]*\}""")
+                if (rawTracks.isEmpty()) {
+                    val itemBlockRegex = Regex("""\{[^{}]*"uri"\s*:\s*"spotify:track:([a-zA-Z0-9]{22})"[^{}]*\}""")
                     val titleFieldRegex = Regex("""(?:"title"|"name")\s*:\s*"([^"]+)"""")
                     val subtitleFieldRegex = Regex("""(?:"subtitle"|"artist")\s*:\s*"([^"]*)"""")
 
@@ -646,8 +802,8 @@ object StageStudioExtensions {
                         val title = titleFieldRegex.find(block)?.groupValues?.get(1)?.let { decodeHtmlEntities(it) }.orEmpty()
                         val artist = subtitleFieldRegex.find(block)?.groupValues?.get(1)?.let { decodeHtmlEntities(it) }.orEmpty()
                         val fullTrackUrl = "https://open.spotify.com/track/$id"
-                        if (title.isNotBlank() && seenUrls.add(fullTrackUrl)) {
-                            tracks.add(
+                        if (title.isNotBlank() && seenKeys.add("id:$id")) {
+                            rawTracks.add(
                                 SpotifyImportedTrack(
                                     title = title,
                                     artist = artist,
@@ -659,13 +815,30 @@ object StageStudioExtensions {
                     }
                 }
 
-                if (tracks.isEmpty()) {
+                if (rawTracks.isEmpty()) {
                     return@withContext SpotifyPlaylistImportResult.Error("Nenhuma música encontrada. Confira se a playlist é pública.")
+                }
+
+                // Enriquece faixas sem BPM explícito usando o BPM de referência online como baseline inicial
+                val semaphore = Semaphore(4)
+                val enrichedTracks = coroutineScope {
+                    rawTracks.mapIndexed { index, track ->
+                        async {
+                            if (track.referenceBpm != null || index >= 40) {
+                                track
+                            } else {
+                                semaphore.withPermit {
+                                    val foundBpm = lookupReferenceBpmOnline(track.title, track.artist)
+                                    if (foundBpm != null) track.copy(referenceBpm = foundBpm) else track
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
 
                 SpotifyPlaylistImportResult.Success(
                     playlistTitle = playlistTitle,
-                    tracks = tracks
+                    tracks = enrichedTracks
                 )
             } catch (e: Exception) {
                 SpotifyPlaylistImportResult.Error("Falha ao importar playlist: ${e.message ?: "verifique a internet"}")
@@ -1458,10 +1631,10 @@ object StageStudioExtensions {
             val header = ByteArray(4)
             val readLen = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: 0
             val isZip = readLen == 4 &&
-                    header[0] == 0x50.toByte() &&
-                    header[1] == 0x4B.toByte() &&
-                    header[2] == 0x03.toByte() &&
-                    header[3] == 0x04.toByte()
+                header[0] == 0x50.toByte() &&
+                header[1] == 0x4B.toByte() &&
+                header[2] == 0x03.toByte() &&
+                header[3] == 0x04.toByte()
 
             if (!isZip) {
                 val rawJson = context.contentResolver.openInputStream(uri)
@@ -1525,7 +1698,7 @@ object StageStudioExtensions {
                                 restoredVs++
                             }
                             (entryName.startsWith("recordings/") || entryName.startsWith("StageReaper_Recordings/")) &&
-                                    safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
+                                safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
                                 val target = File(recordingsDir, safeFileName)
                                 FileOutputStream(target).use { fos ->
                                     while (true) {
@@ -1537,7 +1710,7 @@ object StageStudioExtensions {
                                 restoredWav++
                             }
                             (entryName.startsWith("videos/") || entryName.startsWith("StageReaperVideos/")) &&
-                                    safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
+                                safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
                                 val target = File(videosDir, safeFileName)
                                 FileOutputStream(target).use { fos ->
                                     while (true) {
