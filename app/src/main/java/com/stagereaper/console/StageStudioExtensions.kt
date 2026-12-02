@@ -846,20 +846,30 @@ object StageStudioExtensions {
             }
         }
 
+    // =========================================================================
+    // ANALISADOR OFFLINE EM 3 PASSADAS (PONTE COM SMARTBEATFLYWHEEL C++ + FALLBACK)
+    // =========================================================================
+
     fun buildBeatMapPayloadJson(
         bpm: Float,
         durationSec: Float,
         timeSigNum: Int = 4,
         timeSigDen: Int = 4,
-        subdivision: Int = 1
+        subdivision: Int = 1,
+        firstBeatSample: Long = 0L,
+        sampleRate: Int = 48000
     ): String {
         if (bpm !in 30f..300f || durationSec <= 0f) return ""
         return try {
+            val safeSr = sampleRate.coerceAtLeast(8000)
+            val safeFirstSample = firstBeatSample.coerceAtLeast(0L)
+            val firstBeatSec = safeFirstSample.toDouble() / safeSr.toDouble()
             val beatIntervalSec = 60.0 / bpm.toDouble()
-            val totalBeats = (durationSec.toDouble() / beatIntervalSec).toInt().coerceIn(0, 4096)
+            val playableSec = (durationSec.toDouble() - firstBeatSec).coerceAtLeast(0.0)
+            val totalBeats = (playableSec / beatIntervalSec).toInt().coerceIn(0, 4096)
             val beatsArr = JSONArray()
             for (b in 0 until totalBeats) {
-                val timeSec = b * beatIntervalSec
+                val timeSec = firstBeatSec + (b * beatIntervalSec)
                 val beatInBar = (b % timeSigNum.coerceAtLeast(1)) + 1
                 beatsArr.put(
                     JSONObject().apply {
@@ -871,11 +881,16 @@ object StageStudioExtensions {
                 )
             }
             JSONObject().apply {
-                put("version", 1)
+                put("version", 2)
+                put("primaryBpm", bpm.toDouble())
                 put("bpm", bpm.toDouble())
+                put("primaryTimeSigNumerator", timeSigNum)
+                put("primaryTimeSigDenominator", timeSigDen)
                 put("timeSigNum", timeSigNum)
                 put("timeSigDen", timeSigDen)
+                put("detectedSubdivision", subdivision)
                 put("subdivision", subdivision)
+                put("firstBeatSample", safeFirstSample)
                 put("durationSec", durationSec.toDouble())
                 put("beats", beatsArr)
             }.toString()
@@ -884,18 +899,24 @@ object StageStudioExtensions {
         }
     }
 
+    /**
+     * Fallback offline de 3 passadas em Kotlin puro (0% a 100% da faixa, pulando silêncio inicial
+     * e com prova anti-2x/0.5x) usado apenas se a biblioteca nativa C++ não estiver carregada.
+     */
     private fun detectBpmFromStereo48k(stereo48k: ShortArray): Float? {
         val totalShorts = stereo48k.size
         val totalFrames = totalShorts / 2
-        if (totalFrames < 48000 * 6) return null
+        if (totalFrames < 48000 * 4) return null
 
         val sampleRate = 48000
         val hop = 480
         val envRate = sampleRate / hop // 100 Hz
-        val maxFrames = minOf(totalFrames, sampleRate * 45)
-        val envLen = maxFrames / hop
-        val env = FloatArray(envLen)
+        val envLen = totalFrames / hop
+        if (envLen < 400) return null
 
+        // Passada 1: Varredura completa (0% a 100%) e detecção do início/fim audível
+        val env = FloatArray(envLen)
+        var maxEnv = 0f
         for (i in 0 until envLen) {
             var sum = 0f
             val base = i * hop * 2
@@ -906,16 +927,32 @@ object StageStudioExtensions {
                 k += 8
             }
             env[i] = sum
+            if (sum > maxEnv) maxEnv = sum
+        }
+        if (maxEnv <= 1e-4f) return null
+
+        val silenceThresh = maxEnv * 0.035f
+        var startHop = 0
+        while (startHop < envLen - 300 && env[startHop] < silenceThresh) {
+            startHop++
+        }
+        var endHop = envLen - 1
+        while (endHop > startHop + 300 && env[endHop] < silenceThresh) {
+            endHop--
         }
 
-        val onset = FloatArray(envLen)
-        for (i in 1 until envLen) {
-            val diff = env[i] - env[i - 1]
+        val activeLen = endHop - startHop + 1
+        if (activeLen < 300) return null
+
+        val onset = FloatArray(activeLen)
+        for (i in 1 until activeLen) {
+            val diff = env[startHop + i] - env[startHop + i - 1]
             onset[i] = if (diff > 0f) diff else 0f
         }
 
-        val minLag = (envRate * 60f / 195f).roundToInt().coerceAtLeast(1)
-        val maxLag = (envRate * 60f / 60f).roundToInt().coerceAtMost(envLen / 2)
+        // Passada 2: Autocorrelação multi-lag na faixa audível inteira + prova anti-dobro/metade
+        val minLag = (envRate * 60f / 200f).roundToInt().coerceAtLeast(1)
+        val maxLag = (envRate * 60f / 58f).roundToInt().coerceAtMost(activeLen / 2)
         if (maxLag <= minLag) return null
 
         val rawCorr = FloatArray(maxLag + 1)
@@ -926,7 +963,7 @@ object StageStudioExtensions {
             var dot = 0.0
             var normA = 0.0
             var normB = 0.0
-            val limit = envLen - lag
+            val limit = activeLen - lag
             for (i in 0 until limit) {
                 val a = onset[i].toDouble()
                 val b = onset[i + lag].toDouble()
@@ -937,11 +974,10 @@ object StageStudioExtensions {
             val normCorr = (dot / (sqrt(normA * normB) + 1e-12)).toFloat()
             rawCorr[lag] = normCorr
 
-            // Prior centrado no pulso humano natural (114 BPM) para evitar dobrar para 200 BPM
             val candBpm = (60f * envRate) / lag.toFloat()
-            val z = (candBpm - 114f) / 34f
+            val z = (candBpm - 116f) / 36f
             val prior = exp(-0.5f * z * z)
-            val weighted = normCorr * (0.62f + 0.38f * prior)
+            val weighted = normCorr * (0.64f + 0.36f * prior)
 
             if (weighted > bestScore) {
                 bestScore = weighted
@@ -951,10 +987,8 @@ object StageStudioExtensions {
 
         if (bestLag <= 0) return null
 
-        // Se o pico escolhido estiver muito rapido (> 156 BPM), verifica se o dobro do periodo
-        // (metade do BPM) tem correlação forte (>= 72%), evitando cravar 200 BPM em musicas de 100 BPM.
         val initialBpm = (60f * envRate) / bestLag.toFloat()
-        if (initialBpm > 156f) {
+        if (initialBpm > 154f) {
             val doubleLag = bestLag * 2
             if (doubleLag <= maxLag) {
                 val lo = maxOf(minLag, doubleLag - 1)
@@ -967,17 +1001,56 @@ object StageStudioExtensions {
                     bestLag = subBest
                 }
             }
+        } else if (initialBpm < 76f) {
+            val halfLag = (bestLag * 0.5f).roundToInt()
+            if (halfLag >= minLag) {
+                val lo = maxOf(minLag, halfLag - 1)
+                val hi = minOf(maxLag, halfLag + 1)
+                var subBest = lo
+                for (k in (lo + 1)..hi) {
+                    if (rawCorr[k] > rawCorr[subBest]) subBest = k
+                }
+                if (rawCorr[subBest] >= 0.82f * rawCorr[bestLag]) {
+                    bestLag = subBest
+                }
+            }
         }
 
         var detected = (60f * envRate) / bestLag.toFloat()
-        while (detected < 68f) detected *= 2f
-        while (detected > 175f) detected *= 0.5f
-        return detected.roundToInt().toFloat()
+        while (detected < 62f) detected *= 2f
+        while (detected > 190f) detected *= 0.5f
+        return (detected * 10f).roundToInt() / 10f
+    }
+
+    /**
+     * Executa ou lê a análise offline em 3 passadas de um VS já em cache:
+     * 1. Varredura 0%..100% (pulando silêncio inicial, percussivo + melódico)
+     * 2. Prova real de BPM (anti-dobro / anti-metade)
+     * 3. Fórmula de compasso (4/4, 3/4, 6/8) e Ponto Zero (Tempo 1)
+     */
+    suspend fun analyzeVsTrackThreePass(
+        track: VsTrackItem?,
+        forceVariableMap: Boolean = false
+    ): VsBeatMapAnalysis? = withContext(Dispatchers.IO) {
+        if (track == null || track.filePath.isBlank()) return@withContext null
+        val loaded = loadCachedVsToEngine(track)
+        if (!loaded || !NativeAudioBridge.isLoaded) return@withContext null
+
+        if (forceVariableMap) {
+            NativeAudioBridge.reanalyzeCurrentVs(true)
+        }
+        NativeAudioBridge.getVsBeatMapAnalysis()
     }
 
     suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
         if (track == null || track.filePath.isBlank()) return@withContext null
         if (track.detectedBpm in 30f..300f) return@withContext track.detectedBpm
+
+        val threePass = analyzeVsTrackThreePass(track, forceVariableMap = false)
+        if (threePass != null && threePass.bpm in 30f..300f) {
+            return@withContext threePass.bpm
+        }
+
         val file = File(track.filePath)
         if (!file.exists()) return@withContext null
         try {
@@ -1151,7 +1224,14 @@ object StageStudioExtensions {
             val shorts = ShortArray(bytes.size / 2)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
             val numFrames = shorts.size / 2
+
+            // Carrega o PCM e dispara automaticamente o analisador offline em 3 passadas no C++
             NativeAudioBridge.loadVsTrack(shorts, numFrames, 2)
+
+            // Se o músico já conferiu e salvou um mapa manual (.beatmap.json), restaura esse ajuste fino
+            if (track.beatMapPayload.isNotBlank() && track.beatMapPayload.contains("\"isUserVerified\":true")) {
+                NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+            }
             true
         } catch (_: Exception) {
             NativeAudioBridge.unloadVsTrack()
@@ -1216,18 +1296,6 @@ object StageStudioExtensions {
 
                 val outFrames = stereo48k.size / 2
                 val durationSec = outFrames / 48000f
-                val detectedBpm = detectBpmFromStereo48k(stereo48k) ?: 0f
-                val beatMapPayload = if (detectedBpm in 30f..300f) {
-                    buildBeatMapPayloadJson(
-                        bpm = detectedBpm,
-                        durationSec = durationSec,
-                        timeSigNum = 4,
-                        timeSigDen = 4,
-                        subdivision = 1
-                    )
-                } else {
-                    ""
-                }
 
                 val vsDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
                 val trackId = UUID.randomUUID().toString()
@@ -1237,7 +1305,34 @@ object StageStudioExtensions {
                 byteBuf.asShortBuffer().put(stereo48k)
                 FileOutputStream(outFile).use { it.write(byteBuf.array()) }
 
+                // Carrega no motor nativo e executa o Analisador Offline em 3 Passadas (SmartBeatFlywheel C++)
                 NativeAudioBridge.loadVsTrack(stereo48k, outFrames, 2)
+
+                val threePassAnalysis = NativeAudioBridge.getVsBeatMapAnalysis()
+                val nativeJsonPayload = NativeAudioBridge.exportVsBeatMapJson()
+
+                val resolvedBpm = when {
+                    threePassAnalysis != null && threePassAnalysis.bpm in 30f..300f -> threePassAnalysis.bpm
+                    else -> detectBpmFromStereo48k(stereo48k) ?: 0f
+                }
+                val resolvedTimeSigNum = threePassAnalysis?.timeSigNumerator?.takeIf { it in 1..16 } ?: 4
+                val resolvedTimeSigDen = if (threePassAnalysis?.timeSigDenominator == 8) 8 else 4
+                val resolvedSubdivision = threePassAnalysis?.subdivision?.takeIf { it in 1..4 } ?: 1
+                val resolvedFirstBeatSample = threePassAnalysis?.firstBeatSample ?: 0L
+
+                val beatMapPayload = when {
+                    nativeJsonPayload.isNotBlank() -> nativeJsonPayload
+                    resolvedBpm in 30f..300f -> buildBeatMapPayloadJson(
+                        bpm = resolvedBpm,
+                        durationSec = durationSec,
+                        timeSigNum = resolvedTimeSigNum,
+                        timeSigDen = resolvedTimeSigDen,
+                        subdivision = resolvedSubdivision,
+                        firstBeatSample = resolvedFirstBeatSample,
+                        sampleRate = 48000
+                    )
+                    else -> ""
+                }
 
                 VsImportResult.Success(
                     VsTrackItem(
@@ -1248,10 +1343,10 @@ object StageStudioExtensions {
                         durationSec = durationSec,
                         sampleRate = 48000,
                         formatInfo = "48 kHz Estéreo",
-                        detectedBpm = detectedBpm,
-                        detectedTimeSigNum = 4,
-                        detectedTimeSigDen = 4,
-                        detectedSubdivision = 1,
+                        detectedBpm = resolvedBpm,
+                        detectedTimeSigNum = resolvedTimeSigNum,
+                        detectedTimeSigDen = resolvedTimeSigDen,
+                        detectedSubdivision = resolvedSubdivision,
                         beatMapPayload = beatMapPayload
                     )
                 )
