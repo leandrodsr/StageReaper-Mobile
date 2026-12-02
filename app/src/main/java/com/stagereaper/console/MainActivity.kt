@@ -894,8 +894,17 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
+    /**
+     * Etapa 4: Sincronia fina no Play.
+     * Garante que BPM e fórmula de compasso estejam travados antes do disparo,
+     * posiciona o VS exatamente no Ponto Zero (downbeat da Etapa 3) se estiver no início,
+     * e alinha o Count-In ou o arranque simultâneo VS + Click no Tempo 1.
+     */
     fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false) {
         if (!NativeAudioBridge.isLoaded) return
+        NativeAudioBridge.setBpm(bpm)
+        NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+
         if (!hasStageAudio) {
             if (forceClickWithVs && !isMetronomePlaying) {
                 if (countInEnabled) {
@@ -908,11 +917,23 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             }
             return
         }
+
         countInJob?.cancel()
         val keepClickRunning = syncLinkEnabled || forceClickWithVs
+
+        // Se o VS estiver parado no início (antes do primeiro ataque), salta o silêncio inicial
+        // para o Ponto Zero descoberto na Etapa 3 antes de disparar o play.
+        if (NativeAudioBridge.getVsPositionSec() <= 0.05f) {
+            NativeAudioBridge.seekVsToZeroPoint()
+            vsPosSec = NativeAudioBridge.getVsPositionSec()
+        }
+
         if (countInEnabled) {
-            NativeAudioBridge.setBpm(bpm)
-            NativeAudioBridge.startCountIn(bars = 1, startVsAfter = true, keepClickAfter = keepClickRunning)
+            NativeAudioBridge.startCountIn(
+                bars = 1,
+                startVsAfter = true,
+                keepClickAfter = keepClickRunning
+            )
             countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
             isMetronomePlaying = true
         } else {
@@ -931,6 +952,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (wantVs && hasStageAudio) {
             startVsWithOptionalCountIn(forceClickWithVs = wantClick)
         } else if (wantClick) {
+            NativeAudioBridge.setBpm(bpm)
+            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
             if (countInEnabled) {
                 NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
                 countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
@@ -950,6 +973,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             if (syncLinkEnabled && hasStageAudio) {
                 startVsWithOptionalCountIn()
             } else {
+                NativeAudioBridge.setBpm(bpm)
+                NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
                 isMetronomePlaying = true
                 NativeAudioBridge.setMetronomePlaying(true)
             }
@@ -1017,9 +1042,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
     val latestExitApp by rememberUpdatedState(onExitApp)
     val latestStopClickAndVs by rememberUpdatedState { stopClickAndVsOnly() }
-    val latestStartClickAndVs by rememberUpdatedState {
-        val wantVsVideo = StageVideoPrefs.loadIncludeVs(context, recIncludeVs)
-        val wantClickVideo = StageVideoPrefs.loadIncludeClick(context, recIncludeClick)
+    val latestStartClickAndVs by rememberUpdatedState { wantVsVideo: Boolean, wantClickVideo: Boolean ->
         startClickAndVsForRecording(wantVs = wantVsVideo, wantClick = wantClickVideo)
     }
 
@@ -1115,17 +1138,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         countInJob?.cancel()
         countInRemaining = 0
 
-        if (activeSong != null) {
-            bpm = activeSong.bpm
-            timeSigNum = activeSong.timeSigNum
-            timeSigDen = activeSong.timeSigDen
-            if (NativeAudioBridge.isLoaded) {
-                NativeAudioBridge.setBpm(bpm)
-                NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
-                NativeAudioBridge.setManualSubdivision(clickSubdivision)
-            }
-        }
-
         val vsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
         val loaded = if (vsTrack != null) {
             StageStudioExtensions.loadCachedVsToEngine(vsTrack)
@@ -1144,12 +1156,62 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             }
         }
 
+        val threePass = if (loaded && NativeAudioBridge.isLoaded) {
+            NativeAudioBridge.getVsBeatMapAnalysis()
+        } else {
+            null
+        }
+
+        val bandDefaultBpm = activeBand?.defaultBpm ?: 120f
+        val songHasGenericBpm = activeSong == null || abs(activeSong.bpm - bandDefaultBpm) < 0.05f
+        val resolvedBpm = when {
+            activeSong != null && !songHasGenericBpm && activeSong.bpm in 30f..300f -> activeSong.bpm
+            threePass != null && threePass.bpm in 30f..300f -> threePass.bpm
+            vsTrack != null && vsTrack.detectedBpm in 30f..300f -> vsTrack.detectedBpm
+            activeSong != null && activeSong.bpm in 30f..300f -> activeSong.bpm
+            else -> bandDefaultBpm
+        }
+
+        val resolvedNum = when {
+            activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigNum
+            threePass != null && threePass.timeSigNumerator in 1..16 -> threePass.timeSigNumerator
+            vsTrack != null && vsTrack.detectedTimeSigNum in 1..16 -> vsTrack.detectedTimeSigNum
+            activeSong != null -> activeSong.timeSigNum
+            else -> activeBand?.defaultTimeSigNum ?: 4
+        }
+
+        val resolvedDen = when {
+            activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigDen
+            threePass != null && threePass.timeSigDenominator in listOf(4, 8) -> threePass.timeSigDenominator
+            vsTrack != null && vsTrack.detectedTimeSigDen in listOf(4, 8) -> vsTrack.detectedTimeSigDen
+            activeSong != null -> activeSong.timeSigDen
+            else -> activeBand?.defaultTimeSigDen ?: 4
+        }
+
+        val resolvedSub = threePass?.subdivision?.takeIf { it in 1..4 }
+            ?: vsTrack?.detectedSubdivision?.takeIf { it in 1..4 }
+            ?: clickSubdivision
+
+        bpm = resolvedBpm
+        timeSigNum = resolvedNum
+        timeSigDen = resolvedDen
+        clickSubdivision = resolvedSub
+
+        if (NativeAudioBridge.isLoaded) {
+            NativeAudioBridge.setBpm(resolvedBpm)
+            NativeAudioBridge.setTimeSignature(resolvedNum, resolvedDen)
+            NativeAudioBridge.setManualSubdivision(resolvedSub)
+            if (loaded) {
+                NativeAudioBridge.seekVsToZeroPoint()
+            }
+        }
+
         isVsPlaying = false
-        vsPosSec = 0f
+        vsPosSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsPositionSec() else 0f
         vsDurSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsDurationSec() else 0f
         loopEnabled = false
-        loopStartSec = 0f
-        loopEndSec = if (vsDurSec > 1f) vsDurSec else 15f
+        loopStartSec = vsPosSec
+        loopEndSec = if (vsDurSec > vsPosSec + 1f) vsDurSec else (vsPosSec + 15f)
     }
 
     LaunchedEffect(Unit) {
@@ -1185,7 +1247,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null && activeBand != null) {
-            statusToastBanner = "Convertendo áudio para 48 kHz Estéreo..."
+            statusToastBanner = "Convertendo e analisando áudio em 3 passadas..."
             scope.launch {
                 when (val result = StageStudioExtensions.importAndConvertVs(context, uri)) {
                     is VsImportResult.Error -> {
@@ -1198,9 +1260,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         }
                         updateWorkspace(workspace.copy(bands = updatedBands))
                         if (editingSong != null) {
-                            editingSong = editingSong?.copy(vsTrackId = imported.id)
+                            editingSong = editingSong?.copy(
+                                vsTrackId = imported.id,
+                                bpm = imported.detectedBpm.takeIf { it in 30f..300f } ?: editingSong!!.bpm,
+                                timeSigNum = imported.detectedTimeSigNum,
+                                timeSigDen = imported.detectedTimeSigDen
+                            )
                         }
-                        statusToastBanner = "VS importado: ${imported.title} (vincule manualmente no Setlist ou Palco)"
+                        val bpmLabel = if (imported.detectedBpm in 30f..300f) {
+                            String.format(Locale.US, "%.1f BPM (%d/%d)", imported.detectedBpm, imported.detectedTimeSigNum, imported.detectedTimeSigDen)
+                        } else {
+                            "pronto"
+                        }
+                        statusToastBanner = "VS importado: ${imported.title} • $bpmLabel"
                     }
                 }
             }
@@ -1625,8 +1697,6 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
                             onToggleAutoSyncBpm = {
                                 val next = !autoSyncBpmEnabled
-                                // Auto-Sync do VS não deve ligar nem solicitar permissão do microfone.
-                                // O mic continua sendo ativado explicitamente pelo afinador/gravação/controle de entrada.
                                 if (NativeAudioBridge.isLoaded) {
                                     if (next) {
                                         NativeAudioBridge.resetBeatDetector()
@@ -1774,7 +1844,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                         val updatedBands = workspace.bands.map { b ->
                                             if (b.id == activeBand.id) {
                                                 b.copy(songs = b.songs.map { s ->
-                                                    if (s.id == activeSong.id) s.copy(vsTrackId = chosenVs.id) else s
+                                                    if (s.id == activeSong.id) s.copy(
+                                                        vsTrackId = chosenVs.id,
+                                                        bpm = chosenVs.detectedBpm.takeIf { it in 30f..300f } ?: s.bpm,
+                                                        timeSigNum = chosenVs.detectedTimeSigNum,
+                                                        timeSigDen = chosenVs.detectedTimeSigDen
+                                                    ) else s
                                                 })
                                             } else b
                                         }
@@ -1782,14 +1857,17 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     } else {
                                         val initialVsBpm = chosenVs.detectedBpm.takeIf { it in 30f..300f } ?: bpm
                                         bpm = initialVsBpm
+                                        timeSigNum = chosenVs.detectedTimeSigNum
+                                        timeSigDen = chosenVs.detectedTimeSigDen
                                         if (NativeAudioBridge.isLoaded) {
                                             NativeAudioBridge.setManualBpm(initialVsBpm)
+                                            NativeAudioBridge.setTimeSignature(chosenVs.detectedTimeSigNum, chosenVs.detectedTimeSigDen)
                                         }
                                         val autoSong = SetlistSong(
                                             title = chosenVs.title,
                                             bpm = initialVsBpm,
-                                            timeSigNum = timeSigNum,
-                                            timeSigDen = timeSigDen,
+                                            timeSigNum = chosenVs.detectedTimeSigNum,
+                                            timeSigDen = chosenVs.detectedTimeSigDen,
                                             vsTrackId = chosenVs.id
                                         )
                                         val updatedBands = workspace.bands.map { b ->
@@ -1816,10 +1894,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             },
                             onLinkVsToSong = { trackId, songId ->
                                 if (activeBand != null) {
+                                    val targetVs = activeBand.vsLibrary.firstOrNull { it.id == trackId }
                                     val updatedBands = workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(songs = b.songs.map { s ->
-                                                if (s.id == songId) s.copy(vsTrackId = trackId) else s
+                                                if (s.id == songId) s.copy(
+                                                    vsTrackId = trackId,
+                                                    bpm = targetVs?.detectedBpm?.takeIf { it in 30f..300f } ?: s.bpm,
+                                                    timeSigNum = targetVs?.detectedTimeSigNum ?: s.timeSigNum,
+                                                    timeSigDen = targetVs?.detectedTimeSigDen ?: s.timeSigDen
+                                                ) else s
                                             })
                                         } else b
                                     }
@@ -1889,11 +1973,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 val safeMode = mode.coerceIn(0, 3)
                                 autoSyncBandMode = safeMode
                                 if (NativeAudioBridge.isLoaded) {
-                                    runCatching {
-                                        NativeAudioBridge::class.java
-                                            .getMethod("setAutoSyncBandMode", Int::class.javaPrimitiveType)
-                                            .invoke(NativeAudioBridge, safeMode)
-                                    }
+                                    NativeAudioBridge.setAutoSyncBandMode(safeMode)
                                 }
                             }
                         )
@@ -2206,7 +2286,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             defaultIncludeClick = recIncludeClick,
                             defaultStereo = recStereo,
                             onEnableInput = { requestEnableInputSafe() },
-                            onStartClickAndVs = { latestStartClickAndVs() },
+                            onStartClickAndVs = { wantVsVideo, wantClickVideo ->
+                                latestStartClickAndVs(wantVsVideo, wantClickVideo)
+                            },
                             onStopClickAndVs = { latestStopClickAndVs() },
                             onStatusMessage = { statusToastBanner = it },
                             onVideoRecordingStateChanged = { recording ->
