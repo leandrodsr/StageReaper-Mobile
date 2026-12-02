@@ -243,6 +243,29 @@ void AudioEngine::restartOnDeviceChange() {
     }
 }
 
+void AudioEngine::setInputEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mStreamLock);
+    bool wasEnabled = mInputEnabled.exchange(enabled);
+    if (enabled && !wasEnabled) {
+        if (!isInputStreamActive()) {
+            openInputStream();
+        }
+    } else if (!enabled && wasEnabled) {
+        mInputMonitorEnabled.store(false);
+        closeInputStream();
+    }
+}
+
+void AudioEngine::setOutputEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mStreamLock);
+    bool wasEnabled = mOutputEnabled.exchange(enabled);
+    if (enabled && !wasEnabled) {
+        if (!isOutputStreamActive()) {
+            openOutputStream();
+        }
+    }
+}
+
 bool AudioEngine::openOutputStream() {
     closeOutputStream();
 
