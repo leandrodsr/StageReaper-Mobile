@@ -24,6 +24,7 @@ constexpr int kUninitMasterTick = -2147483647;
 std::atomic<float> gSyncAnchorBpm{120.0f};
 std::atomic<float> gSmoothedSyncBpm{120.0f};
 std::atomic<int> gLastDetSourceMode{-1};
+std::atomic<uint32_t> gLastFlywheelLockEpoch{0};
 std::atomic<int> gLastMapMasterTick{kUninitMasterTick};
 std::atomic<double> gLastMapPlayhead{-1.0};
 
@@ -942,7 +943,11 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     const bool hasActiveVsBeatMap = isVsSource && beatMap && beatMap->beatFrames.size() >= 4;
 
     if (!hasActiveVsBeatMap) {
-        mFlywheel.processLiveMonoFrames(&focusedSample, 1);
+        const float minActiveLevel = isVsSource ? 0.0012f : 0.0032f;
+        const float gatedSample = (std::abs(monoSample) >= minActiveLevel || std::abs(focusedSample) >= minActiveLevel)
+            ? focusedSample
+            : 0.0f;
+        mFlywheel.processLiveMonoFrames(&gatedSample, 1);
     }
 
     mDetLowSqAccum += lowS * lowS;
@@ -1005,14 +1010,20 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
 
     if (mFlywheel.isLiveLocked()) {
         float currentBpm = mBpm.load(std::memory_order_relaxed);
+        float rawFwBpm = clampf(mFlywheel.getLiveBpm(), 45.0f, 240.0f);
+
+        const uint32_t curEpoch = mFlywheel.getLockEpoch();
+        if (gLastFlywheelLockEpoch.exchange(curEpoch, std::memory_order_relaxed) != curEpoch) {
+            gSyncAnchorBpm.store(rawFwBpm, std::memory_order_relaxed);
+            gSmoothedSyncBpm.store(rawFwBpm, std::memory_order_relaxed);
+        }
+
         float anchorBpm = gSyncAnchorBpm.load(std::memory_order_relaxed);
         if (anchorBpm <= 30.0f) {
             anchorBpm = currentBpm;
             gSyncAnchorBpm.store(anchorBpm, std::memory_order_relaxed);
             gSmoothedSyncBpm.store(anchorBpm, std::memory_order_relaxed);
         }
-
-        float rawFwBpm = clampf(mFlywheel.getLiveBpm(), 45.0f, 240.0f);
         if (rawFwBpm > anchorBpm * 1.75f && rawFwBpm * 0.5f >= 45.0f) {
             rawFwBpm *= 0.5f;
         } else if (rawFwBpm < anchorBpm * 0.58f && rawFwBpm * 2.0f <= 240.0f) {
@@ -1298,14 +1309,8 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
         gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
 
         DetSpinLock guard;
-        if (mFlywheel.isLiveLocked()) {
-            float fwBpm = clampf(mFlywheel.getLiveBpm(), 55.0f, 220.0f);
-            if (std::abs(fwBpm - curBpm) <= curBpm * 0.12f) {
-                float rounded = std::round(fwBpm * 10.0f) / 10.0f;
-                mBpm.store(rounded);
-                gSmoothedSyncBpm.store(rounded, std::memory_order_relaxed);
-            }
-        }
+        mFlywheel.resetLiveState(curBpm);
+        gLastFlywheelLockEpoch.store(mFlywheel.getLockEpoch(), std::memory_order_relaxed);
     } else if (!enabled && wasEnabled) {
         float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
         gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
