@@ -160,7 +160,7 @@ data class RecordingMetadata(
     val customTitle: String = "",
     val linkedSongId: String? = null,
     val linkedSongTitle: String = "",
-    val qualityLabel: String = "EstÃŠreo 48 kHz"
+    val qualityLabel: String = "Estéreo 48 kHz"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("fileName", fileName)
@@ -177,12 +177,16 @@ data class RecordingMetadata(
                 customTitle = obj.optString("customTitle", ""),
                 linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
                 linkedSongTitle = obj.optString("linkedSongTitle", ""),
-                qualityLabel = obj.optString("qualityLabel", "EstÃŠreo 48 kHz")
+                qualityLabel = obj.optString("qualityLabel", "Estéreo 48 kHz")
             )
         }
     }
 }
 
+/**
+ * Música do setlist.
+ * Regra de domínio: [vsTrackId] é estritamente manual (nunca preenchido automaticamente).
+ */
 data class SetlistSong(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
@@ -199,6 +203,13 @@ data class SetlistSong(
     val lyricOffsetSec: Float = 0f,
     val subdivision: Int = 1
 ) {
+    val hasManualVsLink: Boolean
+        get() = !vsTrackId.isNullOrBlank()
+
+    fun withManualVsLink(trackId: String?): SetlistSong {
+        return copy(vsTrackId = trackId?.takeIf { it.isNotBlank() })
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("title", title)
@@ -209,8 +220,8 @@ data class SetlistSong(
         put("keySignature", keySignature)
         put("spotifyUrl", spotifyUrl)
         put("lyricsAndChords", lyricsAndChords)
-        if (vsTrackId != null) put("vsTrackId", vsTrackId)
-        if (linkedRecordingFileName != null) put("linkedRecordingFileName", linkedRecordingFileName)
+        if (!vsTrackId.isNullOrBlank()) put("vsTrackId", vsTrackId)
+        if (!linkedRecordingFileName.isNullOrBlank()) put("linkedRecordingFileName", linkedRecordingFileName)
         val arr = JSONArray()
         syncedLines.forEach { arr.put(it.toJson()) }
         put("syncedLines", arr)
@@ -231,9 +242,9 @@ data class SetlistSong(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 title = obj.optString("title", ""),
                 artist = obj.optString("artist", ""),
-                bpm = obj.optDouble("bpm", 120.0).toFloat(),
-                timeSigNum = obj.optInt("timeSigNum", 4),
-                timeSigDen = obj.optInt("timeSigDen", 4),
+                bpm = obj.optDouble("bpm", 120.0).toFloat().coerceIn(30f, 300f),
+                timeSigNum = obj.optInt("timeSigNum", 4).coerceIn(2, 12),
+                timeSigDen = obj.optInt("timeSigDen", 4).let { if (it == 8) 8 else 4 },
                 keySignature = obj.optString("keySignature", "Em"),
                 spotifyUrl = obj.optString("spotifyUrl", ""),
                 lyricsAndChords = obj.optString("lyricsAndChords", ""),
@@ -267,6 +278,40 @@ data class BandProfile(
     val songs: List<SetlistSong> = emptyList(),
     val vsLibrary: List<VsTrackItem> = emptyList()
 ) {
+    /**
+     * Vincula ou desvincula manualmente um VS a uma música do setlist.
+     * Nunca realiza vínculo automático por nome; aceita apenas IDs presentes na [vsLibrary] da banda.
+     */
+    fun linkVsTrackManually(songId: String, vsTrackId: String?): BandProfile {
+        val validTrackId = vsTrackId
+            ?.takeIf { candidateId -> candidateId.isNotBlank() && vsLibrary.any { it.id == candidateId } }
+        return copy(
+            songs = songs.map { song ->
+                if (song.id == songId) song.withManualVsLink(validTrackId) else song
+            }
+        )
+    }
+
+    fun unlinkVsTrack(songId: String): BandProfile = linkVsTrackManually(songId, null)
+
+    /**
+     * Remove referências órfãs caso um VS tenha sido excluído da biblioteca,
+     * sem nunca criar vínculos novos automaticamente.
+     */
+    fun sanitizeManualVsLinks(): BandProfile {
+        val validIds = vsLibrary.map { it.id }.toSet()
+        return copy(
+            songs = songs.map { song ->
+                val currentId = song.vsTrackId
+                if (currentId != null && currentId !in validIds) {
+                    song.copy(vsTrackId = null)
+                } else {
+                    song
+                }
+            }
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
@@ -311,6 +356,15 @@ data class BandProfile(
                 }
             }
 
+            val validVsIds = vsList.map { it.id }.toSet()
+            val sanitizedSongs = songsList.map { song ->
+                if (song.vsTrackId != null && song.vsTrackId !in validVsIds) {
+                    song.copy(vsTrackId = null)
+                } else {
+                    song
+                }
+            }
+
             return BandProfile(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 name = obj.optString("name", ""),
@@ -318,15 +372,15 @@ data class BandProfile(
                 spotifyPlaylistUrl = obj.optString("spotifyPlaylistUrl", ""),
                 accentFirstBeat = obj.optBoolean("accentFirstBeat", false),
                 defaultBpm = obj.optDouble("defaultBpm", 120.0).toFloat().coerceIn(30f, 300f),
-                defaultTimeSigNum = obj.optInt("defaultTimeSigNum", 4),
-                defaultTimeSigDen = obj.optInt("defaultTimeSigDen", 4),
+                defaultTimeSigNum = obj.optInt("defaultTimeSigNum", 4).coerceIn(2, 12),
+                defaultTimeSigDen = obj.optInt("defaultTimeSigDen", 4).let { if (it == 8) 8 else 4 },
                 clickVolume = obj.optDouble("clickVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
                 clickRouting = obj.optInt("clickRouting", 2),
                 vsVolume = obj.optDouble("vsVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
                 vsRouting = obj.optInt("vsRouting", 2),
                 syncLinkEnabled = obj.optBoolean("syncLinkEnabled", true),
                 countInEnabled = obj.optBoolean("countInEnabled", false),
-                songs = songsList,
+                songs = sanitizedSongs,
                 vsLibrary = vsList
             )
         }
@@ -341,8 +395,16 @@ data class StageWorkspace(
     val recordingsMeta: List<RecordingMetadata> = emptyList(),
     val mixerState: MixerState = MixerState()
 ) {
+    fun linkVsTrackManually(bandId: String, songId: String, vsTrackId: String?): StageWorkspace {
+        return copy(
+            bands = bands.map { band ->
+                if (band.id == bandId) band.linkVsTrackManually(songId, vsTrackId) else band
+            }
+        )
+    }
+
     fun toJsonString(): String = JSONObject().apply {
-        put("version", 11)
+        put("version", 12)
         put("profile", profile.toJson())
         put("mixerState", mixerState.toJson())
         val bArr = JSONArray()
@@ -357,7 +419,8 @@ data class StageWorkspace(
     }.toString(2)
 
     /**
-     * Re-vincula automaticamente arquivos VS cujo caminho antigo expirou ou mudou apÃŗs reinstalaÃ§ÃŖo/backup.
+     * Re-vincula automaticamente apenas os caminhos físicos de arquivos VS que mudaram
+     * após reinstalação/backup, preservando os vínculos manuais existentes sem criar novos.
      */
     fun relinkMissingFiles(context: Context): StageWorkspace {
         val candidateDirs = buildList {
@@ -412,7 +475,7 @@ data class StageWorkspace(
                     }
                 }
             }
-            band.copy(vsLibrary = updatedVs)
+            band.copy(vsLibrary = updatedVs).sanitizeManualVsLinks()
         }
 
         return copy(bands = updatedBands)
