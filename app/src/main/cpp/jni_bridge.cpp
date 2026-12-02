@@ -594,6 +594,13 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsBeatMapReady(
     return getEngine().isVsBeatMapReady() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsBeatMapAnalysisBusy(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return getEngine().isVsBeatMapAnalysisBusy() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeExportVsBeatMapJson(
         JNIEnv* env,
