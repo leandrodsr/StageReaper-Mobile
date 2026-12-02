@@ -472,6 +472,11 @@ object NativeAudioBridge {
         return runCatching { nativeIsVsBeatMapReady() }.getOrDefault(false)
     }
 
+    fun isVsBeatMapAnalysisBusy(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsVsBeatMapAnalysisBusy() }.getOrDefault(false)
+    }
+
     fun exportVsBeatMapJson(): String {
         if (!isLoaded) return ""
         return runCatching { nativeExportVsBeatMapJson() }.getOrDefault("")
@@ -764,6 +769,7 @@ object NativeAudioBridge {
     private external fun nativeGetVsDurationSec(): Float
     private external fun nativeIsVsPlaying(): Boolean
     private external fun nativeIsVsBeatMapReady(): Boolean
+    private external fun nativeIsVsBeatMapAnalysisBusy(): Boolean
     private external fun nativeExportVsBeatMapJson(): String
     private external fun nativeImportVsBeatMapJson(jsonStr: String): Boolean
 
