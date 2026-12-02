@@ -64,6 +64,7 @@ public:
     int getAutoSyncBandMode() const { return mAutoSyncBandMode.load(); }
     void setAutoSyncSensitivity(float sensitivity);
     float getAutoSyncSensitivity() const { return mAutoSyncSensitivity.load(); }
+    float getAutoSyncConfidence() const { return mAutoSyncConfidence.load(); }
     float getBpm() const { return mBpm.load(); }
     float getDetectedBpm() const { return mDetectedBpm.load(); }
     int getDetectedSubdivision() const { return mDetectedSubdivision.load(); }
@@ -240,6 +241,7 @@ private:
     std::atomic<int> mAutoSyncSource{SYNC_SRC_VS};
     std::atomic<int> mAutoSyncBandMode{SYNC_BAND_FULL};
     std::atomic<float> mAutoSyncSensitivity{0.55f};
+    std::atomic<float> mAutoSyncConfidence{0.0f};
     std::atomic<float> mBpm{120.0f};
     std::atomic<float> mDetectedBpm{0.0f};
     std::atomic<int> mDetectedSubdivision{1};
@@ -281,19 +283,26 @@ private:
     stagereaper::SmartBeatFlywheel mFlywheel;
     std::atomic<int64_t> mPendingPhaseNudgeSamples{0};
 
-    // Detector Multi-Banda de Ataques
+    // Detector Multi-Banda de Transientes + Motor Melódico Paralelo
     BiquadState mDetLowBpf;
     BiquadState mDetMidBpf;
     BiquadState mDetHighBpf;
+    BiquadState mDetMelodicBpf;
     float mDetFilterSampleRate = 0.0f;
     double mDetClockSec = 0.0;
     int mDetHopCounter = 0;
     float mDetLowSqAccum = 0.0f;
     float mDetMidSqAccum = 0.0f;
     float mDetHighSqAccum = 0.0f;
+    float mDetMelodicSqAccum = 0.0f;
+    float mDetLowPrevLog = 0.0f;
+    float mDetMidPrevLog = 0.0f;
+    float mDetHighPrevLog = 0.0f;
     float mDetLowMean = 0.0f;
     float mDetMidMean = 0.0f;
     float mDetHighMean = 0.0f;
+    float mDetMelodicPrevLog = 0.0f;
+    float mDetMelodicMean = 0.0f;
     float mDetPrevFlux = 0.0f;
     float mDetFluxThreshold = 0.02f;
     double mDetLastOnsetSec = -10.0;
@@ -316,7 +325,7 @@ private:
     std::mutex mVsLock;
     std::shared_ptr<const std::vector<int16_t>> mVsBuffer;
     int mVsChannels = 2;
-    int mVsTotalFrames = 0;
+    std::atomic<int> mVsTotalFrames{0};
     std::atomic<bool> mVsPlaying{false};
     std::atomic<double> mVsPlayheadFrame{0.0};
     std::atomic<float> mVsVolume{0.85f};
