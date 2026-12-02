@@ -414,6 +414,24 @@ object NativeAudioBridge {
         runCatching { nativeSeekVs(maxOf(0f, positionSec)) }
     }
 
+    /**
+     * Posiciona o VS no primeiro tempo encontrado pelo beatmap nativo.
+     * Retorna false se o motor, o mapa ou a posição ainda não estiverem prontos.
+     */
+    fun seekVsToZeroPoint(): Boolean {
+        if (!isLoaded || !isVsBeatMapReady()) return false
+
+        val analysis = getVsBeatMapAnalysis() ?: return false
+        val targetSec = analysis.firstBeatSec
+        val durationSec = getVsDurationSec()
+
+        if (!targetSec.isFinite() || targetSec < 0f) return false
+        if (durationSec > 0f && targetSec >= durationSec) return false
+
+        seekVs(targetSec)
+        return true
+    }
+
     fun setVsVolume(volume: Float) {
         if (!isLoaded) return
         runCatching { nativeSetVsVolume(volume.coerceIn(0f, 1.5f)) }
