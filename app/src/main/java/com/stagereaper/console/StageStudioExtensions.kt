@@ -528,10 +528,10 @@ object StageStudioExtensions {
 
     private fun extractSpotifyIdAndType(rawUrl: String): Pair<String, String>? {
         val trimmed = rawUrl.trim()
-        Regex("^spotify:(?:user:[^:]+:)?(playlist|album):([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("^spotify:(?:user:[^:]+:)?(playlist|album|track):([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1] to it.groupValues[2]
         }
-        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(?:user/[^/]+/)?(playlist|album)/([a-zA-Z0-9]+)").find(trimmed)?.let {
+        Regex("open\\.spotify\\.com/(?:intl-[a-zA-Z-]+/)?(?:user/[^/]+/)?(playlist|album|track)/([a-zA-Z0-9]+)").find(trimmed)?.let {
             return it.groupValues[1] to it.groupValues[2]
         }
         return null
@@ -625,23 +625,14 @@ object StageStudioExtensions {
         return null
     }
 
-    private fun lookupReferenceBpmOnline(title: String, artist: String): Float? {
-        if (title.isBlank()) return null
-        val cleanTitle = title.replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ").trim()
-        val cleanArtist = artist.substringBefore(',').trim()
-        val query = if (cleanArtist.isNotBlank()) {
-            "track:\"$cleanTitle\" artist:\"$cleanArtist\""
-        } else {
-            "\"$cleanTitle\""
-        }
-
+    private fun queryDeezerBpm(query: String): Float? {
         return try {
             val encodedQ = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://api.deezer.com/search?q=$encodedQ&limit=3")
+            val url = URL("https://api.deezer.com/search?q=$encodedQ&limit=4")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 3500
+                readTimeout = 3500
                 setRequestProperty("User-Agent", "StageReaperConsole/1.0")
             }
             if (conn.responseCode != 200) {
@@ -663,6 +654,27 @@ object StageStudioExtensions {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun lookupReferenceBpmOnline(title: String, artist: String): Float? {
+        if (title.isBlank()) return null
+        val cleanTitle = title
+            .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
+            .replace(Regex("\\s-\\s.*$"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val cleanArtist = artist.substringBefore(',').trim()
+        val strictQuery = if (cleanArtist.isNotBlank()) {
+            "track:\"$cleanTitle\" artist:\"$cleanArtist\""
+        } else {
+            "\"$cleanTitle\""
+        }
+        queryDeezerBpm(strictQuery)?.let { return it }
+
+        if (cleanArtist.isNotBlank()) {
+            queryDeezerBpm("$cleanTitle $cleanArtist")?.let { return it }
+        }
+        return queryDeezerBpm(cleanTitle)
     }
 
     fun createSetlistSongsFromSpotify(
