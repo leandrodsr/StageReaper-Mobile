@@ -603,6 +603,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
     var isVsPlaying by remember { mutableStateOf(false) }
+    var isVsStartPending by remember { mutableStateOf(false) }
     var vsPosSec by remember { mutableFloatStateOf(0f) }
     var vsDurSec by remember { mutableFloatStateOf(0f) }
     var vsVolume by remember { mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f) }
@@ -902,10 +903,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
      */
     fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false) {
         if (!NativeAudioBridge.isLoaded) return
-        NativeAudioBridge.setBpm(bpm)
-        NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
 
         if (!hasStageAudio) {
+            NativeAudioBridge.setBpm(bpm)
+            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
             if (forceClickWithVs && !isMetronomePlaying) {
                 if (countInEnabled) {
                     NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
@@ -918,31 +919,61 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             return
         }
 
+        if (isVsStartPending) return
         countInJob?.cancel()
         val keepClickRunning = syncLinkEnabled || forceClickWithVs
+        isVsStartPending = true
+        countInJob = scope.launch {
+            try {
+                val map = if (keepClickRunning) {
+                    StageStudioExtensions.awaitVsBeatMapAnalysis(timeoutMs = 60_000L)
+                } else {
+                    NativeAudioBridge.getVsBeatMapAnalysis()
+                }
+                if (keepClickRunning && map == null) {
+                    statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
+                    return@launch
+                }
 
-        // Se o VS estiver parado no início (antes do primeiro ataque), salta o silêncio inicial
-        // para o Ponto Zero descoberto na Etapa 3 antes de disparar o play.
-        if (NativeAudioBridge.getVsPositionSec() <= 0.05f) {
-            NativeAudioBridge.seekVsToZeroPoint()
-            vsPosSec = NativeAudioBridge.getVsPositionSec()
-        }
+                if (map != null) {
+                    bpm = map.bpm
+                    timeSigNum = map.timeSigNumerator
+                    timeSigDen = map.timeSigDenominator
+                    if (keepClickRunning && !map.isConfidenceHigh) {
+                        statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar."
+                    }
+                }
+                NativeAudioBridge.setBpm(bpm)
+                NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
 
-        if (countInEnabled) {
-            NativeAudioBridge.startCountIn(
-                bars = 1,
-                startVsAfter = true,
-                keepClickAfter = keepClickRunning
-            )
-            countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
-            isMetronomePlaying = true
-        } else {
-            if (keepClickRunning) {
-                NativeAudioBridge.setMetronomePlaying(true)
-                isMetronomePlaying = true
+                // Sem mapa, VS-only continua disponível desde o zero; não afirma sincronia.
+                if (NativeAudioBridge.getVsPositionSec() <= 0.05f && map != null) {
+                    if (!NativeAudioBridge.seekVsToZeroPoint() && keepClickRunning) {
+                        statusToastBanner = "Metrônomo não iniciado: não foi possível posicionar no primeiro tempo do VS."
+                        return@launch
+                    }
+                    vsPosSec = NativeAudioBridge.getVsPositionSec()
+                }
+
+                if (countInEnabled) {
+                    NativeAudioBridge.startCountIn(
+                        bars = 1,
+                        startVsAfter = true,
+                        keepClickAfter = keepClickRunning
+                    )
+                    countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+                    isMetronomePlaying = true
+                } else {
+                    if (keepClickRunning) {
+                        NativeAudioBridge.setMetronomePlaying(true)
+                        isMetronomePlaying = true
+                    }
+                    NativeAudioBridge.setVsPlaying(true)
+                    isVsPlaying = true
+                }
+            } finally {
+                isVsStartPending = false
             }
-            NativeAudioBridge.setVsPlaying(true)
-            isVsPlaying = true
         }
     }
 
@@ -966,6 +997,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     fun handleToggleMetronome() {
         if (!NativeAudioBridge.isLoaded) return
+        if (isVsStartPending) {
+            countInJob?.cancel()
+            countInJob = null
+            isVsStartPending = false
+            NativeAudioBridge.setVsPlaying(false)
+            NativeAudioBridge.setMetronomePlaying(false)
+            return
+        }
         val next = !isMetronomePlaying
         countInJob?.cancel()
         countInRemaining = 0
@@ -990,6 +1029,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     fun handleToggleVsPlay() {
         if (!NativeAudioBridge.isLoaded) return
+        if (isVsStartPending) {
+            countInJob?.cancel()
+            countInJob = null
+            isVsStartPending = false
+            NativeAudioBridge.setVsPlaying(false)
+            NativeAudioBridge.setMetronomePlaying(false)
+            return
+        }
         countInJob?.cancel()
         countInRemaining = 0
         if (isVsPlaying) {
@@ -1157,7 +1204,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
 
         val threePass = if (loaded && NativeAudioBridge.isLoaded) {
-            NativeAudioBridge.getVsBeatMapAnalysis()
+            StageStudioExtensions.awaitVsBeatMapAnalysis()
         } else {
             null
         }
@@ -1201,8 +1248,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setBpm(resolvedBpm)
             NativeAudioBridge.setTimeSignature(resolvedNum, resolvedDen)
             NativeAudioBridge.setManualSubdivision(resolvedSub)
-            if (loaded) {
-                NativeAudioBridge.seekVsToZeroPoint()
+            if (loaded && threePass != null && !NativeAudioBridge.seekVsToZeroPoint()) {
+                statusToastBanner = "Aviso: mapa do VS pronto, mas não foi possível posicionar no primeiro tempo."
             }
         }
 
