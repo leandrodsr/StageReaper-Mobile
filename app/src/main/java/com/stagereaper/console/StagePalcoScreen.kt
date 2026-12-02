@@ -408,13 +408,20 @@ internal fun PalcoTab(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            SmallSquareButton("÷2") {
+                                tapTimes = emptyList()
+                                onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
+                            }
                             SmallSquareButton("-1") {
                                 tapTimes = emptyList()
                                 onChangeBpm(bpm - 1f)
                             }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
                                 Text(
                                     text = String.format(Locale.US, "%.0f", bpm),
                                     color = TextPrimary,
@@ -431,6 +438,10 @@ internal fun PalcoTab(
                             SmallSquareButton("+1") {
                                 tapTimes = emptyList()
                                 onChangeBpm(bpm + 1f)
+                            }
+                            SmallSquareButton("×2") {
+                                tapTimes = emptyList()
+                                onChangeBpm((bpm * 2f).coerceAtMost(300f))
                             }
                         }
 
@@ -564,6 +575,7 @@ internal fun PalcoTab(
                                 selectedSubdivision = localSubdivision,
                                 onSelectSubdivision = { sub ->
                                     localSubdivision = sub
+                                    runCatching { NativeAudioBridge.setManualSubdivision(sub) }
                                     onChangeClickSubdivision(sub)
                                     showSubdivisionSubmenu = false
                                 }
@@ -714,6 +726,7 @@ internal fun PalcoTab(
                         selectedSubdivision = localSubdivision,
                         onSelectSubdivision = { sub ->
                             localSubdivision = sub
+                            runCatching { NativeAudioBridge.setManualSubdivision(sub) }
                             onChangeClickSubdivision(sub)
                             showSubdivisionSubmenu = false
                         }
@@ -792,16 +805,21 @@ internal fun PalcoTab(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        SmallSquareButton("÷2") {
+                            tapTimes = emptyList()
+                            onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                         SmallSquareButton("-1") {
                             tapTimes = emptyList()
                             onChangeBpm(bpm - 1f)
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 text = String.format(Locale.US, "%.0f", bpm),
                                 color = TextPrimary,
-                                fontSize = 32.sp,
+                                fontSize = 30.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
@@ -811,14 +829,19 @@ internal fun PalcoTab(
                                 fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         SmallSquareButton("+1") {
                             tapTimes = emptyList()
                             onChangeBpm(bpm + 1f)
                         }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        SmallSquareButton("×2") {
+                            tapTimes = emptyList()
+                            onChangeBpm((bpm * 2f).coerceAtMost(300f))
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
                             onClick = {
                                 val now = System.currentTimeMillis()
@@ -831,9 +854,9 @@ internal fun PalcoTab(
                             },
                             border = BorderStroke(1.dp, AccentCyan),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                         ) {
-                            Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
 
                         Button(
@@ -843,12 +866,12 @@ internal fun PalcoTab(
                                 contentColor = Color.Black
                             ),
                             shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 text = if (isMetronomePlaying) "PARAR" else "CLICK",
                                 fontWeight = FontWeight.ExtraBold,
-                                fontSize = 13.sp
+                                fontSize = 12.sp
                             )
                         }
                     }
@@ -2692,7 +2715,7 @@ internal fun SmallSquareButton(text: String, onClick: () -> Unit) {
             color = TextPrimary,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
         )
     }
 }
