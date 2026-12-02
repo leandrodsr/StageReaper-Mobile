@@ -394,9 +394,19 @@ void AudioEngine::beatAnalysisLoop() {
             generation = mBeatAnalysisGeneration;
             forceVariable = mBeatAnalysisForceVariable;
             mBeatAnalysisPending = false;
+            mBeatAnalysisInProgress = true;
         }
         if (pcm) analyzeVsBeatMap(*pcm, channels, generation, forceVariable);
+        {
+            std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
+            mBeatAnalysisInProgress = false;
+        }
     }
+}
+
+bool AudioEngine::isVsBeatMapAnalysisBusy() const {
+    std::lock_guard<std::mutex> lock(mBeatAnalysisMutex);
+    return mBeatAnalysisPending || mBeatAnalysisInProgress;
 }
 
 std::unique_ptr<AudioEngine::BeatMap> AudioEngine::buildBeatMapFromVsMap(
