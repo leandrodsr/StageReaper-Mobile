@@ -97,6 +97,8 @@ public:
         }
         mHistPtr = 0;
         mFluxEma = 0.0f;
+        mMelodicPrevLogE = 0.0f;
+        mMelodicEma = 0.0f;
         mFluxRing.fill(0.0f);
         mRingPtr = 0;
         mRingFilled = 0;
@@ -104,11 +106,13 @@ public:
         mLastEvalHop = 0;
         mSamplesInHop = 0;
         mBandSqAccum.fill(0.0);
+        mMelodicSqAccum = 0.0;
 
-        const float clamped = std::clamp(initialBpm, 55.0f, 220.0f);
+        const float clamped = std::clamp(initialBpm, 30.0f, 300.0f);
         mLockedBpm.store(clamped, std::memory_order_relaxed);
         mIsLocked.store(false, std::memory_order_relaxed);
         mCoasting.store(false, std::memory_order_relaxed);
+        mLiveConfidence.store(0.0f, std::memory_order_relaxed);
         mCandidateBpm = 0.0f;
         mCandidateHits = 0;
         mPhaseCorrectionSamples.store(0.0, std::memory_order_relaxed);
@@ -118,10 +122,11 @@ public:
     }
 
     void forceLockBpm(float bpm) {
-        const float clamped = std::clamp(bpm, 55.0f, 220.0f);
+        const float clamped = std::clamp(bpm, 30.0f, 300.0f);
         mLockedBpm.store(clamped, std::memory_order_relaxed);
         mIsLocked.store(true, std::memory_order_relaxed);
         mCoasting.store(false, std::memory_order_relaxed);
+        mLiveConfidence.store(1.0f, std::memory_order_relaxed);
         mCandidateBpm = 0.0f;
         mCandidateHits = 0;
         mLockEpoch.fetch_add(1, std::memory_order_relaxed);
@@ -142,6 +147,10 @@ public:
         return mCoasting.load(std::memory_order_relaxed);
     }
 
+    float getLiveConfidence() const {
+        return mLiveConfidence.load(std::memory_order_relaxed);
+    }
+
     uint32_t getLockEpoch() const {
         return mLockEpoch.load(std::memory_order_relaxed);
     }
@@ -160,11 +169,13 @@ public:
             const double y1 = mBiquads[1].process(x);
             const double y2 = mBiquads[2].process(x);
             const double y3 = mBiquads[3].process(x);
+            const double ym = mMelodicBiquad.process(x);
 
             mBandSqAccum[0] += y0 * y0;
             mBandSqAccum[1] += y1 * y1;
             mBandSqAccum[2] += y2 * y2;
             mBandSqAccum[3] += y3 * y3;
+            mMelodicSqAccum += ym * ym;
             mSamplesInHop++;
             mTotalLiveSamples++;
 
@@ -172,10 +183,15 @@ public:
                 finalizeLiveHop();
                 mSamplesInHop = 0;
                 mBandSqAccum.fill(0.0);
+                mMelodicSqAccum = 0.0;
             }
         }
     }
 
+    // Analisador Offline em 3 Passadas (0% a 100% do VS):
+    // Passada 1: Varredura completa (pulando silencio inicial) combinando 4 bandas percussivas + motor melodico/suave
+    // Passada 2: Prova real de BPM cruzando histograma global multi-lag + janelas para eliminar erro 2x / 0.5x
+    // Passada 3: Formula de compasso (4/4, 3/4, 6/8, 5/4) e alinhamento exato do Tempo 1 (Downbeat / Ponto Zero)
     static VsBeatMap analyzeVsPcm(const float* interleavedData,
                                   int64_t totalFrames,
                                   int numChannels,
@@ -197,17 +213,23 @@ public:
             return result;
         }
 
+        // =====================================================================
+        // PASSADA 1: Varredura completa (0% a 100%) - Percussivo + Melodico
+        // =====================================================================
         const int hopSize = std::max(64, static_cast<int>(std::llround(sampleRate * 0.005))); // 5 ms
         const double envRate = sampleRate / static_cast<double>(hopSize);
 
         Biquad filters[4];
         setupBiquadBank(filters, sampleRate);
+        Biquad melodicFilter;
+        makeBandpass(melodicFilter, 320.0, 0.85, sampleRate);
 
         const int64_t hopCount = (totalFrames + hopSize - 1) / hopSize;
         std::array<std::vector<float>, 4> bandOnset;
         for (int b = 0; b < 4; ++b) {
             bandOnset[b].assign(static_cast<size_t>(hopCount), 0.0f);
         }
+        std::vector<float> melodicOnset(static_cast<size_t>(hopCount), 0.0f);
         std::vector<float> onset(static_cast<size_t>(hopCount), 0.0f);
         std::vector<float> anchorOnset(static_cast<size_t>(hopCount), 0.0f);
 
@@ -215,8 +237,12 @@ public:
         int hPtr = 0;
         float fluxEma = 0.0f;
         float anchorEma = 0.0f;
-        constexpr float kWeights[4] = {1.35f, 1.30f, 1.15f, 0.75f};
-        constexpr float kAnchorWeights[4] = {0.55f, 1.45f, 1.35f, 1.05f};
+        float melodicPrevLogE = 0.0f;
+        float melodicEma = 0.0f;
+
+        // Pesos calibrados para ataque transiente sem mascaramento por guitarra com drive/pratos
+        constexpr float kWeights[4] = {1.40f, 1.32f, 1.12f, 0.68f};
+        constexpr float kAnchorWeights[4] = {0.50f, 1.48f, 1.38f, 0.95f};
 
         int64_t firstAudibleHop = -1;
         int64_t lastAudibleHop = hopCount - 1;
@@ -228,6 +254,7 @@ public:
             if (len <= 0) break;
 
             double sq[4] = {0.0, 0.0, 0.0, 0.0};
+            double melodicSq = 0.0;
             double totalSq = 0.0;
             for (int64_t f = s0; f < s1; ++f) {
                 double m = 0.0;
@@ -242,15 +269,17 @@ public:
                     const double y = filters[b].process(m);
                     sq[b] += y * y;
                 }
+                const double ym = melodicFilter.process(m);
+                melodicSq += ym * ym;
             }
 
             const float rmsAll = static_cast<float>(std::sqrt(totalSq / static_cast<double>(len)));
-            if (rmsAll > 0.0025f) {
+            if (rmsAll > 0.0022f) {
                 if (firstAudibleHop < 0) firstAudibleHop = h;
                 lastAudibleHop = h;
             }
 
-            float flux = 0.0f;
+            float percFlux = 0.0f;
             float anchorFlux = 0.0f;
             for (int b = 0; b < 4; ++b) {
                 const float rms = static_cast<float>(std::sqrt(sq[b] / static_cast<double>(len)));
@@ -265,18 +294,34 @@ public:
 
                 const float rise = std::max(0.0f, logE - min7);
                 const float slope = std::max(0.0f, logE - prevE);
-                const float bVal = 0.60f * rise + 0.40f * slope;
+                // Prioriza derivada rapida do transiente (slope) para cravar a cabeca do ataque
+                const float bVal = 0.52f * rise + 0.48f * slope;
 
                 bandOnset[b][static_cast<size_t>(h)] = bVal;
-                flux += kWeights[b] * bVal;
+                percFlux += kWeights[b] * bVal;
                 anchorFlux += kAnchorWeights[b] * bVal;
             }
             hPtr = (hPtr + 1) % 8;
 
-            fluxEma = 0.92f * fluxEma + 0.08f * flux;
+            // Motor Melodico/Suave: detecta trocas de acorde/dedilhado/voz quando percussao esta ausente
+            const float melRms = static_cast<float>(std::sqrt(melodicSq / static_cast<double>(len)));
+            const float melLogE = std::log1p(22.0f * melRms);
+            const float melDelta = std::abs(melLogE - melodicPrevLogE);
+            melodicPrevLogE = melLogE;
+            melodicEma = 0.90f * melodicEma + 0.10f * melLogE;
+            const float melFlux = (melLogE > melodicEma * 0.85f)
+                ? std::max(0.0f, melDelta - 0.12f * melodicEma)
+                : 0.0f;
+            melodicOnset[static_cast<size_t>(h)] = melFlux;
+
+            fluxEma = 0.92f * fluxEma + 0.08f * percFlux;
             anchorEma = 0.92f * anchorEma + 0.08f * anchorFlux;
-            onset[static_cast<size_t>(h)] = std::max(0.0f, flux - 0.85f * fluxEma);
-            anchorOnset[static_cast<size_t>(h)] = std::max(0.0f, anchorFlux - 0.85f * anchorEma);
+            const float cleanPerc = std::max(0.0f, percFlux - 0.85f * fluxEma);
+            const float cleanAnchor = std::max(0.0f, anchorFlux - 0.85f * anchorEma);
+
+            // Combina ataque percussivo com suporte melodico em intros limpas/voz
+            onset[static_cast<size_t>(h)] = std::max(cleanPerc, 0.68f * cleanPerc + 0.55f * melFlux);
+            anchorOnset[static_cast<size_t>(h)] = std::max(cleanAnchor, 0.65f * cleanAnchor + 0.50f * melFlux);
         }
 
         float maxOnset = 0.0f;
@@ -293,16 +338,22 @@ public:
             }
         }
 
-        const int minLag = static_cast<int>(std::floor(envRate * 60.0 / 205.0));
-        const int maxLag = static_cast<int>(std::ceil(envRate * 60.0 / 60.0));
+        // =====================================================================
+        // PASSADA 2: Prova Real de BPM (Anti-Dobro / Anti-Metade 2x vs 0.5x)
+        // =====================================================================
+        const int minLag = static_cast<int>(std::floor(envRate * 60.0 / 210.0));
+        const int maxLag = static_cast<int>(std::ceil(envRate * 60.0 / 56.0));
         const int winHops = static_cast<int>(3.6 * envRate);
         const int stepHops = static_cast<int>(1.0 * envRate);
 
-        std::vector<float> windowPeriods;
-        windowPeriods.reserve(static_cast<size_t>(hopCount / std::max(1, stepHops)) + 2);
+        const int64_t scanStartHop = (firstAudibleHop >= 0) ? firstAudibleHop : 0;
+        const int64_t scanEndHop = std::max<int64_t>(scanStartHop + 1, lastAudibleHop + 1);
 
-        for (int64_t start = 0; start < hopCount; start += stepHops) {
-            const int64_t end = std::min<int64_t>(hopCount, start + winHops);
+        std::vector<float> windowPeriods;
+        windowPeriods.reserve(static_cast<size_t>((scanEndHop - scanStartHop) / std::max(1, stepHops)) + 2);
+
+        for (int64_t start = scanStartHop; start < scanEndHop; start += stepHops) {
+            const int64_t end = std::min<int64_t>(scanEndHop, start + winHops);
             const int segLen = static_cast<int>(end - start);
             if (segLen < static_cast<int>(2.2 * envRate)) continue;
 
@@ -321,27 +372,42 @@ public:
 
         if (windowPeriods.empty()) return result;
 
+        // Agrupa candidatos por oitava ritmica e aplica prova real de energia de pulso vs subdivisao
         std::vector<float> normalizedWinPeriods;
         normalizedWinPeriods.reserve(windowPeriods.size());
         for (float wp : windowPeriods) {
             float p = wp;
             float bpmEst = static_cast<float>(60.0 * envRate / static_cast<double>(p));
-            while (bpmEst > 158.0f && p * 2.0f <= static_cast<float>(maxLag)) {
+            while (bpmEst > 162.0f && p * 2.0f <= static_cast<float>(maxLag)) {
                 p *= 2.0f;
                 bpmEst *= 0.5f;
             }
-            while (bpmEst < 68.0f && p * 0.5f >= static_cast<float>(minLag)) {
+            while (bpmEst < 66.0f && p * 0.5f >= static_cast<float>(minLag)) {
                 p *= 0.5f;
                 bpmEst *= 2.0f;
             }
             normalizedWinPeriods.push_back(p);
         }
         std::sort(normalizedWinPeriods.begin(), normalizedWinPeriods.end());
-        const float anchorMedianP = normalizedWinPeriods[normalizedWinPeriods.size() / 2];
+        float baseCandidateP = normalizedWinPeriods[normalizedWinPeriods.size() / 2];
+
+        // Prova real global: compara o periodo candidato P contra P/2 (dobro BPM) e 2*P (metade BPM)
+        // avaliando se os pontos intermediarios tem energia de ataque real ou apenas subdivisao/silencio
+        baseCandidateP = resolveOctaveAmbiguityGlobal(
+            onset,
+            bandOnset[0],
+            bandOnset[1],
+            scanStartHop,
+            scanEndHop,
+            baseCandidateP,
+            static_cast<float>(minLag),
+            static_cast<float>(maxLag),
+            envRate
+        );
 
         std::vector<float> foldedWinPeriods = windowPeriods;
         for (float& wp : foldedWinPeriods) {
-            const float ratio = wp / anchorMedianP;
+            const float ratio = wp / baseCandidateP;
             if (ratio >= 0.46f && ratio <= 0.54f) {
                 wp *= 2.0f;
             } else if (ratio >= 1.86f && ratio <= 2.14f) {
@@ -357,8 +423,8 @@ public:
             float candP = 0.0f;
             int candHits = 0;
 
-            for (int64_t start = 0; start < hopCount; start += stepHops) {
-                const int64_t end = std::min<int64_t>(hopCount, start + winHops);
+            for (int64_t start = scanStartHop; start < scanEndHop; start += stepHops) {
+                const int64_t end = std::min<int64_t>(scanEndHop, start + winHops);
                 const int segLen = static_cast<int>(end - start);
                 if (segLen < static_cast<int>(2.2 * envRate)) continue;
 
@@ -397,19 +463,20 @@ public:
 
                 const int64_t fillEnd = std::min<int64_t>(hopCount, start + stepHops);
                 std::fill(localPeriods.begin() + start, localPeriods.begin() + fillEnd, lockedP);
-                if (end == hopCount) {
+                if (end == scanEndHop) {
                     std::fill(localPeriods.begin() + start, localPeriods.end(), lockedP);
                 }
             }
         }
 
+        // Programacao Dinamica (Viterbi) para rastrear a sequencia de batidas
         std::vector<float> cumScore = onset;
         std::vector<int> backlink(static_cast<size_t>(hopCount), -1);
-        const float kTightness = forceVariableMap ? 48.0f : 76.0f;
+        const float kTightness = forceVariableMap ? 48.0f : 78.0f;
         const float minScale = forceVariableMap ? 0.80f : 0.88f;
         const float maxScale = forceVariableMap ? 1.22f : 1.14f;
 
-        for (int h = minLag; h < static_cast<int>(hopCount); ++h) {
+        for (int h = std::max(minLag, static_cast<int>(scanStartHop)); h < static_cast<int>(hopCount); ++h) {
             const float p = localPeriods[static_cast<size_t>(h)];
             const int sMin = std::max(0, h - static_cast<int>(std::lround(p * maxScale)));
             const int sMax = std::max(0, h - static_cast<int>(std::lround(p * minScale)));
@@ -460,6 +527,7 @@ public:
 
         if (beatHops.size() < 4) return result;
 
+        // Refinamento sub-hop para o pe exato do transiente (inicio do ataque)
         std::vector<int64_t> rawBeatSamples;
         rawBeatSamples.reserve(beatHops.size());
         for (int bh : beatHops) {
@@ -493,7 +561,6 @@ public:
 
         std::vector<double> dtList;
         dtList.reserve(rawBeatSamples.size());
-
         for (size_t i = 0; i + 1 < rawBeatSamples.size(); ++i) {
             const double dtSec = static_cast<double>(rawBeatSamples[i + 1] - rawBeatSamples[i]) / sampleRate;
             if (dtSec > 0.20 && dtSec < 1.50) {
@@ -545,7 +612,7 @@ public:
                 firstBeat += exactPeriodSamples;
             }
             const double minAudibleSample = (firstAudibleHop >= 0)
-                ? std::max(0.0, static_cast<double>(firstAudibleHop * hopSize) - (0.06 * sampleRate))
+                ? std::max(0.0, static_cast<double>(firstAudibleHop * hopSize) - (0.04 * sampleRate))
                 : 0.0;
             while ((firstBeat - exactPeriodSamples) >= minAudibleSample) {
                 firstBeat -= exactPeriodSamples;
@@ -595,6 +662,9 @@ public:
             result.localBpms.back() = result.localBpms[nBeats - 2];
         }
 
+        // =====================================================================
+        // PASSADA 3: Formula de Compasso (4/4, 3/4, 6/8) e Ponto Zero (Downbeat)
+        // =====================================================================
         const float beatContrast = computeBeatContrast(onset, beatHops);
         const bool regularEnough = (outlierRatio <= 0.14f) && (regularityScore >= 0.58f);
         result.rhythmicConfidenceHigh = (beatContrast >= 0.14f) && regularEnough;
@@ -653,10 +723,12 @@ public:
             const float midPk = std::max(localWindowPeak(bandOnset[1], h, 3),
                                          localWindowPeak(bandOnset[2], h, 3));
             const float highPk = localWindowPeak(bandOnset[3], h, 3);
+            const float melPk = localWindowPeak(melodicOnset, h, 3);
             const float totPk = localWindowPeak(onset, h, 3);
 
-            beatWeights[i] = 1.35f * lowPk + 1.25f * midPk + 0.65f * highPk + 0.85f * totPk;
-            downbeatBias[i] = 1.55f * lowPk + 0.65f * totPk - 0.35f * midPk;
+            beatWeights[i] = 1.35f * lowPk + 1.25f * midPk + 0.65f * highPk + 0.55f * melPk + 0.85f * totPk;
+            // Tempo 1 tem forte energia de grave + mudanca harmonica (melodic) e menos caixa pura (backbeat no 2 e 4)
+            downbeatBias[i] = 1.60f * lowPk + 0.75f * melPk + 0.65f * totPk - 0.40f * midPk;
         }
 
         MeterSpec activeMeter = estimateLocalMeter(
@@ -667,20 +739,58 @@ public:
             std::min<size_t>(nBeats, 32)
         );
 
-        result.barNumbers.resize(nBeats, 1);
-        result.beatInBars.resize(nBeats, 1);
-        result.timeSigNumerators.resize(nBeats, activeMeter.num);
-        result.timeSigDenominators.resize(nBeats, activeMeter.den);
+        // Descobre a fase exata do Tempo 1 (Downbeat offset 0..groupSize-1) dentro do compasso
+        // e avanca o Ponto Zero (firstBeatSample) para o primeiro Tempo 1 real da musica
+        const int initialGroupSize = (activeMeter.den == 8 && activeMeter.num == 6) ? 2 : activeMeter.num;
+        const size_t downbeatPhaseOffset = findBestDownbeatPhaseOffset(
+            downbeatBias,
+            beatWeights,
+            initialGroupSize,
+            std::min<size_t>(nBeats, 48)
+        );
+
+        if (downbeatPhaseOffset > 0 && downbeatPhaseOffset < nBeats) {
+            result.beatSamples.erase(
+                result.beatSamples.begin(),
+                result.beatSamples.begin() + static_cast<std::ptrdiff_t>(downbeatPhaseOffset)
+            );
+            result.localBpms.erase(
+                result.localBpms.begin(),
+                result.localBpms.begin() + static_cast<std::ptrdiff_t>(downbeatPhaseOffset)
+            );
+            rawSubdivs.erase(
+                rawSubdivs.begin(),
+                rawSubdivs.begin() + static_cast<std::ptrdiff_t>(downbeatPhaseOffset)
+            );
+            beatWeights.erase(
+                beatWeights.begin(),
+                beatWeights.begin() + static_cast<std::ptrdiff_t>(downbeatPhaseOffset)
+            );
+            downbeatBias.erase(
+                downbeatBias.begin(),
+                downbeatBias.begin() + static_cast<std::ptrdiff_t>(downbeatPhaseOffset)
+            );
+            result.firstBeatSample = result.beatSamples.front();
+        }
+
+        const size_t alignedBeats = result.beatSamples.size();
+        if (alignedBeats < 4) return result;
+
+        result.localSubdivisions.assign(alignedBeats, 1);
+        result.barNumbers.resize(alignedBeats, 1);
+        result.beatInBars.resize(alignedBeats, 1);
+        result.timeSigNumerators.resize(alignedBeats, activeMeter.num);
+        result.timeSigDenominators.resize(alignedBeats, activeMeter.den);
 
         int currentBar = 1;
         int beatCounterInBar = 1;
         MeterSpec pendingMeter = activeMeter;
         int consecutiveConfirmBars = 0;
 
-        for (size_t i = 0; i < nBeats; ++i) {
+        for (size_t i = 0; i < alignedBeats; ++i) {
             const int requiredConfirmBars = forceVariableMap ? 2 : 4;
-            if (beatCounterInBar == 1 && i >= 8 && (i + 8) < nBeats) {
-                const size_t lookahead = std::min<size_t>(nBeats, i + 12);
+            if (beatCounterInBar == 1 && i >= 8 && (i + 8) < alignedBeats) {
+                const size_t lookahead = std::min<size_t>(alignedBeats, i + 12);
                 const MeterSpec candMeter = estimateLocalMeter(
                     beatWeights,
                     downbeatBias,
@@ -889,6 +999,145 @@ private:
 
     void initFilters() {
         setupBiquadBank(mBiquads, kSampleRate);
+        makeBandpass(mMelodicBiquad, 320.0, 0.85, kSampleRate);
+    }
+
+    // Prova real global anti-dobro / anti-metade (ex: 75 BPM vs 150 BPM)
+    static float resolveOctaveAmbiguityGlobal(const std::vector<float>& onset,
+                                              const std::vector<float>& lowOnset,
+                                              const std::vector<float>& midOnset,
+                                              int64_t startHop,
+                                              int64_t endHop,
+                                              float candPeriodHops,
+                                              float minLag,
+                                              float maxLag,
+                                              double envRate) {
+        const int64_t len = endHop - startHop;
+        if (len < static_cast<int64_t>(3.0 * envRate)) return candPeriodHops;
+
+        auto scorePulsePeriod = [&](float periodHops) -> double {
+            const int p = static_cast<int>(std::lround(periodHops));
+            if (p < static_cast<int>(minLag) || p > static_cast<int>(maxLag)) return -1e9;
+
+            double bestPhaseScore = -1e9;
+            const int phaseSteps = std::min(p, 24);
+            const int step = std::max(1, p / phaseSteps);
+
+            for (int ph = 0; ph < p; ph += step) {
+                double onPulseSum = 0.0;
+                double halfPulseSum = 0.0;
+                double quarterPulseSum = 0.0;
+                int count = 0;
+
+                for (int64_t pos = startHop + ph; pos + p < endHop; pos += p) {
+                    const int idx0 = static_cast<int>(pos);
+                    const int idxHalf = static_cast<int>(pos + p / 2);
+                    const int idxQ1 = static_cast<int>(pos + p / 4);
+                    const int idxQ3 = static_cast<int>(pos + (3 * p) / 4);
+
+                    const float onE = localWindowPeak(onset, idx0, 2) + 0.55f * localWindowPeak(lowOnset, idx0, 2);
+                    const float halfE = localWindowPeak(onset, idxHalf, 2) + 0.45f * localWindowPeak(midOnset, idxHalf, 2);
+                    const float qE = 0.5f * (localWindowPeak(onset, idxQ1, 1) + localWindowPeak(onset, idxQ3, 1));
+
+                    onPulseSum += static_cast<double>(onE);
+                    halfPulseSum += static_cast<double>(halfE);
+                    quarterPulseSum += static_cast<double>(qE);
+                    count++;
+                }
+
+                if (count > 2) {
+                    const double meanOn = onPulseSum / static_cast<double>(count);
+                    const double meanHalf = halfPulseSum / static_cast<double>(count);
+                    const double meanQ = quarterPulseSum / static_cast<double>(count);
+                    // Penaliza periodos curtos demais onde a subdivisao (meio-tempo) tem quase a mesma forca do pulso
+                    const double contrast = meanOn - 0.55 * meanHalf - 0.35 * meanQ;
+                    const float bpm = static_cast<float>(60.0 * envRate / static_cast<double>(periodHops));
+                    const float z = (bpm - 118.0f) / 38.0f;
+                    const double tempoPrior = 0.82 + 0.18 * std::exp(-0.5 * static_cast<double>(z * z));
+                    const double total = (meanOn + 0.85 * contrast) * tempoPrior;
+                    if (total > bestPhaseScore) {
+                        bestPhaseScore = total;
+                    }
+                }
+            }
+            return bestPhaseScore;
+        };
+
+        float bestP = candPeriodHops;
+        double bestScore = scorePulsePeriod(candPeriodHops);
+
+        const float halfP = candPeriodHops * 0.5f;
+        if (halfP >= minLag) {
+            const float halfBpm = static_cast<float>(60.0 * envRate / static_cast<double>(halfP));
+            if (halfBpm <= 195.0f) {
+                const double halfScore = scorePulsePeriod(halfP);
+                if (halfScore > bestScore * 1.07) {
+                    bestScore = halfScore;
+                    bestP = halfP;
+                }
+            }
+        }
+
+        const float doubleP = candPeriodHops * 2.0f;
+        if (doubleP <= maxLag) {
+            const float doubleBpm = static_cast<float>(60.0 * envRate / static_cast<double>(doubleP));
+            if (doubleBpm >= 62.0f) {
+                const double doubleScore = scorePulsePeriod(doubleP);
+                if (doubleScore > bestScore * 1.05) {
+                    bestScore = doubleScore;
+                    bestP = doubleP;
+                }
+            }
+        }
+
+        return bestP;
+    }
+
+    // Descobre qual batida (0..groupSize-1) concentra o acento natural de Tempo 1 (Downbeat)
+    static size_t findBestDownbeatPhaseOffset(const std::vector<float>& downbeatBias,
+                                               const std::vector<float>& beatWeights,
+                                               int groupSize,
+                                               size_t inspectBeats) {
+        if (groupSize <= 1 || inspectBeats < static_cast<size_t>(groupSize * 2) ||
+            inspectBeats > downbeatBias.size()) {
+            return 0;
+        }
+
+        size_t bestOffset = 0;
+        double bestScore = -1e18;
+
+        for (int offset = 0; offset < groupSize; ++offset) {
+            double downSum = 0.0;
+            double otherSum = 0.0;
+            int downCount = 0;
+            int otherCount = 0;
+
+            for (size_t i = static_cast<size_t>(offset); i < inspectBeats; ++i) {
+                const int posInBar = static_cast<int>((i - static_cast<size_t>(offset)) % static_cast<size_t>(groupSize));
+                const double scoreVal = static_cast<double>(downbeatBias[i]) + 0.35 * static_cast<double>(beatWeights[i]);
+                if (posInBar == 0) {
+                    downSum += scoreVal;
+                    downCount++;
+                } else {
+                    otherSum += scoreVal;
+                    otherCount++;
+                }
+            }
+
+            if (downCount > 0 && otherCount > 0) {
+                const double meanDown = downSum / static_cast<double>(downCount);
+                const double meanOther = otherSum / static_cast<double>(otherCount);
+                // Pequeno bonus para offset 0 quando os acentos sao equivalentes (inicio natural da faixa)
+                const double startBonus = (offset == 0) ? 0.03 : 0.0;
+                const double total = (meanDown - 0.65 * meanOther) + startBonus;
+                if (total > bestScore) {
+                    bestScore = total;
+                    bestOffset = static_cast<size_t>(offset);
+                }
+            }
+        }
+
+        return bestOffset;
     }
 
     static bool hasDoublePedalBurst(const float* lowSeg, int len, double envRate) {
@@ -1192,8 +1441,8 @@ private:
     }
 
     void finalizeLiveHop() noexcept {
-        constexpr float kWeights[4] = {1.35f, 1.30f, 1.15f, 0.75f};
-        float flux = 0.0f;
+        constexpr float kWeights[4] = {1.40f, 1.32f, 1.12f, 0.68f};
+        float percFlux = 0.0f;
 
         for (int b = 0; b < 4; ++b) {
             const float rms = static_cast<float>(std::sqrt(mBandSqAccum[b] / static_cast<double>(kHopSize)));
@@ -1208,19 +1457,29 @@ private:
 
             const float rise = std::max(0.0f, logE - min7);
             const float slope = std::max(0.0f, logE - prevE);
-            flux += kWeights[b] * (0.60f * rise + 0.40f * slope);
+            percFlux += kWeights[b] * (0.52f * rise + 0.48f * slope);
         }
         mHistPtr = (mHistPtr + 1) % 8;
 
-        mFluxEma = 0.92f * mFluxEma + 0.08f * flux;
-        const float cleanF = std::max(0.0f, flux - 0.85f * mFluxEma);
+        const float melRms = static_cast<float>(std::sqrt(mMelodicSqAccum / static_cast<double>(kHopSize)));
+        const float melLogE = std::log1p(22.0f * melRms);
+        const float melDelta = std::abs(melLogE - mMelodicPrevLogE);
+        mMelodicPrevLogE = melLogE;
+        mMelodicEma = 0.90f * mMelodicEma + 0.10f * melLogE;
+        const float melFlux = (melLogE > mMelodicEma * 0.85f)
+            ? std::max(0.0f, melDelta - 0.12f * mMelodicEma)
+            : 0.0f;
+
+        mFluxEma = 0.92f * mFluxEma + 0.08f * percFlux;
+        const float cleanPerc = std::max(0.0f, percFlux - 0.85f * mFluxEma);
+        const float cleanF = std::max(cleanPerc, 0.68f * cleanPerc + 0.55f * melFlux);
 
         mFluxRing[mRingPtr] = cleanF;
         mRingPtr = (mRingPtr + 1) % kRingHops;
         mRingFilled = std::min(kRingHops, mRingFilled + 1);
         mHopCounter++;
 
-        if (mIsLocked.load(std::memory_order_relaxed) && cleanF > 0.35f && mBeatPeriodSamples > 0) {
+        if (mIsLocked.load(std::memory_order_relaxed) && cleanF > 0.30f && mBeatPeriodSamples > 0) {
             if (mExpectedBeatSample == 0) {
                 mExpectedBeatSample = mTotalLiveSamples;
             } else {
@@ -1228,11 +1487,14 @@ private:
                     mExpectedBeatSample += mBeatPeriodSamples;
                 }
                 const int64_t errSamples = mTotalLiveSamples - mExpectedBeatSample;
-                const double sigmaSamples = 0.09 * static_cast<double>(mBeatPeriodSamples);
+                const double sigmaSamples = 0.11 * static_cast<double>(mBeatPeriodSamples);
                 const double gauss = std::exp(-0.5 * (errSamples * errSamples) / (sigmaSamples * sigmaSamples));
 
-                if (gauss > 0.35 && std::abs(errSamples) > 192) {
-                    const double step = 0.18 * gauss * static_cast<double>(errSamples);
+                const float conf = mLiveConfidence.load(std::memory_order_relaxed);
+                const double pullGain = (conf >= 0.65f) ? 0.28 : 0.16;
+
+                if (gauss > 0.30 && std::abs(errSamples) > 144) {
+                    const double step = pullGain * gauss * static_cast<double>(errSamples);
                     mExpectedBeatSample += static_cast<int64_t>(std::llround(step));
                     const double prevCorr = mPhaseCorrectionSamples.load(std::memory_order_relaxed);
                     mPhaseCorrectionSamples.store(prevCorr + step, std::memory_order_relaxed);
@@ -1253,12 +1515,14 @@ private:
                 std::copy(mFluxRing.begin(), mFluxRing.begin() + mRingPtr, contiguous.begin() + (kRingHops - mRingPtr));
             }
 
-            const int minLag = static_cast<int>(std::floor(kEnvRate * 60.0 / 205.0));
-            const int maxLag = static_cast<int>(std::ceil(kEnvRate * 60.0 / 60.0));
+            const int minLag = static_cast<int>(std::floor(kEnvRate * 60.0 / 210.0));
+            const int maxLag = static_cast<int>(std::ceil(kEnvRate * 60.0 / 56.0));
             const float estPeriod = estimateWindowPeriod(contiguous.data(), n, minLag, maxLag, kEnvRate);
 
             if (estPeriod <= 0.0f) {
                 mCoasting.store(true, std::memory_order_relaxed);
+                const float curConf = mLiveConfidence.load(std::memory_order_relaxed);
+                mLiveConfidence.store(std::max(0.0f, curConf * 0.85f), std::memory_order_relaxed);
                 return;
             }
             mCoasting.store(false, std::memory_order_relaxed);
@@ -1267,6 +1531,7 @@ private:
             if (!mIsLocked.load(std::memory_order_relaxed)) {
                 mLockedBpm.store(estBpm, std::memory_order_relaxed);
                 mIsLocked.store(true, std::memory_order_relaxed);
+                mLiveConfidence.store(0.55f, std::memory_order_relaxed);
                 mLockEpoch.fetch_add(1, std::memory_order_relaxed);
                 mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / estBpm) * kSampleRate));
                 mExpectedBeatSample = mTotalLiveSamples;
@@ -1284,6 +1549,8 @@ private:
                     const float updated = 0.88f * curLocked + 0.12f * estBpm;
                     mLockedBpm.store(updated, std::memory_order_relaxed);
                     mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / updated) * kSampleRate));
+                    const float curConf = mLiveConfidence.load(std::memory_order_relaxed);
+                    mLiveConfidence.store(std::min(1.0f, curConf + 0.12f), std::memory_order_relaxed);
                     mCandidateHits = 0;
                 } else {
                     if (mCandidateBpm > 0.0f && std::abs(estBpm - mCandidateBpm) / mCandidateBpm <= 0.035f) {
@@ -1297,6 +1564,7 @@ private:
                         mLockedBpm.store(mCandidateBpm, std::memory_order_relaxed);
                         mBeatPeriodSamples = static_cast<int64_t>(std::llround((60.0 / mCandidateBpm) * kSampleRate));
                         mCandidateHits = 0;
+                        mLiveConfidence.store(0.65f, std::memory_order_relaxed);
                         mLockEpoch.fetch_add(1, std::memory_order_relaxed);
                         mExpectedBeatSample = mTotalLiveSamples;
                     }
@@ -1306,9 +1574,12 @@ private:
     }
 
     Biquad mBiquads[4];
+    Biquad mMelodicBiquad;
     std::array<std::array<float, 8>, 4> mBandHistory{};
     int mHistPtr = 0;
     float mFluxEma = 0.0f;
+    float mMelodicPrevLogE = 0.0f;
+    float mMelodicEma = 0.0f;
 
     std::array<float, kRingHops> mFluxRing{};
     int mRingPtr = 0;
@@ -1317,10 +1588,12 @@ private:
     int64_t mLastEvalHop = 0;
     int mSamplesInHop = 0;
     std::array<double, 4> mBandSqAccum{};
+    double mMelodicSqAccum = 0.0;
 
     std::atomic<float> mLockedBpm{120.0f};
     std::atomic<bool> mIsLocked{false};
     std::atomic<bool> mCoasting{false};
+    std::atomic<float> mLiveConfidence{0.0f};
     std::atomic<uint32_t> mLockEpoch{0};
     float mCandidateBpm = 0.0f;
     int mCandidateHits = 0;
