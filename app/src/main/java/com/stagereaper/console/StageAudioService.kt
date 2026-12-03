@@ -26,13 +26,24 @@ data class StageTransportSnapshot(
     val recordingElapsedSec: Int = 0,
     val inputActive: Boolean = false,
     val positionMs: Long = 0L,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    /** Velocidade real do VS (Etapa 3): a tela de bloqueio extrapola a posição com ela. */
+    val playbackSpeed: Float = 1.0f,
+    /** Count-In em andamento: seek externo é ignorado para não desalinhar a entrada do VS. */
+    val isCountingIn: Boolean = false
 )
 
 class StageAudioService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSessionCompat? = null
+    private val cachedArt by lazy {
+        try {
+            BitmapFactory.decodeResource(resources, R.drawable.ic_stagereaper)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -47,24 +58,35 @@ class StageAudioService : Service() {
 
         mediaSession = MediaSessionCompat(this, "StageReaperSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
+                // Play/Pause do fone, relógio ou tela de bloqueio são IDEMPOTENTES: um "Play" nunca pausa
+                // o palco e um "Pause" nunca dispara VS/Click. Durante a gravação não mexem no transporte
+                // (parar a gravação é só pelo Stop / "Parar e Salvar").
                 override fun onPlay() {
+                    val snap = currentSnapshot
+                    if (snap.isRecording || snap.isPlaying) return
                     onSystemPlayPause?.invoke()
                 }
 
                 override fun onPause() {
+                    val snap = currentSnapshot
+                    if (snap.isRecording || !snap.isPlaying) return
                     onSystemPlayPause?.invoke()
                 }
 
                 override fun onStop() {
-                    if (currentSnapshot.isRecording) {
+                    val snap = currentSnapshot
+                    if (snap.isRecording) {
                         onSystemStopRecording?.invoke()
-                    } else {
+                    } else if (snap.isPlaying) {
                         onSystemPlayPause?.invoke()
                     }
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    onSystemSeekTo?.invoke(pos)
+                    val snap = currentSnapshot
+                    // Seek externo no meio da gravação ou do Count-In desalinharia VS, Click e o arquivo gravado.
+                    if (snap.isRecording || snap.isCountingIn) return
+                    onSystemSeekTo?.invoke(pos.coerceAtLeast(0L))
                 }
             })
             isActive = true
@@ -127,11 +149,7 @@ class StageAudioService : Service() {
 
     private fun updateMediaSession(snap: StageTransportSnapshot) {
         val session = mediaSession ?: return
-        val art = try {
-            BitmapFactory.decodeResource(resources, R.drawable.ic_stagereaper)
-        } catch (_: Exception) {
-            null
-        }
+        val art = cachedArt
 
         val displayTitle = if (snap.isRecording) {
             "● REC NO AR (${StageStudioExtensions.formatDuration(snap.recordingElapsedSec.toFloat())})"
@@ -156,15 +174,27 @@ class StageAudioService : Service() {
             else -> PlaybackStateCompat.STATE_PAUSED
         }
 
-        val actions = PlaybackStateCompat.ACTION_PLAY or
+        val baseActions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
                 PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_STOP or
-                PlaybackStateCompat.ACTION_SEEK_TO
+                PlaybackStateCompat.ACTION_STOP
+        // Sem barra de seek na tela de bloqueio enquanto grava ou conta o Count-In.
+        val actions = if (snap.isRecording || snap.isCountingIn || snap.durationMs <= 0L) {
+            baseActions
+        } else {
+            baseActions or PlaybackStateCompat.ACTION_SEEK_TO
+        }
+        val speed = if (stateCode == PlaybackStateCompat.STATE_PLAYING && !snap.isRecording) {
+            snap.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1.0f
+        } else if (stateCode == PlaybackStateCompat.STATE_PLAYING) {
+            1.0f
+        } else {
+            0f
+        }
 
         val playbackState = PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(stateCode, snap.positionMs.coerceAtLeast(0L), 1.0f)
+            .setState(stateCode, snap.positionMs.coerceAtLeast(0L), speed)
             .build()
 
         session.setPlaybackState(playbackState)

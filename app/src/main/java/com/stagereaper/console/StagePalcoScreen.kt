@@ -16,6 +16,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -294,7 +299,12 @@ internal fun PalcoTab(
     clickSubdivision: Int = 1,
     autoSyncBandMode: Int = 0,
     onChangeClickSubdivision: (Int) -> Unit = {},
-    onChangeAutoSyncBandMode: (Int) -> Unit = {}
+    onChangeAutoSyncBandMode: (Int) -> Unit = {},
+    // Etapa 3: revisão do mapa do VS (candidatos de BPM + Tempo 1). Opcionais para não quebrar chamadas antigas.
+    beatMapReview: BeatMapReviewUiState? = null,
+    onSelectBeatMapCandidate: (BeatMapTempoCandidate) -> Unit = {},
+    onSaveBeatMapDownbeat: (Long) -> Unit = {},
+    onResetBeatMapToAuto: () -> Unit = {}
 ) {
     var tapTimes by remember { mutableStateOf(listOf<Long>()) }
     var karaokeMode by remember { mutableStateOf(true) }
@@ -312,6 +322,7 @@ internal fun PalcoTab(
 
     var showVsManagerSubmenu by remember { mutableStateOf(false) }
     var showVsOptionsSubmenu by remember { mutableStateOf(false) }
+    var showBeatMapPanel by remember { mutableStateOf(false) }
     var renamingVsId by remember { mutableStateOf<String?>(null) }
     var renameVsDraft by remember { mutableStateOf("") }
     var linkingVsId by remember { mutableStateOf<String?>(null) }
@@ -1169,6 +1180,18 @@ internal fun PalcoTab(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            if (activeVsTrack != null && beatMapReview != null && beatMapReview.needsAttention && !showBeatMapPanel) {
+                BeatMapAttentionStrip(
+                    review = beatMapReview,
+                    onOpenReview = {
+                        showBeatMapPanel = true
+                        showVsOptionsSubmenu = false
+                        showVsManagerSubmenu = false
+                    }
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+
             Slider(
                 value = if (vsDurSec > 0f) vsPosSec.coerceIn(0f, vsDurSec) else 0f,
                 onValueChange = { if (vsDurSec > 0f) onSeekVs(it) },
@@ -1250,7 +1273,40 @@ internal fun PalcoTab(
                     onClick = {
                         showVsOptionsSubmenu = !showVsOptionsSubmenu
                         showVsManagerSubmenu = false
+                        showBeatMapPanel = false
                     }
+                )
+
+                if (activeVsTrack != null) {
+                    SubmenuPill(
+                        text = when {
+                            beatMapReview == null || !beatMapReview.hasMap -> "Mapa: analisando"
+                            beatMapReview.needsAttention -> "Mapa ⚠"
+                            beatMapReview.isManualActive -> "Mapa: revisado"
+                            else -> "Mapa: auto"
+                        },
+                        active = showBeatMapPanel,
+                        activeColor = if (beatMapReview?.needsAttention == true) AccentAmber else AccentGreen,
+                        showArrow = true,
+                        onClick = {
+                            showBeatMapPanel = !showBeatMapPanel
+                            showVsOptionsSubmenu = false
+                            showVsManagerSubmenu = false
+                        }
+                    )
+                }
+            }
+
+            if (showBeatMapPanel && activeVsTrack != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                BeatMapReviewPanel(
+                    review = beatMapReview,
+                    vsPosSec = vsPosSec,
+                    vsDurSec = vsDurSec,
+                    onSelectCandidate = onSelectBeatMapCandidate,
+                    onSaveDownbeat = onSaveBeatMapDownbeat,
+                    onResetToAuto = onResetBeatMapToAuto,
+                    onSeekVs = onSeekVs
                 )
             }
 
@@ -2771,4 +2827,470 @@ internal fun StageTextField(
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
     )
+}
+
+// ============================================================================
+// ETAPA 3: REVISÃO DO MAPA DO VS (CANDIDATOS DE BPM + LINHA DO TEMPO DO TEMPO 1)
+// ============================================================================
+
+/**
+ * Estado consolidado da revisão do mapa da faixa ativa, montado a partir do [VsTrackItem]
+ * (auto x manual vinculado ao fingerprint). Só leitura: as edições passam pela MainActivity.
+ */
+internal data class BeatMapReviewUiState(
+    val trackId: String,
+    val trackTitle: String,
+    /** Mapa efetivo: revisão manual válida para este áudio, senão a detecção automática. */
+    val effective: BeatMapPayload?,
+    /** Detecção automática original (nunca sobrescrita pela revisão). */
+    val auto: BeatMapPayload?,
+    val isManualActive: Boolean,
+    /** Havia revisão manual, mas de outro áudio (fingerprint diferente): foi ignorada. */
+    val manualDiscarded: Boolean,
+    val candidates: List<BeatMapTempoCandidate>,
+    val lowConfidence: Boolean,
+    /** Aviso de segurança (mudança grande de BPM/compasso). Informativo: nunca trava o uso ao vivo. */
+    val safetyWarning: String?
+) {
+    val hasMap: Boolean get() = effective != null
+    val needsAttention: Boolean get() = lowConfidence || safetyWarning != null || manualDiscarded
+}
+
+/** Variação relativa entre 1ª e 2ª metade a partir da qual a mudança de BPM é considerada grande. */
+private const val BIG_TEMPO_CHANGE_RATIO = 0.04f
+
+internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: String): BeatMapReviewUiState {
+    val fp = currentFingerprint.ifBlank { track.audioFingerprint }
+    val auto = track.autoBeatMap
+    val manual = track.manualBeatMap
+    val manualValid = manual != null && track.isManualBeatMapValidFor(fp)
+    val effective = if (manualValid) manual else auto ?: BeatMapPayload.parse(track.resolveEffectiveBeatMapPayload(fp))
+
+    val rawCandidates = effective?.candidates.orEmpty().ifEmpty { auto?.candidates.orEmpty() }
+    val candidates = rawCandidates
+        .map { c -> c.copy(selected = effective != null && abs(c.bpm - effective.bpm) < 0.05f) }
+        .sortedWith(compareByDescending<BeatMapTempoCandidate> { it.scorePct }.thenByDescending { it.confidencePct })
+
+    // A revisão de segurança olha a detecção ORIGINAL: uma grade manual fixa não corrige mudança real de andamento.
+    val reference = auto ?: effective
+    val safety = reference?.let { ref ->
+        val parts = mutableListOf<String>()
+        val f = ref.firstHalfBpm
+        val s = ref.secondHalfBpm
+        val bigChange = f > 0f && s > 0f && abs(f - s) / minOf(f, s) >= BIG_TEMPO_CHANGE_RATIO
+        if (bigChange) {
+            parts += String.format(Locale.US, "BPM muda de %.1f (1ª metade) para %.1f (2ª metade)", f, s)
+        } else if (ref.tempoChangeCount > 0) {
+            parts += "${ref.tempoChangeCount} mudança(s) de andamento detectada(s)"
+        }
+        if (ref.hasMeterChanges || ref.meterChangeCount > 0) parts += "mudança de compasso detectada"
+        if (parts.isEmpty()) {
+            null
+        } else {
+            val tail = if (effective?.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP) {
+                "Mapa variável ativo: confira os trechos de transição."
+            } else {
+                "Com grade fixa o Click pode se afastar do VS nesses trechos — confira antes de gravar."
+            }
+            "Atenção: ${parts.joinToString("; ")}. $tail"
+        }
+    }
+
+    return BeatMapReviewUiState(
+        trackId = track.id,
+        trackTitle = track.title,
+        effective = effective,
+        auto = auto,
+        isManualActive = manualValid,
+        manualDiscarded = manual != null && !manualValid,
+        candidates = candidates,
+        lowConfidence = effective?.needsReview == true,
+        safetyWarning = safety
+    )
+}
+
+internal fun formatSecWithMs(sec: Float): String {
+    val safe = if (sec.isFinite()) sec.coerceAtLeast(0f) else 0f
+    val totalMs = Math.round(safe * 1000.0)
+    val m = totalMs / 60_000L
+    val s = (totalMs / 1000L) % 60L
+    val ms = totalMs % 1000L
+    return String.format(Locale.US, "%d:%02d.%03d", m, s, ms)
+}
+
+/** Faixa compacta mostrada no card do VS quando a revisão precisa de atenção. Não bloqueia nada. */
+@Composable
+internal fun BeatMapAttentionStrip(review: BeatMapReviewUiState, onOpenReview: () -> Unit) {
+    val text = when {
+        review.manualDiscarded -> "O áudio da faixa mudou: a revisão manual anterior foi ignorada. Toque para revisar."
+        review.lowConfidence -> {
+            val conf = review.effective?.confidencePct ?: 0f
+            "Confiança baixa no mapa (${conf.toInt()}%). Uso ao vivo liberado — toque para escolher o BPM e o Tempo 1."
+        }
+        else -> review.safetyWarning ?: return
+    }
+    Surface(
+        onClick = onOpenReview,
+        shape = RoundedCornerShape(8.dp),
+        color = AccentAmber.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "⚠ $text",
+            color = AccentAmber,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BeatMapReviewPanel(
+    review: BeatMapReviewUiState?,
+    vsPosSec: Float,
+    vsDurSec: Float,
+    onSelectCandidate: (BeatMapTempoCandidate) -> Unit,
+    onSaveDownbeat: (Long) -> Unit,
+    onResetToAuto: () -> Unit,
+    onSeekVs: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0B1115))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val map = review?.effective
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("MAPA DO VS", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            when {
+                review == null || map == null -> BadgePill("Analisando…", TextSecondary)
+                review.isManualActive -> BadgePill("Revisado manualmente", AccentGreen)
+                else -> BadgePill("Detecção automática", AccentCyan)
+            }
+        }
+
+        if (review == null || map == null) {
+            Text(
+                text = "O mapa desta faixa ainda está sendo analisado. O VS e o Click continuam utilizáveis; " +
+                    "a revisão aparece aqui assim que a análise terminar.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            return@Column
+        }
+
+        Text(
+            text = String.format(
+                Locale.US,
+                "%.1f BPM • %d/%d • Tempo 1 em %s",
+                map.bpm, map.timeSigNumerator, map.timeSigDenominator, formatSecWithMs(map.downbeatSec)
+            ),
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp
+        )
+        Text(
+            text = String.format(
+                Locale.US,
+                "Aderência %.0f%% • Estabilidade %.0f%% • Confiança %.0f%%",
+                map.adherencePct, map.stabilityPct, map.confidencePct
+            ),
+            color = TextSecondary,
+            fontSize = 11.sp
+        )
+
+        if (review.needsAttention) {
+            if (review.manualDiscarded) {
+                WarningNote("A revisão manual salva era de outro áudio (fingerprint diferente) e foi ignorada para não desalinhar o Click.")
+            }
+            if (review.lowConfidence) {
+                WarningNote("Confiança baixa: escolha abaixo o BPM que bate com a música e confira o Tempo 1. O uso ao vivo não fica travado.")
+            }
+            review.safetyWarning?.let { WarningNote(it) }
+        }
+
+        // --- Candidatos de BPM ---
+        Text("Candidatos de BPM (toque para usar)", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        if (review.candidates.isEmpty()) {
+            Text(
+                text = "Esta análise não trouxe candidatos alternativos (mapa legado). Use ÷2 / ×2 do metrônomo ou reimporte o VS.",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                review.candidates.forEach { c ->
+                    TempoCandidateChip(candidate = c, onClick = { onSelectCandidate(c) })
+                }
+            }
+        }
+
+        // --- Linha do tempo do Tempo 1 ---
+        Text("Tempo 1 (downbeat) — não altera o BPM", color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        DownbeatTimelineEditor(
+            trackId = review.trackId,
+            map = map,
+            vsPosSec = vsPosSec,
+            vsDurSec = vsDurSec,
+            onSaveDownbeat = onSaveDownbeat,
+            onSeekVs = onSeekVs
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (review.isManualActive) {
+                    "Revisão salva nesta faixa. A detecção automática original continua guardada."
+                } else {
+                    "Ao escolher um BPM ou salvar o Tempo 1, a revisão é salva só para este áudio."
+                },
+                color = TextSecondary,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f)
+            )
+            if (review.isManualActive) {
+                TextButton(onClick = onResetToAuto) {
+                    Text("Voltar ao automático", color = AccentRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WarningNote(text: String) {
+    Text(
+        text = "⚠ $text",
+        color = AccentAmber,
+        fontSize = 11.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(AccentAmber.copy(alpha = 0.10f))
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+    )
+}
+
+@Composable
+private fun TempoCandidateChip(candidate: BeatMapTempoCandidate, onClick: () -> Unit) {
+    val usable = BeatMapReviewEditor.isCandidateUsable(candidate)
+    val accent = if (candidate.selected) AccentGreen else AccentCyan
+    Surface(
+        onClick = { if (usable && !candidate.selected) onClick() },
+        enabled = usable,
+        shape = RoundedCornerShape(8.dp),
+        color = if (candidate.selected) AccentGreen.copy(alpha = 0.16f) else CardElevated,
+        border = BorderStroke(1.dp, if (candidate.selected) AccentGreen else BorderSubtle),
+        modifier = Modifier.alpha(if (usable) 1f else 0.45f)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "%s%.1f BPM  %s  •  %.0f%%",
+                    if (candidate.selected) "✓ " else "",
+                    candidate.bpm,
+                    candidate.ratioLabel,
+                    candidate.scorePct
+                ),
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Ader. %.0f%% • Estab. %.0f%% • Conf. %.0f%%",
+                    candidate.adherencePct, candidate.stabilityPct, candidate.confidencePct
+                ),
+                color = TextSecondary,
+                fontSize = 10.sp
+            )
+            if (!usable) {
+                Text("fora da faixa do motor (45–240)", color = AccentRed, fontSize = 9.sp)
+            }
+        }
+    }
+}
+
+/**
+ * Linha do tempo com zoom de ~4 compassos em torno do Tempo 1. Toque ou arraste para mover o rascunho;
+ * os botões fazem ajuste fino. Nada é enviado ao motor até "Salvar Tempo 1".
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownbeatTimelineEditor(
+    trackId: String,
+    map: BeatMapPayload,
+    vsPosSec: Float,
+    vsDurSec: Float,
+    onSaveDownbeat: (Long) -> Unit,
+    onSeekVs: (Float) -> Unit
+) {
+    val sr = BeatMapPayload.SAMPLE_RATE_48K.toFloat()
+    val durationSec = maxOf(
+        vsDurSec,
+        if (map.trackFrames > 0L) map.trackFrames / sr else 0f,
+        map.downbeatSec + 1f
+    )
+    val beatSec = if (map.bpm > 0f) 60f / map.bpm else 0.5f
+    val beatsPerBar = BeatMapReviewEditor.beatsPerBar(map.timeSigNumerator, map.timeSigDenominator, NativeAudioBridge.SIX_EIGHT_TWO_DOTTED)
+    val barSec = beatSec * beatsPerBar
+    val spanSec = (barSec * 4f).coerceIn(2f, 20f).coerceAtMost(maxOf(2f, durationSec))
+
+    val savedSec = map.downbeatSec
+    var draftSec by remember(trackId, map.downbeatSample, map.bpm) { mutableStateOf(savedSec) }
+    var windowCenter by remember(trackId, map.downbeatSample, map.bpm) { mutableStateOf(savedSec) }
+
+    fun setDraft(sec: Float) {
+        draftSec = sec.coerceIn(0f, maxOf(0f, durationSec - 0.001f))
+    }
+
+    val windowStart = (windowCenter - spanSec / 2f).coerceIn(0f, maxOf(0f, durationSec - spanSec))
+    // Recentraliza só quando o rascunho sai da janela (nunca durante o arraste dentro dela).
+    LaunchedEffect(draftSec) {
+        if (draftSec < windowStart || draftSec > windowStart + spanSec) windowCenter = draftSec
+    }
+
+    val latestStart by rememberUpdatedState(windowStart)
+    val latestSpan by rememberUpdatedState(spanSec)
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(CardElevated)
+            .pointerInput(trackId, map.downbeatSample, map.bpm, durationSec) {
+                detectTapGestures { off ->
+                    if (size.width > 0) setDraft(latestStart + off.x / size.width * latestSpan)
+                }
+            }
+            .pointerInput(trackId, map.downbeatSample, map.bpm, durationSec) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    if (size.width > 0) {
+                        setDraft(latestStart + change.position.x.coerceIn(0f, size.width.toFloat()) / size.width * latestSpan)
+                    }
+                }
+            }
+    ) {
+        val w = size.width
+        val h = size.height
+        fun xOf(t: Float): Float = (t - windowStart) / spanSec * w
+
+        // Grade prevista a partir do rascunho (mesmo BPM): compassos em destaque.
+        if (beatSec > 0f) {
+            val kStart = kotlin.math.ceil(((windowStart - draftSec) / beatSec).toDouble()).toInt()
+            val kEnd = kotlin.math.floor(((windowStart + spanSec - draftSec) / beatSec).toDouble()).toInt()
+            for (k in kStart..kEnd) {
+                val t = draftSec + k * beatSec
+                if (t < 0f || t > durationSec) continue
+                val isBar = Math.floorMod(k, beatsPerBar) == 0
+                val x = xOf(t)
+                drawLine(
+                    color = if (isBar) AccentCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.35f),
+                    start = Offset(x, if (isBar) h * 0.15f else h * 0.45f),
+                    end = Offset(x, h * 0.85f),
+                    strokeWidth = if (isBar) 3f else 1.5f
+                )
+            }
+        }
+        // Tempo 1 salvo (referência) x rascunho
+        if (abs(savedSec - draftSec) > 0.0005f && savedSec in windowStart..(windowStart + spanSec)) {
+            val xs = xOf(savedSec)
+            drawLine(TextPrimary.copy(alpha = 0.55f), Offset(xs, 0f), Offset(xs, h), strokeWidth = 2f)
+        }
+        val xd = xOf(draftSec)
+        drawLine(AccentAmber, Offset(xd, 0f), Offset(xd, h), strokeWidth = 5f)
+        // Playhead do VS
+        if (vsPosSec in windowStart..(windowStart + spanSec)) {
+            val xp = xOf(vsPosSec)
+            drawLine(AccentRed, Offset(xp, 0f), Offset(xp, h), strokeWidth = 2f)
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(formatSecWithMs(windowStart), color = TextSecondary, fontSize = 10.sp)
+        Text(
+            text = "Tempo 1: ${formatSecWithMs(draftSec)}" + if (abs(draftSec - savedSec) > 0.0005f) " (não salvo)" else "",
+            color = AccentAmber,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+        )
+        Text(formatSecWithMs(windowStart + spanSec), color = TextSecondary, fontSize = 10.sp)
+    }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SmallSquareButton("◀ 1 tempo") { setDraft(draftSec - beatSec) }
+        SmallSquareButton("−20 ms") { setDraft(draftSec - 0.020f) }
+        SmallSquareButton("−5 ms") { setDraft(draftSec - 0.005f) }
+        SmallSquareButton("+5 ms") { setDraft(draftSec + 0.005f) }
+        SmallSquareButton("+20 ms") { setDraft(draftSec + 0.020f) }
+        SmallSquareButton("1 tempo ▶") { setDraft(draftSec + beatSec) }
+    }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SubmenuPill(
+            text = "Marcar no playhead (${formatSecWithMs(vsPosSec)})",
+            active = false,
+            activeColor = AccentCyan,
+            onClick = {
+                setDraft(vsPosSec)
+                windowCenter = vsPosSec
+            }
+        )
+        SubmenuPill(
+            text = "Ouvir do Tempo 1",
+            active = false,
+            activeColor = AccentCyan,
+            onClick = { onSeekVs((savedSec - barSec).coerceAtLeast(0f)) }
+        )
+        val dirty = abs(draftSec - savedSec) > 0.0005f
+        if (dirty) {
+            SubmenuPill(
+                text = "Descartar",
+                active = false,
+                activeColor = AccentRed,
+                onClick = {
+                    draftSec = savedSec
+                    windowCenter = savedSec
+                }
+            )
+            Button(
+                onClick = { onSaveDownbeat(Math.round(draftSec.toDouble() * BeatMapPayload.SAMPLE_RATE_48K)) },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = Color.Black),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text("Salvar Tempo 1", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
+    }
 }

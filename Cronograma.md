@@ -21,25 +21,25 @@
 
 ---
 
-## Etapa 2 — Filtro Anti-Ruído, Mapa Canônico, Candidatos (0.5×/2×/1.5×) e Pontuação (EM ANDAMENTO)
+## Etapa 2 — Filtro Anti-Ruído, Mapa Canônico, Candidatos (0.5×/2×/1.5×) e Pontuação (CONCLUÍDA — PR #2)
 **Objetivo:** Aplicar filtro anti-ruído inicial, padronizar unidades (48 kHz) e persistência, incluir relação 1.5× junto de 0.5× e 2× na análise offline e calcular aderência, estabilidade e confiança sem pesar o callback do Oboe.
 **Arquivos (3):** `SmartBeatFlywheel.hpp`, `AudioEngine.cpp`, `StageModels.kt`
 
-- [ ] **SmartBeatFlywheel.hpp:**
+- [x] **SmartBeatFlywheel.hpp:**
   - Aplicar filtro anti-ruído / piso de sinal para ignorar estática, chiado, encoder padding e silêncio inicial antes de marcar o primeiro som útil ou o Tempo 1.
   - Avaliar candidatos de BPM cobrindo metade (`0.5×`), dobro (`2×`) e `1.5×` (resolvendo ambiguidades como ~103,4 vs. ~155,1 BPM), usando variação de dinâmica e relações de subdivisão como apoio.
   - Calcular porcentagem de aderência, estabilidade (consistência entre 1ª e 2ª metade) e confiança; separar primeiro som audível, grade e Tempo 1 (downbeat); exigir evidência persistente antes de assumir mudança de BPM ou compasso (`3/4`, `4/4`, `6/8`).
-- [ ] **AudioEngine.cpp:**
+- [x] **AudioEngine.cpp:**
   - Manter callback do Oboe livre de bloqueios, alocações e análise pesada, publicando o mapa pronto de forma thread-safe.
   - Ancorar avanço do clique na contagem real de samples do VS com compensação exata do Count-In, tratando seek, pausa, loop, taxa de reprodução e retorno do segundo plano sem troca silenciosa de relógio e respeitando trava manual (`-1`, `+1`, `TAP`).
-- [ ] **StageModels.kt:**
+- [x] **StageModels.kt:**
   - Padronizar payload/modelo versionado do beatmap (samples a 48 kHz, BPM, compasso, subdivisões, Tempo 1, candidatos com porcentagens e confiança) e separar detecção automática de edições manuais do usuário, vinculado ao fingerprint da faixa.
 
 ---
 
-## Etapa 3 — Escolha de Mapa, Linha do Tempo do Downbeat, Persistência e Gravação (PENDENTE)
+## Etapa 3 — Escolha de Mapa, Linha do Tempo do Downbeat, Persistência e Gravação (EM ANDAMENTO)
 **Objetivo:** Fechar controle manual (escolher mapa candidato pela porcentagem e posicionar Tempo 1 na linha do tempo), salvar/reabrir mapa revisado sem sobrescrever e alinhar fluxo de VS, Count-In, Joyo Momix e gravação.
-**Arquivos (3):** `StageAudioService.kt`, `MainActivity.kt`, `VideoTabScreen.kt`
+**Arquivos (4):** `StageAudioService.kt`, `MainActivity.kt`, `StagePalcoScreen.kt` (painel de revisão do mapa no Palco), `VideoTabScreen.kt`
 
 - [ ] **StageAudioService.kt:** Manter timeline do VS, Count-In, seek, pausa, loop e retorno do segundo plano sincronizados com o motor nativo e sem conflito com a gravação.
 - [ ] **MainActivity.kt:** Expor seleção do mapa candidato (com porcentagens de aderência/estabilidade e aviso de baixa confiança), linha do tempo para ajuste do Tempo 1 (sem alterar BPM escolhido) e persistência da revisão por faixa sem sobrescrever correções manuais.

@@ -111,6 +111,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -454,6 +455,294 @@ private suspend fun importCompleteWorkspaceZip(
     }
 }
 
+/**
+ * Etapa 3 — Revisão manual do beatmap montada em Kotlin sobre o payload canônico v4 (samples a 48 kHz).
+ *
+ * O JSON gerado é reimportado no motor (`NativeAudioBridge.importVsBeatMapJson`), que recusa mapas de
+ * outra faixa (`trackFrames`) e reconstrói os metadados de compasso. A detecção automática original nunca
+ * é alterada: ela segue no bloco `autoDetection` e no `VsTrackItem.autoBeatMapPayload`.
+ *
+ * Ordem das chaves controlada de propósito: o leitor JSON nativo pega a PRIMEIRA ocorrência de cada chave,
+ * então os escalares de topo vêm antes dos objetos aninhados (`autoDetection`, `manualEdit`, candidatos).
+ */
+internal object BeatMapReviewEditor {
+    /** Faixa de BPM aceita pelo import do motor nativo (fora dela o valor seria grampeado e desalinharia). */
+    const val ENGINE_MIN_BPM = 45f
+    const val ENGINE_MAX_BPM = 240f
+    private const val SR = BeatMapPayload.SAMPLE_RATE_48K.toDouble()
+    private const val MAX_BEATS = 100_000
+
+    fun isCandidateUsable(candidate: BeatMapTempoCandidate): Boolean =
+        candidate.bpm in ENGINE_MIN_BPM..ENGINE_MAX_BPM
+
+    fun periodFrames(bpm: Float): Double = if (bpm > 0f) (60.0 / bpm.toDouble()) * SR else 0.0
+
+    /** Batidas por compasso no pulso do BPM (6/8, 9/8, 12/8 em sensação pontuada contam semínimas pontuadas). */
+    fun beatsPerBar(timeSigNum: Int, timeSigDen: Int, sixEightFeel: Int): Int {
+        val num = timeSigNum.coerceIn(1, 16)
+        return if (timeSigDen == 8 && num % 3 == 0 && sixEightFeel != NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS) {
+            (num / 3).coerceAtLeast(1)
+        } else {
+            num
+        }
+    }
+
+    /**
+     * Escolhe um candidato de andamento. Mantém o Tempo 1 marcado pelo músico (se houver); senão usa a fase
+     * do próprio candidato ou o Tempo 1 atual. A grade resultante é fixa (pulso estável).
+     */
+    fun withTempoCandidate(
+        base: BeatMapPayload,
+        auto: BeatMapPayload?,
+        candidate: BeatMapTempoCandidate,
+        trackFrames: Long
+    ): String? {
+        if (!isCandidateUsable(candidate)) return null
+        val keepUserDownbeat = base.isManual && base.manualLastAction.contains("downbeat", ignoreCase = true)
+        val downbeat = when {
+            keepUserDownbeat -> base.downbeatSample
+            candidate.phaseSample > 0L -> candidate.phaseSample
+            else -> base.downbeatSample
+        }
+        return buildLockedGrid(
+            base = base,
+            auto = auto,
+            bpm = candidate.bpm,
+            downbeatRaw = downbeat,
+            trackFrames = trackFrames,
+            action = if (keepUserDownbeat) "candidate+downbeat" else "candidate",
+            stats = candidate
+        )
+    }
+
+    /** Reposiciona o Tempo 1 sem alterar o BPM escolhido. */
+    fun withDownbeat(base: BeatMapPayload, auto: BeatMapPayload?, downbeatSample: Long, trackFrames: Long): String? {
+        val action = if (base.manualLastAction.startsWith("candidate")) "candidate+downbeat" else "downbeatTimeline"
+        return if (base.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP) {
+            shiftVariableMap(base, auto, downbeatSample, trackFrames, action)
+        } else {
+            buildLockedGrid(base, auto, base.bpm, downbeatSample, trackFrames, action, stats = null)
+        }
+    }
+
+    private fun resolveTotalFrames(base: BeatMapPayload, trackFrames: Long): Long = when {
+        trackFrames > 0L -> trackFrames
+        base.trackFrames > 0L -> base.trackFrames
+        else -> 0L
+    }
+
+    private fun buildLockedGrid(
+        base: BeatMapPayload,
+        auto: BeatMapPayload?,
+        bpm: Float,
+        downbeatRaw: Long,
+        trackFrames: Long,
+        action: String,
+        stats: BeatMapTempoCandidate?
+    ): String? {
+        val total = resolveTotalFrames(base, trackFrames)
+        val period = periodFrames(bpm)
+        if (total <= 0L || period <= 1.0 || bpm !in ENGINE_MIN_BPM..ENGINE_MAX_BPM) return null
+        val raw = runCatching { JSONObject(base.rawJson) }.getOrNull() ?: JSONObject()
+        val downbeat = downbeatRaw.coerceIn(0L, total - 1L)
+
+        // A grade começa no primeiro compasso inteiro dentro da faixa, para a numeração de compassos
+        // (reconstruída pelo motor a partir da 1ª batida) cair exatamente no Tempo 1 escolhido.
+        val feel = raw.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_TWO_DOTTED)
+        val barFrames = period * beatsPerBar(base.timeSigNumerator, base.timeSigDenominator, feel)
+        val barsBack = kotlin.math.floor(downbeat.toDouble() / barFrames)
+        val gridStart = downbeat.toDouble() - barsBack * barFrames
+
+        val beats = JSONArray()
+        val localBpms = JSONArray()
+        var k = 0
+        while (k < MAX_BEATS) {
+            val pos = gridStart + k * period
+            if (pos >= total.toDouble()) break
+            beats.put(Math.round(pos))
+            localBpms.put(bpm.toDouble())
+            k++
+        }
+        if (beats.length() < 4) return null
+
+        return writePayload(
+            raw = raw,
+            base = base,
+            auto = auto,
+            bpm = bpm,
+            downbeat = downbeat,
+            gridAnchor = Math.round(gridStart),
+            totalFrames = total,
+            lockMode = NativeAudioBridge.MAP_MODE_LOCKED_GRID,
+            regularity = 1.0,
+            outlierRatio = 0.0,
+            action = action,
+            stats = stats,
+            beatFrames = beats,
+            localBpms = localBpms,
+            barArrays = null
+        )
+    }
+
+    /** Mapa variável (rubato): desloca todas as batidas pelo mesmo delta, preservando a curva de andamento. */
+    private fun shiftVariableMap(
+        base: BeatMapPayload,
+        auto: BeatMapPayload?,
+        downbeatRaw: Long,
+        trackFrames: Long,
+        action: String
+    ): String? {
+        val total = resolveTotalFrames(base, trackFrames)
+        if (total <= 0L) return null
+        val raw = runCatching { JSONObject(base.rawJson) }.getOrNull() ?: return null
+        val srcBeats = raw.optJSONArray("beatFrames") ?: return null
+        val downbeat = downbeatRaw.coerceIn(0L, total - 1L)
+        val delta = (downbeat - base.downbeatSample).toDouble()
+
+        val perBeatKeys = listOf("localBpms", "barNumbers", "beatInBars", "timeSigNumerators", "timeSigDenominators", "localSubdivisions")
+        val srcArrays = perBeatKeys.associateWith { key ->
+            raw.optJSONArray(key)?.takeIf { it.length() == srcBeats.length() }
+        }
+        val beats = JSONArray()
+        val outArrays = perBeatKeys.associateWith { JSONArray() }
+        for (i in 0 until srcBeats.length()) {
+            val pos = srcBeats.optDouble(i, Double.NaN) + delta
+            if (!pos.isFinite() || pos < 0.0 || pos >= total.toDouble()) continue
+            beats.put(Math.round(pos))
+            perBeatKeys.forEach { key ->
+                val src = srcArrays[key]
+                if (src != null) outArrays.getValue(key).put(src.get(i))
+            }
+        }
+        if (beats.length() < 4) return null
+
+        val localBpms = outArrays.getValue("localBpms").takeIf { it.length() == beats.length() } ?: JSONArray().apply {
+            repeat(beats.length()) { put(base.bpm.toDouble()) }
+        }
+        val barArrays = perBeatKeys.drop(1)
+            .associateWith { outArrays.getValue(it) }
+            .takeIf { m -> m.values.all { it.length() == beats.length() } }
+
+        return writePayload(
+            raw = raw,
+            base = base,
+            auto = auto,
+            bpm = base.bpm,
+            downbeat = downbeat,
+            gridAnchor = beats.optLong(0, downbeat),
+            totalFrames = total,
+            lockMode = NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
+            regularity = raw.optDouble("regularityScore", base.regularityScore.toDouble()),
+            outlierRatio = raw.optDouble("intervalOutlierRatio", 0.0),
+            action = action,
+            stats = null,
+            beatFrames = beats,
+            localBpms = localBpms,
+            barArrays = barArrays
+        )
+    }
+
+    private fun safe(v: Double, fallback: Double = 0.0): Double = if (v.isFinite()) v else fallback
+
+    private fun writePayload(
+        raw: JSONObject,
+        base: BeatMapPayload,
+        auto: BeatMapPayload?,
+        bpm: Float,
+        downbeat: Long,
+        gridAnchor: Long,
+        totalFrames: Long,
+        lockMode: Int,
+        regularity: Double,
+        outlierRatio: Double,
+        action: String,
+        stats: BeatMapTempoCandidate?,
+        beatFrames: JSONArray,
+        localBpms: JSONArray,
+        barArrays: Map<String, JSONArray>?
+    ): String {
+        val autoRef = auto ?: base
+        val autoBpm = if (autoRef.autoBpm > 0f) autoRef.autoBpm else autoRef.bpm
+        val autoDownbeat = autoRef.autoDownbeatSample
+        val candidates = base.candidates.ifEmpty { auto?.candidates ?: emptyList() }
+
+        val out = JSONObject()
+        // 1) Escalares de topo (lidos pelo motor nativo pela primeira ocorrência)
+        out.put("schema", "stagereaper.beatmap")
+        out.put("version", BeatMapPayload.CURRENT_VERSION)
+        out.put("sampleRate", BeatMapPayload.SAMPLE_RATE_48K)
+        out.put("timeUnit", "samples48k")
+        out.put("trackFrames", totalFrames)
+        out.put("source", BeatMapSource.MANUAL.wireName)
+        out.put("primaryBpm", safe(bpm.toDouble(), 120.0))
+        out.put("firstBeatSample", downbeat)
+        out.put("detectedSubdivision", base.subdivision)
+        out.put("primaryTimeSigNumerator", base.timeSigNumerator)
+        out.put("primaryTimeSigDenominator", base.timeSigDenominator)
+        out.put("lockMode", lockMode)
+        out.put("compoundSixEightFeel", raw.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_TWO_DOTTED))
+        out.put("regularityScore", safe(regularity, 1.0).coerceIn(0.0, 1.0))
+        out.put("intervalOutlierRatio", safe(outlierRatio).coerceIn(0.0, 1.0))
+        out.put("isUserVerified", true)
+        out.put("hasMeterChanges", base.hasMeterChanges)
+        out.put("hasSubdivisionChanges", raw.optBoolean("hasSubdivisionChanges", false))
+        out.put("rhythmicConfidenceHigh", true)
+        out.put("ternaryGroup", raw.optBoolean("ternaryGroup", false))
+        out.put("firstAudibleSample", base.firstAudibleSample)
+        out.put("gridAnchorSample", gridAnchor.coerceAtLeast(0L))
+        out.put("downbeatSample", downbeat)
+        out.put("noiseFloorDb", safe(raw.optDouble("noiseFloorDb", -96.0), -96.0))
+        out.put("signalFloorDb", safe(raw.optDouble("signalFloorDb", -60.0), -60.0))
+        out.put("adherencePct", (stats?.adherencePct ?: base.adherencePct).toDouble())
+        out.put("stabilityPct", (stats?.stabilityPct ?: base.stabilityPct).toDouble())
+        out.put("confidencePct", (stats?.confidencePct ?: base.confidencePct).toDouble())
+        out.put("firstHalfBpm", (stats?.firstHalfBpm ?: base.firstHalfBpm).toDouble())
+        out.put("secondHalfBpm", (stats?.secondHalfBpm ?: base.secondHalfBpm).toDouble())
+        out.put("tempoChangeCount", base.tempoChangeCount)
+        out.put("meterChangeCount", base.meterChangeCount)
+
+        // 2) Detecção automática preservada (nunca sobrescrita pela revisão)
+        val rawAuto = runCatching { JSONObject(autoRef.rawJson).optJSONObject("autoDetection") }.getOrNull()
+        val autoObj = if (rawAuto != null && rawAuto.optBoolean("available", false)) {
+            rawAuto
+        } else {
+            JSONObject().apply {
+                put("available", true)
+                put("bpm", safe(autoBpm.toDouble()))
+                put("downbeatSample", autoDownbeat)
+                put("timeSigNumerator", autoRef.timeSigNumerator)
+                put("timeSigDenominator", autoRef.timeSigDenominator)
+                put("subdivision", autoRef.subdivision)
+                put("confidencePct", autoRef.confidencePct.toDouble())
+            }
+        }
+        out.put("autoDetection", autoObj)
+
+        // 3) Registro da edição manual
+        out.put("manualEdit", JSONObject().apply {
+            put("edited", true)
+            put("lastAction", action)
+            put("bpm", safe(bpm.toDouble()))
+            put("downbeatSample", downbeat)
+            put("phaseShiftMs", safe((downbeat - autoDownbeat).toDouble() * 1000.0 / SR))
+            put("tempoFactor", if (autoBpm > 0f) safe(bpm.toDouble() / autoBpm.toDouble(), 1.0) else 1.0)
+        })
+
+        // 4) Candidatos (marca o escolhido) e arrays por batida
+        val candArr = JSONArray()
+        candidates.forEach { c ->
+            candArr.put(c.copy(selected = abs(c.bpm - bpm) < 0.05f).toJson())
+        }
+        out.put("tempoCandidates", candArr)
+        out.put("beatFrames", beatFrames)
+        out.put("localBpms", localBpms)
+        if (barArrays != null) {
+            for (entry in barArrays.entries) out.put(entry.key, entry.value)
+        }
+        return out.toString()
+    }
+}
+
 @Composable
 fun StageReaperApp(onExitApp: () -> Unit) {
     val context = LocalContext.current
@@ -618,6 +907,180 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var loopEnabled by remember { mutableStateOf(false) }
     var loopStartSec by remember { mutableFloatStateOf(0f) }
     var loopEndSec by remember { mutableFloatStateOf(15f) }
+
+    // ------------------------------------------------------------------------
+    // Etapa 3: revisão do mapa do VS (auto x manual vinculado ao fingerprint)
+    // ------------------------------------------------------------------------
+    var activeVsFingerprint by remember { mutableStateOf("") }
+    var activeVsFingerprintTrackId by remember { mutableStateOf<String?>(null) }
+
+    val beatMapReviewState: BeatMapReviewUiState? = remember(activeVsTrack, activeVsFingerprint, activeVsFingerprintTrackId) {
+        activeVsTrack?.let { track ->
+            val fp = if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else ""
+            buildBeatMapReviewUiState(track, fp)
+        }
+    }
+    val latestBeatMapReview by rememberUpdatedState(beatMapReviewState)
+
+    /** Atualiza um VS da biblioteca lendo SEMPRE o workspace atual (seguro dentro de corrotinas). */
+    fun updateVsTrackInWorkspace(trackId: String, transform: (VsTrackItem) -> VsTrackItem) {
+        val ws = workspace
+        if (ws.bands.none { b -> b.vsLibrary.any { it.id == trackId } }) return
+        updateWorkspace(
+            ws.copy(
+                bands = ws.bands.map { b ->
+                    if (b.vsLibrary.none { it.id == trackId }) b
+                    else b.copy(vsLibrary = b.vsLibrary.map { v -> if (v.id == trackId) transform(v) else v })
+                }
+            )
+        )
+    }
+
+    fun updateSongTempoInWorkspace(songId: String?, newBpm: Float) {
+        if (songId.isNullOrBlank() || newBpm !in 30f..300f) return
+        val ws = workspace
+        updateWorkspace(
+            ws.copy(
+                bands = ws.bands.map { b ->
+                    if (b.songs.none { it.id == songId }) b
+                    else b.copy(songs = b.songs.map { s -> if (s.id == songId) s.copy(bpm = newBpm) else s })
+                }
+            )
+        )
+    }
+
+    fun findVsTrackInWorkspace(trackId: String): VsTrackItem? =
+        workspace.bands.firstNotNullOfOrNull { b -> b.vsLibrary.firstOrNull { it.id == trackId } }
+
+    /**
+     * Guarda a detecção AUTOMÁTICA publicada pelo motor (inclusive de baixa confiança, para manter os
+     * candidatos). Nunca toca na revisão manual: se o motor publicou o mapa manual importado, só registra
+     * o fingerprint.
+     */
+    fun persistAutoDetectionIfNeeded(trackId: String, fingerprint: String) {
+        val track = findVsTrackInWorkspace(trackId) ?: return
+        val exported = NativeAudioBridge.exportVsBeatMapJson()
+        val parsed = BeatMapPayload.parse(exported)
+        val fpChanged = fingerprint.isNotBlank() && track.audioFingerprint != fingerprint
+        if (parsed == null || parsed.isManual) {
+            if (fpChanged) updateVsTrackInWorkspace(trackId) { it.copy(audioFingerprint = fingerprint) }
+            return
+        }
+        val expectedFrames = VsTrackFingerprint.framesOf(fingerprint) ?: -1L
+        if (!parsed.matchesTrackFrames(expectedFrames)) return // o motor está com outro áudio
+        val storedAuto = track.autoBeatMap
+        val needsSave = storedAuto == null ||
+            storedAuto.version < BeatMapPayload.CURRENT_VERSION ||
+            fpChanged ||
+            !storedAuto.matchesTrackFrames(parsed.trackFrames)
+        if (needsSave) {
+            updateVsTrackInWorkspace(trackId) { it.withAutoBeatMap(exported, fingerprint) }
+        }
+    }
+
+    /**
+     * Monta a revisão, importa no motor (que recusa mapa de outra faixa) e só então salva com
+     * [VsTrackItem.withManualBeatMap] vinculado ao fingerprint. Nada é salvo se o motor recusar.
+     */
+    fun applyManualBeatMapEdit(
+        failureMessage: String,
+        build: (base: BeatMapPayload, auto: BeatMapPayload?, trackFrames: Long) -> String?
+    ): BeatMapPayload? {
+        val track = activeVsTrack
+        val review = beatMapReviewState
+        if (track == null || review == null) {
+            statusToastBanner = "Vincule um VS a esta música para revisar o mapa."
+            return null
+        }
+        if (!NativeAudioBridge.isLoaded || !NativeAudioBridge.hasVsTrack()) {
+            statusToastBanner = "O VS ainda não está carregado no motor de áudio."
+            return null
+        }
+        val base = review.effective ?: BeatMapPayload.parse(NativeAudioBridge.exportVsBeatMapJson())
+        if (base == null) {
+            statusToastBanner = "O mapa do VS ainda não está pronto para revisão."
+            return null
+        }
+        val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
+        val frames = VsTrackFingerprint.framesOf(fp)
+            ?: base.trackFrames.takeIf { it > 0L }
+            ?: Math.round(NativeAudioBridge.getVsDurationSec().toDouble() * BeatMapPayload.SAMPLE_RATE_48K)
+        val json = build(base, review.auto, frames)
+        if (json == null) {
+            statusToastBanner = failureMessage
+            return null
+        }
+        if (!NativeAudioBridge.importVsBeatMapJson(json)) {
+            statusToastBanner = "O motor recusou o mapa revisado (faixa diferente ou grade inválida). Nada foi salvo."
+            return null
+        }
+        val engineJson = NativeAudioBridge.exportVsBeatMapJson()
+        val canonical = engineJson.takeIf { BeatMapPayload.parse(it)?.isManual == true } ?: json
+        updateVsTrackInWorkspace(track.id) { it.withManualBeatMap(canonical, fp) }
+        return BeatMapPayload.parse(canonical)
+    }
+
+    /** Revisão do mapa = tempo manual: desliga o Auto-Sync (mesma regra de -1 / +1 / TAP). */
+    fun lockTempoAfterMapReview(mapBpm: Float, forceBpm: Boolean): Boolean {
+        val wasAutoSync = autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()
+        autoSyncBpmEnabled = false
+        if (NativeAudioBridge.isLoaded) NativeAudioBridge.setAutoSyncBpmEnabled(false)
+        if ((forceBpm || wasAutoSync) && mapBpm in 30f..300f) {
+            bpm = mapBpm
+            if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(mapBpm)
+        }
+        return wasAutoSync
+    }
+
+    fun selectBeatMapCandidate(candidate: BeatMapTempoCandidate) {
+        if (!BeatMapReviewEditor.isCandidateUsable(candidate)) {
+            statusToastBanner = "Candidato fora da faixa do motor (45–240 BPM)."
+            return
+        }
+        val applied = applyManualBeatMapEdit(
+            failureMessage = String.format(Locale.US, "Não foi possível montar a grade de %.1f BPM para esta faixa.", candidate.bpm)
+        ) { base, auto, frames ->
+            BeatMapReviewEditor.withTempoCandidate(base, auto, candidate, frames)
+        } ?: return
+        val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = true)
+        updateSongTempoInWorkspace(activeSong?.id, applied.bpm)
+        statusToastBanner = String.format(Locale.US, "Mapa revisado: %.1f BPM (%s) salvo nesta faixa", applied.bpm, candidate.ratioLabel) +
+            if (wasAutoSync) " • Auto-Sync desligado" else ""
+    }
+
+    fun saveBeatMapDownbeat(downbeatSample: Long) {
+        val applied = applyManualBeatMapEdit("Não foi possível posicionar o Tempo 1 nesse ponto.") { base, auto, frames ->
+            BeatMapReviewEditor.withDownbeat(base, auto, downbeatSample, frames)
+        } ?: return
+        val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = false)
+        statusToastBanner = "Tempo 1 salvo em ${formatSecWithMs(applied.downbeatSec)} (BPM mantido)" +
+            if (wasAutoSync) " • Auto-Sync desligado" else ""
+    }
+
+    fun resetBeatMapToAuto() {
+        val track = activeVsTrack ?: return
+        val auto = track.autoBeatMap
+        val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
+        updateVsTrackInWorkspace(track.id) { it.clearManualBeatMap() }
+        if (NativeAudioBridge.isLoaded && NativeAudioBridge.hasVsTrack()) {
+            val restored = auto != null && NativeAudioBridge.importVsBeatMapJson(auto.rawJson)
+            if (!restored) {
+                // Sem detecção automática guardada (mapa legado): reanalisa e guarda quando ficar pronta.
+                NativeAudioBridge.reanalyzeCurrentVs(false)
+                val trackId = track.id
+                scope.launch {
+                    StageStudioExtensions.awaitVsBeatMapReady(waitForCurrentAnalysis = true).analysisOrNull ?: return@launch
+                    persistAutoDetectionIfNeeded(trackId, fp)
+                }
+            }
+        }
+        if (auto != null && auto.isTrusted && auto.bpm in 30f..300f) {
+            bpm = auto.bpm
+            if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(auto.bpm)
+            updateSongTempoInWorkspace(activeSong?.id, auto.bpm)
+        }
+        statusToastBanner = "Revisão manual descartada: usando a detecção automática original."
+    }
 
     LaunchedEffect(activeBand?.id) {
         val band = activeBand ?: return@LaunchedEffect
@@ -967,8 +1430,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     timeSigDen = trustedMap.timeSigDenominator
                 } else if (keepClickRunning) {
                     if (map != null) {
-                        statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar."
+                        statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar (Palco → Mapa)."
                     }
+                }
+                // Revisão de segurança (Etapa 3): mudança grande de BPM/compasso só gera aviso, nunca trava o Play.
+                val safetyWarning = latestBeatMapReview?.safetyWarning
+                if (keepClickRunning && trustedMap != null && safetyWarning != null) {
+                    statusToastBanner = safetyWarning
                 }
                 NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
@@ -1111,7 +1579,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         stopAndSaveRecordingNow()
     }
     val latestSystemSeekTo by rememberUpdatedState { posMs: Long ->
-        if (hasStageAudio && NativeAudioBridge.isLoaded) {
+        // Etapa 3: seek vindo do sistema nunca interfere na gravação nem no Count-In / arranque pendente.
+        val transportBusy = isRecording || countInRemaining > 0 || isVsStartPending
+        if (hasStageAudio && NativeAudioBridge.isLoaded && !transportBusy) {
             val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
             vsPosSec = targetSec
             NativeAudioBridge.seekVs(targetSec)
@@ -1158,7 +1628,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         timeSigNum,
         timeSigDen,
         activeRecPlaybackTitle,
-        isRecPlaybackPlaying
+        isRecPlaybackPlaying,
+        vsRate,
+        countInRemaining > 0,
+        // Posição: ressincroniza a cada 15 s tocando (o sistema extrapola) e a cada 0,25 s parado (seek).
+        if (isVsPlaying || isMetronomePlaying) (vsPosSec / 15f).toInt() else (vsPosSec * 4f).toInt()
     ) {
         val keepNotificationAlive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying || hasStageAudio
         if (keepNotificationAlive) {
@@ -1203,7 +1677,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     recordingElapsedSec = recElapsedSec,
                     inputActive = inputEnabled,
                     positionMs = (vsPosSec * 1000f).toLong(),
-                    durationMs = (vsDurSec * 1000f).toLong()
+                    durationMs = (vsDurSec * 1000f).toLong(),
+                    playbackSpeed = if (isVsPlaying) vsRate else 1.0f,
+                    isCountingIn = countInRemaining > 0
                 )
             )
         } else {
@@ -1215,7 +1691,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         countInJob?.cancel()
         countInRemaining = 0
 
-        val vsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+        val storedVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+        // Etapa 3: fingerprint do PCM em cache (fora da UI thread). A revisão manual só é restaurada
+        // no motor se pertencer a ESTE áudio; senão vale a detecção automática.
+        val vsFingerprint = if (storedVsTrack != null) {
+            withContext(Dispatchers.IO) { VsTrackFingerprint.compute(storedVsTrack.filePath) }.orEmpty()
+        } else {
+            ""
+        }
+        activeVsFingerprint = vsFingerprint
+        activeVsFingerprintTrackId = storedVsTrack?.id
+        val vsTrack = storedVsTrack?.let { t ->
+            t.copy(beatMapPayload = t.resolveEffectiveBeatMapPayload(vsFingerprint.ifBlank { t.audioFingerprint }))
+        }
         val loaded = if (vsTrack != null) {
             StageStudioExtensions.loadCachedVsToEngine(vsTrack)
         } else {
@@ -1239,6 +1727,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             null
         }
         val trustedThreePass = threePass?.takeIf { it.isConfidenceHigh || it.isUserVerified }
+        if (storedVsTrack != null && loaded && threePass != null) {
+            // Guarda a detecção automática (com candidatos, mesmo de baixa confiança) sem tocar na revisão manual.
+            persistAutoDetectionIfNeeded(storedVsTrack.id, vsFingerprint)
+        }
         val savedTrackTempoTrusted = vsTrack?.let { track ->
             if (track.beatMapPayload.isBlank()) false else runCatching {
                 val savedMap = JSONObject(track.beatMapPayload)
@@ -1345,7 +1837,25 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         statusToastBanner = result.message
                     }
                     is VsImportResult.Success -> {
-                        val imported = result.track
+                        // Etapa 3: vincula o mapa ao fingerprint e guarda a detecção automática completa
+                        // (inclusive de baixa confiança, para que os candidatos fiquem disponíveis na revisão).
+                        val importedFp = withContext(Dispatchers.IO) {
+                            VsTrackFingerprint.compute(result.track.filePath)
+                        }.orEmpty()
+                        val engineAutoJson = NativeAudioBridge.exportVsBeatMapJson()
+                        val engineAuto = BeatMapPayload.parse(engineAutoJson)
+                        val importedFrames = VsTrackFingerprint.framesOf(importedFp) ?: -1L
+                        val imported = if (engineAuto != null && !engineAuto.isManual && engineAuto.matchesTrackFrames(importedFrames)) {
+                            result.track.withAutoBeatMap(engineAutoJson, importedFp)
+                        } else {
+                            val legacy = result.track.beatMapPayload
+                            val withAuto = if (BeatMapPayload.parse(legacy) != null) {
+                                result.track.withAutoBeatMap(legacy, importedFp)
+                            } else {
+                                result.track
+                            }
+                            withAuto.copy(audioFingerprint = importedFp)
+                        }
                         val updatedBands = workspace.bands.map { b ->
                             if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
                         }
@@ -2085,7 +2595,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setAutoSyncBandMode(safeMode)
                                 }
-                            }
+                            },
+                            beatMapReview = beatMapReviewState,
+                            onSelectBeatMapCandidate = { candidate -> selectBeatMapCandidate(candidate) },
+                            onSaveBeatMapDownbeat = { sample -> saveBeatMapDownbeat(sample) },
+                            onResetBeatMapToAuto = { resetBeatMapToAuto() }
                         )
 
                         1 -> MixerTab(
