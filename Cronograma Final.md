@@ -1,0 +1,82 @@
+# StageReaper-Mobile — Plano Consolidado de Finalização (Áudio, Calibragem e UI Premium)
+
+> **Instrução para o Desenvolvedor (Cláudio):**
+> Este arquivo funciona como checklist vivo de progresso no repositório. Ao concluir cada item e validar o build, **marque `- [x]`** diretamente neste `Cronograma Final.md` e atualize o status na tabela de acompanhamento antes de avançar para a próxima etapa.
+
+---
+
+## Painel de Acompanhamento Geral
+
+| Etapa | Arquivo(s) Alvo | Prioridade | Status |
+| :--- | :--- | :--- | :--- |
+| **Etapa 1** | `SmartBeatFlywheel.hpp` | P1 — Funcionalidade (Calibragem) | `[ ]` Pendente |
+| **Etapa 2** | `AudioEngine.h` / `AudioEngine.cpp` | P1 — Funcionalidade (Semínima Padrão) | `[ ]` Pendente |
+| **Etapa 3** | `MainActivity.kt` *(Lógica)* | P1 — Funcionalidade (Setlist & UI Sync) | `[ ]` Pendente |
+| **Etapa 4** | `MainActivity.kt` *(UI/Layout)* | P2 — Estética & Responsividade | `[ ]` Pendente |
+| **Etapa 5** | `VideoTabScreen.kt` | P2 — Estética & Moldura Vídeo | `[ ]` Pendente |
+
+---
+
+## Diretrizes Obrigatórias para Todas as Etapas
+
+- [ ] **Preservar a Arquitetura v5 Atual:** Manter intactos o payload `stagereaper.beatmap` v5 (BPM sempre em semínimas), os 4 relógios isolados no callback Oboe (`AudioEngine.cpp`), o anel indexado de gravação e a compensação de latência USB (`mRecLatencyTrimMs`).
+- [ ] **Mínimo de Toques por Arquivo:** Cada arquivo C++ ou Kotlin deve receber todas as suas alterações estruturais de uma só vez dentro da respectiva etapa.
+- [ ] **Auditoria Contínua de Erros (Build & Regressão):** Ao concluir cada etapa, verificar assinaturas JNI, compilação limpa (CMake/NDK + Kotlin/Compose) e ausência de regressões antes de marcar a etapa como concluída.
+
+---
+
+## Parte 1 — Prioridade Máxima: Funcionalidade Real de Áudio, Calibragem e Dados
+
+### Etapa 1: Calibragem do Analisador de Batidas (`SmartBeatFlywheel.hpp`)
+* **Arquivo único alterado:** `app/src/main/cpp/SmartBeatFlywheel.hpp`
+* **Checklist de Execução:**
+  - [ ] **Modo Violão Acústico / Ataque Suave (sem bateria):** Detectar baixa energia impulsiva nas bandas de bumbo (`40–110 Hz`) e caixa/chimbal (`3–8 kHz`); elevar o peso do fluxo espectral na região do corpo do violão (`100–400 Hz`) combinado com transientes de palheta/dedilhado (`2–5 kHz`) e penalizar dobramentos (`2×`) ou divisões (`0.5×`) causados pelos harmônicos das cordas.
+  - [ ] **Modo Ao Vivo Irregular (tempo elástico / humano):** Ampliar a janela de elasticidade do *beat tracking* e reduzir a penalidade de variação de intervalo entre compassos vizinhos quando a variância local de *inter-onset intervals* ultrapassar o padrão de estúdio, permitindo acompanhar *accelerando* e *ritardando* reais.
+  - [ ] **Validação nos Áudios de Teste:** Testar o arquivo de violão acústico e o arquivo ao vivo irregular, confirmando que o candidato principal (`1×`) acerta o pulso real em semínimas.
+  - [ ] **Build & Auditoria Etapa 1:** Compilação NDK sem warnings/erros e assinatura intacta.
+
+---
+
+### Etapa 2: Trava Padrão em Semínima (`1x`) no Motor Nativo (`AudioEngine.h` e `AudioEngine.cpp`)
+* **Arquivos alterados:** `app/src/main/cpp/AudioEngine.h`, `app/src/main/cpp/AudioEngine.cpp`
+* **Checklist de Execução:**
+  - [ ] Definir `mSubdivision = 1` como valor inicial absoluto no `AudioEngine.h` e em todos os métodos de reset (`resetClock`, troca de VS, troca de perfil/banda).
+  - [ ] Garantir que a alteração de subdivisão (`2x`, `3x`, `4x`) ocorra **exclusivamente** via chamada explícita da UI (`setSubdivision`), nunca durante carga de arquivo ou auto-sync.
+  - [ ] Confirmar no callback de áudio que o clique sai em semínimas (`1x`) imediatamente após importar ou trocar qualquer backing track.
+  - [ ] **Build & Auditoria Etapa 2:** Compilação NDK limpa e JNI 100% compatível com `MainActivity.kt`.
+
+---
+
+### Etapa 3: Semínima Padrão na UI + Setlist Zerado e Vínculo 100% Manual (`MainActivity.kt` — Bloco Funcional)
+* **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/MainActivity.kt` (camada de estado, modelos de dados e lógica do Setlist/Palco)
+* **Checklist de Execução:**
+  - [ ] **Semínima Padrão (`1x`) no Estado Compose:** Inicializar a subdivisão do metrônomo em `1` (`1x Semínima`) ao abrir o app, trocar de banda ou carregar um novo VS.
+  - [ ] **Zerar Metadados Padrão do Setlist:** Na importação de playlists (Spotify, links ou texto) e na criação manual de músicas, inicializar `bpm = null` (exibir `-- BPM` quando vazio, **nunca** `120` ou `127 BPM`), `timeSignature = ""` (não exibir `4/4` padrão) e `musicalKey = ""` (não exibir `Em` ou tom padrão).
+  - [ ] **Exibição Condicional:** Exibir BPM, compasso e tom apenas quando preenchidos manualmente pelo usuário ou quando houver um `.beatmap` explicitamente vinculado.
+  - [ ] **Bloquear Auto-Vínculo Setlist ↔ VS:** Remover qualquer associação automática entre o VS clicado/tocando no Palco e a música selecionada no Setlist; permitir vínculo apenas pelo botão explícito **Vincular VS** dentro do modal de edição da música.
+  - [ ] **Build & Auditoria Etapa 3:** Testar importação de playlist, seleção de música no Setlist e troca de VS no Palco sem contaminação de dados.
+
+---
+
+## Parte 2 — Estética, Animações e Layout Responsivo (Retrato e Paisagem)
+
+### Etapa 4: Layout Responsivo Global, Submenus e Afinador Manômetro (`MainActivity.kt` — Bloco Visual)
+* **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/MainActivity.kt` (composables de UI)
+* **Checklist de Execução:**
+  - [ ] **Cabeçalho do Metrônomo (Retrato):** Separar o título `METRÔNOMO` em linha própria acima dos chips (`Auto-Sync`, `Banda`, `Det`), eliminando a colisão de texto (`METRÔNOMOt: 147`).
+  - [ ] **Quebra Inteligente com `FlowRow`:** Substituir linhas horizontais rígidas no Mixer (`Presets` de entrada) e no Palco por `FlowRow`, eliminando o corte de botões na borda direita (ex.: `Bateria Kit`).
+  - [ ] **Modo Paisagem (Grade de 2 Colunas):** Reorganizar **Palco**, **Mixer** e **Setlist** em 2 painéis lado a lado quando o celular estiver deitado, mantendo todos os controles acessíveis sem cortes verticais.
+  - [ ] **Submenus Sanfonados e Animações:** Agrupar controles secundários em painéis expansíveis (`AnimatedVisibility`) e adicionar feedback animado ao toque nos pads de tempo (`1 2 3 4`), `TAP` e transporte.
+  - [ ] **Afinador Estilo Manômetro Interativo (`Canvas`):** Substituir o indicador linear estático por mostrador semicircular graduado (`-50` a `+50 cents`) com ponteiro balístico amortecido (`animateFloatAsState`), trava visual verde + selo **`AFINADO`** ao estabilizar a nota e texto de instrução posicionado abaixo do mostrador.
+  - [ ] **Build & Auditoria Etapa 4:** Validar layout em retrato e paisagem sem sobreposições ou cortes.
+
+---
+
+### Etapa 5: Moldura de Estúdio e Contraste na Aba Vídeo (`VideoTabScreen.kt`)
+* **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/VideoTabScreen.kt`
+* **Checklist de Execução:**
+  - [ ] **Moldura de Estúdio / Viewfinder Frame:** Envolver o preview da câmera em moldura estilizada com gradiente escuro, cantoneiras estilo cinema e borda iluminada (pulsando em vermelho quando `Borda REC` está ativa), eliminando as faixas pretas vazias acima e abaixo da imagem.
+  - [ ] **VU Integrado:** Posicionar o medidor VU na borda superior da moldura sem invadir o quadro da câmera.
+  - [ ] **Submenus de Alto Contraste:** Aplicar fundo fosco escuro (`#E60D1418`) com borda definida nos painéis `Áudio: VS+CLK`, `Palco & Visual` e `Timers`, e substituir o botão `Fechar` translúcido por botão sólido de alto contraste.
+  - [ ] **Animação REC & Modo Paisagem:** Adicionar halo pulsante animado no botão `REC` durante a gravação e organizar os controles em coluna lateral direita quando o celular estiver deitado.
+  - [ ] **Build & Auditoria Final (Etapa 5):** Compilação completa do APK/Bundle sem erros ou regressões em nenhuma das 6 abas.
