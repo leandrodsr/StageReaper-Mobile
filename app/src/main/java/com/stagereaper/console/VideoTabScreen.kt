@@ -340,6 +340,20 @@ fun VideoTabScreen(
     var autoStartPlaybackOnRec by remember {
         mutableStateOf(StageVideoPrefs.loadAutoStartPlaybackOnRec(context, true))
     }
+    // Etapa 4 — ajuste fino de latência USB (persistido) e ida-e-volta medida pelo Oboe
+    var recLatencyTrimMs by remember { mutableIntStateOf(StageVideoPrefs.loadRecLatencyTrimMs(context, 0)) }
+    var measuredRoundTripMs by remember { mutableFloatStateOf(-1f) }
+    LaunchedEffect(recLatencyTrimMs) {
+        StageVideoPrefs.saveRecLatencyTrimMs(context, recLatencyTrimMs)
+        NativeAudioBridge.setRecordingLatencyTrimMs(recLatencyTrimMs.toFloat())
+    }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val info = runCatching { NativeAudioBridge.getAudioClockInfo() }.getOrNull()
+            measuredRoundTripMs = info?.roundTripMs ?: -1f
+            delay(1000L)
+        }
+    }
     var videoAudioGainDb by remember {
         mutableIntStateOf(StageVideoPrefs.loadVideoAudioGainDb(context, 0))
     }
@@ -1289,6 +1303,9 @@ fun VideoTabScreen(
                                         else -> 0
                                     }
                                 },
+                                recLatencyTrimMs = recLatencyTrimMs,
+                                measuredRoundTripMs = measuredRoundTripMs,
+                                onCycleRecLatencyTrim = { recLatencyTrimMs = StageVideoPrefs.nextRecLatencyTrimMs(recLatencyTrimMs) },
                                 tallyStyleMode = tallyStyleMode,
                                 onCycleTallyStyle = { tallyStyleMode = (tallyStyleMode + 1) % 3 },
                                 aeAfLocked = aeAfLocked,
@@ -1617,6 +1634,9 @@ fun VideoTabScreen(
                                     else -> 0
                                 }
                             },
+                            recLatencyTrimMs = recLatencyTrimMs,
+                            measuredRoundTripMs = measuredRoundTripMs,
+                            onCycleRecLatencyTrim = { recLatencyTrimMs = StageVideoPrefs.nextRecLatencyTrimMs(recLatencyTrimMs) },
                             tallyStyleMode = tallyStyleMode,
                             onCycleTallyStyle = { tallyStyleMode = (tallyStyleMode + 1) % 3 },
                             aeAfLocked = aeAfLocked,
@@ -2156,6 +2176,9 @@ private fun RenderActiveSubmenus(
     onToggleSaveWav: () -> Unit,
     onToggleAutoStartPlayback: () -> Unit,
     onCycleAudioGain: () -> Unit,
+    recLatencyTrimMs: Int = 0,
+    measuredRoundTripMs: Float = -1f,
+    onCycleRecLatencyTrim: () -> Unit = {},
     tallyStyleMode: Int,
     onCycleTallyStyle: () -> Unit,
     aeAfLocked: Boolean,
@@ -2322,6 +2345,20 @@ private fun RenderActiveSubmenus(
                 activeColor = VidGreen,
                 enabled = !isRecording,
                 onClick = onToggleSaveWav
+            )
+            // Etapa 4 — latência ida-e-volta medida (fone -> músico -> Joyo/USB) e ajuste fino manual
+            val rtLabel = if (measuredRoundTripMs >= 0f) "${measuredRoundTripMs.roundToInt()} ms" else "medindo…"
+            val trimLabel = when {
+                recLatencyTrimMs > 0 -> " +$recLatencyTrimMs"
+                recLatencyTrimMs < 0 -> " $recLatencyTrimMs"
+                else -> ""
+            }
+            HudTextPill(
+                text = "Latência USB: $rtLabel$trimLabel",
+                active = recLatencyTrimMs != 0,
+                activeColor = VidAmber,
+                enabled = !isRecording,
+                onClick = onCycleRecLatencyTrim
             )
         }
     }

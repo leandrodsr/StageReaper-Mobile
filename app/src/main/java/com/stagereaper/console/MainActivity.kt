@@ -475,12 +475,33 @@ internal object BeatMapReviewEditor {
     fun isCandidateUsable(candidate: BeatMapTempoCandidate): Boolean =
         candidate.bpm in ENGINE_MIN_BPM..ENGINE_MAX_BPM
 
-    fun periodFrames(bpm: Float): Double = if (bpm > 0f) (60.0 / bpm.toDouble()) * SR else 0.0
+    /**
+     * Etapa 4 — semântica única (igual ao motor nativo `meterPulseOf`): o BPM é SEMPRE em semínimas
+     * (convenção de DAW/VST). Duração de um pulso do clique em semínimas:
+     *  x/4 → 1; x/8 simples → 1/2 (colcheia); 6/8, 9/8, 12/8 → 1/2 em colcheias (padrão do app) ou
+     *  3/2 (semínima pontuada) quando a sensação TWO_DOTTED foi escolhida.
+     */
+    fun pulseUnitQuarters(timeSigNum: Int, timeSigDen: Int, sixEightFeel: Int): Double {
+        val num = timeSigNum.coerceIn(1, 16)
+        return when {
+            timeSigDen != 8 -> 1.0
+            num >= 6 && num % 3 == 0 && sixEightFeel == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED -> 1.5
+            else -> 0.5
+        }
+    }
 
-    /** Batidas por compasso no pulso do BPM (6/8, 9/8, 12/8 em sensação pontuada contam semínimas pontuadas). */
+    /** Duração (frames 48 kHz) de um pulso do clique para este BPM (em semínimas) e compasso. */
+    fun periodFrames(
+        bpm: Float,
+        timeSigNum: Int = 4,
+        timeSigDen: Int = 4,
+        sixEightFeel: Int = NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS
+    ): Double = if (bpm > 0f) (60.0 / bpm.toDouble()) * pulseUnitQuarters(timeSigNum, timeSigDen, sixEightFeel) * SR else 0.0
+
+    /** Pulsos do clique por compasso (= numeração da grade). 6/8 em colcheias: 6; pontuado: 2. */
     fun beatsPerBar(timeSigNum: Int, timeSigDen: Int, sixEightFeel: Int): Int {
         val num = timeSigNum.coerceIn(1, 16)
-        return if (timeSigDen == 8 && num % 3 == 0 && sixEightFeel != NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS) {
+        return if (timeSigDen == 8 && num >= 6 && num % 3 == 0 && sixEightFeel == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED) {
             (num / 3).coerceAtLeast(1)
         } else {
             num
@@ -499,7 +520,7 @@ internal object BeatMapReviewEditor {
     ): String? {
         if (!isCandidateUsable(candidate)) return null
         val keepUserDownbeat = base.isManual && base.manualLastAction.contains("downbeat", ignoreCase = true)
-        val period = periodFrames(candidate.bpm)
+        val period = periodFrames(candidate.bpm, base.timeSigNumerator, base.timeSigDenominator, base.compoundSixEightFeel)
         val downbeat = when {
             keepUserDownbeat -> base.downbeatSample
             // Batida da grade do candidato mais próxima do Tempo 1 atual (não a 1ª batida/anacruse da grade).
@@ -546,14 +567,15 @@ internal object BeatMapReviewEditor {
         stats: BeatMapTempoCandidate?
     ): String? {
         val total = resolveTotalFrames(base, trackFrames)
-        val period = periodFrames(bpm)
-        if (total <= 0L || period <= 1.0 || bpm !in ENGINE_MIN_BPM..ENGINE_MAX_BPM) return null
         val raw = runCatching { JSONObject(base.rawJson) }.getOrNull() ?: JSONObject()
+        val feel = base.compoundSixEightFeel
+        // Pulso do clique (não a semínima): no 6/8 em colcheias a grade tem 6 batidas por compasso.
+        val period = periodFrames(bpm, base.timeSigNumerator, base.timeSigDenominator, feel)
+        if (total <= 0L || period <= 1.0 || bpm !in ENGINE_MIN_BPM..ENGINE_MAX_BPM) return null
         val downbeat = downbeatRaw.coerceIn(0L, total - 1L)
 
         // A grade começa no primeiro compasso inteiro dentro da faixa, para a numeração de compassos
         // (reconstruída pelo motor a partir da 1ª batida) cair exatamente no Tempo 1 escolhido.
-        val feel = raw.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_TWO_DOTTED)
         val barFrames = period * beatsPerBar(base.timeSigNumerator, base.timeSigDenominator, feel)
         val barsBack = kotlin.math.floor(downbeat.toDouble() / barFrames)
         val gridStart = downbeat.toDouble() - barsBack * barFrames
@@ -685,7 +707,8 @@ internal object BeatMapReviewEditor {
         out.put("primaryTimeSigNumerator", base.timeSigNumerator)
         out.put("primaryTimeSigDenominator", base.timeSigDenominator)
         out.put("lockMode", lockMode)
-        out.put("compoundSixEightFeel", raw.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_TWO_DOTTED))
+        out.put("compoundSixEightFeel", base.compoundSixEightFeel)
+        out.put("bpmUnit", "quarter")
         out.put("regularityScore", safe(regularity, 1.0).coerceIn(0.0, 1.0))
         out.put("intervalOutlierRatio", safe(outlierRatio).coerceIn(0.0, 1.0))
         out.put("isUserVerified", true)
@@ -705,6 +728,9 @@ internal object BeatMapReviewEditor {
         out.put("secondHalfBpm", (stats?.secondHalfBpm ?: base.secondHalfBpm).toDouble())
         out.put("tempoChangeCount", base.tempoChangeCount)
         out.put("meterChangeCount", base.meterChangeCount)
+        out.put("tempoDriftMs", safe(base.tempoDriftMs.toDouble()))
+        out.put("autoFollowsDrift", lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP && base.autoFollowsDrift)
+        out.put("phaseLockRatio", safe(base.phaseLockRatio.toDouble()))
 
         // 2) Detecção automática preservada (nunca sobrescrita pela revisão)
         val rawAuto = runCatching { JSONObject(autoRef.rawJson).optJSONObject("autoDetection") }.getOrNull()
@@ -1260,6 +1286,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setManualSubdivision(clickSubdivision)
             NativeAudioBridge.setMasterVolume(masterVolume)
             NativeAudioBridge.setInputGainDb(inputGainDb)
+            // Etapa 4: compensação de latência USB também vale para a aba Gravar (sem abrir a aba Vídeo)
+            NativeAudioBridge.setRecordingLatencyTrimMs(StageVideoPrefs.loadRecLatencyTrimMs(context).toFloat())
             NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
             NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
             isOutStreamActive = NativeAudioBridge.isOutputStreamActive()

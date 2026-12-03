@@ -855,4 +855,40 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeDrainRecordingBuffer(
     return static_cast<jint>(drained);
 }
 
+// ============================================================================
+// Etapa 4 — Relogio da gravacao e latencia de hardware/USB
+// ============================================================================
+
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetRecordingStartTimeNanos(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jlong>(getEngine().getRecordingStartTimeNanos());
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetAudioClockInfo(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    AudioEngine& engine = getEngine();
+    const jfloat values[5] = {
+            engine.getOutputLatencyMs(),
+            engine.getInputLatencyMs(),
+            engine.getRecordingRoundTripMs(),
+            engine.isStreamClockSyncValid() ? 1.0f : 0.0f,
+            engine.getRecordingLatencyTrimMs()
+    };
+    jfloatArray arr = env->NewFloatArray(5);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 5, values);
+    return arr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingLatencyTrimMs(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jfloat trimMs) {
+    getEngine().setRecordingLatencyTrimMs(static_cast<float>(trimMs));
+}
+
 } // extern "C"

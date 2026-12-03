@@ -295,8 +295,8 @@ object NativeAudioBridge {
     }
 
     fun getSixEightFeelMode(): Int {
-        if (!isLoaded) return SIX_EIGHT_TWO_DOTTED
-        return runCatching { nativeGetSixEightFeelMode() }.getOrDefault(SIX_EIGHT_TWO_DOTTED)
+        if (!isLoaded) return SIX_EIGHT_SIX_EIGHTHS
+        return runCatching { nativeGetSixEightFeelMode() }.getOrDefault(SIX_EIGHT_SIX_EIGHTHS)
     }
 
     fun isDetectedTernaryGroup(): Boolean {
@@ -322,7 +322,7 @@ object NativeAudioBridge {
 
     fun setSixEightFeelMode(feelMode: Int) {
         if (!isLoaded) return
-        val safeFeel = if (feelMode == SIX_EIGHT_SIX_EIGHTHS) SIX_EIGHT_SIX_EIGHTHS else SIX_EIGHT_TWO_DOTTED
+        val safeFeel = if (feelMode == SIX_EIGHT_TWO_DOTTED) SIX_EIGHT_TWO_DOTTED else SIX_EIGHT_SIX_EIGHTHS
         runCatching { nativeSetSixEightFeelMode(safeFeel) }
     }
 
@@ -801,6 +801,41 @@ object NativeAudioBridge {
     }
 
     // ========================================================================
+    // Etapa 4 — Relógio da gravação e latência de hardware/USB
+    // ========================================================================
+
+    /**
+     * Instante (base System.nanoTime / CLOCK_MONOTONIC) em que a amostra 0 da gravação soou no fone
+     * (gravação só de VS/Click) ou chegou ao conversor da entrada (gravação com Joyo/interface).
+     * -1 enquanto a 1ª amostra não saiu ou o Android ainda não entregou timestamp confiável.
+     */
+    fun getRecordingStartTimeNanos(): Long {
+        if (!isLoaded) return -1L
+        return runCatching { nativeGetRecordingStartTimeNanos() }.getOrDefault(-1L)
+    }
+
+    /** Latências medidas pelo Oboe e compensação ida-e-volta aplicada ao VS/Click na gravação com entrada. */
+    fun getAudioClockInfo(): AudioClockInfo {
+        if (!isLoaded) return AudioClockInfo()
+        val raw = runCatching { nativeGetAudioClockInfo() }.getOrNull() ?: return AudioClockInfo()
+        if (raw.size < 5) return AudioClockInfo()
+        return AudioClockInfo(
+            outputLatencyMs = raw[0],
+            inputLatencyMs = raw[1],
+            roundTripMs = raw[2],
+            timestampsValid = raw[3] >= 0.5f,
+            latencyTrimMs = raw[4]
+        )
+    }
+
+    /** Ajuste fino manual (ms, ±250) da latência da interface USB na gravação com entrada. */
+    fun setRecordingLatencyTrimMs(trimMs: Float) {
+        if (!isLoaded) return
+        val safe = if (trimMs.isFinite()) trimMs.coerceIn(-250f, 250f) else 0f
+        runCatching { nativeSetRecordingLatencyTrimMs(safe) }
+    }
+
+    // ========================================================================
     // Declarações JNI Externas (Mapeadas em jni_bridge.cpp)
     // ========================================================================
 
@@ -918,4 +953,16 @@ object NativeAudioBridge {
     private external fun nativeStopRecording()
     private external fun nativeIsRecording(): Boolean
     private external fun nativeDrainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int
+    private external fun nativeGetRecordingStartTimeNanos(): Long
+    private external fun nativeGetAudioClockInfo(): FloatArray
+    private external fun nativeSetRecordingLatencyTrimMs(trimMs: Float)
 }
+
+/** Etapa 4 — leitura dos relógios do Oboe (valores negativos = ainda não medido). */
+data class AudioClockInfo(
+    val outputLatencyMs: Float = -1f,
+    val inputLatencyMs: Float = -1f,
+    val roundTripMs: Float = -1f,
+    val timestampsValid: Boolean = false,
+    val latencyTrimMs: Float = 0f
+)

@@ -255,7 +255,15 @@ data class BeatMapPayload(
     val autoDownbeatSample: Long,
     val manualLastAction: String,
     val beatCount: Int,
-    val rawJson: String
+    val rawJson: String,
+    /** Sensação do 6/8 (colcheias = padrão do app; pontuada = 2 pulsos). BPM sempre em semínimas (v5). */
+    val compoundSixEightFeel: Int = NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS,
+    /** Etapa 4: maior desvio (ms) entre uma grade reta e o andamento real (banda ao vivo sem click). */
+    val tempoDriftMs: Float = 0f,
+    /** Etapa 4: o detector trocou a grade reta pelo mapa que acompanha a deriva de andamento. */
+    val autoFollowsDrift: Boolean = false,
+    /** Etapa 4: ataque nas batidas ÷ ataque entre batidas (~1 = grade solta; ≥ 1,6 = travada). */
+    val phaseLockRatio: Float = 0f
 ) {
     val isManual: Boolean get() = source == BeatMapSource.MANUAL || isUserVerified
     val isTrusted: Boolean get() = isUserVerified || rhythmicConfidenceHigh
@@ -272,7 +280,8 @@ data class BeatMapPayload(
         trackFrames <= 0L || frames <= 0L || kotlin.math.abs(trackFrames - frames) <= 1L
 
     companion object {
-        const val CURRENT_VERSION = 4
+        /** v5: BPM sempre em semínimas (o 6/8 pontuado da v4 guardava semínima pontuada) + diagnósticos de deriva. */
+        const val CURRENT_VERSION = 5
         const val SAMPLE_RATE_48K = 48000
 
         /**
@@ -285,7 +294,16 @@ data class BeatMapPayload(
                 val obj = JSONObject(raw)
                 val sr = obj.optInt("sampleRate", SAMPLE_RATE_48K)
                 if (sr != SAMPLE_RATE_48K) return null
-                val bpm = obj.optDouble("primaryBpm", obj.optDouble("bpm", 0.0)).toFloat()
+                val tsNum = obj.optInt("primaryTimeSigNumerator", obj.optInt("timeSigNum", 4)).coerceIn(1, 16)
+                val tsDen = obj.optInt("primaryTimeSigDenominator", obj.optInt("timeSigDen", 4)).let { if (it == 8) 8 else 4 }
+                val feel = obj.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS).let {
+                    if (it == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED) it else NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS
+                }
+                // v4 e anteriores: 6/8 pontuado guardava o BPM em semínimas pontuadas (mesma conversão do motor)
+                val legacyFactor = if (obj.optInt("version", 1) < 5 && tsDen == 8 && tsNum >= 6 && tsNum % 3 == 0 &&
+                    feel == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED
+                ) 1.5f else 1f
+                val bpm = obj.optDouble("primaryBpm", obj.optDouble("bpm", 0.0)).toFloat() * legacyFactor
                 if (bpm !in 30f..300f) return null
 
                 val beatFrames = obj.optJSONArray("beatFrames")
@@ -298,7 +316,12 @@ data class BeatMapPayload(
                 obj.optJSONArray("tempoCandidates")?.let { arr ->
                     for (i in 0 until arr.length()) {
                         arr.optJSONObject(i)?.let { c ->
-                            val cand = BeatMapTempoCandidate.fromJson(c)
+                            val parsed = BeatMapTempoCandidate.fromJson(c)
+                            val cand = if (legacyFactor != 1f) parsed.copy(
+                                bpm = parsed.bpm * legacyFactor,
+                                firstHalfBpm = parsed.firstHalfBpm * legacyFactor,
+                                secondHalfBpm = parsed.secondHalfBpm * legacyFactor
+                            ) else parsed
                             if (cand.bpm in 30f..300f) candidates.add(cand)
                         }
                     }
@@ -312,8 +335,8 @@ data class BeatMapPayload(
                     trackFrames = obj.optLong("trackFrames", -1L),
                     source = BeatMapSource.fromWire(obj.optString("source", ""), verified),
                     bpm = bpm,
-                    timeSigNumerator = obj.optInt("primaryTimeSigNumerator", obj.optInt("timeSigNum", 4)).coerceIn(1, 16),
-                    timeSigDenominator = obj.optInt("primaryTimeSigDenominator", obj.optInt("timeSigDen", 4)).let { if (it == 8) 8 else 4 },
+                    timeSigNumerator = tsNum,
+                    timeSigDenominator = tsDen,
                     subdivision = obj.optInt("detectedSubdivision", obj.optInt("subdivision", 1)).coerceIn(1, 4),
                     lockMode = obj.optInt("lockMode", 0),
                     firstAudibleSample = obj.optLong("firstAudibleSample", -1L),
@@ -322,8 +345,8 @@ data class BeatMapPayload(
                     adherencePct = obj.optDouble("adherencePct", 0.0).toFloat().coerceIn(0f, 100f),
                     stabilityPct = obj.optDouble("stabilityPct", 0.0).toFloat().coerceIn(0f, 100f),
                     confidencePct = obj.optDouble("confidencePct", 0.0).toFloat().coerceIn(0f, 100f),
-                    firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat(),
-                    secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat(),
+                    firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat() * legacyFactor,
+                    secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat() * legacyFactor,
                     regularityScore = obj.optDouble("regularityScore", 0.0).toFloat().coerceIn(0f, 1f),
                     rhythmicConfidenceHigh = obj.optBoolean("rhythmicConfidenceHigh", false),
                     isUserVerified = verified,
@@ -331,11 +354,15 @@ data class BeatMapPayload(
                     tempoChangeCount = obj.optInt("tempoChangeCount", 0),
                     meterChangeCount = obj.optInt("meterChangeCount", 0),
                     candidates = candidates,
-                    autoBpm = auto?.optDouble("bpm", bpm.toDouble())?.toFloat() ?: bpm,
+                    autoBpm = auto?.optDouble("bpm", (bpm / legacyFactor).toDouble())?.toFloat()?.times(legacyFactor) ?: bpm,
                     autoDownbeatSample = auto?.optLong("downbeatSample", firstBeat) ?: firstBeat,
                     manualLastAction = manual?.optString("lastAction", "") ?: "",
                     beatCount = beatCount,
-                    rawJson = raw
+                    rawJson = raw,
+                    compoundSixEightFeel = feel,
+                    tempoDriftMs = obj.optDouble("tempoDriftMs", 0.0).toFloat().takeIf { it.isFinite() } ?: 0f,
+                    autoFollowsDrift = obj.optBoolean("autoFollowsDrift", false),
+                    phaseLockRatio = obj.optDouble("phaseLockRatio", 0.0).toFloat().takeIf { it.isFinite() } ?: 0f
                 )
             }.getOrNull()
         }

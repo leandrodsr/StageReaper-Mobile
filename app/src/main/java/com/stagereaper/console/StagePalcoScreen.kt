@@ -3181,9 +3181,32 @@ private fun DownbeatTimelineEditor(
         if (map.trackFrames > 0L) map.trackFrames / sr else 0f,
         map.downbeatSec + 1f
     )
-    val beatSec = if (map.bpm > 0f) 60f / map.bpm else 0.5f
-    val beatsPerBar = BeatMapReviewEditor.beatsPerBar(map.timeSigNumerator, map.timeSigDenominator, NativeAudioBridge.SIX_EIGHT_TWO_DOTTED)
+    // Etapa 4 — a grade desenhada é a MESMA que o metrônomo toca: pulso do clique pela semântica única
+    // (BPM em semínimas; 6/8 em colcheias = 6 pulsos) e, com mapa confiável, as batidas reais do mapa
+    // (inclusive o mapa variável que acompanha a deriva de andamento) com a numeração de compasso dele.
+    val beatSec = if (map.bpm > 0f) {
+        (BeatMapReviewEditor.periodFrames(map.bpm, map.timeSigNumerator, map.timeSigDenominator, map.compoundSixEightFeel) / sr).toFloat()
+    } else 0.5f
+    val beatsPerBar = BeatMapReviewEditor.beatsPerBar(map.timeSigNumerator, map.timeSigDenominator, map.compoundSixEightFeel)
     val barSec = beatSec * beatsPerBar
+    val mapBeats = remember(map.rawJson) {
+        runCatching {
+            val obj = org.json.JSONObject(map.rawJson)
+            val frames = obj.optJSONArray("beatFrames")
+            val inBar = obj.optJSONArray("beatInBars")
+            if (frames == null || frames.length() < 4) {
+                null
+            } else {
+                val secs = FloatArray(frames.length()) { (frames.optDouble(it, 0.0) / sr).toFloat() }
+                val bars = IntArray(frames.length()) { i ->
+                    if (inBar != null && inBar.length() == frames.length()) inBar.optInt(i, 0) else 0
+                }
+                secs to bars
+            }
+        }.getOrNull()
+    }
+    // O relógio do mapa só roda com mapa confiável (senão o clique usa a grade reta a partir do Tempo 1)
+    val drawMapBeats = mapBeats != null && map.isTrusted
     val spanSec = (barSec * 4f).coerceIn(2f, 20f).coerceAtMost(maxOf(2f, durationSec))
 
     val savedSec = map.downbeatSec
@@ -3228,7 +3251,29 @@ private fun DownbeatTimelineEditor(
         fun xOf(t: Float): Float = (t - windowStart) / spanSec * w
 
         // Grade prevista a partir do rascunho (mesmo BPM): compassos em destaque.
-        if (beatSec > 0f) {
+        if (drawMapBeats && mapBeats != null) {
+            val (secs, inBars) = mapBeats
+            val shift = draftSec - savedSec
+            // Índice da batida do Tempo 1 salvo: numeração de reserva quando o mapa não traz beatInBars
+            var anchorIdx = 0
+            var bestDist = Float.MAX_VALUE
+            for (i in secs.indices) {
+                val d = abs(secs[i] - savedSec)
+                if (d < bestDist) { bestDist = d; anchorIdx = i }
+            }
+            for (i in secs.indices) {
+                val t = secs[i] + shift
+                if (t < windowStart || t > windowStart + spanSec || t < 0f || t > durationSec) continue
+                val isBar = if (inBars[i] > 0) inBars[i] == 1 else Math.floorMod(i - anchorIdx, beatsPerBar) == 0
+                val x = xOf(t)
+                drawLine(
+                    color = if (isBar) AccentCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.35f),
+                    start = Offset(x, if (isBar) h * 0.15f else h * 0.45f),
+                    end = Offset(x, h * 0.85f),
+                    strokeWidth = if (isBar) 3f else 1.5f
+                )
+            }
+        } else if (beatSec > 0f) {
             val kStart = kotlin.math.ceil(((windowStart - draftSec) / beatSec).toDouble()).toInt()
             val kEnd = kotlin.math.floor(((windowStart + spanSec - draftSec) / beatSec).toDouble()).toInt()
             for (k in kStart..kEnd) {
