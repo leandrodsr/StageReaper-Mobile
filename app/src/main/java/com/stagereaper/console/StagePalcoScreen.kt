@@ -2921,28 +2921,30 @@ internal fun formatSecWithMs(sec: Float): String {
 /** Faixa compacta mostrada no card do VS quando a revisão precisa de atenção. Não bloqueia nada. */
 @Composable
 internal fun BeatMapAttentionStrip(review: BeatMapReviewUiState, onOpenReview: () -> Unit) {
-    val text = when {
+    val text: String? = when {
         review.manualDiscarded -> "O áudio da faixa mudou: a revisão manual anterior foi ignorada. Toque para revisar."
         review.lowConfidence -> {
             val conf = review.effective?.confidencePct ?: 0f
             "Confiança baixa no mapa (${conf.toInt()}%). Uso ao vivo liberado — toque para escolher o BPM e o Tempo 1."
         }
-        else -> review.safetyWarning ?: return
+        else -> review.safetyWarning
     }
-    Surface(
-        onClick = onOpenReview,
-        shape = RoundedCornerShape(8.dp),
-        color = AccentAmber.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Text(
-            text = "⚠ $text",
-            color = AccentAmber,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
+    if (text != null) {
+        Surface(
+            onClick = onOpenReview,
+            shape = RoundedCornerShape(8.dp),
+            color = AccentAmber.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "⚠ $text",
+                color = AccentAmber,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
     }
 }
 
@@ -2987,8 +2989,37 @@ internal fun BeatMapReviewPanel(
                 color = TextSecondary,
                 fontSize = 11.sp
             )
-            return@Column
+        } else {
+            BeatMapReviewBody(
+                review = review,
+                map = map,
+                vsPosSec = vsPosSec,
+                vsDurSec = vsDurSec,
+                onSelectCandidate = onSelectCandidate,
+                onSaveDownbeat = onSaveDownbeat,
+                onResetToAuto = onResetToAuto,
+                onSeekVs = onSeekVs
+            )
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BeatMapReviewBody(
+    review: BeatMapReviewUiState,
+    map: BeatMapPayload,
+    vsPosSec: Float,
+    vsDurSec: Float,
+    onSelectCandidate: (BeatMapTempoCandidate) -> Unit,
+    onSaveDownbeat: (Long) -> Unit,
+    onResetToAuto: () -> Unit,
+    onSeekVs: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
 
         Text(
             text = String.format(

@@ -469,7 +469,7 @@ internal object BeatMapReviewEditor {
     /** Faixa de BPM aceita pelo import do motor nativo (fora dela o valor seria grampeado e desalinharia). */
     const val ENGINE_MIN_BPM = 45f
     const val ENGINE_MAX_BPM = 240f
-    private const val SR = BeatMapPayload.SAMPLE_RATE_48K.toDouble()
+    private const val SR = 48000.0
     private const val MAX_BEATS = 100_000
 
     fun isCandidateUsable(candidate: BeatMapTempoCandidate): Boolean =
@@ -499,9 +499,14 @@ internal object BeatMapReviewEditor {
     ): String? {
         if (!isCandidateUsable(candidate)) return null
         val keepUserDownbeat = base.isManual && base.manualLastAction.contains("downbeat", ignoreCase = true)
+        val period = periodFrames(candidate.bpm)
         val downbeat = when {
             keepUserDownbeat -> base.downbeatSample
-            candidate.phaseSample > 0L -> candidate.phaseSample
+            // Batida da grade do candidato mais próxima do Tempo 1 atual (não a 1ª batida/anacruse da grade).
+            candidate.phaseSample > 0L && period > 1.0 -> {
+                val k = Math.round((base.downbeatSample - candidate.phaseSample).toDouble() / period)
+                Math.round(candidate.phaseSample + k * period).coerceAtLeast(0L)
+            }
             else -> base.downbeatSample
         }
         return buildLockedGrid(
