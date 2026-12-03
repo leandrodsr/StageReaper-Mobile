@@ -300,11 +300,13 @@ internal fun SetlistTab(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                // Exibição condicional: BPM/compasso só se manuais ou vindos do .beatmap do VS
+                                // vinculado; tom só se digitado. Sem dado → "-- BPM" e nada de 4/4 ou "Em".
                                 val meta = listOfNotNull(
                                     song.artist.takeIf { it.isNotBlank() },
-                                    "${song.bpm.toInt()} BPM",
-                                    "${song.timeSigNum}/${song.timeSigDen}",
-                                    song.keySignature.takeIf { it.isNotBlank() }
+                                    song.displayBpmLabel(linkedVs),
+                                    song.displayTimeSignature(linkedVs),
+                                    song.displayMusicalKey()
                                 ).joinToString(" • ")
                                 Text(text = meta, color = TextSecondary, fontSize = 12.sp)
                             }
@@ -552,10 +554,16 @@ internal fun SongEditorDialog(
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(song.title) }
     var artist by remember { mutableStateOf(song.artist) }
-    var bpmText by remember { mutableStateOf(song.bpm.toInt().toString()) }
-    var keySig by remember { mutableStateOf(song.keySignature) }
+    // Campos começam VAZIOS quando a música não tem metadado manual (sem 120 / 4/4 / Em de fábrica).
+    var bpmText by remember { mutableStateOf(song.manualBpm?.let { Math.round(it).toString() }.orEmpty()) }
+    var timeSigText by remember { mutableStateOf(SetlistSong.normalizeTimeSignature(song.timeSignature)) }
+    var keySig by remember { mutableStateOf(song.musicalKey) }
+    var metaError by remember { mutableStateOf<String?>(null) }
     var spotifyUrl by remember { mutableStateOf(song.spotifyUrl) }
+    // Vínculo VS ↔ música: só muda pelo botão "Vincular VS" abaixo (e vale ao tocar em Salvar).
     var selectedVsId by remember(song.vsTrackId) { mutableStateOf(song.vsTrackId) }
+    var showVsLinkPicker by remember(song.vsTrackId) { mutableStateOf(false) }
+    val selectedVs = vsLibrary.firstOrNull { it.id == selectedVsId }
     var selectedRecFileName by remember(song.linkedRecordingFileName) { mutableStateOf(song.linkedRecordingFileName) }
     var lyrics by remember { mutableStateOf(song.lyricsAndChords) }
     var syncedLines by remember { mutableStateOf(song.syncedLines) }
@@ -615,21 +623,42 @@ internal fun SongEditorDialog(
                     placeholder = "Ex: Creedence Clearwater Revival"
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StageTextField(
                         value = bpmText,
-                        onValueChange = { bpmText = it.filter { ch -> ch.isDigit() } },
+                        onValueChange = {
+                            bpmText = it.filter { ch -> ch.isDigit() }.take(3)
+                            metaError = null
+                        },
                         label = "BPM",
-                        placeholder = "120",
+                        placeholder = "--",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StageTextField(
+                        value = timeSigText,
+                        onValueChange = {
+                            timeSigText = it.filter { ch -> ch.isDigit() || ch == '/' }.take(5)
+                            metaError = null
+                        },
+                        label = "Compasso",
+                        placeholder = "Ex: 6/8",
                         modifier = Modifier.weight(1f)
                     )
                     StageTextField(
                         value = keySig,
                         onValueChange = { keySig = it },
                         label = "Tom",
-                        placeholder = "Ex: Em, G, Am",
+                        placeholder = "Ex: G, Am",
                         modifier = Modifier.weight(1f)
                     )
+                }
+                Text(
+                    text = "Vazio = não informado. Com VS vinculado, BPM e compasso vêm do .beatmap.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+                if (metaError != null) {
+                    Text(text = metaError!!, color = AccentRed, fontSize = 12.sp)
                 }
 
                 StageTextField(
@@ -639,72 +668,119 @@ internal fun SongEditorDialog(
                     placeholder = "Cole aqui o link da música ou playlist"
                 )
 
-                Text("VS Associado a esta Música (Manual):", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("VS Vinculado a esta Música (manual):", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        onClick = { selectedVsId = null },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selectedVsId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                        border = BorderStroke(1.dp, if (selectedVsId == null) AccentCyan else BorderSubtle)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedVs?.title ?: "Nenhum VS vinculado",
+                            color = if (selectedVs != null) AccentGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (selectedVs != null) {
+                            Text(
+                                text = if (selectedVs.hasLinkedBeatMap) {
+                                    String.format(
+                                        Locale.US,
+                                        ".beatmap: %d BPM • %d/%d",
+                                        Math.round(selectedVs.detectedBpm),
+                                        selectedVs.detectedTimeSigNum,
+                                        selectedVs.detectedTimeSigDen
+                                    )
+                                } else {
+                                    "Sem .beatmap confiável (revise o mapa no Palco)"
+                                },
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    if (selectedVs != null) {
+                        TextButton(onClick = {
+                            selectedVsId = null
+                            showVsLinkPicker = false
+                        }) {
+                            Text("Desvincular", color = AccentRed, fontSize = 12.sp)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { showVsLinkPicker = !showVsLinkPicker },
+                        border = BorderStroke(1.dp, AccentCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "Nenhum VS",
-                            color = if (selectedVsId == null) AccentCyan else TextSecondary,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            text = if (showVsLinkPicker) "Fechar" else "Vincular VS",
+                            color = AccentCyan,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
                         )
                     }
+                }
 
-                    sortedVsLibrary.forEach { vs ->
-                        val selected = selectedVsId == vs.id
-                        val isHighMatch = title.isNotBlank() && computeNormalizedSimilarity(title, vs.title) >= 0.80f
+                if (showVsLinkPicker) {
+                    Text("Escolha o VS para vincular (vale ao Salvar):", color = TextSecondary, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        sortedVsLibrary.forEach { vs ->
+                            val selected = selectedVsId == vs.id
+                            val isHighMatch = title.isNotBlank() && computeNormalizedSimilarity(title, vs.title) >= 0.80f
+                            Surface(
+                                onClick = {
+                                    selectedVsId = vs.id
+                                    showVsLinkPicker = false
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = when {
+                                    selected -> AccentGreen.copy(alpha = 0.2f)
+                                    isHighMatch -> AccentAmber.copy(alpha = 0.14f)
+                                    else -> CardElevated
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when {
+                                        selected -> AccentGreen
+                                        isHighMatch -> AccentAmber
+                                        else -> BorderSubtle
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = if (isHighMatch) "★ ${vs.title}" else vs.title,
+                                    color = when {
+                                        selected -> AccentGreen
+                                        isHighMatch -> AccentAmber
+                                        else -> TextPrimary
+                                    },
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+
                         Surface(
-                            onClick = { selectedVsId = vs.id },
+                            onClick = onImportVs,
                             shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                selected -> AccentGreen.copy(alpha = 0.2f)
-                                isHighMatch -> AccentAmber.copy(alpha = 0.14f)
-                                else -> CardElevated
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                when {
-                                    selected -> AccentGreen
-                                    isHighMatch -> AccentAmber
-                                    else -> BorderSubtle
-                                }
-                            )
+                            color = CardElevated,
+                            border = BorderStroke(1.dp, AccentCyan)
                         ) {
                             Text(
-                                text = if (isHighMatch) "★ ${vs.title}" else vs.title,
-                                color = when {
-                                    selected -> AccentGreen
-                                    isHighMatch -> AccentAmber
-                                    else -> TextPrimary
-                                },
+                                text = "+ Novo Áudio",
+                                color = AccentCyan,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                             )
                         }
-                    }
-
-                    Surface(
-                        onClick = onImportVs,
-                        shape = RoundedCornerShape(8.dp),
-                        color = CardElevated,
-                        border = BorderStroke(1.dp, AccentCyan)
-                    ) {
-                        Text(
-                            text = "+ Novo Áudio",
-                            color = AccentCyan,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
                     }
                 }
 
@@ -873,13 +949,20 @@ internal fun SongEditorDialog(
                         }
                         Button(
                             onClick = {
-                                val parsedBpm = bpmText.toFloatOrNull()?.coerceIn(30f, 300f) ?: 120f
+                                // Vazio continua vazio: nada de 120 BPM / 4/4 / tom padrão ao salvar.
+                                val parsedBpm = bpmText.toFloatOrNull()?.coerceIn(30f, 300f)
+                                val cleanTimeSig = SetlistSong.normalizeTimeSignature(timeSigText)
+                                if (timeSigText.isNotBlank() && cleanTimeSig.isBlank()) {
+                                    metaError = "Compasso inválido. Use N/4 ou N/8 (N de 2 a 12), ex.: 3/4, 6/8."
+                                    return@Button
+                                }
                                 onSave(
                                     song.copy(
                                         title = title.trim().ifBlank { "Música sem título" },
                                         artist = artist.trim(),
                                         bpm = parsedBpm,
-                                        keySignature = keySig.trim(),
+                                        timeSignature = cleanTimeSig,
+                                        musicalKey = keySig.trim(),
                                         spotifyUrl = spotifyUrl.trim(),
                                         vsTrackId = selectedVsId,
                                         linkedRecordingFileName = selectedRecFileName,

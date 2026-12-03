@@ -292,7 +292,6 @@ internal fun PalcoTab(
     onImportVs: () -> Unit,
     onSelectVsFromLibrary: (VsTrackItem) -> Unit,
     onRenameVsTrack: (String, String) -> Unit,
-    onLinkVsToSong: (String, String) -> Unit,
     onDeleteVsTrack: (VsTrackItem) -> Unit,
     onSaveSpotifyUrl: (String) -> Unit,
     onGoToSetlist: () -> Unit,
@@ -325,7 +324,6 @@ internal fun PalcoTab(
     var showBeatMapPanel by remember { mutableStateOf(false) }
     var renamingVsId by remember { mutableStateOf<String?>(null) }
     var renameVsDraft by remember { mutableStateOf("") }
-    var linkingVsId by remember { mutableStateOf<String?>(null) }
 
     val scrollState = rememberScrollState()
 
@@ -992,7 +990,7 @@ internal fun PalcoTab(
                             fontSize = 12.sp
                         )
                         Text(
-                            text = "Vínculo 100% manual",
+                            text = "Vincular: Setlist → Editar → Vincular VS",
                             color = TextSecondary,
                             fontSize = 10.sp
                         )
@@ -1005,11 +1003,9 @@ internal fun PalcoTab(
                             fontSize = 12.sp
                         )
                     } else {
-                        val songsList = activeBand?.songs ?: emptyList()
                         sortedVsLibrary.forEach { track ->
                             val isCurrent = track.id == activeVsTrack?.id
                             val isRenaming = renamingVsId == track.id
-                            val isLinking = linkingVsId == track.id
                             val songSimilarity = activeSong?.let { computeTitleSimilarity(track.title, it.title) } ?: 0f
                             val isStrongSongMatch = activeSong != null &&
                                 track.id != activeSong.vsTrackId &&
@@ -1075,21 +1071,9 @@ internal fun PalcoTab(
                                                 } else {
                                                     renamingVsId = track.id
                                                     renameVsDraft = track.title
-                                                    linkingVsId = null
                                                 }
                                             }
                                         )
-                                        if (songsList.isNotEmpty()) {
-                                            SubmenuPill(
-                                                text = "Vincular",
-                                                active = isLinking,
-                                                activeColor = AccentAmber,
-                                                onClick = {
-                                                    linkingVsId = if (isLinking) null else track.id
-                                                    renamingVsId = null
-                                                }
-                                            )
-                                        }
                                         IconButton(
                                             onClick = { onDeleteVsTrack(track) },
                                             modifier = Modifier.size(26.dp)
@@ -1136,42 +1120,6 @@ internal fun PalcoTab(
                                     }
                                 }
 
-                                if (isLinking) {
-                                    val sortedSongsForTrack = remember(songsList, track.title) {
-                                        songsList.sortedByDescending { s ->
-                                            val sim = computeTitleSimilarity(track.title, s.title)
-                                            if (sim >= 0.80f) sim else -1f
-                                        }
-                                    }
-                                    Text("Vincular este VS a qual música?", color = AccentAmber, fontSize = 11.sp)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        sortedSongsForTrack.forEach { s ->
-                                            val sim = computeTitleSimilarity(track.title, s.title)
-                                            val highMatch = sim >= 0.80f
-                                            Surface(
-                                                onClick = {
-                                                    onLinkVsToSong(track.id, s.id)
-                                                    linkingVsId = null
-                                                    showVsManagerSubmenu = false
-                                                },
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = if (highMatch) AccentGreen.copy(alpha = 0.16f) else CardDark,
-                                                border = BorderStroke(1.dp, if (highMatch) AccentGreen else AccentAmber)
-                                            ) {
-                                                Text(
-                                                    text = if (highMatch) "${s.title} (${(sim * 100).toInt()}%)" else s.title,
-                                                    color = if (highMatch) AccentGreen else TextPrimary,
-                                                    fontWeight = if (highMatch) FontWeight.Bold else FontWeight.Normal,
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }

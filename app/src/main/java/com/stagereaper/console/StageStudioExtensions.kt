@@ -23,14 +23,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -642,74 +637,18 @@ object StageStudioExtensions {
         return null
     }
 
-    private fun queryDeezerBpm(query: String): Float? {
-        return try {
-            val encodedQ = URLEncoder.encode(query, "UTF-8")
-            val url = URL("https://api.deezer.com/search?q=$encodedQ&limit=4")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("User-Agent", "StageReaperConsole/1.0")
-            }
-            if (conn.responseCode != 200) {
-                conn.disconnect()
-                return null
-            }
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
-
-            val data = JSONObject(body).optJSONArray("data") ?: return null
-            for (i in 0 until data.length()) {
-                val trackObj = data.optJSONObject(i) ?: continue
-                val bpm = trackObj.optDouble("bpm", 0.0).toFloat()
-                if (bpm in 40f..280f) {
-                    return bpm.roundToInt().toFloat()
-                }
-            }
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun lookupReferenceBpmOnline(title: String, artist: String): Float? {
-        if (title.isBlank()) return null
-        val cleanTitle = title
-            .replace(Regex("\\([^)]*\\)|\\[[^]]*]"), " ")
-            .replace(Regex("\\s-\\s.*$"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        val cleanArtist = artist.substringBefore(',').trim()
-        val strictQuery = if (cleanArtist.isNotBlank()) {
-            "track:\"$cleanTitle\" artist:\"$cleanArtist\""
-        } else {
-            "\"$cleanTitle\""
-        }
-        queryDeezerBpm(strictQuery)?.let { return it }
-
-        if (cleanArtist.isNotBlank()) {
-            queryDeezerBpm("$cleanTitle $cleanArtist")?.let { return it }
-        }
-        return queryDeezerBpm(cleanTitle)
-    }
-
-    fun createSetlistSongsFromSpotify(
-        tracks: List<SpotifyImportedTrack>,
-        defaultBpm: Float = 120f,
-        defaultTimeSigNum: Int = 4,
-        defaultTimeSigDen: Int = 4
-    ): List<SetlistSong> {
-        val safeDefaultBpm = defaultBpm.coerceIn(30f, 300f)
-        val safeNum = defaultTimeSigNum.coerceIn(2, 12)
-        val safeDen = if (defaultTimeSigDen == 8) 8 else 4
+    /**
+     * Músicas importadas de playlist entram com metadados VAZIOS (bpm null, compasso e tom em branco):
+     * nada de BPM de fábrica, padrão da banda ou referência externa. Só o músico ou um .beatmap vinculado preenchem.
+     */
+    fun createSetlistSongsFromSpotify(tracks: List<SpotifyImportedTrack>): List<SetlistSong> {
         return tracks.map { track ->
             SetlistSong(
                 title = track.title.trim(),
                 artist = track.artist.trim(),
-                bpm = (track.referenceBpm ?: safeDefaultBpm).coerceIn(30f, 300f),
-                timeSigNum = safeNum,
-                timeSigDen = safeDen,
+                bpm = null,
+                timeSignature = "",
+                musicalKey = "",
                 spotifyUrl = track.trackUrl.trim(),
                 vsTrackId = null
             )
@@ -838,21 +777,8 @@ object StageStudioExtensions {
                     return@withContext SpotifyPlaylistImportResult.Error("Nenhuma música encontrada. Confira se a playlist é pública.")
                 }
 
-                val semaphore = Semaphore(4)
-                val enrichedTracks = coroutineScope {
-                    rawTracks.mapIndexed { index, track ->
-                        async {
-                            if (track.referenceBpm != null || index >= 40) {
-                                track
-                            } else {
-                                semaphore.withPermit {
-                                    val foundBpm = lookupReferenceBpmOnline(track.title, track.artist)
-                                    if (foundBpm != null) track.copy(referenceBpm = foundBpm) else track
-                                }
-                            }
-                        }
-                    }.awaitAll()
-                }
+                // Sem consulta de BPM externo: o Setlist nasce com BPM vazio (Etapa 3 do Cronograma Final).
+                val enrichedTracks = rawTracks.toList()
 
                 SpotifyPlaylistImportResult.Success(
                     playlistTitle = playlistTitle,
