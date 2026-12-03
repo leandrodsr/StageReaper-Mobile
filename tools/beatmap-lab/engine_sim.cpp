@@ -366,7 +366,8 @@ int main() {
         std::string js = s.eng.exportVsBeatMapJson();
         CHECK(js.find("\"autoFollowsDrift\": true") != std::string::npos, "mapa variavel automatico (deriva detectada)");
         CHECK(js.find("\"rhythmicConfidenceHigh\": true") != std::string::npos, "mapa confiavel (relogio do mapa ativo)");
-        s.eng.setAutoSyncBpmEnabled(true);
+        // Padrao do app: Auto-Sync DESLIGADO e BPM travado no BPM do mapa (como o Play faz com mapa confiavel)
+        s.eng.setBpm(s.eng.getDetectedBpm());
         s.eng.setClickRouting(AudioEngine::ROUTE_L);
         s.eng.setVsRouting(AudioEngine::ROUTE_MUTE);
         s.eng.setVsPlaying(true);
@@ -383,6 +384,25 @@ int main() {
         }
         CHECK(n > 100 && worst <= 12.0, "clique x batida real: media %.2f ms, max %.2f ms (%d cliques)", n ? sum / n : 0.0, worst, n);
         std::printf("  BPM exibido no fim: %.1f (real ~%.1f)\n", s.eng.getBpm(), bpm);
+
+        std::printf("[7] Trava manual (-1/+1) no meio da musica: grade reta no BPM novo, sem salto de fase\n");
+        s.eng.seekVs(20.0f);
+        s.outBuf.clear(); s.playheadAtBlock.clear();
+        s.run(3);
+        const float manual = std::round(s.eng.getBpm()) + 1.0f;
+        auto before = onsets(s.outBuf, 0);
+        const int64_t lastBefore = before.empty() ? 0 : before.back();
+        s.eng.setManualBpm(manual);
+        s.run(4);
+        auto all = onsets(s.outBuf, 0);
+        std::vector<int64_t> after;
+        for (int64_t c : all) if (c > lastBefore) after.push_back(c);
+        const double period = 60.0 / manual;
+        double worstM = 0;
+        for (size_t i = 1; i < after.size(); ++i) worstM = std::max(worstM, std::fabs((after[i] - after[i - 1]) / SR - period) * 1000.0);
+        const double firstGap = after.empty() ? 0 : (after[0] - lastBefore) / SR;
+        CHECK(after.size() >= 6 && worstM < 1.0, "grade manual %.0f BPM: desvio %.3f ms", manual, worstM);
+        CHECK(firstGap > 0.8 * period && firstGap < 1.2 * period, "troca sem clique duplo/salto (1o intervalo %.3f s)", firstGap);
     }
     std::printf("\nFALHAS: %d\n", gFails);
     return gFails ? 1 : 0;

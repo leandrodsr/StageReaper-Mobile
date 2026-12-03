@@ -1140,6 +1140,7 @@ class StageVideoController(private val context: Context) {
 
     private fun startVideoDrainThread() {
         videoDrainThread = Thread({
+          try {
             val bufferInfo = MediaCodec.BufferInfo()
             val encoder = videoEncoder ?: return@Thread
             var firstVideoPtsUs = -1L
@@ -1238,6 +1239,8 @@ class StageVideoController(private val context: Context) {
                     Thread.sleep(5L)
                 }
             }
+          } catch (_: Throwable) {
+          }
         }, "StageVideoDrainThread").apply { start() }
     }
 
@@ -1250,6 +1253,9 @@ class StageVideoController(private val context: Context) {
         onElapsedSec: (Int) -> Unit
     ) {
         audioCaptureThread = Thread({
+          // Blindagem: o stop/cleanup pode liberar o encoder com a thread ainda viva (join com timeout);
+          // MediaCodec então lança IllegalStateException fora dos try locais e derrubaria o app.
+          try {
             val encoder = audioEncoder ?: return@Thread
             val bufferInfo = MediaCodec.BufferInfo()
             val drainShorts = ShortArray(2048)
@@ -1517,6 +1523,8 @@ class StageVideoController(private val context: Context) {
                 } catch (_: Exception) {
                 }
             }
+          } catch (_: Throwable) {
+          }
         }, "StageAudioVideoMuxThread").apply { start() }
     }
 

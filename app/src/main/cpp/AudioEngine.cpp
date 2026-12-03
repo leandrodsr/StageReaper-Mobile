@@ -30,6 +30,14 @@ std::atomic<uint32_t> gLastFlywheelLockEpoch{0};
 std::atomic<int> gLastMapMasterTick{kUninitMasterTick};
 std::atomic<double> gLastMapPlayhead{-1.0};
 
+// Ultimo relogio usado pelo callback (so o callback de saida le/escreve)
+constexpr int kClockNone = 0;
+constexpr int kClockCountIn = 1;
+constexpr int kClockMap = 2;
+constexpr int kClockGrid = 3;
+constexpr int kClockFree = 4;
+int gLastClockKind = kClockNone;
+
 constexpr uint32_t kClickSubReset = 1u;
 constexpr uint32_t kClickFullReset = 2u;
 constexpr uint32_t kClickAlign = 4u;
@@ -2555,14 +2563,21 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             const int countInRem = mCountInBeatsRemaining.load(std::memory_order_relaxed);
             const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
             const bool mapExists = beatMap && beatMap->beatFrames.size() >= 2;
-            const bool autoMapActive = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
-                                       mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT &&
-                                       mapExists &&
-                                       (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified);
+            // Etapa 4 — o relogio do MAPA vale com Auto-Sync ligado OU quando o BPM travado e o proprio BPM
+            // do mapa (Auto-Sync desligado por padrao, revisao do mapa, 1o toque do TAP): assim o mapa
+            // variavel de banda ao vivo continua seguindo o VS batida a batida. So um BPM manual DIFERENTE
+            // (-1 / +1 / TAP com outro valor) troca para a grade reta da trava manual.
+            const bool mapTrusted = mapExists && (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified);
+            const bool autoSyncOnVs = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
+                                      mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT;
+            const bool lockedAtMapTempo = mapExists &&
+                std::abs(mBpm.load(std::memory_order_relaxed) - beatMap->bpm) <= 0.05f;
+            const bool autoMapActive = mapTrusted && (autoSyncOnVs || lockedAtMapTempo);
             const bool countInFinishing = (countInRem <= 0) && mStartVsAfterCountIn.load(std::memory_order_relaxed);
 
             if (countInRem > 0 || countInFinishing) {
                 // ============ RELOGIO 1: COUNT-IN (duracao fixada no startCountIn) ============
+                gLastClockKind = kClockCountIn;
                 const double ciBeat48k = gCountInBeatFrames48k.load(std::memory_order_relaxed);
                 const bool ciFollowRate = gCountInFollowsVsRate.load(std::memory_order_relaxed);
                 const double rateDiv = ciFollowRate ? static_cast<double>(vsRate) : 1.0;
@@ -2617,7 +2632,8 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 }
                 mClickSampleCounter -= 1.0;
             } else if (vsNow && autoMapActive) {
-                // ============ RELOGIO 2: MAPA AUTOMATICO (Auto-Sync ligado, mapa confiavel) ============
+                // ============ RELOGIO 2: MAPA (Auto-Sync ligado ou BPM travado no BPM do mapa) ============
+                gLastClockKind = kClockMap;
                 const int mapSize = static_cast<int>(beatMap->beatFrames.size());
                 int beatIndex = mNextBeatMapIndex.load(std::memory_order_relaxed);
                 if (beatIndex < 0 || beatIndex > mapSize || playhead < gLastMapPlayhead.load(std::memory_order_relaxed) - 100.0) {
@@ -2736,6 +2752,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 gMapBeatPosPlayhead = playhead;
             } else if (vsNow) {
                 // ============ RELOGIO 3: GRADE ANCORADA NO VS (trava manual -1/+1/TAP ou mapa fraco) ============
+                // Vindo do relogio do mapa (BPM manual acabou de mudar): reancora a partir da batida do mapa,
+                // sem salto de fase (continueFromMap abaixo).
+                if (gLastClockKind == kClockMap) gGridClock.valid = false;
                 // O clique e funcao da posicao REAL do VS: BPM travado pelo usuario, fase no Tempo 1 do mapa
                 // (ou no inicio do VS sem mapa). Troca de BPM rebaseia sem salto; seek/loop/taxa nao derivam.
                 const double unitFactor = userPulse.unitQuarters;
@@ -2777,6 +2796,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 }
 
                 gMapBeatPosValid = false;
+                gLastClockKind = kClockGrid;
                 const double beatPos = gGridClock.anchorBeat + (playhead - gGridClock.anchorFrame) / period48k;
                 const double tickPos = beatPos * static_cast<double>(userSubdiv);
                 const int tick = static_cast<int>(std::floor(tickPos + 1e-9));
@@ -2798,6 +2818,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 mClickSampleCounter = (std::ceil(tickPos + 1e-9) - tickPos) * tickFrames48k / std::max(1e-9, vsStep);
             } else {
                 // ============ RELOGIO 4: LIVRE (sem VS tocando) ============
+                gLastClockKind = kClockFree;
                 const double beatUnitFactor = userPulse.unitQuarters;
                 const double effectiveBpm = static_cast<double>(mBpm.load(std::memory_order_relaxed));
                 const double samplesPerBeat = (60.0 / std::max(15.0, effectiveBpm)) * beatUnitFactor * static_cast<double>(sr);
