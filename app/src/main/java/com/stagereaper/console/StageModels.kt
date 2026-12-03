@@ -5,7 +5,10 @@ import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
+import java.util.Locale
 import java.util.UUID
+import java.util.zip.CRC32
 
 data class MusicianProfile(
     val name: String = "",
@@ -102,6 +105,243 @@ data class SyncedLyricLine(
     }
 }
 
+/**
+ * Impressão digital do PCM em cache do VS (estéreo 16-bit a 48 kHz).
+ * Liga um mapa revisado à faixa EXATA: se o áudio mudar (reimportação, outro arquivo com o mesmo nome),
+ * a edição manual deixa de valer e o app volta para a detecção automática em vez de desalinhar o clique.
+ */
+object VsTrackFingerprint {
+    const val ALGORITHM = "pcm48k-crc32-v1"
+    private const val CHUNK_BYTES = 65536
+    private const val BYTES_PER_FRAME = 4L // estéreo, 16 bits
+
+    /** Calcula o fingerprint lendo 5 trechos do arquivo (início, 1/4, meio, 3/4, fim). Faça fora da UI thread. */
+    fun compute(file: File): String? = runCatching {
+        if (!file.exists() || !file.isFile) return null
+        val length = file.length()
+        if (length < BYTES_PER_FRAME) return null
+        val crc = CRC32()
+        val buffer = ByteArray(CHUNK_BYTES)
+        RandomAccessFile(file, "r").use { raf ->
+            val positions = listOf(0L, length / 4, length / 2, (length * 3) / 4, (length - CHUNK_BYTES).coerceAtLeast(0L))
+                .map { it - (it % BYTES_PER_FRAME) }
+                .distinct()
+            for (pos in positions) {
+                raf.seek(pos)
+                val toRead = minOf(CHUNK_BYTES.toLong(), length - pos).toInt()
+                val read = raf.read(buffer, 0, toRead)
+                if (read > 0) crc.update(buffer, 0, read)
+            }
+        }
+        "$ALGORITHM:${length / BYTES_PER_FRAME}:${java.lang.Long.toHexString(crc.value)}"
+    }.getOrNull()
+
+    fun compute(filePath: String): String? = if (filePath.isBlank()) null else compute(File(filePath))
+
+    /** Quantidade de frames 48 kHz codificada no fingerprint (ou null se inválido). */
+    fun framesOf(fingerprint: String): Long? {
+        val parts = fingerprint.split(':')
+        if (parts.size != 3 || parts[0] != ALGORITHM) return null
+        return parts[1].toLongOrNull()
+    }
+}
+
+/** Candidato de andamento da prova real (1×, 0,5×, 2×, 1,5×, ⅔×) com as porcentagens da análise. */
+data class BeatMapTempoCandidate(
+    val bpm: Float,
+    val ratio: Float = 1f,
+    val adherencePct: Float = 0f,
+    val stabilityPct: Float = 0f,
+    val confidencePct: Float = 0f,
+    val scorePct: Float = 0f,
+    val firstHalfBpm: Float = 0f,
+    val secondHalfBpm: Float = 0f,
+    val phaseSample: Long = 0L,
+    val selected: Boolean = false
+) {
+    /** Rótulo curto da relação com o BPM escolhido, para a UI ("1×", "½×", "2×", "1,5×", "⅔×"). */
+    val ratioLabel: String
+        get() = when {
+            kotlin.math.abs(ratio - 1f) < 0.02f -> "1×"
+            kotlin.math.abs(ratio - 0.5f) < 0.02f -> "½×"
+            kotlin.math.abs(ratio - 2f) < 0.02f -> "2×"
+            kotlin.math.abs(ratio - 1.5f) < 0.02f -> "1,5×"
+            kotlin.math.abs(ratio - 2f / 3f) < 0.02f -> "⅔×"
+            kotlin.math.abs(ratio - 0.75f) < 0.02f -> "¾×"
+            kotlin.math.abs(ratio - 1f / 3f) < 0.02f -> "⅓×"
+            else -> String.format(Locale.US, "%.2f×", ratio)
+        }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("bpm", bpm.toDouble())
+        put("ratio", ratio.toDouble())
+        put("adherencePct", adherencePct.toDouble())
+        put("stabilityPct", stabilityPct.toDouble())
+        put("confidencePct", confidencePct.toDouble())
+        put("scorePct", scorePct.toDouble())
+        put("firstHalfBpm", firstHalfBpm.toDouble())
+        put("secondHalfBpm", secondHalfBpm.toDouble())
+        put("phaseSample", phaseSample)
+        put("selected", selected)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BeatMapTempoCandidate = BeatMapTempoCandidate(
+            bpm = obj.optDouble("bpm", 0.0).toFloat(),
+            ratio = obj.optDouble("ratio", 1.0).toFloat(),
+            adherencePct = obj.optDouble("adherencePct", 0.0).toFloat().coerceIn(0f, 100f),
+            stabilityPct = obj.optDouble("stabilityPct", 0.0).toFloat().coerceIn(0f, 100f),
+            confidencePct = obj.optDouble("confidencePct", 0.0).toFloat().coerceIn(0f, 100f),
+            scorePct = obj.optDouble("scorePct", 0.0).toFloat().coerceIn(0f, 100f),
+            firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat(),
+            secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat(),
+            phaseSample = obj.optLong("phaseSample", 0L),
+            selected = obj.optBoolean("selected", false)
+        )
+    }
+}
+
+enum class BeatMapSource(val wireName: String) {
+    AUTO("auto"),
+    MANUAL("manual");
+
+    companion object {
+        fun fromWire(value: String?, userVerified: Boolean): BeatMapSource = when {
+            value.equals("manual", ignoreCase = true) -> MANUAL
+            value.equals("auto", ignoreCase = true) -> AUTO
+            userVerified -> MANUAL
+            else -> AUTO
+        }
+    }
+}
+
+/**
+ * Visão tipada e versionada do payload `.beatmap.json` exportado pelo motor nativo.
+ * Todas as posições são samples a 48 kHz na linha do tempo original do VS.
+ *
+ * Separação explícita:
+ *  - [firstAudibleSample]: primeiro som útil depois do filtro anti-ruído;
+ *  - [gridAnchorSample]: primeira batida da grade (pode ser anacruse);
+ *  - [downbeatSample]: Tempo 1 (o "Ponto Zero" usado pelo Count-In e por `seekVsToZeroPoint`).
+ *
+ * O [rawJson] é mantido intacto para reimportação no motor (`importVsBeatMapJson`).
+ */
+data class BeatMapPayload(
+    val version: Int,
+    val sampleRate: Int,
+    val trackFrames: Long,
+    val source: BeatMapSource,
+    val bpm: Float,
+    val timeSigNumerator: Int,
+    val timeSigDenominator: Int,
+    val subdivision: Int,
+    val lockMode: Int,
+    val firstAudibleSample: Long,
+    val gridAnchorSample: Long,
+    val downbeatSample: Long,
+    val adherencePct: Float,
+    val stabilityPct: Float,
+    val confidencePct: Float,
+    val firstHalfBpm: Float,
+    val secondHalfBpm: Float,
+    val regularityScore: Float,
+    val rhythmicConfidenceHigh: Boolean,
+    val isUserVerified: Boolean,
+    val hasMeterChanges: Boolean,
+    val tempoChangeCount: Int,
+    val meterChangeCount: Int,
+    val candidates: List<BeatMapTempoCandidate>,
+    val autoBpm: Float,
+    val autoDownbeatSample: Long,
+    val manualLastAction: String,
+    val beatCount: Int,
+    val rawJson: String
+) {
+    val isManual: Boolean get() = source == BeatMapSource.MANUAL || isUserVerified
+    val isTrusted: Boolean get() = isUserVerified || rhythmicConfidenceHigh
+    val downbeatSec: Float get() = (downbeatSample.toDouble() / SAMPLE_RATE_48K).toFloat()
+    val firstAudibleSec: Float get() = if (firstAudibleSample < 0L) -1f else (firstAudibleSample.toDouble() / SAMPLE_RATE_48K).toFloat()
+    val selectedCandidate: BeatMapTempoCandidate? get() = candidates.firstOrNull { it.selected }
+    val alternativeCandidates: List<BeatMapTempoCandidate> get() = candidates.filterNot { it.selected }
+
+    /** Confiança baixa: a UI deve sugerir revisão (escolher candidato / marcar o Tempo 1). */
+    val needsReview: Boolean get() = !isUserVerified && (!rhythmicConfidenceHigh || confidencePct in 0.01f..54.99f)
+
+    /** O mapa pertence a uma faixa com este número de frames (tolerância de 1 frame). */
+    fun matchesTrackFrames(frames: Long): Boolean =
+        trackFrames <= 0L || frames <= 0L || kotlin.math.abs(trackFrames - frames) <= 1L
+
+    companion object {
+        const val CURRENT_VERSION = 4
+        const val SAMPLE_RATE_48K = 48000
+
+        /**
+         * Lê payloads nativos v3/v4 (e o JSON legado gerado em Kotlin, v2). Retorna null se não for um mapa
+         * utilizável ou se não estiver em 48 kHz.
+         */
+        fun parse(raw: String?): BeatMapPayload? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val sr = obj.optInt("sampleRate", SAMPLE_RATE_48K)
+                if (sr != SAMPLE_RATE_48K) return null
+                val bpm = obj.optDouble("primaryBpm", obj.optDouble("bpm", 0.0)).toFloat()
+                if (bpm !in 30f..300f) return null
+
+                val beatFrames = obj.optJSONArray("beatFrames")
+                val legacyBeats = obj.optJSONArray("beats")
+                val beatCount = beatFrames?.length() ?: legacyBeats?.length() ?: 0
+                val firstBeat = obj.optLong("firstBeatSample", 0L).coerceAtLeast(0L)
+                val verified = obj.optBoolean("isUserVerified", false)
+
+                val candidates = mutableListOf<BeatMapTempoCandidate>()
+                obj.optJSONArray("tempoCandidates")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { c ->
+                            val cand = BeatMapTempoCandidate.fromJson(c)
+                            if (cand.bpm in 30f..300f) candidates.add(cand)
+                        }
+                    }
+                }
+                val auto = obj.optJSONObject("autoDetection")
+                val manual = obj.optJSONObject("manualEdit")
+
+                BeatMapPayload(
+                    version = obj.optInt("version", 1),
+                    sampleRate = sr,
+                    trackFrames = obj.optLong("trackFrames", -1L),
+                    source = BeatMapSource.fromWire(obj.optString("source", ""), verified),
+                    bpm = bpm,
+                    timeSigNumerator = obj.optInt("primaryTimeSigNumerator", obj.optInt("timeSigNum", 4)).coerceIn(1, 16),
+                    timeSigDenominator = obj.optInt("primaryTimeSigDenominator", obj.optInt("timeSigDen", 4)).let { if (it == 8) 8 else 4 },
+                    subdivision = obj.optInt("detectedSubdivision", obj.optInt("subdivision", 1)).coerceIn(1, 4),
+                    lockMode = obj.optInt("lockMode", 0),
+                    firstAudibleSample = obj.optLong("firstAudibleSample", -1L),
+                    gridAnchorSample = obj.optLong("gridAnchorSample", firstBeat).coerceAtLeast(0L),
+                    downbeatSample = obj.optLong("downbeatSample", firstBeat).coerceAtLeast(0L),
+                    adherencePct = obj.optDouble("adherencePct", 0.0).toFloat().coerceIn(0f, 100f),
+                    stabilityPct = obj.optDouble("stabilityPct", 0.0).toFloat().coerceIn(0f, 100f),
+                    confidencePct = obj.optDouble("confidencePct", 0.0).toFloat().coerceIn(0f, 100f),
+                    firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat(),
+                    secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat(),
+                    regularityScore = obj.optDouble("regularityScore", 0.0).toFloat().coerceIn(0f, 1f),
+                    rhythmicConfidenceHigh = obj.optBoolean("rhythmicConfidenceHigh", false),
+                    isUserVerified = verified,
+                    hasMeterChanges = obj.optBoolean("hasMeterChanges", false),
+                    tempoChangeCount = obj.optInt("tempoChangeCount", 0),
+                    meterChangeCount = obj.optInt("meterChangeCount", 0),
+                    candidates = candidates,
+                    autoBpm = auto?.optDouble("bpm", bpm.toDouble())?.toFloat() ?: bpm,
+                    autoDownbeatSample = auto?.optLong("downbeatSample", firstBeat) ?: firstBeat,
+                    manualLastAction = manual?.optString("lastAction", "") ?: "",
+                    beatCount = beatCount,
+                    rawJson = raw
+                )
+            }.getOrNull()
+        }
+    }
+}
+
 data class VsTrackItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
@@ -114,8 +354,93 @@ data class VsTrackItem(
     val detectedTimeSigNum: Int = 4,
     val detectedTimeSigDen: Int = 4,
     val detectedSubdivision: Int = 1,
-    val beatMapPayload: String = ""
+    /** Mapa efetivo (compatível com a Etapa 1): manual válido para esta faixa, senão o automático. */
+    val beatMapPayload: String = "",
+    /** Fingerprint do PCM em cache ([VsTrackFingerprint]); vazio até ser calculado. */
+    val audioFingerprint: String = "",
+    /** Última detecção AUTOMÁTICA completa (nunca sobrescreve a edição manual). */
+    val autoBeatMapPayload: String = "",
+    /** Mapa revisado pelo músico (Tempo 1, ×2/÷2, candidato escolhido...). */
+    val manualBeatMapPayload: String = "",
+    /** Fingerprint da faixa no momento em que a edição manual foi salva. */
+    val manualBeatMapFingerprint: String = ""
 ) {
+    val autoBeatMap: BeatMapPayload? get() = BeatMapPayload.parse(autoBeatMapPayload)
+    val manualBeatMap: BeatMapPayload? get() = BeatMapPayload.parse(manualBeatMapPayload)
+
+    /**
+     * A edição manual só vale para o MESMO áudio: com fingerprints conhecidos eles precisam bater;
+     * sem fingerprint salvo (mapa legado), confere pelo menos o número de frames da faixa.
+     */
+    fun isManualBeatMapValidFor(currentFingerprint: String = audioFingerprint): Boolean {
+        val manual = manualBeatMap ?: return false
+        if (manualBeatMapFingerprint.isNotBlank() && currentFingerprint.isNotBlank()) {
+            return manualBeatMapFingerprint == currentFingerprint
+        }
+        val frames = VsTrackFingerprint.framesOf(currentFingerprint)
+            ?: (durationSec.toDouble() * BeatMapPayload.SAMPLE_RATE_48K).toLong()
+        return manual.matchesTrackFrames(frames)
+    }
+
+    /** Payload que deve ir para o motor: manual válido > automático > legado. */
+    fun resolveEffectiveBeatMapPayload(currentFingerprint: String = audioFingerprint): String = when {
+        isManualBeatMapValidFor(currentFingerprint) -> manualBeatMapPayload
+        autoBeatMapPayload.isNotBlank() -> autoBeatMapPayload
+        manualBeatMapPayload.isNotBlank() -> ""  // manual de outro áudio: descartado, nunca aplicado
+        else -> beatMapPayload
+    }
+
+    /**
+     * Registra uma nova detecção automática. Preserva a edição manual existente; o mapa efetivo só muda
+     * se não houver edição manual válida para esta faixa.
+     */
+    fun withAutoBeatMap(payloadJson: String, fingerprint: String = audioFingerprint): VsTrackItem {
+        val parsed = BeatMapPayload.parse(payloadJson) ?: return this
+        val next = copy(
+            audioFingerprint = fingerprint.ifBlank { audioFingerprint },
+            autoBeatMapPayload = payloadJson
+        )
+        val effective = next.resolveEffectiveBeatMapPayload()
+        val effectiveParsed = BeatMapPayload.parse(effective)
+        return next.copy(
+            beatMapPayload = effective,
+            detectedBpm = (effectiveParsed ?: parsed).bpm.takeIf { (effectiveParsed ?: parsed).isTrusted } ?: detectedBpm,
+            detectedTimeSigNum = (effectiveParsed ?: parsed).timeSigNumerator,
+            detectedTimeSigDen = (effectiveParsed ?: parsed).timeSigDenominator,
+            detectedSubdivision = (effectiveParsed ?: parsed).subdivision
+        )
+    }
+
+    /** Salva a revisão manual vinculada ao fingerprint atual; ela passa a ser o mapa efetivo. */
+    fun withManualBeatMap(payloadJson: String, fingerprint: String = audioFingerprint): VsTrackItem {
+        val parsed = BeatMapPayload.parse(payloadJson) ?: return this
+        val fp = fingerprint.ifBlank { audioFingerprint }
+        return copy(
+            audioFingerprint = fp,
+            manualBeatMapPayload = payloadJson,
+            manualBeatMapFingerprint = fp,
+            beatMapPayload = payloadJson,
+            detectedBpm = parsed.bpm,
+            detectedTimeSigNum = parsed.timeSigNumerator,
+            detectedTimeSigDen = parsed.timeSigDenominator,
+            detectedSubdivision = parsed.subdivision
+        )
+    }
+
+    /** Descarta a revisão manual e volta para a detecção automática. */
+    fun clearManualBeatMap(): VsTrackItem {
+        val auto = autoBeatMap
+        return copy(
+            manualBeatMapPayload = "",
+            manualBeatMapFingerprint = "",
+            beatMapPayload = autoBeatMapPayload,
+            detectedBpm = auto?.bpm?.takeIf { auto.isTrusted } ?: detectedBpm,
+            detectedTimeSigNum = auto?.timeSigNumerator ?: detectedTimeSigNum,
+            detectedTimeSigDen = auto?.timeSigDenominator ?: detectedTimeSigDen,
+            detectedSubdivision = auto?.subdivision ?: detectedSubdivision
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("title", title)
@@ -129,6 +454,11 @@ data class VsTrackItem(
         put("detectedTimeSigDen", detectedTimeSigDen)
         put("detectedSubdivision", detectedSubdivision)
         if (beatMapPayload.isNotEmpty()) put("beatMapPayload", beatMapPayload)
+        put("beatMapModelVersion", BeatMapPayload.CURRENT_VERSION)
+        if (audioFingerprint.isNotEmpty()) put("audioFingerprint", audioFingerprint)
+        if (autoBeatMapPayload.isNotEmpty()) put("autoBeatMapPayload", autoBeatMapPayload)
+        if (manualBeatMapPayload.isNotEmpty()) put("manualBeatMapPayload", manualBeatMapPayload)
+        if (manualBeatMapFingerprint.isNotEmpty()) put("manualBeatMapFingerprint", manualBeatMapFingerprint)
     }
 
     companion object {
@@ -136,6 +466,14 @@ data class VsTrackItem(
             val rawPath = obj.optString("filePath", "")
             val rawOrigName = obj.optString("originalFileName", "").ifBlank {
                 rawPath.substringAfterLast('/').substringBefore('?')
+            }
+            val legacyPayload = obj.optString("beatMapPayload", "")
+            var autoPayload = obj.optString("autoBeatMapPayload", "")
+            var manualPayload = obj.optString("manualBeatMapPayload", "")
+            // Migração de workspaces antigos (um único payload): separa automático x manual pelo próprio JSON
+            if (autoPayload.isBlank() && manualPayload.isBlank() && legacyPayload.isNotBlank()) {
+                val legacy = BeatMapPayload.parse(legacyPayload)
+                if (legacy?.isManual == true) manualPayload = legacyPayload else autoPayload = legacyPayload
             }
             return VsTrackItem(
                 id = obj.optString("id", UUID.randomUUID().toString()),
@@ -149,7 +487,11 @@ data class VsTrackItem(
                 detectedTimeSigNum = obj.optInt("detectedTimeSigNum", 4).coerceIn(2, 12),
                 detectedTimeSigDen = obj.optInt("detectedTimeSigDen", 4).let { if (it == 8) 8 else 4 },
                 detectedSubdivision = obj.optInt("detectedSubdivision", 1).coerceIn(1, 4),
-                beatMapPayload = obj.optString("beatMapPayload", "")
+                beatMapPayload = legacyPayload,
+                audioFingerprint = obj.optString("audioFingerprint", ""),
+                autoBeatMapPayload = autoPayload,
+                manualBeatMapPayload = manualPayload,
+                manualBeatMapFingerprint = obj.optString("manualBeatMapFingerprint", "")
             )
         }
     }
