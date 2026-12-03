@@ -20,12 +20,14 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -107,6 +109,21 @@ data class TunerPreset(
     val noteLabel: String,
     val freqHz: Float
 )
+
+/**
+ * Resultado explícito da espera pela prontidão do beatmap do VS.
+ * Estados pendentes (timeout/análise sem mapa) nunca são reportados como concluídos.
+ */
+sealed class VsBeatMapAwaitResult {
+    data class Ready(val analysis: VsBeatMapAnalysis) : VsBeatMapAwaitResult()
+    object TimedOut : VsBeatMapAwaitResult()
+    object AnalysisFailed : VsBeatMapAwaitResult()
+    object NoTrack : VsBeatMapAwaitResult()
+    object EngineUnavailable : VsBeatMapAwaitResult()
+
+    val analysisOrNull: VsBeatMapAnalysis?
+        get() = (this as? Ready)?.analysis
+}
 
 sealed class VsImportResult {
     data class Success(val track: VsTrackItem) : VsImportResult()
@@ -1023,26 +1040,55 @@ object StageStudioExtensions {
     }
 
     /**
-     * Executa ou lê a análise offline em 3 passadas de um VS já em cache:
+     * Aguarda, fora da UI thread e com timeout/cancelamento, que o mapa do VS seja publicado
+     * pelo analisador offline em 3 passadas do motor nativo:
      * 1. Varredura 0%..100% (pulando silêncio inicial, percussivo + melódico)
      * 2. Prova real de BPM (anti-dobro / anti-metade)
      * 3. Fórmula de compasso (4/4, 3/4, 6/8) e Ponto Zero (Tempo 1)
+     *
+     * `loadVsTrack` só inicia o carregamento/análise; leitura, exportação e salvamento do mapa
+     * devem passar por aqui. Retorna cedo se a análise terminar sem mapa ou o VS for descarregado.
+     */
+    suspend fun awaitVsBeatMapReady(
+        timeoutMs: Long = 60_000L,
+        waitForCurrentAnalysis: Boolean = false
+    ): VsBeatMapAwaitResult = withContext(Dispatchers.IO) {
+        val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
+        var result: VsBeatMapAwaitResult? = null
+        while (result == null) {
+            ensureActive()
+            result = when (NativeAudioBridge.getVsBeatMapReadiness()) {
+                VsBeatMapReadiness.ENGINE_UNAVAILABLE -> VsBeatMapAwaitResult.EngineUnavailable
+                VsBeatMapReadiness.NO_TRACK -> VsBeatMapAwaitResult.NoTrack
+                VsBeatMapReadiness.FAILED -> VsBeatMapAwaitResult.AnalysisFailed
+                VsBeatMapReadiness.READY -> {
+                    val stillAnalyzing = waitForCurrentAnalysis && NativeAudioBridge.isVsBeatMapAnalysisBusy()
+                    // Se o mapa for trocado entre a checagem e a leitura, a análise vem null e segue aguardando.
+                    if (stillAnalyzing) null else NativeAudioBridge.getVsBeatMapAnalysis()?.let {
+                        VsBeatMapAwaitResult.Ready(it)
+                    }
+                }
+                VsBeatMapReadiness.ANALYZING -> null
+            }
+            if (result == null) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    result = VsBeatMapAwaitResult.TimedOut
+                } else {
+                    delay(25L)
+                }
+            }
+        }
+        result
+    }
+
+    /**
+     * Atalho compatível: retorna a análise somente quando o mapa estiver realmente pronto,
+     * ou null em timeout/falha/cancelamento de estado (nunca um mapa pendente).
      */
     suspend fun awaitVsBeatMapAnalysis(
         timeoutMs: Long = 60_000L,
         waitForCurrentAnalysis: Boolean = false
-    ): VsBeatMapAnalysis? = withContext(Dispatchers.IO) {
-        val deadlineNanos = System.nanoTime() + timeoutMs.coerceAtLeast(0L) * 1_000_000L
-        while (System.nanoTime() < deadlineNanos) {
-            val ready = NativeAudioBridge.isVsBeatMapReady()
-            val busy = NativeAudioBridge.isVsBeatMapAnalysisBusy()
-            if (ready && (!waitForCurrentAnalysis || !busy)) {
-                return@withContext NativeAudioBridge.getVsBeatMapAnalysis()
-            }
-            delay(25L)
-        }
-        null
-    }
+    ): VsBeatMapAnalysis? = awaitVsBeatMapReady(timeoutMs, waitForCurrentAnalysis).analysisOrNull
 
     suspend fun analyzeVsTrackThreePass(
         track: VsTrackItem?,
@@ -1247,11 +1293,13 @@ object StageStudioExtensions {
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
             val numFrames = shorts.size / 2
 
-            // Carrega o PCM e dispara automaticamente o analisador offline em 3 passadas no C++
+            // Apenas INICIA o carregamento: o PCM entra no motor e o analisador offline em 3 passadas
+            // roda em thread própria no C++. O mapa só pode ser lido após awaitVsBeatMapReady().
             NativeAudioBridge.loadVsTrack(shorts, numFrames, 2)
 
-            // Se o músico já conferiu e salvou um mapa manual (.beatmap.json), restaura esse ajuste fino
-            if (track.beatMapPayload.isNotBlank() && track.beatMapPayload.contains("\"isUserVerified\":true")) {
+            // Se o músico já conferiu e salvou um mapa manual (.beatmap.json), restaura esse ajuste fino.
+            // O import publica o mapa verificado e descarta a análise automática em andamento.
+            if (isUserVerifiedBeatMapPayload(track.beatMapPayload)) {
                 NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
             }
             true
@@ -1259,6 +1307,12 @@ object StageStudioExtensions {
             NativeAudioBridge.unloadVsTrack()
             false
         }
+    }
+
+    /** Lê o payload salvo como JSON (o C++ exporta `"isUserVerified": true` com espaço). */
+    private fun isUserVerifiedBeatMapPayload(payload: String): Boolean {
+        if (payload.isBlank()) return false
+        return runCatching { JSONObject(payload).optBoolean("isUserVerified", false) }.getOrDefault(false)
     }
 
     suspend fun loadRecordingFileToEngine(context: Context, wavFile: File?): Boolean =
@@ -1327,11 +1381,17 @@ object StageStudioExtensions {
                 byteBuf.asShortBuffer().put(stereo48k)
                 FileOutputStream(outFile).use { it.write(byteBuf.array()) }
 
-                // Carrega no motor nativo e executa o Analisador Offline em 3 Passadas (SmartBeatFlywheel C++)
+                // Carrega no motor nativo e inicia o Analisador Offline em 3 Passadas (SmartBeatFlywheel C++)
                 NativeAudioBridge.loadVsTrack(stereo48k, outFrames, 2)
 
-                val threePassAnalysis = awaitVsBeatMapAnalysis()
-                val nativeJsonPayload = NativeAudioBridge.exportVsBeatMapJson()
+                // Só lê/exporta o mapa depois da prontidão real; timeout ou falha resultam em payload vazio,
+                // nunca em um mapa pendente salvo como concluído.
+                val threePassAnalysis = awaitVsBeatMapReady().analysisOrNull
+                val nativeJsonPayload = if (threePassAnalysis != null) {
+                    NativeAudioBridge.exportVsBeatMapJson()
+                } else {
+                    ""
+                }
 
                 val trustedAnalysis = threePassAnalysis?.takeIf {
                     it.isConfidenceHigh || it.isUserVerified
@@ -1372,6 +1432,8 @@ object StageStudioExtensions {
                         beatMapPayload = beatMapPayload
                     )
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 VsImportResult.Error("Erro ao importar VS: ${e.message ?: "formato não suportado"}")
             }

@@ -1,6 +1,7 @@
 package com.stagereaper.console
 
 import org.json.JSONObject
+import kotlin.math.abs
 
 /**
  * Snapshot consolidado da análise profunda do VS (BPM real, fórmula de compasso,
@@ -24,6 +25,46 @@ data class VsBeatMapAnalysis(
     val liveConfidence: Float = 0f,
     val intervalOutlierRatio: Float = 0f
 )
+
+/**
+ * Estado de prontidão do beatmap do VS no motor nativo.
+ * `loadVsTrack` apenas inicia o carregamento/análise: o mapa só pode ser lido, salvo
+ * ou exportado quando o estado for [READY].
+ */
+enum class VsBeatMapReadiness {
+    /** Biblioteca nativa não carregada (ou falha na ponte JNI). */
+    ENGINE_UNAVAILABLE,
+    /** Nenhum PCM de VS carregado no motor. */
+    NO_TRACK,
+    /** VS carregado e análise offline em fila/em andamento; ainda não há mapa publicado. */
+    ANALYZING,
+    /** Mapa publicado e pronto para leitura (pode haver uma reanálise em andamento). */
+    READY,
+    /** Análise terminou sem publicar mapa (áudio curto, sem pulso detectável etc.). */
+    FAILED
+}
+
+/**
+ * Resultado explícito de [NativeAudioBridge.seekVsToZeroPoint].
+ */
+enum class VsZeroPointSeekResult {
+    /** VS posicionado no Ponto Zero (Tempo 1) do mapa. */
+    SUCCESS,
+    /** Biblioteca nativa não carregada. */
+    ENGINE_UNAVAILABLE,
+    /** Nenhum VS carregado no motor (ou duração inválida). */
+    NO_TRACK,
+    /** O mapa ainda está sendo analisado; tente novamente após a prontidão. */
+    MAP_PENDING,
+    /** A análise terminou sem mapa utilizável. */
+    MAP_UNAVAILABLE,
+    /** Ponto Zero fora dos limites da duração do VS. */
+    OUT_OF_RANGE,
+    /** O motor não aceitou o seek (erro na ponte ou posição não confirmada). */
+    SEEK_FAILED;
+
+    val isSuccess: Boolean get() = this == SUCCESS
+}
 
 /**
  * Ponte JNI blindada entre a interface Compose (Kotlin) e o motor de áudio C++ Oboe (stagereaper_audio).
@@ -61,6 +102,10 @@ object NativeAudioBridge {
     // Sensação de pulso para compasso composto 6/8
     const val SIX_EIGHT_TWO_DOTTED = 1   // 2 pulsos de semínima pontuada (1 - 2)
     const val SIX_EIGHT_SIX_EIGHTHS = 2  // 6 colcheias (1 - 2 - 3 - 4 - 5 - 6)
+
+    // Linha do tempo do VS no motor nativo (PCM interno sempre a 48 kHz)
+    const val VS_SAMPLE_RATE = 48000
+    private const val ZERO_POINT_SEEK_TOLERANCE_SEC = 0.05f
 
     @Volatile
     var isLoaded: Boolean = false
@@ -415,21 +460,47 @@ object NativeAudioBridge {
     }
 
     /**
-     * Posiciona o VS no primeiro tempo encontrado pelo beatmap nativo.
-     * Retorna false se o motor, o mapa ou a posição ainda não estiverem prontos.
+     * Posiciona o VS no Ponto Zero (Tempo 1) do beatmap nativo publicado.
+     * Valida biblioteca carregada, VS presente, mapa pronto e limites de duração antes do seek,
+     * e confirma a nova posição. Nunca bloqueia nem espera a análise: quem precisar aguardar
+     * deve usar `StageStudioExtensions.awaitVsBeatMapReady` fora da UI thread.
      */
-    fun seekVsToZeroPoint(): Boolean {
-        if (!isLoaded || !isVsBeatMapReady()) return false
+    fun seekVsToZeroPoint(): VsZeroPointSeekResult {
+        when (getVsBeatMapReadiness()) {
+            VsBeatMapReadiness.ENGINE_UNAVAILABLE -> return VsZeroPointSeekResult.ENGINE_UNAVAILABLE
+            VsBeatMapReadiness.NO_TRACK -> return VsZeroPointSeekResult.NO_TRACK
+            VsBeatMapReadiness.ANALYZING -> return VsZeroPointSeekResult.MAP_PENDING
+            VsBeatMapReadiness.FAILED -> return VsZeroPointSeekResult.MAP_UNAVAILABLE
+            VsBeatMapReadiness.READY -> Unit
+        }
 
-        val analysis = getVsBeatMapAnalysis() ?: return false
-        val targetSec = analysis.firstBeatSec
+        val firstBeatSample = getVsBeatMapFirstBeatSample()
+        if (firstBeatSample < 0L) {
+            // O mapa foi trocado/descarregado entre a checagem e a leitura.
+            return if (isVsBeatMapAnalysisBusy()) {
+                VsZeroPointSeekResult.MAP_PENDING
+            } else {
+                VsZeroPointSeekResult.MAP_UNAVAILABLE
+            }
+        }
+
         val durationSec = getVsDurationSec()
+        if (!durationSec.isFinite() || durationSec <= 0f) return VsZeroPointSeekResult.NO_TRACK
 
-        if (!targetSec.isFinite() || targetSec < 0f) return false
-        if (durationSec > 0f && targetSec >= durationSec) return false
+        val targetSec = (firstBeatSample.toDouble() / VS_SAMPLE_RATE.toDouble()).toFloat()
+        if (!targetSec.isFinite() || targetSec < 0f || targetSec >= durationSec) {
+            return VsZeroPointSeekResult.OUT_OF_RANGE
+        }
 
-        seekVs(targetSec)
-        return true
+        val seekOk = runCatching { nativeSeekVs(targetSec) }.isSuccess
+        if (!seekOk) return VsZeroPointSeekResult.SEEK_FAILED
+
+        val confirmedSec = getVsPositionSec()
+        return if (abs(confirmedSec - targetSec) <= ZERO_POINT_SEEK_TOLERANCE_SEC) {
+            VsZeroPointSeekResult.SUCCESS
+        } else {
+            VsZeroPointSeekResult.SEEK_FAILED
+        }
     }
 
     fun setVsVolume(volume: Float) {
@@ -477,9 +548,44 @@ object NativeAudioBridge {
         return runCatching { nativeIsVsBeatMapAnalysisBusy() }.getOrDefault(false)
     }
 
+    /** Há PCM de VS carregado no motor (o mapa pode ainda estar em análise). */
+    fun hasVsTrack(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeHasVsTrack() }.getOrDefault(false)
+    }
+
+    /** Ponto Zero do mapa publicado em samples a 48 kHz, ou -1 se o mapa não estiver pronto. */
+    fun getVsBeatMapFirstBeatSample(): Long {
+        if (!isLoaded) return -1L
+        return runCatching { nativeGetVsBeatMapFirstBeatSample() }.getOrDefault(-1L)
+    }
+
+    /**
+     * Consulta segura e não bloqueante da prontidão do beatmap.
+     * Nunca reporta [VsBeatMapReadiness.READY] sem mapa publicado no motor.
+     */
+    fun getVsBeatMapReadiness(): VsBeatMapReadiness {
+        if (!isLoaded) return VsBeatMapReadiness.ENGINE_UNAVAILABLE
+        return runCatching {
+            val ready = nativeIsVsBeatMapReady()
+            val busy = nativeIsVsBeatMapAnalysisBusy()
+            val hasTrack = nativeHasVsTrack()
+            when {
+                !hasTrack -> VsBeatMapReadiness.NO_TRACK
+                ready -> VsBeatMapReadiness.READY
+                busy -> VsBeatMapReadiness.ANALYZING
+                else -> VsBeatMapReadiness.FAILED
+            }
+        }.getOrDefault(VsBeatMapReadiness.ENGINE_UNAVAILABLE)
+    }
+
+    /**
+     * Exporta o mapa publicado. Retorna "" enquanto o mapa não estiver pronto,
+     * para que um estado pendente nunca seja salvo como mapa concluído.
+     */
     fun exportVsBeatMapJson(): String {
-        if (!isLoaded) return ""
-        return runCatching { nativeExportVsBeatMapJson() }.getOrDefault("")
+        if (!isLoaded || !isVsBeatMapReady()) return ""
+        return runCatching { nativeExportVsBeatMapJson() ?: "" }.getOrDefault("")
     }
 
     fun importVsBeatMapJson(jsonStr: String): Boolean {
@@ -495,7 +601,9 @@ object NativeAudioBridge {
         if (!isLoaded || !isVsBeatMapReady()) return null
         return runCatching {
             val rawJson = exportVsBeatMapJson()
-            val obj = if (rawJson.isNotBlank()) JSONObject(rawJson) else JSONObject()
+            // Mapa trocado/descarregado entre a checagem e a exportação: não inventa um Ponto Zero.
+            if (rawJson.isBlank()) return null
+            val obj = JSONObject(rawJson)
 
             val primaryBpmJson = obj.optDouble("primaryBpm", 0.0).toFloat()
             val legacyBpmJson = obj.optDouble("bpm", 0.0).toFloat()
@@ -519,7 +627,7 @@ object NativeAudioBridge {
             }
 
             val firstBeatSample = obj.optLong("firstBeatSample", 0L).coerceAtLeast(0L)
-            val firstBeatSec = (firstBeatSample.toDouble() / 48000.0).toFloat()
+            val firstBeatSec = (firstBeatSample.toDouble() / VS_SAMPLE_RATE.toDouble()).toFloat()
 
             val regScore = obj.optDouble("regularityScore", getBeatMapRegularityScore().toDouble())
                 .toFloat()
@@ -770,7 +878,9 @@ object NativeAudioBridge {
     private external fun nativeIsVsPlaying(): Boolean
     private external fun nativeIsVsBeatMapReady(): Boolean
     private external fun nativeIsVsBeatMapAnalysisBusy(): Boolean
-    private external fun nativeExportVsBeatMapJson(): String
+    private external fun nativeHasVsTrack(): Boolean
+    private external fun nativeGetVsBeatMapFirstBeatSample(): Long
+    private external fun nativeExportVsBeatMapJson(): String?
     private external fun nativeImportVsBeatMapJson(jsonStr: String): Boolean
 
     private external fun nativeSetMasterVolume(volume: Float)

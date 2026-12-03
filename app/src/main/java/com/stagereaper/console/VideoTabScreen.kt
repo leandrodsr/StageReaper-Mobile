@@ -106,6 +106,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -189,6 +190,11 @@ fun VideoTabScreen(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
+
+    // Callbacks sempre atualizados: os DisposableEffect abaixo registram listeners uma única vez
+    // no controlador de vídeo e não podem chamar versões antigas dos callbacks da MainActivity.
+    val latestOnStartClickAndVs by rememberUpdatedState(onStartClickAndVs)
+    val latestOnStopClickAndVs by rememberUpdatedState(onStopClickAndVs)
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -383,6 +389,11 @@ fun VideoTabScreen(
 
     var isRecording by remember { mutableStateOf(false) }
     var pendingAutoStartPlayback by remember { mutableStateOf(false) }
+    // Escolhas de VS/Click congeladas no início da gravação: o primeiro quadro útil repassa
+    // exatamente o que foi configurado, e a parada só desliga o que esta gravação iniciou.
+    var autoPlaybackRequestedForRec by remember { mutableStateOf(false) }
+    var recSnapshotIncludeVs by remember { mutableStateOf(false) }
+    var recSnapshotIncludeClick by remember { mutableStateOf(false) }
     var isTouchLockedDuringRec by remember { mutableStateOf(false) }
     var countdownRemaining by remember { mutableIntStateOf(0) }
     var elapsedSec by remember { mutableIntStateOf(0) }
@@ -533,9 +544,10 @@ fun VideoTabScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    val hadAutoPlayback = isRecording && autoStartPlaybackOnRec && (includeVs || includeClick)
+                    val hadAutoPlayback = isRecording && autoPlaybackRequestedForRec
                     countdownRemaining = 0
                     pendingAutoStartPlayback = false
+                    autoPlaybackRequestedForRec = false
                     videoController.cancelFlashPulse()
                     if (isRecording) {
                         isRecording = false
@@ -543,7 +555,7 @@ fun VideoTabScreen(
                         onVideoRecordingStateChanged(false)
                         elapsedSec = 0
                         if (hadAutoPlayback) {
-                            onStopClickAndVs()
+                            latestOnStopClickAndVs()
                         }
                     }
                     videoController.pauseForBackground()
@@ -567,6 +579,8 @@ fun VideoTabScreen(
             updatePreviewAspectRatio(w, h)
         }
         videoController.onError = { msg ->
+            // Erro da câmera/gravação: nenhum VS/Click pendente pode disparar depois.
+            pendingAutoStartPlayback = false
             canWatchLatestBanner = false
             statusBanner = msg
             onStatusMessage(msg)
@@ -578,22 +592,24 @@ fun VideoTabScreen(
         videoController.onFirstVideoFrameReady = {
             if (pendingAutoStartPlayback) {
                 pendingAutoStartPlayback = false
-                onStartClickAndVs(includeVs, includeClick)
+                // Primeiro quadro útil: repassa (includeVs, includeClick) na ordem da assinatura.
+                latestOnStartClickAndVs(recSnapshotIncludeVs, recSnapshotIncludeClick)
             }
         }
         videoController.onStopClickAndVs = {
-            onStopClickAndVs()
+            latestOnStopClickAndVs()
         }
         onDispose {
-            val hadAutoPlayback = isRecording && autoStartPlaybackOnRec && (includeVs || includeClick)
+            val hadAutoPlayback = (isRecording || videoController.isRecording()) && autoPlaybackRequestedForRec
             countdownRemaining = 0
             pendingAutoStartPlayback = false
+            autoPlaybackRequestedForRec = false
             videoController.onFirstVideoFrameReady = null
             if (isRecording || videoController.isRecording()) {
                 isRecording = false
                 onVideoRecordingStateChanged(false)
                 if (hadAutoPlayback) {
-                    onStopClickAndVs()
+                    latestOnStopClickAndVs()
                 }
             }
             videoController.releaseAll()
@@ -631,10 +647,11 @@ fun VideoTabScreen(
     )
 
     fun stopCurrentVideoRecording() {
-        val shouldStopAutoPlayback = isRecording && autoStartPlaybackOnRec && (includeVs || includeClick)
+        val shouldStopAutoPlayback = isRecording && autoPlaybackRequestedForRec
         pendingAutoStartPlayback = false
+        autoPlaybackRequestedForRec = false
         if (shouldStopAutoPlayback) {
-            onStopClickAndVs()
+            latestOnStopClickAndVs()
         }
         videoController.stopRecording {
             scope.launch {
@@ -706,7 +723,10 @@ fun VideoTabScreen(
 
         statusBanner = null
         canWatchLatestBanner = false
-        pendingAutoStartPlayback = autoStartPlaybackOnRec && (includeVs || includeClick)
+        recSnapshotIncludeVs = includeVs
+        recSnapshotIncludeClick = includeClick
+        autoPlaybackRequestedForRec = autoStartPlaybackOnRec && (includeVs || includeClick)
+        pendingAutoStartPlayback = autoPlaybackRequestedForRec
         val started = videoController.startRecording(
             config = cfg,
             displayRotationDegrees = displayDeg,
@@ -717,6 +737,7 @@ fun VideoTabScreen(
             onVideoRecordingStateChanged(true)
         } else {
             pendingAutoStartPlayback = false
+            autoPlaybackRequestedForRec = false
             if (statusBanner == null) {
                 val errMsg = "Não foi possível iniciar a câmera para gravação."
                 statusBanner = errMsg

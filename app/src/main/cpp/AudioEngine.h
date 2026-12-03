@@ -120,8 +120,20 @@ public:
     float getVsPositionSec() const;
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }
-    bool isVsBeatMapReady() const { return mActiveBeatMap.load(std::memory_order_acquire) != nullptr; }
+    // Há PCM de VS carregado no motor (independe de o beatmap já estar pronto).
+    bool hasVsTrack() const { return mVsTotalFrames.load(std::memory_order_acquire) > 0; }
+    // Mapa publicado e utilizável (mesmo critério de exportVsBeatMapJson: pelo menos 4 batidas).
+    bool isVsBeatMapReady() const {
+        const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire);
+        return map != nullptr && map->beatFrames.size() >= 4;
+    }
     bool isVsBeatMapAnalysisBusy() const;
+    // Ponto Zero (Tempo 1) do mapa publicado em samples a 48 kHz; -1 quando o mapa não está pronto.
+    int64_t getVsBeatMapFirstBeatSample() const {
+        const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire);
+        if (map == nullptr || map->beatFrames.size() < 4) return -1;
+        return map->firstBeatSample < 0 ? 0 : map->firstBeatSample;
+    }
     std::string exportVsBeatMapJson() const;
     bool importVsBeatMapJson(const std::string& jsonStr);
 
