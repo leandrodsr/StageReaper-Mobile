@@ -271,6 +271,8 @@ internal fun PalcoTab(
     onToggleMetronome: () -> Unit,
     onToggleAccentFirstBeat: () -> Unit,
     onChangeBpm: (Float) -> Unit,
+    // Trava manual imediata (TAP já no 1º toque): desliga o Auto-Sync antes de haver BPM calculado.
+    onManualTempoLock: () -> Unit = {},
     onChangeTimeSig: (Int, Int) -> Unit,
     onChangeClickVolume: (Float) -> Unit,
     onChangeClickRouting: (Int) -> Unit,
@@ -451,6 +453,7 @@ internal fun PalcoTab(
                         ) {
                             OutlinedButton(
                                 onClick = {
+                                    onManualTempoLock()
                                     val now = System.currentTimeMillis()
                                     val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
                                     tapTimes = recent
@@ -844,6 +847,7 @@ internal fun PalcoTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
                             onClick = {
+                                onManualTempoLock()
                                 val now = System.currentTimeMillis()
                                 val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
                                 tapTimes = recent

@@ -1820,6 +1820,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 }
                                 updateActiveBandSettings { it.copy(accentFirstBeat = next) }
                             },
+                            onManualTempoLock = {
+                                // 1º toque do TAP: trava o BPM atual e desliga o Auto-Sync na hora,
+                                // mesmo antes de existir intervalo suficiente para calcular um novo BPM.
+                                if (autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()) {
+                                    autoSyncBpmEnabled = false
+                                    if (NativeAudioBridge.isLoaded) {
+                                        NativeAudioBridge.setAutoSyncBpmEnabled(false)
+                                        NativeAudioBridge.setManualBpm(bpm.coerceIn(30f, 300f))
+                                    }
+                                    statusToastBanner = "Auto-Sync desligado: BPM travado manualmente (TAP)"
+                                }
+                            },
                             onChangeBpm = { newBpm ->
                                 // -1, +1, TAP (e demais ajustes manuais) travam o BPM: o Auto-Sync
                                 // é desligado imediatamente, antes de aplicar o novo tempo no motor.
