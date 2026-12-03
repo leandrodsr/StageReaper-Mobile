@@ -930,24 +930,26 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 } else {
                     NativeAudioBridge.getVsBeatMapAnalysis()
                 }
+                val trustedMap = map?.takeIf { it.isConfidenceHigh || it.isUserVerified }
                 if (keepClickRunning && map == null) {
                     statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
                     return@launch
                 }
 
-                if (map != null) {
-                    bpm = map.bpm
-                    timeSigNum = map.timeSigNumerator
-                    timeSigDen = map.timeSigDenominator
-                    if (keepClickRunning && !map.isConfidenceHigh) {
+                if (trustedMap != null) {
+                    bpm = trustedMap.bpm
+                    timeSigNum = trustedMap.timeSigNumerator
+                    timeSigDen = trustedMap.timeSigDenominator
+                } else if (keepClickRunning) {
+                    if (map != null) {
                         statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar."
                     }
                 }
                 NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
 
-                // Sem mapa, VS-only continua disponível desde o zero; não afirma sincronia.
-                if (NativeAudioBridge.getVsPositionSec() <= 0.05f && map != null) {
+                // Só aplica o ponto zero quando foi confirmado; caso contrário respeita o BPM atual/manual.
+                if (NativeAudioBridge.getVsPositionSec() <= 0.05f && trustedMap != null) {
                     if (!NativeAudioBridge.seekVsToZeroPoint() && keepClickRunning) {
                         statusToastBanner = "Metrônomo não iniciado: não foi possível posicionar no primeiro tempo do VS."
                         return@launch
@@ -1208,35 +1210,45 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         } else {
             null
         }
+        val trustedThreePass = threePass?.takeIf { it.isConfidenceHigh || it.isUserVerified }
+        val savedTrackTempoTrusted = vsTrack?.let { track ->
+            if (track.beatMapPayload.isBlank()) false else runCatching {
+                val savedMap = JSONObject(track.beatMapPayload)
+                savedMap.optBoolean("isUserVerified", false) || savedMap.optBoolean("rhythmicConfidenceHigh", false)
+            }.getOrDefault(false)
+        } == true
+        val savedTrackBpm = vsTrack?.detectedBpm?.takeIf {
+            savedTrackTempoTrusted && it in 30f..300f
+        }
 
         val bandDefaultBpm = activeBand?.defaultBpm ?: 120f
         val songHasGenericBpm = activeSong == null || abs(activeSong.bpm - bandDefaultBpm) < 0.05f
         val resolvedBpm = when {
             activeSong != null && !songHasGenericBpm && activeSong.bpm in 30f..300f -> activeSong.bpm
-            threePass != null && threePass.bpm in 30f..300f -> threePass.bpm
-            vsTrack != null && vsTrack.detectedBpm in 30f..300f -> vsTrack.detectedBpm
+            trustedThreePass != null && trustedThreePass.bpm in 30f..300f -> trustedThreePass.bpm
+            savedTrackBpm != null -> savedTrackBpm
             activeSong != null && activeSong.bpm in 30f..300f -> activeSong.bpm
             else -> bandDefaultBpm
         }
 
         val resolvedNum = when {
             activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigNum
-            threePass != null && threePass.timeSigNumerator in 1..16 -> threePass.timeSigNumerator
-            vsTrack != null && vsTrack.detectedTimeSigNum in 1..16 -> vsTrack.detectedTimeSigNum
+            trustedThreePass != null && trustedThreePass.timeSigNumerator in 1..16 -> trustedThreePass.timeSigNumerator
+            savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigNum in 1..16 -> vsTrack.detectedTimeSigNum
             activeSong != null -> activeSong.timeSigNum
             else -> activeBand?.defaultTimeSigNum ?: 4
         }
 
         val resolvedDen = when {
             activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigDen
-            threePass != null && threePass.timeSigDenominator in listOf(4, 8) -> threePass.timeSigDenominator
-            vsTrack != null && vsTrack.detectedTimeSigDen in listOf(4, 8) -> vsTrack.detectedTimeSigDen
+            trustedThreePass != null && trustedThreePass.timeSigDenominator in listOf(4, 8) -> trustedThreePass.timeSigDenominator
+            savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigDen in listOf(4, 8) -> vsTrack.detectedTimeSigDen
             activeSong != null -> activeSong.timeSigDen
             else -> activeBand?.defaultTimeSigDen ?: 4
         }
 
-        val resolvedSub = threePass?.subdivision?.takeIf { it in 1..4 }
-            ?: vsTrack?.detectedSubdivision?.takeIf { it in 1..4 }
+        val resolvedSub = trustedThreePass?.subdivision?.takeIf { it in 1..4 }
+            ?: vsTrack?.detectedSubdivision?.takeIf { savedTrackTempoTrusted && it in 1..4 }
             ?: clickSubdivision
 
         bpm = resolvedBpm
@@ -1248,7 +1260,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setBpm(resolvedBpm)
             NativeAudioBridge.setTimeSignature(resolvedNum, resolvedDen)
             NativeAudioBridge.setManualSubdivision(resolvedSub)
-            if (loaded && threePass != null && !NativeAudioBridge.seekVsToZeroPoint()) {
+            if (loaded && trustedThreePass != null && !NativeAudioBridge.seekVsToZeroPoint()) {
                 statusToastBanner = "Aviso: mapa do VS pronto, mas não foi possível posicionar no primeiro tempo."
             }
         }
