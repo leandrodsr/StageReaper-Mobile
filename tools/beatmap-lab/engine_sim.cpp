@@ -331,7 +331,7 @@ int main() {
     }
     // ---------------------------------------------------------------- 6) Banda ao vivo: 120 -> 126 BPM
     {
-        std::printf("[6] VS com deriva de andamento (120 -> 126 BPM em 60 s): clique acompanha o VS\n");
+        std::printf("[6] VS com deriva de andamento (banda ao vivo, ~120 -> ~123 BPM em 60 s): clique acompanha o VS\n");
         const double dur = 64.0;
         std::vector<int16_t> pcm(static_cast<size_t>(dur * SR) * 2, 0);
         std::vector<double> truth;
