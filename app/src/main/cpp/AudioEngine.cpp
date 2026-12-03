@@ -836,7 +836,8 @@ bool AudioEngine::importVsBeatMapJson(const std::string& jsonStr) {
     vsMap.isUserVerified = extractJsonBool(jsonStr, "isUserVerified", false);
     vsMap.hasMeterChanges = extractJsonBool(jsonStr, "hasMeterChanges", false);
     vsMap.hasSubdivisionChanges = extractJsonBool(jsonStr, "hasSubdivisionChanges", false);
-    vsMap.rhythmicConfidenceHigh = extractJsonBool(jsonStr, "rhythmicConfidenceHigh", true);
+    // Mapas legados sem evidência explícita não podem assumir confiança alta.
+    vsMap.rhythmicConfidenceHigh = extractJsonBool(jsonStr, "rhythmicConfidenceHigh", false);
 
     const size_t n = beatFrames.size();
     vsMap.beatSamples.reserve(n);
@@ -1885,13 +1886,15 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             const BeatMap* beatMap = mActiveBeatMap.load(std::memory_order_acquire);
             const bool autoMapActive = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                                        mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT &&
-                                       beatMap && beatMap->beatFrames.size() >= 2;
+                                       beatMap && beatMap->beatFrames.size() >= 2 &&
+                                       (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified);
             const bool useMapMasterClock = autoMapActive && vsNow && countInRem <= 0;
 
             double effectiveBpm = (vsNow ? static_cast<double>(mBpm.load(std::memory_order_relaxed)) * vsRate
                                          : static_cast<double>(mBpm.load(std::memory_order_relaxed)));
 
-            if (countInRem > 0 && beatMap && beatMap->beatFrames.size() >= 2) {
+            if (countInRem > 0 && beatMap && beatMap->beatFrames.size() >= 2 &&
+                (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified)) {
                 const double span48k = beatMap->beatFrames[1] - beatMap->beatFrames[0];
                 if (span48k > 2000.0) {
                     const double bar1Bpm = clampd(60.0 / (span48k / 48000.0), 30.0, 300.0);
