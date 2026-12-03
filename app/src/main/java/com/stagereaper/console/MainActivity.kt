@@ -999,7 +999,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: activeBand?.defaultBpm ?: 120f) }
     var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
     var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
-    var clickSubdivision by remember { mutableIntStateOf(1) }
+    // Semínima padrão (1x) ao abrir o app; só o seletor "Sub" da UI muda a subdivisão do clique
+    var clickSubdivision by remember { mutableIntStateOf(NativeAudioBridge.SUBDIV_QUARTER) }
     var autoSyncBandMode by remember { mutableIntStateOf(0) }
     var accentFirstBeat by remember { mutableStateOf(activeBand?.accentFirstBeat ?: false) }
     var currentBeat by remember { mutableIntStateOf(0) }
@@ -1199,6 +1200,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     LaunchedEffect(activeBand?.id) {
         val band = activeBand ?: return@LaunchedEffect
+        // Trocar de banda volta o clique para semínima (1x)
+        clickSubdivision = NativeAudioBridge.SUBDIV_QUARTER
         accentFirstBeat = band.accentFirstBeat
         syncLinkEnabled = band.syncLinkEnabled
         countInEnabled = band.countInEnabled
@@ -1884,9 +1887,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             else -> activeBand?.defaultTimeSigDen ?: 4
         }
 
-        val resolvedSub = trustedThreePass?.subdivision?.takeIf { it in 1..4 }
-            ?: vsTrack?.detectedSubdivision?.takeIf { savedTrackTempoTrusted && it in 1..4 }
-            ?: clickSubdivision
+        // Carregar/importar/trocar VS: clique sempre em semínima (1x). A subdivisão detectada no mapa
+        // (colcheia/semicolcheia do dedilhado) é só informativa e nunca é aplicada automaticamente.
+        val resolvedSub = NativeAudioBridge.SUBDIV_QUARTER
 
         bpm = resolvedBpm
         timeSigNum = resolvedNum

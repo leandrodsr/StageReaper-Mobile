@@ -99,6 +99,8 @@ public:
     int getTimeSigDenominator() const { return mTimeSigDenominator.load(); }
     void setSubdivision(int subdivision);
     void setManualSubdivision(int subdivision);
+    // Semínima padrão (1x): carga/troca de VS e reset do metrônomo voltam para 1x sem escolha manual
+    void resetSubdivisionToQuarter();
     int getSubdivision() const { return mSubdivision.load(); }
     void clearManualRhythmOverrides();
     void setAccentFirstBeat(bool enabled);
@@ -291,7 +293,9 @@ private:
     std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
     std::atomic<int> mTimeSigDenominator{4};
-    std::atomic<int> mSubdivision{1}; // 1=Semínima, 2=Colcheia, 3=Tercina, 4=Semicolcheia
+    // Valor inicial absoluto do clique: semínima (1x). Só a UI troca (setSubdivision / setManualSubdivision).
+    static constexpr int kDefaultSubdivision = 1;
+    std::atomic<int> mSubdivision{kDefaultSubdivision}; // 1=Semínima, 2=Colcheia, 3=Tercina, 4=Semicolcheia
     std::atomic<bool> mUserTimeSigOverride{false};
     std::atomic<bool> mUserSubdivOverride{false};
     std::atomic<bool> mAccentFirstBeat{true};

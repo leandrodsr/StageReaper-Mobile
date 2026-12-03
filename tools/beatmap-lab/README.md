@@ -9,7 +9,7 @@ Ferramentas da Etapa 4 para calibrar e auditar o `SmartBeatFlywheel` e o `AudioE
 
 | Arquivo | O que faz |
 |---|---|
-| `synth_suite.cpp` | Cenários sintéticos com gabarito exato (103,4 / 155,1 / 3/4 / mapa variável / só ruído / 4/4→3/4 / 100→124 / pré-roll / anacruse / 6/8 / metal). |
+| `synth_suite.cpp` | Cenários sintéticos com gabarito exato (103,4 / 155,1 / 3/4 / mapa variável / só ruído / 4/4→3/4 / 100→124 / pré-roll / anacruse / 6/8 / metal / violão sem bateria 96 (anti-2×) / ao vivo 116→132→122 com jitter humano). |
 | `run_real.cpp` | PCM s16le 48 kHz → mono (igual ao `AudioEngine::analyzeVsBeatMap`) → `analyzeVsPcm`; imprime BPM, Tempo 1, candidatos, deriva, travamento de fase. `DUMP=arquivo` salva as batidas. |
 | `drift.py` | Mede, a cada 8 s, quantos ms a grade publicada está fora dos ataques reais (mediana, p90, máx.). |
 | `downbeat.py` | Gabarito independente do Tempo 1 (grave + troca harmônica por croma + prato), por fase do compasso. |

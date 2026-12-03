@@ -766,9 +766,8 @@ void AudioEngine::publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmedia
             mTimeSigNumerator.store(published->primaryTimeSigNumerator, std::memory_order_relaxed);
             mTimeSigDenominator.store(published->primaryTimeSigDenominator, std::memory_order_relaxed);
         }
-        if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
-            mSubdivision.store(published->suggestedSubdivision, std::memory_order_relaxed);
-        }
+        // Semínima padrão (1x): a subdivisão detectada no mapa é só informativa (getDetectedSubdivision).
+        // O clique só sai de 1x por chamada explícita da UI (setSubdivision / setManualSubdivision).
         DetSpinLock guard;
         mFlywheel.resetLiveState(published->bpm);
     }
@@ -1879,14 +1878,12 @@ void AudioEngine::setAutoSyncBpmEnabled(bool enabled) {
             mBpm.store(beatMap->bpm);
             gSyncAnchorBpm.store(beatMap->bpm, std::memory_order_relaxed);
             gSmoothedSyncBpm.store(beatMap->bpm, std::memory_order_relaxed);
-            // Mesmo contrato do publishBeatMap: religar o Auto-Sync traz compasso e subdivisao do mapa
-            // (sem isso o 6/8 do mapa tocava com o pulso de um 4/4 antigo no relogio da grade)
+            // Mesmo contrato do publishBeatMap: religar o Auto-Sync traz o compasso do mapa
+            // (sem isso o 6/8 do mapa tocava com o pulso de um 4/4 antigo no relogio da grade).
+            // A subdivisao do clique NAO muda aqui: semínima (1x) ate a UI pedir outra.
             if (!mUserTimeSigOverride.load(std::memory_order_relaxed)) {
                 mTimeSigNumerator.store(beatMap->primaryTimeSigNumerator, std::memory_order_relaxed);
                 mTimeSigDenominator.store(beatMap->primaryTimeSigDenominator, std::memory_order_relaxed);
-            }
-            if (!mUserSubdivOverride.load(std::memory_order_relaxed)) {
-                mSubdivision.store(beatMap->suggestedSubdivision, std::memory_order_relaxed);
             }
             {
                 DetSpinLock guard;
@@ -1963,6 +1960,12 @@ void AudioEngine::setSubdivision(int subdivision) {
     }
 }
 
+void AudioEngine::resetSubdivisionToQuarter() {
+    mUserSubdivOverride.store(false, std::memory_order_release);
+    mSubdivision.store(kDefaultSubdivision, std::memory_order_relaxed);
+    requestClick(kClickSubReset);
+}
+
 void AudioEngine::setManualSubdivision(int subdivision) {
     mUserSubdivOverride.store(true, std::memory_order_release);
     setSubdivision(subdivision);
@@ -1974,10 +1977,9 @@ void AudioEngine::clearManualRhythmOverrides() {
     if (const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire)) {
         mTimeSigNumerator.store(map->primaryTimeSigNumerator, std::memory_order_relaxed);
         mTimeSigDenominator.store(map->primaryTimeSigDenominator, std::memory_order_relaxed);
-        mSubdivision.store(map->suggestedSubdivision, std::memory_order_relaxed);
-    } else {
-        mSubdivision.store(1, std::memory_order_relaxed);
     }
+    // Reset do metrônomo: volta sempre para semínima (1x), com ou sem mapa
+    mSubdivision.store(kDefaultSubdivision, std::memory_order_relaxed);
     requestClick(kClickSubReset);
     if (mMetronomePlaying.load() && mVsPlaying.load() && mVsTotalFrames.load(std::memory_order_acquire) > 0) {
         requestClick(kClickAlign);
@@ -2015,6 +2017,8 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
     gLastMapMasterTick.store(kUninitMasterTick, std::memory_order_relaxed);
     gLastMapPlayhead.store(-1.0, std::memory_order_relaxed);
     resetBeatDetector();
+    // Carregar/importar/trocar VS: o clique volta para semínima (1x) e a escolha manual anterior e descartada
+    resetSubdivisionToQuarter();
 
     if (!valid) {
         mVsBuffer.reset();
@@ -2685,12 +2689,15 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     mDetectedSubdivision.store(beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)], std::memory_order_relaxed);
                 }
 
-                // Respeita a subdivisao local do mapa quando o usuario nao travou manualmente
-                const int activeMapSubdiv = (!userSubOverride &&
-                                             beatMap->rhythmicConfidenceHigh &&
-                                             curMapBeatIdx < static_cast<int>(beatMap->localSubdivisions.size()))
-                    ? std::max(1, std::min(4, beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)]))
-                    : userSubdiv;
+                // Semínima padrão: a subdivisao do clique e a da UI (1x por padrao). O mapa so impoe a
+                // tercina do pulso pontuado do 6/8 composto (2 pulsos por compasso), que e o proprio compasso.
+                const bool mapCompoundPulse = !userSubOverride &&
+                    beatMap->rhythmicConfidenceHigh &&
+                    curMapBeatIdx < static_cast<int>(beatMap->localSubdivisions.size()) &&
+                    curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size()) &&
+                    beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)] == 3 &&
+                    beatMap->timeSigDenominators[static_cast<size_t>(curMapBeatIdx)] == 8;
+                const int activeMapSubdiv = mapCompoundPulse ? 3 : userSubdiv;
 
                 const double tickPos = continuousBeatPos * static_cast<double>(activeMapSubdiv);
                 const int masterTick = static_cast<int>(std::floor(tickPos + 1e-6));

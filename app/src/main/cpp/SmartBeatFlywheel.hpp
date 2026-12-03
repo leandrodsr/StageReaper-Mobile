@@ -413,6 +413,19 @@ public:
         decimated.reserve(static_cast<size_t>(totalFrames / decimFactor + 1));
         int decimPhase = 0;
 
+        // Detector de ataque suave (violao acustico / banda sem bateria): bumbo (40-110 Hz) e caixa/chimbal
+        // (3-8 kHz) medem a presenca de bateria; corpo do violao (100-400 Hz) e palheta/dedilhado (2-5 kHz)
+        // formam a curva harmonico-percussiva usada quando a bateria esta ausente.
+        Biquad kickBand, hatBand, bodyBand, pickBand;
+        makeBandpass(kickBand, 66.3, 0.95, sampleRate);
+        makeBandpass(hatBand, std::min(4899.0, 0.45 * sampleRate), 0.98, sampleRate);  // taxas baixas: abaixo de Nyquist
+        makeBandpass(bodyBand, 200.0, 0.67, sampleRate);
+        makeBandpass(pickBand, std::min(3162.0, 0.45 * sampleRate), 1.05, sampleRate);
+        std::vector<float> kickRms(static_cast<size_t>(hopCount), 0.0f);
+        std::vector<float> hatRms(static_cast<size_t>(hopCount), 0.0f);
+        std::vector<float> bodyRms(static_cast<size_t>(hopCount), 0.0f);
+        std::vector<float> pickRms(static_cast<size_t>(hopCount), 0.0f);
+
         for (int64_t h = 0; h < hopCount; ++h) {
             const int64_t s0 = h * hopSize;
             const int64_t s1 = std::min<int64_t>(totalFrames, s0 + hopSize);
@@ -422,6 +435,7 @@ public:
             double sq[4] = {0.0, 0.0, 0.0, 0.0};
             double melodicSq = 0.0;
             double totalSq = 0.0;
+            double kickSq = 0.0, hatSq = 0.0, bodySq = 0.0, pickSq = 0.0;
             for (int64_t f = s0; f < s1; ++f) {
                 double m = 0.0;
                 const int64_t base = f * numChannels;
@@ -448,9 +462,27 @@ public:
                 }
                 const double ym = melodicFilter.process(m);
                 melodicSq += ym * ym;
+                {
+                    const double yk = kickBand.process(m);
+                    const double yh = hatBand.process(m);
+                    const double yb = bodyBand.process(m);
+                    const double yp = pickBand.process(m);
+                    kickSq += yk * yk;
+                    hatSq += yh * yh;
+                    bodySq += yb * yb;
+                    pickSq += yp * yp;
+                }
             }
 
             hopRms[static_cast<size_t>(h)] = static_cast<float>(std::sqrt(totalSq / static_cast<double>(len)));
+            {
+                const double invLen = 1.0 / static_cast<double>(len);
+                const size_t hi = static_cast<size_t>(h);
+                kickRms[hi] = static_cast<float>(std::sqrt(kickSq * invLen));
+                hatRms[hi] = static_cast<float>(std::sqrt(hatSq * invLen));
+                bodyRms[hi] = static_cast<float>(std::sqrt(bodySq * invLen));
+                pickRms[hi] = static_cast<float>(std::sqrt(pickSq * invLen));
+            }
 
             float percFlux = 0.0f;
             float anchorFlux = 0.0f;
@@ -537,6 +569,29 @@ public:
             }
         }
 
+        // ---------------------------------------------------------------------
+        // Modo Violao Acustico / Ataque Suave (sem bateria): com bumbo e caixa/chimbal fracos, a curva de
+        // ataque passa a ser harmonico-percussiva (troca de nota no corpo 100-400 Hz + palheta 2-5 kHz).
+        // Mix com bateria: peso 0 e a curva original fica bit a bit intacta.
+        // ---------------------------------------------------------------------
+        const SoftAttackProfile soft = computeSoftAttackProfile(
+            kickRms, hatRms, bodyRms, pickRms, hopRms, gate, decimated, decimRate, decimFactor, hopSize, hopCount);
+        const float softWeight = soft.weight * kSoftMaxBlend;
+        if (softWeight > 0.0f && soft.curve.size() == onset.size()) {
+            float mxO = 0.0f, mxA = 0.0f;
+            for (size_t i = 0; i < onset.size(); ++i) {
+                onset[i] = (1.0f - softWeight) * onset[i] + softWeight * soft.curve[i];
+                anchorOnset[i] = (1.0f - softWeight) * anchorOnset[i] + softWeight * soft.curve[i];
+                mxO = std::max(mxO, onset[i]);
+                mxA = std::max(mxA, anchorOnset[i]);
+            }
+            for (size_t i = 0; i < onset.size(); ++i) {
+                if (mxO > 1e-6f) onset[i] /= mxO;
+                if (mxA > 1e-6f) anchorOnset[i] /= mxA;
+            }
+            maxAnchor = std::max(maxAnchor, 1e-3f);
+        }
+
         // =====================================================================
         // PASSADA 2: Prova Real de BPM (Anti-Dobro / Anti-Metade 2x vs 0.5x)
         // =====================================================================
@@ -604,7 +659,8 @@ public:
             baseCandidateP,
             static_cast<float>(minLag),
             static_cast<float>(maxLag),
-            envRate
+            envRate,
+            kSoftOctaveMargin * static_cast<double>(softWeight)
         );
 
         // Prova real ampliada: 1x, 0.5x, 2x, 1.5x e 2/3x com aderencia, estabilidade (1a vs 2a metade)
@@ -650,7 +706,8 @@ public:
             const CandidateEval& ce = candidateEvals[c];
             const CandidateEval& cur = candidateEvals[selectedCand];
             const bool sesquialtera = std::abs(ce.ratio - 1.5f) < 0.01f || std::abs(ce.ratio - (2.0f / 3.0f)) < 0.01f;
-            const double requiredMargin = sesquialtera ? 1.10 : 1.06;
+            // Violao sem bateria: harmonicos das cordas e colcheias do dedilhado inflam 2x / 0.5x -> margem maior
+            const double requiredMargin = sesquialtera ? 1.10 : 1.06 + kSoftOctaveMargin * static_cast<double>(softWeight);
             bool wins = ce.total > cur.total * requiredMargin && ce.stability + 0.05f >= cur.stability;
             if (sesquialtera && !salBank.segs.empty()) {
                 // Disputa 1x vs 1.5x / 2/3x: decide pela familia metrica (pulso + colcheia) do tempograma.
@@ -703,6 +760,19 @@ public:
         const float globalPeriodHops = foldedWinPeriods[foldedWinPeriods.size() / 2];
 
         std::vector<float> localPeriods(static_cast<size_t>(hopCount), globalPeriodHops);
+
+        // ---------------------------------------------------------------------
+        // Modo Ao Vivo Irregular (tempo humano): se o andamento local oscila alem do padrao de estudio
+        // (accelerando/ritardando reais), o rastreador segue a curva de andamento local com janela de
+        // elasticidade maior e penalidade de variacao de intervalo menor, sem voltar para a grade rigida.
+        // ---------------------------------------------------------------------
+        std::vector<float> humanPeriods;
+        double tempoSpread = 0.0;
+        if (!forceVariableMap) {
+            tempoSpread = estimateTempoCurve(onset, scanStartHop, scanEndHop, globalPeriodHops, envRate, humanPeriods);
+        }
+        bool humanTempo = !forceVariableMap && humanPeriods.size() == static_cast<size_t>(hopCount) &&
+                          tempoSpread >= kHumanTempoSpread;
         if (forceVariableMap) {
             float lockedP = globalPeriodHops;
             float candP = 0.0f;
@@ -863,12 +933,29 @@ public:
 
         std::vector<int> beatHops;
         std::vector<int64_t> rawBeatSamples;
-        if (!trackBeats(localPeriods,
-                        forceVariableMap ? 48.0f : 78.0f,
-                        forceVariableMap ? 0.80f : 0.88f,
-                        forceVariableMap ? 1.22f : 1.14f,
-                        beatHops, rawBeatSamples)) {
-            return result;
+        if (humanTempo) {
+            if (!trackBeats(humanPeriods, kHumanTightness, kHumanMinScale, kHumanMaxScale, beatHops, rawBeatSamples)) {
+                return result;
+            }
+        } else {
+            if (!trackBeats(localPeriods,
+                            forceVariableMap ? 48.0f : 78.0f,
+                            forceVariableMap ? 0.80f : 0.88f,
+                            forceVariableMap ? 1.22f : 1.14f,
+                            beatHops, rawBeatSamples)) {
+                return result;
+            }
+            // Variancia local dos intervalos entre ataques (IOI) acima do padrao de estudio: refaz no modo elastico
+            if (!forceVariableMap && humanPeriods.size() == static_cast<size_t>(hopCount) &&
+                localIoiVariation(rawBeatSamples) >= kHumanIoiVariation) {
+                std::vector<int> hopsH;
+                std::vector<int64_t> samplesH;
+                if (trackBeats(humanPeriods, kHumanTightness, kHumanMinScale, kHumanMaxScale, hopsH, samplesH)) {
+                    humanTempo = true;
+                    beatHops = std::move(hopsH);
+                    rawBeatSamples = std::move(samplesH);
+                }
+            }
         }
 
         std::vector<double> dtList;
@@ -962,7 +1049,7 @@ public:
             // Deriva lenta de andamento (banda ao vivo sem click, ex.: 126 -> 130 BPM em 5 min): a grade
             // travada sai da musica no meio da faixa. Compara a grade com o acompanhamento suavizado do
             // Viterbi e, se a deriva for real e o acompanhamento alinhar melhor, publica o mapa variavel.
-            std::vector<double> tracked = smoothDriftingBeats(rawBeatSamples, exactPeriodSamples, 8);
+            std::vector<double> tracked = smoothDriftingBeats(rawBeatSamples, exactPeriodSamples, humanTempo ? kHumanSmoothHalfWin : 8);
             if (tracked.size() >= 16) {
                 // 2a passada: Viterbi com o periodo LOCAL da curva acompanhada (sem vies do periodo global,
                 // que puxa cada batida alguns ms para tras/frente quando o andamento real e outro).
@@ -981,7 +1068,10 @@ public:
                 }
                 std::vector<int> hops2;
                 std::vector<int64_t> samples2;
-                if (trackBeats(followPeriods, 90.0f, 0.90f, 1.11f, hops2, samples2) && samples2.size() >= 16) {
+                const bool followOk = humanTempo
+                    ? trackBeats(followPeriods, kHumanFollowTightness, kHumanFollowMinScale, kHumanFollowMaxScale, hops2, samples2)
+                    : trackBeats(followPeriods, 90.0f, 0.90f, 1.11f, hops2, samples2);
+                if (followOk && samples2.size() >= 16) {
                     std::vector<double> tracked2 = smoothDriftingBeats(samples2, exactPeriodSamples, 2);
                     if (tracked2.size() >= 16 &&
                         meanBeatAlignment(onset, tracked2, hopSize) >= meanBeatAlignment(onset, tracked, hopSize)) {
@@ -1013,7 +1103,9 @@ public:
                 const double alignLocked = meanBeatAlignment(onset, lockedPos, hopSize);
                 const double alignTracked = meanBeatAlignment(onset, tracked, hopSize);
                 result.tempoDriftMs = static_cast<float>(std::round(driftMax / sampleRate * 10000.0) / 10.0);
-                if (driftMax >= kDriftFollowMinSec * sampleRate && alignTracked >= kDriftFollowMinGain * alignLocked) {
+                const double minDrift = humanTempo ? kHumanDriftFollowMinSec : kDriftFollowMinSec;
+                const double minGain = humanTempo ? kHumanDriftFollowMinGain : kDriftFollowMinGain;
+                if (driftMax >= minDrift * sampleRate && alignTracked >= minGain * alignLocked) {
                     autoVariable = true;
                     result.autoFollowsDrift = true;
                     result.lockMode = static_cast<int>(BeatMapLockMode::VARIABLE_MAP);
@@ -1100,6 +1192,27 @@ public:
         }
         result.adherencePct = std::round(selectedAdherence * 1000.0f) / 10.0f;
         result.stabilityPct = std::round(selectedStability * 1000.0f) / 10.0f;
+        if (humanTempo && autoVariable && result.beatSamples.size() >= 16) {
+            // Tempo humano: o BPM por metade vem do mapa acompanhado (as janelas curtas ficam no andamento base)
+            const int64_t midSample = (result.beatSamples.front() + result.beatSamples.back()) / 2;
+            for (int half = 0; half < 2; ++half) {
+                std::vector<double> ioi;
+                for (size_t i = 0; i + 1 < result.beatSamples.size(); ++i) {
+                    if ((result.beatSamples[i] < midSample) == (half == 0)) {
+                        ioi.push_back(static_cast<double>(result.beatSamples[i + 1] - result.beatSamples[i]));
+                    }
+                }
+                if (ioi.size() < 4) continue;
+                std::nth_element(ioi.begin(), ioi.begin() + static_cast<std::ptrdiff_t>(ioi.size() / 2), ioi.end());
+                const float hb = static_cast<float>(std::round(600.0 * sampleRate / ioi[ioi.size() / 2]) / 10.0);
+                if (half == 0) result.firstHalfBpm = hb; else result.secondHalfBpm = hb;
+            }
+            for (TempoCandidate& tc : result.tempoCandidates) {
+                if (!tc.selected) continue;
+                tc.firstHalfBpm = result.firstHalfBpm;
+                tc.secondHalfBpm = result.secondHalfBpm;
+            }
+        }
 
         const size_t nBeats = result.beatSamples.size();
         result.localBpms.resize(nBeats, result.primaryBpm);
@@ -1514,6 +1627,27 @@ private:
     static constexpr double kDriftFollowMinSec = 0.030;
     static constexpr float kPhaseLockMinRatio = 1.6f;      // reais: 2.0-3.0 | grade errada: ~1.0
     static constexpr double kDriftFollowMinGain = 1.05;
+    // Modo violao/ataque suave (calibrado no violao acustico e no ao vivo gravado em celular): bumbo
+    // >= 2 dB abaixo do corpo (100-400 Hz) e crista de bumbo/caixa/chimbal < 16 dB comecam a ativar;
+    // -6 dB e <= 10 dB ativam por completo. Sinteticos e mixes com bateria: +1..+3 dB / 18..32 dB.
+    // Modo ao vivo irregular (calibrado no ao vivo com accelerando ~120 -> ~133 BPM e no violao humano):
+    // estudio/click fica abaixo de 2% de dispersao do andamento local e 3% de variacao local de IOI.
+    static constexpr double kHumanTempoSpread = 0.030;
+    static constexpr double kHumanIoiVariation = 0.045;
+    static constexpr float kHumanTightness = 34.0f;      // estudio: 78 (penalidade de variacao menor)
+    static constexpr float kHumanMinScale = 0.76f;       // estudio: 0.88 (janela de elasticidade maior)
+    static constexpr float kHumanMaxScale = 1.32f;       // estudio: 1.14
+    static constexpr float kHumanFollowTightness = 40.0f; // estudio: 90
+    static constexpr float kHumanFollowMinScale = 0.82f; // estudio: 0.90
+    static constexpr float kHumanFollowMaxScale = 1.22f; // estudio: 1.11
+    static constexpr int kHumanSmoothHalfWin = 4;        // estudio: 8 batidas
+    static constexpr double kHumanDriftFollowMinSec = 0.020;
+    static constexpr double kHumanDriftFollowMinGain = 1.00;
+    static constexpr float kSoftKickRatioDb = -2.0f;
+    static constexpr float kSoftDrumCrestDb = 16.0f;
+    static constexpr double kSoftBodyWeight = 0.55;
+    static constexpr float kSoftMaxBlend = 0.75f;          // 25% da curva original sempre fica (agudos > 5 kHz)
+    static constexpr double kSoftOctaveMargin = 0.12;      // margem extra para 2x / 0.5x vencerem o 1x no violao
 
     struct SignalGate {
         float noiseFloorDb = -96.0f;
@@ -1855,6 +1989,326 @@ private:
         }
     }
 
+    // Fluxo espectral do corpo do violao (fLo..fHi Hz) por hop, sobre o sinal decimado (~6 kHz):
+    // FFT de ~40 ms (resolucao ~23 Hz), log-magnitude e diferenca positiva contra o quadro 10 ms antes,
+    // com maximo em +-1 bin no quadro anterior (vibrato/ressonancia da corda nao conta como ataque).
+    // A troca de nota/acorde no dedilhado aparece aqui mesmo quando a energia total quase nao muda.
+    static std::vector<float> computeBandSpectralFlux(const std::vector<float>& dec, double decRate, int decimFactor,
+                                                      int hopSize, int64_t hopCount, double fLo, double fHi,
+                                                      double windowSec) {
+        std::vector<float> out(static_cast<size_t>(std::max<int64_t>(0, hopCount)), 0.0f);
+        if (dec.size() < 1024 || decRate < 1000.0 || hopCount <= 0 || decimFactor <= 0 || fHi <= fLo) return out;
+        // Pre-decimacao: o corpo (<= fHi) nao precisa da taxa cheia do decimado; baixa para >= 3.2 * fHi
+        // (FFT ~4x menor no violao: 64 pontos a 1.5 kHz com a mesma resolucao de ~23 Hz).
+        const int sub = std::max(1, static_cast<int>(std::floor(decRate / (3.2 * fHi))));
+        std::vector<float> low;
+        if (sub > 1) {
+            Biquad lp[2];
+            const double fc = 0.4 * decRate / static_cast<double>(sub);
+            makeLowpass(lp[0], fc, 0.5412, decRate);
+            makeLowpass(lp[1], fc, 1.3066, decRate);
+            low.reserve(dec.size() / static_cast<size_t>(sub) + 1);
+            for (size_t i = 0; i < dec.size(); ++i) {
+                const double y = lp[1].process(lp[0].process(static_cast<double>(dec[i])));
+                if (i % static_cast<size_t>(sub) == 0) low.push_back(static_cast<float>(y));
+            }
+        }
+        const std::vector<float>& src = (sub > 1) ? low : dec;
+        decRate /= static_cast<double>(sub);
+        const int64_t srcFactor = static_cast<int64_t>(decimFactor) * sub;
+        size_t n = 32;
+        while (static_cast<double>(n) < windowSec * decRate && n < 1024) n <<= 1;
+        const int k0 = std::max(1, static_cast<int>(std::floor(fLo * static_cast<double>(n) / decRate)));
+        const int k1 = std::min(static_cast<int>(n / 2) - 2, static_cast<int>(std::ceil(fHi * static_cast<double>(n) / decRate)));
+        if (k1 <= k0) return out;
+        const int nb = k1 - k0 + 3;  // +1 bin de guarda de cada lado para o maximo em frequencia
+        std::vector<double> win(n);
+        for (size_t i = 0; i < n; ++i) win[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / static_cast<double>(n - 1));
+        std::vector<double> re(n), im(n);
+        constexpr int kLag = 2;  // 2 hops = 10 ms
+        std::vector<std::vector<float>> ring(kLag + 1, std::vector<float>(static_cast<size_t>(nb), 0.0f));
+        const double gain = 1000.0 / static_cast<double>(n);
+        const int64_t decLen = static_cast<int64_t>(src.size());
+        for (int64_t h = 0; h < hopCount; ++h) {
+            // quadro centrado no hop: o ataque fica no centro da janela quando o fluxo cresce
+            const int64_t center = (h * static_cast<int64_t>(hopSize)) / srcFactor;
+            const int64_t start = center - static_cast<int64_t>(n / 2);
+            for (size_t i = 0; i < n; ++i) {
+                const int64_t idx = start + static_cast<int64_t>(i);
+                re[i] = (idx >= 0 && idx < decLen) ? static_cast<double>(src[static_cast<size_t>(idx)]) * win[i] : 0.0;
+                im[i] = 0.0;
+            }
+            fftInPlace(re, im);
+            std::vector<float>& cur = ring[static_cast<size_t>(h % (kLag + 1))];
+            for (int b = 0; b < nb; ++b) {
+                const int k = k0 - 1 + b;
+                const double mag = std::sqrt(re[static_cast<size_t>(k)] * re[static_cast<size_t>(k)] +
+                                             im[static_cast<size_t>(k)] * im[static_cast<size_t>(k)]);
+                cur[static_cast<size_t>(b)] = static_cast<float>(std::log1p(gain * mag));
+            }
+            if (h < kLag) continue;
+            const std::vector<float>& prev = ring[static_cast<size_t>((h - kLag) % (kLag + 1))];
+            double flux = 0.0;
+            for (int b = 1; b + 1 < nb; ++b) {
+                const float ref = std::max(prev[static_cast<size_t>(b - 1)],
+                                           std::max(prev[static_cast<size_t>(b)], prev[static_cast<size_t>(b + 1)]));
+                flux += std::max(0.0f, cur[static_cast<size_t>(b)] - ref);
+            }
+            out[static_cast<size_t>(h)] = static_cast<float>(flux);
+        }
+        return out;
+    }
+
+    // Perfil de ataque suave: quanto a faixa depende de bateria (bumbo 40-110 Hz + caixa/chimbal 3-8 kHz)
+    // e, quando ela e fraca, a curva harmonico-percussiva (fluxo do corpo 100-400 Hz + palheta 2-5 kHz).
+    struct SoftAttackProfile {
+        float weight = 0.0f;          // 0 = mix com bateria (curva original intacta) .. 1 = violao/sem bateria
+        float kickRatioDb = 0.0f;     // energia do bumbo relativa ao corpo (100-400 Hz)
+        float drumImpulse = 1.0f;     // impulsividade do bumbo/caixa relativa ao corpo
+        std::vector<float> curve;     // curva harmonico-percussiva normalizada (0..1)
+    };
+
+    // Subida de log-energia (ataque) de uma banda: mesmo detector das 4 bandas percussivas.
+    static std::vector<float> bandRiseCurve(const std::vector<float>& rms) {
+        std::vector<float> out(rms.size(), 0.0f);
+        std::array<float, 8> hist{};
+        int ptr = 0;
+        for (size_t h = 0; h < rms.size(); ++h) {
+            const float logE = std::log1p(25.0f * rms[h]);
+            hist[static_cast<size_t>(ptr)] = logE;
+            float min7 = hist[0];
+            for (int k = 1; k < 8; ++k) min7 = std::min(min7, hist[static_cast<size_t>(k)]);
+            const float prevE = hist[static_cast<size_t>((ptr + 7) % 8)];
+            out[h] = 0.52f * std::max(0.0f, logE - min7) + 0.48f * std::max(0.0f, logE - prevE);
+            ptr = (ptr + 1) % 8;
+        }
+        return out;
+    }
+
+    // Media dos 5% maiores valores (forca tipica dos ataques, robusta a picos isolados).
+    static double topMean(std::vector<float> v) {
+        if (v.empty()) return 0.0;
+        const size_t k = std::max<size_t>(1, v.size() / 20);
+        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() - k), v.end());
+        double s = 0.0;
+        for (size_t i = v.size() - k; i < v.size(); ++i) s += v[i];
+        return s / static_cast<double>(k);
+    }
+
+    // Variacao local dos intervalos entre batidas (IOI): mediana de |IOI - mediana local (+-4)| / mediana local.
+    // Click de estudio: < 2%. Banda ao vivo / violao sem click: 4-10%.
+    static double localIoiVariation(const std::vector<int64_t>& beats) {
+        if (beats.size() < 16) return 0.0;
+        std::vector<double> ioi;
+        ioi.reserve(beats.size());
+        for (size_t i = 0; i + 1 < beats.size(); ++i) ioi.push_back(static_cast<double>(beats[i + 1] - beats[i]));
+        std::vector<double> dev;
+        dev.reserve(ioi.size());
+        std::vector<double> w;
+        for (size_t i = 0; i < ioi.size(); ++i) {
+            w.clear();
+            for (size_t j = (i >= 4 ? i - 4 : 0); j <= std::min(ioi.size() - 1, i + 4); ++j) w.push_back(ioi[j]);
+            std::nth_element(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(w.size() / 2), w.end());
+            const double med = w[w.size() / 2];
+            if (med > 0.0) dev.push_back(std::abs(ioi[i] - med) / med);
+        }
+        if (dev.empty()) return 0.0;
+        std::nth_element(dev.begin(), dev.begin() + static_cast<std::ptrdiff_t>(dev.size() / 2), dev.end());
+        return dev[dev.size() / 2];
+    }
+
+    // Curva de andamento local (tempo humano): autocorrelacao em pente (P + 2P + 4P) em janelas de 8 s
+    // (passo 1 s) restrita a +-25% do pulso escolhido, suavizada por Viterbi sobre o periodo (troca lenta e
+    // barata, salto caro). Preenche `outPeriods` (por hop) e devolve a dispersao p10..p90 relativa a mediana.
+    static double estimateTempoCurve(const std::vector<float>& onset,
+                                     int64_t startHop,
+                                     int64_t endHop,
+                                     float basePeriodHops,
+                                     double envRate,
+                                     std::vector<float>& outPeriods) {
+        const int64_t total = endHop - startHop;
+        const int win = static_cast<int>(8.0 * envRate);
+        const int step = std::max(1, static_cast<int>(1.0 * envRate));
+        if (basePeriodHops <= 4.0f || total < static_cast<int64_t>(win) + 4 * step) return 0.0;
+        const double pMin = static_cast<double>(basePeriodHops) / 1.25;
+        const double pMax = static_cast<double>(basePeriodHops) * 1.25;
+        const double res = 0.25;  // resolucao do estado (hops)
+        const int nStates = static_cast<int>((pMax - pMin) / res) + 1;
+        if (4.0 * pMax >= static_cast<double>(win) - 2.0) return 0.0;
+
+        std::vector<int64_t> centers;
+        std::vector<std::vector<float>> obs;
+        std::vector<double> seg(static_cast<size_t>(win));
+        const int maxLag = static_cast<int>(std::ceil(4.0 * pMax)) + 2;
+        std::vector<double> ac(static_cast<size_t>(maxLag + 1), 0.0);
+        // So os atrasos usados pelo pente (P, 2P e 4P dentro de +-25%) sao calculados
+        std::vector<char> need(static_cast<size_t>(maxLag + 1), 0);
+        need[0] = 1;
+        for (int mult = 1; mult <= 4; mult *= 2) {
+            const int lo = static_cast<int>(std::floor(pMin * mult));
+            const int hi = std::min(maxLag, static_cast<int>(std::ceil(pMax * mult)) + 1);
+            for (int l = std::max(0, lo); l <= hi; ++l) need[static_cast<size_t>(l)] = 1;
+        }
+        for (int64_t s0 = startHop; s0 + win <= endHop; s0 += step) {
+            double mean = 0.0;
+            for (int k = 0; k < win; ++k) mean += onset[static_cast<size_t>(s0 + k)];
+            mean /= static_cast<double>(win);
+            for (int k = 0; k < win; ++k) seg[static_cast<size_t>(k)] = onset[static_cast<size_t>(s0 + k)] - mean;
+            for (int lag = 0; lag <= maxLag; ++lag) {
+                if (!need[static_cast<size_t>(lag)]) continue;
+                double d = 0.0;
+                for (int k = 0; k + lag < win; ++k) d += seg[static_cast<size_t>(k)] * seg[static_cast<size_t>(k + lag)];
+                ac[static_cast<size_t>(lag)] = d;
+            }
+            const double a0 = ac[0];
+            std::vector<float> o(static_cast<size_t>(nStates), 0.0f);
+            if (a0 > 1e-12) {
+                auto acAt = [&](double lag) {
+                    const int l0 = static_cast<int>(std::floor(lag));
+                    const double fr = lag - static_cast<double>(l0);
+                    if (l0 + 1 > maxLag) return 0.0;
+                    return ((1.0 - fr) * ac[static_cast<size_t>(l0)] + fr * ac[static_cast<size_t>(l0 + 1)]) / a0;
+                };
+                for (int st = 0; st < nStates; ++st) {
+                    const double p = pMin + res * static_cast<double>(st);
+                    o[static_cast<size_t>(st)] = static_cast<float>(acAt(p) + 0.5 * acAt(2.0 * p) + 0.25 * acAt(4.0 * p));
+                }
+            }
+            centers.push_back(s0 + win / 2);
+            obs.push_back(std::move(o));
+        }
+        const size_t nW = obs.size();
+        if (nW < 4) return 0.0;
+
+        // Viterbi: custo de troca proporcional a (log razao)^2. 1% por segundo ~ livre; 6% por segundo ~ caro.
+        constexpr double kChangePenalty = 2200.0;
+        const int maxJump = std::max(1, static_cast<int>(std::ceil(0.06 * static_cast<double>(basePeriodHops) / res)));
+        std::vector<double> score(static_cast<size_t>(nStates)), next(static_cast<size_t>(nStates));
+        std::vector<std::vector<int>> back(nW, std::vector<int>(static_cast<size_t>(nStates), 0));
+        for (int st = 0; st < nStates; ++st) score[static_cast<size_t>(st)] = obs[0][static_cast<size_t>(st)];
+        for (size_t w = 1; w < nW; ++w) {
+            for (int st = 0; st < nStates; ++st) {
+                const double p = pMin + res * static_cast<double>(st);
+                double best = -1e18;
+                int bestPrev = st;
+                for (int ps = std::max(0, st - maxJump); ps <= std::min(nStates - 1, st + maxJump); ++ps) {
+                    const double pp = pMin + res * static_cast<double>(ps);
+                    const double lr = std::log(p / pp);
+                    const double v = score[static_cast<size_t>(ps)] - kChangePenalty * lr * lr;
+                    if (v > best) { best = v; bestPrev = ps; }
+                }
+                next[static_cast<size_t>(st)] = best + obs[w][static_cast<size_t>(st)];
+                back[w][static_cast<size_t>(st)] = bestPrev;
+            }
+            score.swap(next);
+        }
+        int cur = 0;
+        for (int st = 1; st < nStates; ++st) if (score[static_cast<size_t>(st)] > score[static_cast<size_t>(cur)]) cur = st;
+        std::vector<double> path(nW);
+        for (size_t w = nW; w-- > 0;) {
+            path[w] = pMin + res * static_cast<double>(cur);
+            cur = back[w][static_cast<size_t>(cur)];
+        }
+
+        const size_t n = onset.size();
+        outPeriods.assign(n, static_cast<float>(path.front()));
+        for (size_t w = 0; w + 1 < nW; ++w) {
+            const int64_t a = std::clamp<int64_t>(centers[w], 0, static_cast<int64_t>(n));
+            const int64_t b = std::clamp<int64_t>(centers[w + 1], 0, static_cast<int64_t>(n));
+            for (int64_t h = a; h < b; ++h) {
+                const double t = static_cast<double>(h - centers[w]) / static_cast<double>(std::max<int64_t>(1, centers[w + 1] - centers[w]));
+                outPeriods[static_cast<size_t>(h)] = static_cast<float>(path[w] + t * (path[w + 1] - path[w]));
+            }
+        }
+        for (int64_t h = std::clamp<int64_t>(centers.back(), 0, static_cast<int64_t>(n)); h < static_cast<int64_t>(n); ++h) {
+            outPeriods[static_cast<size_t>(h)] = static_cast<float>(path.back());
+        }
+        std::vector<double> sorted = path;
+        std::sort(sorted.begin(), sorted.end());
+        const double med = sorted[nW / 2];
+        const double p10 = sorted[nW / 10];
+        const double p90 = sorted[(nW * 9) / 10];
+        return (med > 0.0) ? (p90 - p10) / med : 0.0;
+    }
+
+    static SoftAttackProfile computeSoftAttackProfile(const std::vector<float>& kickRms,
+                                                      const std::vector<float>& hatRms,
+                                                      const std::vector<float>& bodyRms,
+                                                      const std::vector<float>& pickRms,
+                                                      const std::vector<float>& hopRms,
+                                                      const SignalGate& gate,
+                                                      const std::vector<float>& decimated,
+                                                      double decimRate,
+                                                      int decimFactor,
+                                                      int hopSize,
+                                                      int64_t hopCount) {
+        SoftAttackProfile p;
+        if (gate.firstAudibleHop < 0 || hopCount <= 0) return p;
+        const float floorLin = static_cast<float>(std::pow(10.0, static_cast<double>(gate.signalFloorDb) / 20.0));
+        const int64_t h0 = gate.firstAudibleHop;
+        const int64_t h1 = std::min<int64_t>(hopCount - 1, gate.lastAudibleHop);
+        std::vector<float> kv, hv;
+        double eKick = 0.0, eBody = 0.0;
+        for (int64_t h = h0; h <= h1; ++h) {
+            const size_t i = static_cast<size_t>(h);
+            if (hopRms[i] < floorLin) continue;
+            eKick += static_cast<double>(kickRms[i]) * kickRms[i];
+            eBody += static_cast<double>(bodyRms[i]) * bodyRms[i];
+            kv.push_back(kickRms[i]);
+            hv.push_back(hatRms[i]);
+        }
+        if (kv.size() < 400) return p;  // < 2 s de sinal util: sem decisao
+        // Impulsividade (crista p95/mediana do envelope, dB): bumbo e caixa/chimbal reais ficam >= 18 dB;
+        // corda dedilhada/palhetada sustenta o envelope e fica em 3-9 dB.
+        auto crestDb = [](std::vector<float> v) {
+            const size_t m = v.size() / 2;
+            const size_t q = (v.size() * 95) / 100;
+            std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(m), v.end());
+            const double med = v[m];
+            std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(q), v.end());
+            return 20.0 * std::log10((static_cast<double>(v[q]) + 1e-9) / (med + 1e-9));
+        };
+        p.kickRatioDb = static_cast<float>(10.0 * std::log10((eKick + 1e-12) / (eBody + 1e-12)));
+        p.drumImpulse = static_cast<float>(std::max(crestDb(kv), crestDb(hv)));
+        const float wKick = std::clamp((kSoftKickRatioDb - p.kickRatioDb) / 4.0f, 0.0f, 1.0f);
+        const float wImp = std::clamp((kSoftDrumCrestDb - p.drumImpulse) / 6.0f, 0.0f, 1.0f);
+        p.weight = wKick * wImp;
+        if (p.weight < 0.02f) {
+            p.weight = 0.0f;
+            return p;
+        }
+
+        const std::vector<float> body = computeBandSpectralFlux(decimated, decimRate, decimFactor, hopSize, hopCount, 100.0, 400.0, 0.040);
+        // Ataque de palheta/dedilhado (2-5 kHz): mesma subida de log-energia das bandas percussivas
+        const std::vector<float> pick = bandRiseCurve(pickRms);
+        std::vector<float> bv, pv;
+        for (int64_t h = h0; h <= h1; ++h) {
+            bv.push_back(body[static_cast<size_t>(h)]);
+            pv.push_back(pick[static_cast<size_t>(h)]);
+        }
+        const double bRef = std::max(1e-6, topMean(bv));
+        const double pRef = std::max(1e-6, topMean(pv));
+        p.curve.assign(static_cast<size_t>(hopCount), 0.0f);
+        float ema = 0.0f;
+        float mx = 0.0f;
+        for (int64_t h = 0; h < hopCount; ++h) {
+            const size_t i = static_cast<size_t>(h);
+            const float c = static_cast<float>(kSoftBodyWeight * body[i] / bRef + (1.0 - kSoftBodyWeight) * pick[i] / pRef);
+            ema = 0.92f * ema + 0.08f * c;
+            const bool audible = h >= h0 - 2 && h <= h1 + 2 && hopRms[i] >= floorLin;
+            const float v = audible ? std::max(0.0f, c - 0.85f * ema) : 0.0f;
+            p.curve[i] = v;
+            mx = std::max(mx, v);
+        }
+        if (mx <= 1e-6f) {
+            p.weight = 0.0f;
+            p.curve.clear();
+            return p;
+        }
+        for (float& v : p.curve) v /= mx;
+        return p;
+    }
+
     // Troca harmonica por batida: croma (12 classes, 55-2000 Hz) medio de cada batida vs. a anterior (L1).
     // Retorna vazio se nao houver sinal decimado suficiente.
     static std::vector<float> computeBeatHarmonicChange(const std::vector<float>& dec, double decRate,
@@ -2184,7 +2638,8 @@ private:
                                               float candPeriodHops,
                                               float minLag,
                                               float maxLag,
-                                              double envRate) {
+                                              double envRate,
+                                              double extraOctaveMargin = 0.0) {
         const int64_t len = endHop - startHop;
         if (len < static_cast<int64_t>(3.0 * envRate)) return candPeriodHops;
 
@@ -2244,7 +2699,7 @@ private:
             const float halfBpm = static_cast<float>(60.0 * envRate / static_cast<double>(halfP));
             if (halfBpm <= 195.0f) {
                 const double halfScore = scorePulsePeriod(halfP);
-                if (halfScore > bestScore * 1.07) {
+                if (halfScore > bestScore * (1.07 + extraOctaveMargin)) {
                     bestScore = halfScore;
                     bestP = halfP;
                 }
@@ -2256,7 +2711,7 @@ private:
             const float doubleBpm = static_cast<float>(60.0 * envRate / static_cast<double>(doubleP));
             if (doubleBpm >= 62.0f) {
                 const double doubleScore = scorePulsePeriod(doubleP);
-                if (doubleScore > bestScore * 1.05) {
+                if (doubleScore > bestScore * (1.05 + extraOctaveMargin)) {
                     bestScore = doubleScore;
                     bestP = doubleP;
                 }
