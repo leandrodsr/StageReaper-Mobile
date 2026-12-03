@@ -1060,11 +1060,17 @@ object StageStudioExtensions {
 
     suspend fun detectBpmFromVsFile(track: VsTrackItem?): Float? = withContext(Dispatchers.IO) {
         if (track == null || track.filePath.isBlank()) return@withContext null
-        if (track.detectedBpm in 30f..300f) return@withContext track.detectedBpm
+        val savedTempoTrusted = runCatching {
+            val savedMap = if (track.beatMapPayload.isNotBlank()) JSONObject(track.beatMapPayload) else JSONObject()
+            savedMap.optBoolean("isUserVerified", false) || savedMap.optBoolean("rhythmicConfidenceHigh", false)
+        }.getOrDefault(false)
+        if (savedTempoTrusted && track.detectedBpm in 30f..300f) return@withContext track.detectedBpm
 
         val threePass = analyzeVsTrackThreePass(track, forceVariableMap = false)
-        if (threePass != null && threePass.bpm in 30f..300f) {
-            return@withContext threePass.bpm
+        if (threePass != null) {
+            return@withContext threePass.bpm.takeIf {
+                (threePass.isConfidenceHigh || threePass.isUserVerified) && it in 30f..300f
+            }
         }
 
         val file = File(track.filePath)
@@ -1327,17 +1333,17 @@ object StageStudioExtensions {
                 val threePassAnalysis = awaitVsBeatMapAnalysis()
                 val nativeJsonPayload = NativeAudioBridge.exportVsBeatMapJson()
 
-                val resolvedBpm = when {
-                    threePassAnalysis != null && threePassAnalysis.bpm in 30f..300f -> threePassAnalysis.bpm
-                    else -> detectBpmFromStereo48k(stereo48k) ?: 0f
+                val trustedAnalysis = threePassAnalysis?.takeIf {
+                    it.isConfidenceHigh || it.isUserVerified
                 }
-                val resolvedTimeSigNum = threePassAnalysis?.timeSigNumerator?.takeIf { it in 1..16 } ?: 4
-                val resolvedTimeSigDen = if (threePassAnalysis?.timeSigDenominator == 8) 8 else 4
-                val resolvedSubdivision = threePassAnalysis?.subdivision?.takeIf { it in 1..4 } ?: 1
-                val resolvedFirstBeatSample = threePassAnalysis?.firstBeatSample ?: 0L
+                val resolvedBpm = trustedAnalysis?.bpm?.takeIf { it in 30f..300f } ?: 0f
+                val resolvedTimeSigNum = trustedAnalysis?.timeSigNumerator?.takeIf { it in 1..16 } ?: 4
+                val resolvedTimeSigDen = if (trustedAnalysis?.timeSigDenominator == 8) 8 else 4
+                val resolvedSubdivision = trustedAnalysis?.subdivision?.takeIf { it in 1..4 } ?: 1
+                val resolvedFirstBeatSample = trustedAnalysis?.firstBeatSample ?: 0L
 
                 val beatMapPayload = when {
-                    nativeJsonPayload.isNotBlank() -> nativeJsonPayload
+                    trustedAnalysis != null && nativeJsonPayload.isNotBlank() -> nativeJsonPayload
                     resolvedBpm in 30f..300f -> buildBeatMapPayloadJson(
                         bpm = resolvedBpm,
                         durationSec = durationSec,
