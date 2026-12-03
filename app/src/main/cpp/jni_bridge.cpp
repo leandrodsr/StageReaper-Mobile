@@ -601,6 +601,21 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsBeatMapAnalysisBusy(
     return getEngine().isVsBeatMapAnalysisBusy() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeHasVsTrack(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return getEngine().hasVsTrack() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsBeatMapFirstBeatSample(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    // -1 sinaliza mapa ainda pendente/indisponivel; nunca le memoria de mapa nao publicado.
+    return static_cast<jlong>(getEngine().getVsBeatMapFirstBeatSample());
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeExportVsBeatMapJson(
         JNIEnv* env,

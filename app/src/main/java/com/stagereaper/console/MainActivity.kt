@@ -901,7 +901,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
      * posiciona o VS exatamente no Ponto Zero (downbeat da Etapa 3) se estiver no início,
      * e alinha o Count-In ou o arranque simultâneo VS + Click no Tempo 1.
      */
-    fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false) {
+    fun zeroPointSeekFailureMessage(result: VsZeroPointSeekResult): String = when (result) {
+        VsZeroPointSeekResult.SUCCESS -> ""
+        VsZeroPointSeekResult.ENGINE_UNAVAILABLE -> "motor de áudio indisponível"
+        VsZeroPointSeekResult.NO_TRACK -> "nenhum VS carregado no motor"
+        VsZeroPointSeekResult.MAP_PENDING -> "mapa de batidas do VS ainda em análise"
+        VsZeroPointSeekResult.MAP_UNAVAILABLE -> "a análise do VS não gerou mapa de batidas"
+        VsZeroPointSeekResult.OUT_OF_RANGE -> "primeiro tempo fora da duração do VS"
+        VsZeroPointSeekResult.SEEK_FAILED -> "o motor não confirmou a nova posição"
+    }
+
+    /**
+     * @param clickOverride quando informado (ex.: gravação com Click marcado/desmarcado), decide
+     * explicitamente se o Click acompanha o VS, sem depender do Link VS + Click.
+     */
+    fun startVsWithOptionalCountIn(forceClickWithVs: Boolean = false, clickOverride: Boolean? = null) {
         if (!NativeAudioBridge.isLoaded) return
 
         if (!hasStageAudio) {
@@ -921,20 +935,31 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
         if (isVsStartPending) return
         countInJob?.cancel()
-        val keepClickRunning = syncLinkEnabled || forceClickWithVs
+        val keepClickRunning = clickOverride ?: (syncLinkEnabled || forceClickWithVs)
         isVsStartPending = true
         countInJob = scope.launch {
             try {
                 val map = if (keepClickRunning) {
-                    StageStudioExtensions.awaitVsBeatMapAnalysis(timeoutMs = 60_000L)
+                    // Aguarda a prontidão real do mapa fora da UI thread (IO), com timeout e cancelamento.
+                    when (val awaited = StageStudioExtensions.awaitVsBeatMapReady(timeoutMs = 60_000L)) {
+                        is VsBeatMapAwaitResult.Ready -> awaited.analysis
+                        VsBeatMapAwaitResult.TimedOut -> {
+                            statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
+                            return@launch
+                        }
+                        VsBeatMapAwaitResult.AnalysisFailed -> {
+                            statusToastBanner = "Metrônomo não iniciado: a análise do VS não gerou mapa de batidas. Ajuste o BPM manualmente."
+                            return@launch
+                        }
+                        VsBeatMapAwaitResult.NoTrack, VsBeatMapAwaitResult.EngineUnavailable -> {
+                            statusToastBanner = "Metrônomo não iniciado: VS não está carregado no motor de áudio."
+                            return@launch
+                        }
+                    }
                 } else {
                     NativeAudioBridge.getVsBeatMapAnalysis()
                 }
                 val trustedMap = map?.takeIf { it.isConfidenceHigh || it.isUserVerified }
-                if (keepClickRunning && map == null) {
-                    statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
-                    return@launch
-                }
 
                 if (trustedMap != null) {
                     bpm = trustedMap.bpm
@@ -950,8 +975,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
                 // Só aplica o ponto zero quando foi confirmado; caso contrário respeita o BPM atual/manual.
                 if (NativeAudioBridge.getVsPositionSec() <= 0.05f && trustedMap != null) {
-                    if (!NativeAudioBridge.seekVsToZeroPoint() && keepClickRunning) {
-                        statusToastBanner = "Metrônomo não iniciado: não foi possível posicionar no primeiro tempo do VS."
+                    val seekResult = NativeAudioBridge.seekVsToZeroPoint()
+                    if (!seekResult.isSuccess && keepClickRunning) {
+                        statusToastBanner = "Metrônomo não iniciado: não foi possível posicionar no primeiro tempo do VS (" +
+                            zeroPointSeekFailureMessage(seekResult) + ")."
                         return@launch
                     }
                     vsPosSec = NativeAudioBridge.getVsPositionSec()
@@ -983,7 +1010,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (!NativeAudioBridge.isLoaded) return
         if (isVsPlaying || isMetronomePlaying) return
         if (wantVs && hasStageAudio) {
-            startVsWithOptionalCountIn(forceClickWithVs = wantClick)
+            // Repassa exatamente a escolha de Click da gravação (marcado/desmarcado).
+            startVsWithOptionalCountIn(forceClickWithVs = wantClick, clickOverride = wantClick)
         } else if (wantClick) {
             NativeAudioBridge.setBpm(bpm)
             NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
@@ -1260,8 +1288,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setBpm(resolvedBpm)
             NativeAudioBridge.setTimeSignature(resolvedNum, resolvedDen)
             NativeAudioBridge.setManualSubdivision(resolvedSub)
-            if (loaded && trustedThreePass != null && !NativeAudioBridge.seekVsToZeroPoint()) {
-                statusToastBanner = "Aviso: mapa do VS pronto, mas não foi possível posicionar no primeiro tempo."
+            if (loaded && trustedThreePass != null) {
+                val seekResult = NativeAudioBridge.seekVsToZeroPoint()
+                if (!seekResult.isSuccess) {
+                    statusToastBanner = "Aviso: não foi possível posicionar no primeiro tempo do VS (" +
+                        zeroPointSeekFailureMessage(seekResult) + ")."
+                }
             }
         }
 
@@ -1789,11 +1821,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 updateActiveBandSettings { it.copy(accentFirstBeat = next) }
                             },
                             onChangeBpm = { newBpm ->
+                                // -1, +1, TAP (e demais ajustes manuais) travam o BPM: o Auto-Sync
+                                // é desligado imediatamente, antes de aplicar o novo tempo no motor.
                                 val clamped = newBpm.coerceIn(30f, 300f)
-                                bpm = clamped
+                                val wasAutoSync = autoSyncBpmEnabled
                                 autoSyncBpmEnabled = false
+                                bpm = clamped
                                 if (NativeAudioBridge.isLoaded) {
+                                    NativeAudioBridge.setAutoSyncBpmEnabled(false)
                                     NativeAudioBridge.setManualBpm(clamped)
+                                }
+                                if (wasAutoSync) {
+                                    statusToastBanner = "Auto-Sync desligado: BPM travado manualmente em ${"%.1f".format(clamped)}"
                                 }
                                 if (activeBand != null) {
                                     val updatedBands = workspace.bands.map { b ->
