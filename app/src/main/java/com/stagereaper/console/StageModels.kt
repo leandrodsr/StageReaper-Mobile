@@ -396,6 +396,14 @@ data class VsTrackItem(
     val manualBeatMap: BeatMapPayload? get() = BeatMapPayload.parse(manualBeatMapPayload)
 
     /**
+     * Existe um .beatmap salvo com tempo confiável (o [detectedBpm] só é gravado a partir de mapa confiável
+     * ou revisado). Leitura barata, sem reparsear o JSON — usada na exibição do Setlist.
+     */
+    val hasLinkedBeatMap: Boolean
+        get() = (beatMapPayload.isNotBlank() || autoBeatMapPayload.isNotBlank() || manualBeatMapPayload.isNotBlank()) &&
+            detectedBpm in 30f..300f
+
+    /**
      * A edição manual só vale para o MESMO áudio: com fingerprints conhecidos eles precisam bater;
      * sem fingerprint salvo (mapa legado), confere pelo menos o número de frames da faixa.
      */
@@ -554,16 +562,21 @@ data class RecordingMetadata(
 
 /**
  * Música do setlist.
- * Regra de domínio: [vsTrackId] é estritamente manual (nunca preenchido automaticamente).
+ * Regras de domínio:
+ * - [vsTrackId] é estritamente manual (só o botão "Vincular VS" do modal de edição preenche).
+ * - Metadados começam VAZIOS: [bpm] = null, [timeSignature] = "" e [musicalKey] = "". Nada de 120 BPM,
+ *   4/4 ou "Em" de fábrica. Só aparecem quando o músico preenche ou quando o VS vinculado tem .beatmap.
  */
 data class SetlistSong(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val artist: String = "",
-    val bpm: Float = 120f,
-    val timeSigNum: Int = 4,
-    val timeSigDen: Int = 4,
-    val keySignature: String = "Em",
+    /** BPM digitado/ajustado pelo músico; null = não informado (exibe "-- BPM"). */
+    val bpm: Float? = null,
+    /** Compasso no formato "N/D" (ex.: "6/8"); vazio = não informado. */
+    val timeSignature: String = "",
+    /** Tom digitado pelo músico (ex.: "G", "Am"); vazio = não informado. */
+    val musicalKey: String = "",
     val spotifyUrl: String = "",
     val lyricsAndChords: String = "",
     val vsTrackId: String? = null,
@@ -575,18 +588,50 @@ data class SetlistSong(
     val hasManualVsLink: Boolean
         get() = !vsTrackId.isNullOrBlank()
 
+    /** BPM manual válido (30–300) ou null. */
+    val manualBpm: Float?
+        get() = bpm?.takeIf { it in BPM_RANGE }
+
+    /** Numerador do compasso manual, ou null quando não informado. */
+    val manualTimeSigNum: Int?
+        get() = parseTimeSignature(timeSignature)?.first
+
+    /** Denominador do compasso manual, ou null quando não informado. */
+    val manualTimeSigDen: Int?
+        get() = parseTimeSignature(timeSignature)?.second
+
     fun withManualVsLink(trackId: String?): SetlistSong {
         return copy(vsTrackId = trackId?.takeIf { it.isNotBlank() })
     }
+
+    /** VS que alimenta a exibição: só o vinculado manualmente a ESTA música e com .beatmap confiável. */
+    private fun linkedBeatMapSource(linkedVs: VsTrackItem?): VsTrackItem? =
+        linkedVs?.takeIf { it.id == vsTrackId && it.hasLinkedBeatMap }
+
+    /** BPM para exibir: manual > .beatmap do VS vinculado > null ("-- BPM"). */
+    fun displayBpm(linkedVs: VsTrackItem?): Float? =
+        manualBpm ?: linkedBeatMapSource(linkedVs)?.detectedBpm
+
+    fun displayBpmLabel(linkedVs: VsTrackItem?): String =
+        displayBpm(linkedVs)?.let { String.format(Locale.US, "%d BPM", Math.round(it)) } ?: "-- BPM"
+
+    /** Compasso para exibir: manual > .beatmap do VS vinculado > null (não exibe). */
+    fun displayTimeSignature(linkedVs: VsTrackItem?): String? =
+        normalizeTimeSignature(timeSignature).ifBlank {
+            linkedBeatMapSource(linkedVs)?.let { normalizeTimeSignature("${it.detectedTimeSigNum}/${it.detectedTimeSigDen}") }.orEmpty()
+        }.ifBlank { null }
+
+    /** Tom: só quando digitado pelo músico (o .beatmap não carrega tom). */
+    fun displayMusicalKey(): String? = musicalKey.trim().ifBlank { null }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("title", title)
         put("artist", artist)
-        put("bpm", bpm.toDouble())
-        put("timeSigNum", timeSigNum)
-        put("timeSigDen", timeSigDen)
-        put("keySignature", keySignature)
+        put("metaSchema", META_SCHEMA_VERSION)
+        manualBpm?.let { put("bpm", it.toDouble()) }
+        put("timeSignature", normalizeTimeSignature(timeSignature))
+        put("musicalKey", musicalKey.trim())
         put("spotifyUrl", spotifyUrl)
         put("lyricsAndChords", lyricsAndChords)
         if (!vsTrackId.isNullOrBlank()) put("vsTrackId", vsTrackId)
@@ -599,7 +644,32 @@ data class SetlistSong(
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): SetlistSong {
+        /** v2 = metadados zerados por padrão (bpm null, compasso e tom vazios). */
+        const val META_SCHEMA_VERSION = 2
+        val BPM_RANGE = 30f..300f
+        /** Valores que o app antigo gravava sozinho em toda música nova. */
+        const val LEGACY_DEFAULT_BPM = 120f
+        private const val LEGACY_DEFAULT_KEY = "Em"
+
+        /** "6/8", " 3 / 4 " → (6, 8) / (3, 4). Numerador 2–12, denominador 4 ou 8; resto = inválido. */
+        fun parseTimeSignature(raw: String?): Pair<Int, Int>? {
+            val parts = raw?.split('/')?.map { it.trim() } ?: return null
+            if (parts.size != 2) return null
+            val num = parts[0].toIntOrNull() ?: return null
+            val den = parts[1].toIntOrNull() ?: return null
+            if (num !in 2..12 || (den != 4 && den != 8)) return null
+            return num to den
+        }
+
+        /** Forma canônica "N/D" ou "" quando vazio/inválido. */
+        fun normalizeTimeSignature(raw: String?): String =
+            parseTimeSignature(raw)?.let { (n, d) -> "$n/$d" }.orEmpty()
+
+        /**
+         * @param legacyGenericBpms BPMs que, num registro antigo (sem [META_SCHEMA_VERSION]), indicam valor
+         * preenchido automaticamente (120 de fábrica, BPM padrão da banda, BPM copiado do VS) → viram null.
+         */
+        fun fromJson(obj: JSONObject, legacyGenericBpms: Collection<Float> = listOf(LEGACY_DEFAULT_BPM)): SetlistSong {
             val sArr = obj.optJSONArray("syncedLines")
             val synced = mutableListOf<SyncedLyricLine>()
             if (sArr != null) {
@@ -607,14 +677,31 @@ data class SetlistSong(
                     sArr.optJSONObject(i)?.let { synced.add(SyncedLyricLine.fromJson(it)) }
                 }
             }
+            val isCurrentSchema = obj.optInt("metaSchema", 1) >= META_SCHEMA_VERSION
+            val rawBpm = if (obj.has("bpm")) obj.optDouble("bpm", Double.NaN).toFloat() else Float.NaN
+            val storedBpm = rawBpm.takeIf { !it.isNaN() && it in BPM_RANGE }
+            val bpm: Float?
+            val timeSignature: String
+            val musicalKey: String
+            if (isCurrentSchema) {
+                bpm = storedBpm
+                timeSignature = normalizeTimeSignature(obj.optString("timeSignature", ""))
+                musicalKey = obj.optString("musicalKey", "").trim()
+            } else {
+                // Migração única dos defaults antigos (120 BPM / 4/4 / Em gravados em toda música).
+                bpm = storedBpm?.takeIf { b -> legacyGenericBpms.none { kotlin.math.abs(it - b) < 0.05f } }
+                val legacyNum = obj.optInt("timeSigNum", 4)
+                val legacyDen = obj.optInt("timeSigDen", 4)
+                timeSignature = if (legacyNum == 4 && legacyDen == 4) "" else normalizeTimeSignature("$legacyNum/$legacyDen")
+                musicalKey = obj.optString("keySignature", "").trim().takeIf { it != LEGACY_DEFAULT_KEY }.orEmpty()
+            }
             return SetlistSong(
                 id = obj.optString("id", UUID.randomUUID().toString()),
                 title = obj.optString("title", ""),
                 artist = obj.optString("artist", ""),
-                bpm = obj.optDouble("bpm", 120.0).toFloat().coerceIn(30f, 300f),
-                timeSigNum = obj.optInt("timeSigNum", 4).coerceIn(2, 12),
-                timeSigDen = obj.optInt("timeSigDen", 4).let { if (it == 8) 8 else 4 },
-                keySignature = obj.optString("keySignature", "Em"),
+                bpm = bpm,
+                timeSignature = timeSignature,
+                musicalKey = musicalKey,
                 spotifyUrl = obj.optString("spotifyUrl", ""),
                 lyricsAndChords = obj.optString("lyricsAndChords", ""),
                 vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
@@ -709,19 +796,26 @@ data class BandProfile(
 
     companion object {
         fun fromJson(obj: JSONObject): BandProfile {
-            val songsList = mutableListOf<SetlistSong>()
-            val sArr = obj.optJSONArray("songs")
-            if (sArr != null) {
-                for (i in 0 until sArr.length()) {
-                    sArr.optJSONObject(i)?.let { songsList.add(SetlistSong.fromJson(it)) }
-                }
-            }
-
             val vsList = mutableListOf<VsTrackItem>()
             val vArr = obj.optJSONArray("vsLibrary")
             if (vArr != null) {
                 for (i in 0 until vArr.length()) {
                     vArr.optJSONObject(i)?.let { vsList.add(VsTrackItem.fromJson(it)) }
+                }
+            }
+
+            val bandDefaultBpm = obj.optDouble("defaultBpm", 120.0).toFloat().coerceIn(30f, 300f)
+            val vsBpmById = vsList.associate { it.id to it.detectedBpm }
+            val songsList = mutableListOf<SetlistSong>()
+            val sArr = obj.optJSONArray("songs")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { songObj ->
+                        // Migração: BPM antigo igual ao de fábrica, ao padrão da banda ou ao copiado do VS = automático.
+                        val linkedVsBpm = vsBpmById[songObj.optString("vsTrackId", "")]
+                        val generic = listOfNotNull(SetlistSong.LEGACY_DEFAULT_BPM, bandDefaultBpm, linkedVsBpm?.takeIf { it > 0f })
+                        songsList.add(SetlistSong.fromJson(songObj, generic))
+                    }
                 }
             }
 
@@ -740,7 +834,7 @@ data class BandProfile(
                 logoBase64 = obj.optString("logoBase64", "").ifBlank { null },
                 spotifyPlaylistUrl = obj.optString("spotifyPlaylistUrl", ""),
                 accentFirstBeat = obj.optBoolean("accentFirstBeat", false),
-                defaultBpm = obj.optDouble("defaultBpm", 120.0).toFloat().coerceIn(30f, 300f),
+                defaultBpm = bandDefaultBpm,
                 defaultTimeSigNum = obj.optInt("defaultTimeSigNum", 4).coerceIn(2, 12),
                 defaultTimeSigDen = obj.optInt("defaultTimeSigDen", 4).let { if (it == 8) 8 else 4 },
                 clickVolume = obj.optDouble("clickVolume", 0.85).toFloat().coerceIn(0f, 1.3f),

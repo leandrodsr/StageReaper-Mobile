@@ -907,7 +907,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     val activeBand = workspace.bands.firstOrNull { it.id == workspace.activeBandId }
         ?: workspace.bands.firstOrNull()
     val activeSong = activeBand?.songs?.firstOrNull { it.id == workspace.activeSongId }
-    val activeVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+    // VS escolhido direto na biblioteca do Palco: só carrega/toca no motor, NUNCA é gravado na música do
+    // Setlist (vínculo só pelo botão "Vincular VS" do modal). Vale enquanto a mesma música estiver ativa.
+    var stageVsOverride by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    val songLinkedVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+    val stageOverrideTrack = stageVsOverride
+        ?.takeIf { it.first == activeSong?.id }
+        ?.let { pick -> activeBand?.vsLibrary?.firstOrNull { it.id == pick.second } }
+        ?.takeIf { it.id != songLinkedVsTrack?.id }
+    val isStageVsOverride = stageOverrideTrack != null
+    val activeVsTrack = stageOverrideTrack ?: songLinkedVsTrack
 
     var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
     val activeLinkedRecFile = remember(activeSong?.linkedRecordingFileName, recordingsList) {
@@ -918,7 +927,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         val name = activeLinkedRecFile?.name
         if (name.isNullOrBlank()) null else workspace.recordingsMeta.firstOrNull { it.fileName == name }
     }
-    val hasStageAudio = activeVsTrack != null || activeLinkedRecFile != null
+    val hasStageAudio = activeVsTrack != null || (!isStageVsOverride && activeLinkedRecFile != null)
     val activeStageAudioTitle = activeVsTrack?.title
         ?: activeLinkedRecMeta?.customTitle?.takeIf { it.isNotBlank() }
         ?: activeLinkedRecFile?.nameWithoutExtension
@@ -996,9 +1005,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     var syncLinkEnabled by remember { mutableStateOf(activeBand?.syncLinkEnabled ?: true) }
     var isMetronomePlaying by remember { mutableStateOf(false) }
-    var bpm by remember { mutableFloatStateOf(activeSong?.bpm ?: activeBand?.defaultBpm ?: 120f) }
-    var timeSigNum by remember { mutableIntStateOf(activeSong?.timeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
-    var timeSigDen by remember { mutableIntStateOf(activeSong?.timeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
+    // Estado do MOTOR (clique): precisa de um valor. Metadado vazio da música cai no padrão da banda,
+    // mas esse padrão nunca é gravado de volta no Setlist.
+    var bpm by remember { mutableFloatStateOf(activeSong?.manualBpm ?: activeBand?.defaultBpm ?: 120f) }
+    var timeSigNum by remember { mutableIntStateOf(activeSong?.manualTimeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
+    var timeSigDen by remember { mutableIntStateOf(activeSong?.manualTimeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
     // Semínima padrão (1x) ao abrir o app; só o seletor "Sub" da UI muda a subdivisão do clique
     var clickSubdivision by remember { mutableIntStateOf(NativeAudioBridge.SUBDIV_QUARTER) }
     var autoSyncBandMode by remember { mutableIntStateOf(0) }
@@ -1052,9 +1063,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         )
     }
 
+    /**
+     * Revisão do .beatmap do VS VINCULADO à música. Se a música não tem BPM manual, não grava nada:
+     * a exibição já vem do .beatmap vinculado. Se tem, atualiza para não ficar em conflito com o mapa.
+     * VS escolhido só no Palco (sem vínculo) nunca escreve na música.
+     */
     fun updateSongTempoInWorkspace(songId: String?, newBpm: Float) {
-        if (songId.isNullOrBlank() || newBpm !in 30f..300f) return
+        if (songId.isNullOrBlank() || newBpm !in 30f..300f || isStageVsOverride) return
         val ws = workspace
+        val target = ws.bands.firstNotNullOfOrNull { b -> b.songs.firstOrNull { it.id == songId } } ?: return
+        if (target.manualBpm == null || target.vsTrackId != activeVsTrack?.id) return
         updateWorkspace(
             ws.copy(
                 bands = ws.bands.map { b ->
@@ -1314,25 +1332,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         StageStudioExtensions.normalizeTitleForMatch(it.title)
                     }.filter { it.isNotBlank() }.toSet()
 
-                    val toAdd = mutableListOf<SetlistSong>()
-                    for (track in res.tracks) {
+                    val newTracks = res.tracks.filter { track ->
                         val normTitle = StageStudioExtensions.normalizeTitleForMatch(track.title)
                         val alreadyExists = track.trackUrl in existingUrls ||
                             (normTitle.length >= 3 && normTitle in existingNormTitles)
-                        if (!alreadyExists) {
-                            val initialBpm = (track.referenceBpm ?: targetBand.defaultBpm).coerceIn(30f, 300f)
-                            toAdd.add(
-                                SetlistSong(
-                                    title = track.title,
-                                    artist = track.artist,
-                                    bpm = initialBpm,
-                                    timeSigNum = targetBand.defaultTimeSigNum,
-                                    timeSigDen = targetBand.defaultTimeSigDen,
-                                    spotifyUrl = track.trackUrl
-                                )
-                            )
-                        }
+                        !alreadyExists
                     }
+                    // Setlist zerado: importação entra com bpm = null, compasso "" e tom "" (sem defaults da banda).
+                    val toAdd = StageStudioExtensions.createSetlistSongsFromSpotify(newTracks)
 
                     if (toAdd.isEmpty()) {
                         statusToastBanner = "Setlist já está atualizado com a playlist (${res.tracks.size} músicas)."
@@ -1807,11 +1814,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName) {
+    LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName, activeVsTrack?.id) {
         countInJob?.cancel()
         countInRemaining = 0
 
-        val storedVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
+        // VS do Palco (override) ou o vinculado manualmente à música; o override nunca é salvo na música.
+        val storedVsTrack = activeVsTrack
+        // Metadados da música só valem para o próprio VS vinculado (ou para música sem VS no Palco).
+        val songMeta = activeSong?.takeIf { !isStageVsOverride }
         // Etapa 3: fingerprint do PCM em cache (fora da UI thread). A revisão manual só é restaurada
         // no motor se pertencer a ESTE áudio; senão vale a detecção automática.
         val vsFingerprint = if (storedVsTrack != null) {
@@ -1827,7 +1837,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         val loaded = if (vsTrack != null) {
             StageStudioExtensions.loadCachedVsToEngine(vsTrack)
         } else {
-            val recName = activeSong?.linkedRecordingFileName
+            val recName = songMeta?.linkedRecordingFileName
             val recFile = if (!recName.isNullOrBlank()) {
                 recordingsList.firstOrNull { it.name == recName && it.exists() }
             } else null
@@ -1861,29 +1871,30 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             savedTrackTempoTrusted && it in 30f..300f
         }
 
+        // Prioridade do MOTOR: BPM/compasso manual da música > .beatmap confiável > padrão da banda.
+        // Metadado vazio (null / "") não é "4/4 de fábrica": simplesmente pula para a próxima fonte.
         val bandDefaultBpm = activeBand?.defaultBpm ?: 120f
-        val songHasGenericBpm = activeSong == null || abs(activeSong.bpm - bandDefaultBpm) < 0.05f
+        val songManualBpm = songMeta?.manualBpm
+        val songManualNum = songMeta?.manualTimeSigNum
+        val songManualDen = songMeta?.manualTimeSigDen
         val resolvedBpm = when {
-            activeSong != null && !songHasGenericBpm && activeSong.bpm in 30f..300f -> activeSong.bpm
+            songManualBpm != null -> songManualBpm
             trustedThreePass != null && trustedThreePass.bpm in 30f..300f -> trustedThreePass.bpm
             savedTrackBpm != null -> savedTrackBpm
-            activeSong != null && activeSong.bpm in 30f..300f -> activeSong.bpm
             else -> bandDefaultBpm
         }
 
         val resolvedNum = when {
-            activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigNum
+            songManualNum != null -> songManualNum
             trustedThreePass != null && trustedThreePass.timeSigNumerator in 1..16 -> trustedThreePass.timeSigNumerator
             savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigNum in 1..16 -> vsTrack.detectedTimeSigNum
-            activeSong != null -> activeSong.timeSigNum
             else -> activeBand?.defaultTimeSigNum ?: 4
         }
 
         val resolvedDen = when {
-            activeSong != null && (activeSong.timeSigNum != 4 || activeSong.timeSigDen != 4) -> activeSong.timeSigDen
+            songManualDen != null -> songManualDen
             trustedThreePass != null && trustedThreePass.timeSigDenominator in listOf(4, 8) -> trustedThreePass.timeSigDenominator
             savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigDen in listOf(4, 8) -> vsTrack.detectedTimeSigDen
-            activeSong != null -> activeSong.timeSigDen
             else -> activeBand?.defaultTimeSigDen ?: 4
         }
 
@@ -1981,12 +1992,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         }
                         updateWorkspace(workspace.copy(bands = updatedBands))
                         if (editingSong != null) {
-                            editingSong = editingSong?.copy(
-                                vsTrackId = imported.id,
-                                bpm = imported.detectedBpm.takeIf { it in 30f..300f } ?: editingSong!!.bpm,
-                                timeSigNum = imported.detectedTimeSigNum,
-                                timeSigDen = imported.detectedTimeSigDen
-                            )
+                            // "+ Novo Áudio" foi tocado dentro do painel "Vincular VS" do modal: só pré-seleciona
+                            // o VS no modal (vale ao tocar em Salvar). BPM/compasso/tom da música não são tocados;
+                            // o tempo passa a ser exibido a partir do .beatmap vinculado.
+                            editingSong = editingSong?.copy(vsTrackId = imported.id)
                         }
                         val bpmLabel = if (imported.detectedBpm in 30f..300f) {
                             String.format(Locale.US, "%.1f BPM (%d/%d)", imported.detectedBpm, imported.detectedTimeSigNum, imported.detectedTimeSigDen)
@@ -2481,7 +2490,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                         if (b.id == activeBand.id) {
                                             b.copy(
                                                 defaultBpm = clamped,
-                                                songs = if (activeSong != null) {
+                                                // Ajuste manual (-1/+1/TAP) grava na música só quando o Palco está no
+                                                // contexto dela; VS escolhido só no Palco não contamina o Setlist.
+                                                songs = if (activeSong != null && !isStageVsOverride) {
                                                     b.songs.map { s -> if (s.id == activeSong.id) s.copy(bpm = clamped) else s }
                                                 } else b.songs
                                             )
@@ -2502,9 +2513,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             b.copy(
                                                 defaultTimeSigNum = n,
                                                 defaultTimeSigDen = d,
-                                                songs = if (activeSong != null) {
+                                                songs = if (activeSong != null && !isStageVsOverride) {
                                                     b.songs.map { s ->
-                                                        if (s.id == activeSong.id) s.copy(timeSigNum = n, timeSigDen = d) else s
+                                                        if (s.id == activeSong.id) {
+                                                            s.copy(timeSignature = SetlistSong.normalizeTimeSignature("$n/$d"))
+                                                        } else s
                                                     }
                                                 } else b.songs
                                             )
@@ -2580,42 +2593,15 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
                             onSelectVsFromLibrary = { chosenVs ->
                                 if (activeBand != null) {
-                                    if (activeSong != null) {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) {
-                                                b.copy(songs = b.songs.map { s ->
-                                                    if (s.id == activeSong.id) s.copy(
-                                                        vsTrackId = chosenVs.id,
-                                                        bpm = chosenVs.detectedBpm.takeIf { it in 30f..300f } ?: s.bpm,
-                                                        timeSigNum = chosenVs.detectedTimeSigNum,
-                                                        timeSigDen = chosenVs.detectedTimeSigDen
-                                                    ) else s
-                                                })
-                                            } else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                    // Bloqueio de auto-vínculo: o VS clicado no Palco só é carregado/tocado no motor.
+                                    // Nenhuma música do Setlist é alterada ou criada; o vínculo é feito apenas pelo
+                                    // botão "Vincular VS" no modal de edição da música.
+                                    stageVsOverride = activeSong?.id to chosenVs.id
+                                    statusToastBanner = if (activeSong != null && activeSong.vsTrackId != chosenVs.id) {
+                                        "VS no Palco: ${chosenVs.title} (não vinculado a \"${activeSong.title}\")"
                                     } else {
-                                        val initialVsBpm = chosenVs.detectedBpm.takeIf { it in 30f..300f } ?: bpm
-                                        bpm = initialVsBpm
-                                        timeSigNum = chosenVs.detectedTimeSigNum
-                                        timeSigDen = chosenVs.detectedTimeSigDen
-                                        if (NativeAudioBridge.isLoaded) {
-                                            NativeAudioBridge.setManualBpm(initialVsBpm)
-                                            NativeAudioBridge.setTimeSignature(chosenVs.detectedTimeSigNum, chosenVs.detectedTimeSigDen)
-                                        }
-                                        val autoSong = SetlistSong(
-                                            title = chosenVs.title,
-                                            bpm = initialVsBpm,
-                                            timeSigNum = chosenVs.detectedTimeSigNum,
-                                            timeSigDen = chosenVs.detectedTimeSigDen,
-                                            vsTrackId = chosenVs.id
-                                        )
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) b.copy(songs = b.songs + autoSong) else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = autoSong.id))
+                                        "VS carregado no Palco: ${chosenVs.title}"
                                     }
-                                    statusToastBanner = "VS carregado: ${chosenVs.title}"
                                 }
                             },
                             onRenameVsTrack = { trackId, newTitle ->
@@ -2632,29 +2618,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     statusToastBanner = "VS renomeado para $clean"
                                 }
                             },
-                            onLinkVsToSong = { trackId, songId ->
-                                if (activeBand != null) {
-                                    val targetVs = activeBand.vsLibrary.firstOrNull { it.id == trackId }
-                                    val updatedBands = workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) {
-                                            b.copy(songs = b.songs.map { s ->
-                                                if (s.id == songId) s.copy(
-                                                    vsTrackId = trackId,
-                                                    bpm = targetVs?.detectedBpm?.takeIf { it in 30f..300f } ?: s.bpm,
-                                                    timeSigNum = targetVs?.detectedTimeSigNum ?: s.timeSigNum,
-                                                    timeSigDen = targetVs?.detectedTimeSigDen ?: s.timeSigDen
-                                                ) else s
-                                            })
-                                        } else b
-                                    }
-                                    updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = songId))
-                                    statusToastBanner = "VS vinculado à música!"
-                                }
-                            },
                             onDeleteVsTrack = { track ->
                                 if (activeBand != null) {
                                     StageStudioExtensions.deleteVsCacheFile(track)
-                                    if (activeSong?.vsTrackId == track.id && NativeAudioBridge.isLoaded) {
+                                    if (stageVsOverride?.second == track.id) stageVsOverride = null
+                                    if (activeVsTrack?.id == track.id && NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.unloadVsTrack()
                                         isVsPlaying = false
                                         vsPosSec = 0f
@@ -2823,10 +2791,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             activeSongId = activeSong?.id,
                             recordingsList = recordingsList,
                             onSelectSong = { song ->
+                                // Escolher a música no Setlist volta o Palco para o VS vinculado a ela (se houver).
+                                stageVsOverride = null
                                 updateWorkspace(workspace.copy(activeSongId = song.id))
                                 currentTab = 0
                             },
                             onQuickLoadVs = { song ->
+                                stageVsOverride = null
                                 updateWorkspace(workspace.copy(activeSongId = song.id))
                                 currentTab = 0
                                 statusToastBanner = "Carregado no Palco: ${song.title}"
@@ -2845,12 +2816,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             },
                             onNewSong = {
                                 isCreatingNewSong = true
+                                // Música nova nasce zerada: "-- BPM", sem compasso e sem tom até o músico preencher.
                                 editingSong = SetlistSong(
                                     title = "",
                                     artist = "",
-                                    bpm = activeBand?.defaultBpm ?: 120f,
-                                    timeSigNum = activeBand?.defaultTimeSigNum ?: 4,
-                                    timeSigDen = activeBand?.defaultTimeSigDen ?: 4
+                                    bpm = null,
+                                    timeSignature = "",
+                                    musicalKey = ""
                                 )
                             },
                             onOpenOnlineSearch = { showOnlineSongDialog = true },
@@ -3006,6 +2978,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 }
                             },
                             onOpenLinkedSongOnStage = { songId ->
+                                stageVsOverride = null
                                 updateWorkspace(workspace.copy(activeSongId = songId))
                                 currentTab = 0
                             },
@@ -3093,17 +3066,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         QuickOnlineSongDialog(
             onDismiss = { showOnlineSongDialog = false },
             onAddSong = { newSong ->
-                val withBandDefaults = newSong.copy(
-                    bpm = activeBand.defaultBpm,
-                    timeSigNum = activeBand.defaultTimeSigNum,
-                    timeSigDen = activeBand.defaultTimeSigDen
-                )
+                // Busca online (letra/karaokê) também entra com metadados zerados, sem defaults da banda.
+                val cleanSong = newSong.copy(bpm = null, timeSignature = "", musicalKey = "", vsTrackId = null)
                 val updatedBands = workspace.bands.map { b ->
-                    if (b.id == activeBand.id) b.copy(songs = b.songs + withBandDefaults) else b
+                    if (b.id == activeBand.id) b.copy(songs = b.songs + cleanSong) else b
                 }
-                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = withBandDefaults.id))
+                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = cleanSong.id))
                 showOnlineSongDialog = false
-                statusToastBanner = "Música adicionada ao Setlist: ${withBandDefaults.title}"
+                statusToastBanner = "Música adicionada ao Setlist: ${cleanSong.title}"
             }
         )
     }
@@ -3285,6 +3255,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 }
             },
             onSave = { savedSong ->
+                // Vínculo salvo pelo modal passa a valer no Palco (descarta VS escolhido só no Palco).
+                stageVsOverride = null
                 val updatedBands = workspace.bands.map { b ->
                     if (b.id == activeBand.id) {
                         val newSongs = if (isCreatingNewSong) {

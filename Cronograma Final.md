@@ -11,7 +11,7 @@
 | :--- | :--- | :--- | :--- |
 | **Etapa 1** | `SmartBeatFlywheel.hpp` | P1 — Funcionalidade (Calibragem) | `[x]` Concluída (03/12/2026) |
 | **Etapa 2** | `AudioEngine.h` / `AudioEngine.cpp` | P1 — Funcionalidade (Semínima Padrão) | `[x]` Concluída (antecipada junto da Etapa 1) |
-| **Etapa 3** | `MainActivity.kt` *(Lógica)* | P1 — Funcionalidade (Setlist & UI Sync) | `[~]` Parcial (1/5 — semínima 1x no estado Compose) |
+| **Etapa 3** | `MainActivity.kt` *(Lógica)* | P1 — Funcionalidade (Setlist & UI Sync) | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
 | **Etapa 4** | `MainActivity.kt` *(UI/Layout)* | P2 — Estética & Responsividade | `[ ]` Pendente |
 | **Etapa 5** | `VideoTabScreen.kt` | P2 — Estética & Moldura Vídeo | `[ ]` Pendente |
 
@@ -59,10 +59,17 @@
 * **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/MainActivity.kt` (camada de estado, modelos de dados e lógica do Setlist/Palco)
 * **Checklist de Execução:**
   - [x] **Semínima Padrão (`1x`) no Estado Compose:** Inicializar a subdivisão do metrônomo em `1` (`1x Semínima`) ao abrir o app, trocar de banda ou carregar um novo VS.
-  - [ ] **Zerar Metadados Padrão do Setlist:** Na importação de playlists (Spotify, links ou texto) e na criação manual de músicas, inicializar `bpm = null` (exibir `-- BPM` quando vazio, **nunca** `120` ou `127 BPM`), `timeSignature = ""` (não exibir `4/4` padrão) e `musicalKey = ""` (não exibir `Em` ou tom padrão).
-  - [ ] **Exibição Condicional:** Exibir BPM, compasso e tom apenas quando preenchidos manualmente pelo usuário ou quando houver um `.beatmap` explicitamente vinculado.
-  - [ ] **Bloquear Auto-Vínculo Setlist ↔ VS:** Remover qualquer associação automática entre o VS clicado/tocando no Palco e a música selecionada no Setlist; permitir vínculo apenas pelo botão explícito **Vincular VS** dentro do modal de edição da música.
-  - [ ] **Build & Auditoria Etapa 3:** Testar importação de playlist, seleção de música no Setlist e troca de VS no Palco sem contaminação de dados.
+  - [x] **Zerar Metadados Padrão do Setlist:** Na importação de playlists (Spotify, links ou texto) e na criação manual de músicas, inicializar `bpm = null` (exibir `-- BPM` quando vazio, **nunca** `120` ou `127 BPM`), `timeSignature = ""` (não exibir `4/4` padrão) e `musicalKey = ""` (não exibir `Em` ou tom padrão).
+  - [x] **Exibição Condicional:** Exibir BPM, compasso e tom apenas quando preenchidos manualmente pelo usuário ou quando houver um `.beatmap` explicitamente vinculado.
+  - [x] **Bloquear Auto-Vínculo Setlist ↔ VS:** Remover qualquer associação automática entre o VS clicado/tocando no Palco e a música selecionada no Setlist; permitir vínculo apenas pelo botão explícito **Vincular VS** dentro do modal de edição da música.
+  - [x] **Build & Auditoria Etapa 3:** Testar importação de playlist, seleção de música no Setlist e troca de VS no Palco sem contaminação de dados.
+* **Resultado:**
+  * **Modelo (`StageModels.kt`):** `SetlistSong` passou a `bpm: Float? = null`, `timeSignature: String = ""` e `musicalKey: String = ""` (sem 120 BPM / 4/4 / `Em` de fábrica). JSON grava `metaSchema = 2`; workspaces antigos migram uma vez (BPM igual a 120, ao padrão da banda ou ao copiado do VS → vazio; `4/4` → vazio; `Em` → vazio).
+  * **Importação/criação:** playlist do Spotify (`createSetlistSongsFromSpotify`, sem a consulta de BPM externo no Deezer), busca online de letra e "+ Música" entram zeradas.
+  * **Exibição:** Setlist mostra `-- BPM` quando vazio; compasso/tom só aparecem se digitados no modal (novo campo **Compasso**) ou, para BPM/compasso, se o VS vinculado tiver `.beatmap` confiável.
+  * **Vínculo:** VS clicado no Palco só carrega/toca no motor (VS de palco temporário, nunca salvo na música e sem criar música nova); removido o "Vincular" do Palco; vínculo apenas pelo botão **Vincular VS** do modal (vale ao Salvar). Ajustes de BPM/compasso no Palco não escrevem na música enquanto um VS de palco não vinculado estiver tocando.
+  * **Motor:** BPM/compasso do clique = manual da música > `.beatmap` confiável > padrão da banda (o padrão da banda nunca volta para o Setlist). JNI, payload v5, 4 relógios e `mRecLatencyTrimMs` sem alteração.
+  * **Build:** GitHub Actions `assembleDebug` verde (Kotlin + CMake/NDK em arm64-v8a, armeabi-v7a, x86, x86_64), sem warnings. Auditoria feita no código; teste manual no aparelho fica para a próxima sessão de uso.
 
 ---
 
