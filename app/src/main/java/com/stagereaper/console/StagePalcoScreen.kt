@@ -10,6 +10,22 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -49,7 +65,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -311,6 +326,8 @@ internal fun PalcoTab(
     var showClickRouteSubmenu by remember { mutableStateOf(false) }
     var showSubdivisionSubmenu by remember { mutableStateOf(false) }
     var showAutoSyncBandSubmenu by remember { mutableStateOf(false) }
+    // Etapa 4 (UI): submenu recolhível com Subdivisão / Acento / Saída do Click
+    var showClickSettings by remember { mutableStateOf(false) }
 
     var localSubdivision by remember(clickSubdivision) {
         mutableIntStateOf(clickSubdivision.coerceIn(1, 4))
@@ -324,8 +341,6 @@ internal fun PalcoTab(
     var showBeatMapPanel by remember { mutableStateOf(false) }
     var renamingVsId by remember { mutableStateOf<String?>(null) }
     var renameVsDraft by remember { mutableStateOf("") }
-
-    val scrollState = rememberScrollState()
 
     val effectiveSpotifyUrl = activeSong?.spotifyUrl?.takeIf { it.isNotBlank() }
         ?: activeBand?.spotifyPlaylistUrl?.takeIf { it.isNotBlank() }
@@ -362,378 +377,302 @@ internal fun PalcoTab(
         showAutoSyncBandSubmenu = false
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    // Etapa 4 (UI): cartão do metrônomo único para retrato e paisagem (no deitado ele ocupa o painel
+    // esquerdo inteiro). Título em linha própria; ajustes secundários do Click num submenu recolhível.
+    val metronomeCard = @Composable {
         ConsoleCard {
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1.1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            for (b in 1..timeSigNum) {
-                                val active = isMetronomePlaying && currentBeat == b
-                                val isAccentedBeat1 = b == 1 && accentFirstBeat
-                                val ledColor = when {
-                                    active && isAccentedBeat1 -> AccentAmber
-                                    active -> AccentGreen
-                                    else -> CardElevated
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = 3.dp)
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(ledColor)
-                                        .border(
-                                            1.5.dp,
-                                            if (isAccentedBeat1) AccentAmber.copy(alpha = 0.7f) else BorderSubtle,
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$b",
-                                        color = if (active) Color.Black else TextSecondary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "METRÔNOMO",
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = if (isMetronomePlaying) "● tocando" else "parado",
+                    color = if (isMetronomePlaying) AccentGreen else TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SmallSquareButton("÷2") {
-                                tapTimes = emptyList()
-                                onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
-                            }
-                            SmallSquareButton("-1") {
-                                tapTimes = emptyList()
-                                onChangeBpm(bpm - 1f)
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            ) {
-                                Text(
-                                    text = String.format(Locale.US, "%.0f", bpm),
-                                    color = TextPrimary,
-                                    fontSize = 30.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
-                                    color = if (localSubdivision > 1) AccentCyan else TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal
-                                )
-                            }
-                            SmallSquareButton("+1") {
-                                tapTimes = emptyList()
-                                onChangeBpm(bpm + 1f)
-                            }
-                            SmallSquareButton("×2") {
-                                tapTimes = emptyList()
-                                onChangeBpm((bpm * 2f).coerceAtMost(300f))
-                            }
-                        }
+            Spacer(modifier = Modifier.height(8.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    onManualTempoLock()
-                                    val now = System.currentTimeMillis()
-                                    val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
-                                    tapTimes = recent
-                                    if (recent.size >= 2) {
-                                        val avgMs = (recent.last() - recent.first()).toFloat() / (recent.size - 1)
-                                        if (avgMs > 180f) onChangeBpm(60000f / avgMs)
-                                    }
-                                },
-                                border = BorderStroke(1.dp, AccentCyan),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-
-                            Button(
-                                onClick = safeToggleMetronome,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isMetronomePlaying) AccentRed else AccentGreen,
-                                    contentColor = Color.Black
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1.2f)
-                            ) {
-                                Text(
-                                    text = if (isMetronomePlaying) "PARAR" else "CLICK",
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SubmenuPill(
+                    text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
+                    active = autoSyncBpmEnabled,
+                    activeColor = AccentCyan,
+                    onClick = onToggleAutoSyncBpm
+                )
+                SubmenuPill(
+                    text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
+                    active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
+                    activeColor = AccentCyan,
+                    showArrow = true,
+                    onClick = {
+                        val next = !showAutoSyncBandSubmenu
+                        closeMetronomeSubmenus()
+                        showAutoSyncBandSubmenu = next
                     }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            SubmenuPill(
-                                text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
-                                active = autoSyncBpmEnabled,
-                                activeColor = AccentCyan,
-                                onClick = onToggleAutoSyncBpm
-                            )
-                            SubmenuPill(
-                                text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
-                                active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
-                                activeColor = AccentCyan,
-                                showArrow = true,
-                                onClick = {
-                                    val next = !showAutoSyncBandSubmenu
-                                    closeMetronomeSubmenus()
-                                    showAutoSyncBandSubmenu = next
-                                }
-                            )
-                            if (detectedBpm >= 45f) {
-                                val beatPulse = (detectedBeatCounter % 2) == 1
-                                SubmenuPill(
-                                    text = String.format(Locale.US, "Det: %.0f", detectedBpm),
-                                    active = beatPulse || autoSyncBpmEnabled,
-                                    activeColor = AccentGreen,
-                                    onClick = { onChangeBpm(detectedBpm) }
-                                )
-                            }
-                            SubmenuPill(
-                                text = "Sub: ${localSubdivision}x",
-                                active = showSubdivisionSubmenu || localSubdivision > 1,
-                                activeColor = AccentAmber,
-                                showArrow = true,
-                                onClick = {
-                                    val next = !showSubdivisionSubmenu
-                                    closeMetronomeSubmenus()
-                                    showSubdivisionSubmenu = next
-                                }
-                            )
-                            SubmenuPill(
-                                text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
-                                active = accentFirstBeat,
-                                activeColor = AccentAmber,
-                                onClick = onToggleAccentFirstBeat
-                            )
-                            SubmenuPill(
-                                text = "Compasso: $timeSigNum/$timeSigDen",
-                                active = showTimeSigSubmenu,
-                                activeColor = AccentCyan,
-                                showArrow = true,
-                                onClick = {
-                                    val next = !showTimeSigSubmenu
-                                    closeMetronomeSubmenus()
-                                    showTimeSigSubmenu = next
-                                }
-                            )
-                            SubmenuPill(
-                                text = "Saída: ${routeShortLabel(clickRouting)}",
-                                active = showClickRouteSubmenu,
-                                activeColor = AccentGreen,
-                                showArrow = true,
-                                onClick = {
-                                    val next = !showClickRouteSubmenu
-                                    closeMetronomeSubmenus()
-                                    showClickRouteSubmenu = next
-                                }
-                            )
-                        }
-
-                        if (showAutoSyncBandSubmenu) {
-                            AutoSyncBandSubmenuBox(
-                                selectedBand = localAutoSyncBandMode,
-                                onSelectBand = { mode ->
-                                    localAutoSyncBandMode = mode
-                                    onChangeAutoSyncBandMode(mode)
-                                    showAutoSyncBandSubmenu = false
-                                }
-                            )
-                        }
-
-                        if (showSubdivisionSubmenu) {
-                            ClickSubdivisionSubmenuBox(
-                                selectedSubdivision = localSubdivision,
-                                onSelectSubdivision = { sub ->
-                                    localSubdivision = sub
-                                    runCatching { NativeAudioBridge.setManualSubdivision(sub) }
-                                    onChangeClickSubdivision(sub)
-                                    showSubdivisionSubmenu = false
-                                }
-                            )
-                        }
-
-                        if (showTimeSigSubmenu) {
-                            TimeSignatureSubmenuBox(
-                                timeSigNum = timeSigNum,
-                                timeSigDen = timeSigDen,
-                                onSelect = { n, d ->
-                                    onChangeTimeSig(n, d)
-                                    showTimeSigSubmenu = false
-                                }
-                            )
-                        }
-
-                        if (showClickRouteSubmenu) {
-                            RoutingSelectorRow(
-                                label = "Canal:",
-                                selectedMode = clickRouting,
-                                onSelectMode = {
-                                    onChangeClickRouting(it)
-                                    showClickRouteSubmenu = false
-                                }
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Vol", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(30.dp))
-                            Slider(
-                                value = clickVolume,
-                                onValueChange = onChangeClickVolume,
-                                valueRange = 0f..1.3f,
-                                colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${(clickVolume * 100).toInt()}%",
-                                color = TextPrimary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.width(38.dp),
-                                textAlign = TextAlign.End
-                            )
-                        }
-                    }
+                )
+                if (detectedBpm >= 45f) {
+                    val beatPulse = (detectedBeatCounter % 2) == 1
+                    SubmenuPill(
+                        text = String.format(Locale.US, "Det: %.0f", detectedBpm),
+                        active = beatPulse || autoSyncBpmEnabled,
+                        activeColor = AccentGreen,
+                        onClick = { onChangeBpm(detectedBpm) }
+                    )
                 }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                SubmenuPill(
+                    text = "Compasso: $timeSigNum/$timeSigDen",
+                    active = showTimeSigSubmenu,
+                    activeColor = AccentCyan,
+                    showArrow = true,
+                    onClick = {
+                        val next = !showTimeSigSubmenu
+                        closeMetronomeSubmenus()
+                        showTimeSigSubmenu = next
+                    }
+                )
+            }
+
+            StageSubmenuReveal(visible = showAutoSyncBandSubmenu) {
+                AutoSyncBandSubmenuBox(
+                    selectedBand = localAutoSyncBandMode,
+                    onSelectBand = { mode ->
+                        localAutoSyncBandMode = mode
+                        onChangeAutoSyncBandMode(mode)
+                        showAutoSyncBandSubmenu = false
+                    }
+                )
+            }
+
+            StageSubmenuReveal(visible = showTimeSigSubmenu) {
+                TimeSignatureSubmenuBox(
+                    timeSigNum = timeSigNum,
+                    timeSigDen = timeSigDen,
+                    onSelect = { n, d ->
+                        onChangeTimeSig(n, d)
+                        showTimeSigSubmenu = false
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Beat LEDs: FlowRow centralizado (12/8 quebra de linha em vez de sair da tela)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (b in 1..timeSigNum) {
+                    BeatLedPad(
+                        beat = b,
+                        active = isMetronomePlaying && currentBeat == b,
+                        accented = b == 1 && accentFirstBeat,
+                        padSize = 30.dp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            ) {
+                SmallSquareButton("÷2") {
+                    tapTimes = emptyList()
+                    onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
+                }
+                SmallSquareButton("-1") {
+                    tapTimes = emptyList()
+                    onChangeBpm(bpm - 1f)
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 ) {
                     Text(
-                        text = "METRÔNOMO",
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        text = String.format(Locale.US, "%.0f", bpm),
+                        color = TextPrimary,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
                     )
+                    Text(
+                        text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
+                        color = if (localSubdivision > 1) AccentCyan else TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+                SmallSquareButton("+1") {
+                    tapTimes = emptyList()
+                    onChangeBpm(bpm + 1f)
+                }
+                SmallSquareButton("×2") {
+                    tapTimes = emptyList()
+                    onChangeBpm((bpm * 2f).coerceAtMost(300f))
+                }
+            }
 
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SubmenuPill(
-                            text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
-                            active = autoSyncBpmEnabled,
-                            activeColor = AccentCyan,
-                            onClick = onToggleAutoSyncBpm
-                        )
-                        SubmenuPill(
-                            text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
-                            active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
-                            activeColor = AccentCyan,
-                            showArrow = true,
-                            onClick = {
-                                val next = !showAutoSyncBandSubmenu
-                                closeMetronomeSubmenus()
-                                showAutoSyncBandSubmenu = next
-                            }
-                        )
-                        if (detectedBpm >= 45f) {
-                            val beatPulse = (detectedBeatCounter % 2) == 1
-                            SubmenuPill(
-                                text = String.format(Locale.US, "Det: %.0f", detectedBpm),
-                                active = beatPulse || autoSyncBpmEnabled,
-                                activeColor = AccentGreen,
-                                onClick = { onChangeBpm(detectedBpm) }
-                            )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val tapInteraction = remember { MutableInteractionSource() }
+                val tapPressed by tapInteraction.collectIsPressedAsState()
+                val tapBg by animateColorAsState(
+                    targetValue = if (tapPressed) AccentCyan.copy(alpha = 0.28f) else Color.Transparent,
+                    animationSpec = tween(90),
+                    label = "tap_flash"
+                )
+                OutlinedButton(
+                    onClick = {
+                        onManualTempoLock()
+                        val now = System.currentTimeMillis()
+                        val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
+                        tapTimes = recent
+                        if (recent.size >= 2) {
+                            val avgMs = (recent.last() - recent.first()).toFloat() / (recent.size - 1)
+                            if (avgMs > 180f) onChangeBpm(60000f / avgMs)
                         }
-                        SubmenuPill(
-                            text = "Sub: ${localSubdivision}x",
-                            active = showSubdivisionSubmenu || localSubdivision > 1,
-                            activeColor = AccentAmber,
-                            showArrow = true,
-                            onClick = {
-                                val next = !showSubdivisionSubmenu
-                                closeMetronomeSubmenus()
-                                showSubdivisionSubmenu = next
-                            }
-                        )
-                        SubmenuPill(
-                            text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
-                            active = accentFirstBeat,
-                            activeColor = AccentAmber,
-                            onClick = onToggleAccentFirstBeat
-                        )
-                        SubmenuPill(
-                            text = "$timeSigNum/$timeSigDen",
-                            active = showTimeSigSubmenu,
-                            activeColor = AccentCyan,
-                            showArrow = true,
-                            onClick = {
-                                val next = !showTimeSigSubmenu
-                                closeMetronomeSubmenus()
-                                showTimeSigSubmenu = next
-                            }
-                        )
-                        SubmenuPill(
-                            text = "Saída: ${routeShortLabel(clickRouting)}",
-                            active = showClickRouteSubmenu,
-                            activeColor = AccentGreen,
-                            showArrow = true,
-                            onClick = {
-                                val next = !showClickRouteSubmenu
-                                closeMetronomeSubmenus()
-                                showClickRouteSubmenu = next
-                            }
-                        )
+                    },
+                    border = BorderStroke(1.dp, AccentCyan),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = tapBg),
+                    interactionSource = tapInteraction,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .pressScale(tapInteraction, 0.93f)
+                ) {
+                    Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+
+                val clickInteraction = remember { MutableInteractionSource() }
+                val clickColor by animateColorAsState(
+                    targetValue = if (isMetronomePlaying) AccentRed else AccentGreen,
+                    animationSpec = tween(220),
+                    label = "click_transport"
+                )
+                Button(
+                    onClick = safeToggleMetronome,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = clickColor,
+                        contentColor = Color.Black
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    interactionSource = clickInteraction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .pressScale(clickInteraction, 0.93f)
+                ) {
+                    Text(
+                        text = if (isMetronomePlaying) "PARAR" else "CLICK",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Vol. Click", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
+                Slider(
+                    value = clickVolume,
+                    onValueChange = onChangeClickVolume,
+                    valueRange = 0f..1.3f,
+                    colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${(clickVolume * 100).toInt()}%",
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.width(42.dp),
+                    textAlign = TextAlign.End
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Submenu recolhível: Subdivisão / Acento / Saída. O seletor de Sub abre marcando o valor atual
+            // do motor (1x semínima por padrão desde a Etapa 2/3) e só muda por toque explícito.
+            StageSectionToggle(
+                title = "Ajustes do Click",
+                summary = "Sub ${localSubdivision}x • Acento ${if (accentFirstBeat) "ON" else "OFF"} • ${routeShortLabel(clickRouting)}",
+                expanded = showClickSettings,
+                accent = AccentAmber,
+                onToggle = {
+                    val next = !showClickSettings
+                    if (!next) {
+                        showSubdivisionSubmenu = false
+                        showClickRouteSubmenu = false
                     }
+                    showClickSettings = next
                 }
+            )
 
-                if (showAutoSyncBandSubmenu) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    AutoSyncBandSubmenuBox(
-                        selectedBand = localAutoSyncBandMode,
-                        onSelectBand = { mode ->
-                            localAutoSyncBandMode = mode
-                            onChangeAutoSyncBandMode(mode)
-                            showAutoSyncBandSubmenu = false
+            StageSubmenuReveal(visible = showClickSettings) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SubmenuPill(
+                        text = "Sub: ${localSubdivision}x",
+                        active = showSubdivisionSubmenu || localSubdivision > 1,
+                        activeColor = AccentAmber,
+                        showArrow = true,
+                        onClick = {
+                            val next = !showSubdivisionSubmenu
+                            closeMetronomeSubmenus()
+                            showSubdivisionSubmenu = next
+                        }
+                    )
+                    SubmenuPill(
+                        text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
+                        active = accentFirstBeat,
+                        activeColor = AccentAmber,
+                        onClick = onToggleAccentFirstBeat
+                    )
+                    SubmenuPill(
+                        text = "Saída: ${routeShortLabel(clickRouting)}",
+                        active = showClickRouteSubmenu,
+                        activeColor = AccentGreen,
+                        showArrow = true,
+                        onClick = {
+                            val next = !showClickRouteSubmenu
+                            closeMetronomeSubmenus()
+                            showClickRouteSubmenu = next
                         }
                     )
                 }
 
-                if (showSubdivisionSubmenu) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                StageSubmenuReveal(visible = showSubdivisionSubmenu, topSpacing = 0.dp) {
                     ClickSubdivisionSubmenuBox(
                         selectedSubdivision = localSubdivision,
                         onSelectSubdivision = { sub ->
@@ -745,20 +684,7 @@ internal fun PalcoTab(
                     )
                 }
 
-                if (showTimeSigSubmenu) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    TimeSignatureSubmenuBox(
-                        timeSigNum = timeSigNum,
-                        timeSigDen = timeSigDen,
-                        onSelect = { n, d ->
-                            onChangeTimeSig(n, d)
-                            showTimeSigSubmenu = false
-                        }
-                    )
-                }
-
-                if (showClickRouteSubmenu) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                StageSubmenuReveal(visible = showClickRouteSubmenu, topSpacing = 0.dp) {
                     RoutingSelectorRow(
                         label = "Saída Click:",
                         selectedMode = clickRouting,
@@ -768,150 +694,11 @@ internal fun PalcoTab(
                         }
                     )
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    for (b in 1..timeSigNum) {
-                        val active = isMetronomePlaying && currentBeat == b
-                        val isAccentedBeat1 = b == 1 && accentFirstBeat
-                        val ledColor = when {
-                            active && isAccentedBeat1 -> AccentAmber
-                            active -> AccentGreen
-                            else -> CardElevated
-                        }
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(ledColor)
-                                .border(
-                                    1.5.dp,
-                                    if (isAccentedBeat1) AccentAmber.copy(alpha = 0.7f) else BorderSubtle,
-                                    CircleShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$b",
-                                color = if (active) Color.Black else TextSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SmallSquareButton("÷2") {
-                            tapTimes = emptyList()
-                            onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        SmallSquareButton("-1") {
-                            tapTimes = emptyList()
-                            onChangeBpm(bpm - 1f)
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = String.format(Locale.US, "%.0f", bpm),
-                                color = TextPrimary,
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
-                                color = if (localSubdivision > 1) AccentCyan else TextSecondary,
-                                fontSize = 10.sp,
-                                fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        SmallSquareButton("+1") {
-                            tapTimes = emptyList()
-                            onChangeBpm(bpm + 1f)
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        SmallSquareButton("×2") {
-                            tapTimes = emptyList()
-                            onChangeBpm((bpm * 2f).coerceAtMost(300f))
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                onManualTempoLock()
-                                val now = System.currentTimeMillis()
-                                val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
-                                tapTimes = recent
-                                if (recent.size >= 2) {
-                                    val avgMs = (recent.last() - recent.first()).toFloat() / (recent.size - 1)
-                                    if (avgMs > 180f) onChangeBpm(60000f / avgMs)
-                                }
-                            },
-                            border = BorderStroke(1.dp, AccentCyan),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
-                        ) {
-                            Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-
-                        Button(
-                            onClick = safeToggleMetronome,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isMetronomePlaying) AccentRed else AccentGreen,
-                                contentColor = Color.Black
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = if (isMetronomePlaying) "PARAR" else "CLICK",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Vol. Click", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
-                    Slider(
-                        value = clickVolume,
-                        onValueChange = onChangeClickVolume,
-                        valueRange = 0f..1.3f,
-                        colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${(clickVolume * 100).toInt()}%",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.width(42.dp),
-                        textAlign = TextAlign.End
-                    )
-                }
             }
         }
+    }
 
+    val vsCard = @Composable {
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -931,7 +718,9 @@ internal fun PalcoTab(
                         },
                         color = AccentCyan,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = activeStageAudioTitle ?: if (vsLibrary.isNotEmpty()) {
@@ -967,8 +756,7 @@ internal fun PalcoTab(
                 }
             }
 
-            if (showVsManagerSubmenu) {
-                Spacer(modifier = Modifier.height(10.dp))
+            StageSubmenuReveal(visible = showVsManagerSubmenu, topSpacing = 10.dp) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1170,15 +958,23 @@ internal fun PalcoTab(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val vsPlayInteraction = remember { MutableInteractionSource() }
+                val vsPlayColor by animateColorAsState(
+                    targetValue = if (isVsPlaying) AccentRed else AccentGreen,
+                    animationSpec = tween(220),
+                    label = "vs_transport"
+                )
                 Button(
                     onClick = safeToggleVsPlay,
                     enabled = hasStageAudio,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isVsPlaying) AccentRed else AccentGreen,
+                        containerColor = vsPlayColor,
                         contentColor = Color.Black
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    interactionSource = vsPlayInteraction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.pressScale(vsPlayInteraction, 0.93f)
                 ) {
                     Text(
                         text = if (isVsPlaying) "PAUSAR VS" else "TOCAR VS",
@@ -1245,8 +1041,7 @@ internal fun PalcoTab(
                 }
             }
 
-            if (showBeatMapPanel && activeVsTrack != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+            StageSubmenuReveal(visible = showBeatMapPanel && activeVsTrack != null) {
                 BeatMapReviewPanel(
                     review = beatMapReview,
                     vsPosSec = vsPosSec,
@@ -1258,8 +1053,7 @@ internal fun PalcoTab(
                 )
             }
 
-            if (showVsOptionsSubmenu) {
-                Spacer(modifier = Modifier.height(8.dp))
+            StageSubmenuReveal(visible = showVsOptionsSubmenu) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1277,10 +1071,14 @@ internal fun PalcoTab(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Velocidade:", color = TextSecondary, fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Velocidade:", color = TextSecondary, fontSize = 12.sp, maxLines = 1)
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             listOf(0.85f, 0.90f, 0.95f, 1.0f).forEach { r ->
                                 val selected = abs(vsRate - r) < 0.01f
                                 Surface(
@@ -1323,7 +1121,9 @@ internal fun PalcoTab(
                 )
             }
         }
+    }
 
+    val spotifyCard = @Composable {
         SpotifyReferenceCard(
             spotifyUrl = effectiveSpotifyUrl,
             sourceLabel = spotifySourceLabel,
@@ -1331,7 +1131,9 @@ internal fun PalcoTab(
             onTogglePlayerExpanded = onToggleSpotifyPlayerExpanded,
             onSaveSpotifyUrl = onSaveSpotifyUrl
         )
+    }
 
+    val lyricsCard = @Composable {
         ConsoleCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1531,6 +1333,28 @@ internal fun PalcoTab(
             }
         }
     }
+
+    // Retrato: Metrônomo → VS → Spotify → Letra (ordem original).
+    // Paisagem: Metrônomo + Beat LEDs (+ Letra) à esquerda; VS + Mapa (+ Spotify) à direita.
+    AdaptivePaneLayout(
+        landscapeHint = isLandscape,
+        leftWeight = 1f,
+        rightWeight = 1.15f,
+        left = {
+            metronomeCard()
+            lyricsCard()
+        },
+        right = {
+            vsCard()
+            spotifyCard()
+        },
+        single = {
+            metronomeCard()
+            vsCard()
+            spotifyCard()
+            lyricsCard()
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1951,587 +1775,585 @@ internal fun GravarTab(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = CardDark,
-            border = BorderStroke(
-                width = if (isRecording) 2.dp else 1.dp,
-                color = if (isRecording) AccentRed else BorderSubtle
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+    // Etapa 4 (UI): paisagem → gravador à esquerda e lista de gravações à direita.
+    AdaptivePaneLayout(
+        left = {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = CardDark,
+                border = BorderStroke(
+                    width = if (isRecording) 2.dp else 1.dp,
+                    color = if (isRecording) AccentRed else BorderSubtle
+                ),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .alpha(if (isRecording) pulseAlpha else 0.4f)
-                                .clip(CircleShape)
-                                .background(if (isRecording) AccentRed else TextSecondary)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isRecording) "NO AR • GRAVANDO" else "CABINE PRONTA",
-                            color = if (isRecording) AccentRed else AccentCyan,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    BadgePill(
-                        text = "${hwStatus.inputLabel} • ${if (recStereo) "ESTÉREO" else "MONO"}",
-                        color = if (isRecording) AccentRed else AccentGreen
-                    )
-                }
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF080C0F))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
                         .padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = studioClock,
-                        color = if (isRecording) AccentRed else TextPrimary,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 34.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (inputEnabled && isInStreamActive) {
-                                String.format(Locale.US, "%.1f dB", inputLevelDb)
-                            } else "ENTRADA OFF",
-                            color = meterColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(CardElevated)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
-                                .fillMaxHeight()
-                                .background(meterColor)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(true to "Estéreo (L/R)", false to "Rascunho Mono").forEach { (st, label) ->
-                        val selected = recStereo == st
-                        Surface(
-                            onClick = { if (!isRecording) onToggleStereo(st) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) AccentCyan else TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
-                        color = TextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            onClick = { if (!isRecording) onToggleIncludeInput() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (recIncludeInput) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (recIncludeInput) AccentCyan else BorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (recIncludeInput) "✓ Entrada" else "Entrada",
-                                color = if (recIncludeInput) AccentCyan else TextSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-
-                        Surface(
-                            onClick = { if (!isRecording) onToggleIncludeVs() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (recIncludeVs) "✓ VS" else "VS",
-                                color = if (recIncludeVs) AccentGreen else TextSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-
-                        Surface(
-                            onClick = { if (!isRecording) onToggleIncludeClick() },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (recIncludeClick) "✓ Click" else "Click",
-                                color = if (recIncludeClick) AccentAmber else TextSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                val safeToggleRecord = rememberDebouncedAction(400L, onToggleRecord)
-                Surface(
-                    onClick = safeToggleRecord,
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isRecording) AccentRed else AccentGreen,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(58.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(16.dp)
-                                .alpha(if (isRecording) pulseAlpha else 1f)
-                                .clip(if (isRecording) RoundedCornerShape(3.dp) else CircleShape)
-                                .background(Color.Black)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = if (isRecording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
-                            color = Color.Black,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        Text(
-            text = "GRAVAÇÕES SALVAS (${recordings.size})",
-            color = AccentCyan,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp
-        )
-
-        if (recordings.isEmpty()) {
-            ConsoleCard {
-                Text(
-                    text = "Nenhuma gravação salva ainda.",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-            }
-        } else {
-            recordings.forEach { file ->
-                val isThisFile = playingPath == file.absolutePath
-                val meta = recordingsMeta.firstOrNull { it.fileName == file.name }
-                val displayTitle = meta?.customTitle?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
-                val linkedSong = bandSongs.firstOrNull { it.id == meta?.linkedSongId }
-                val isEditingThis = expandedEditFileName == file.name
-
-                ConsoleCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = displayTitle,
-                                color = if (isThisFile) AccentGreen else TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .alpha(if (isRecording) pulseAlpha else 0.4f)
+                                    .clip(CircleShape)
+                                    .background(if (isRecording) AccentRed else TextSecondary)
                             )
-                            val sizeMb = file.length() / (1024f * 1024f)
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
-                                color = TextSecondary,
-                                fontSize = 11.sp
+                                text = if (isRecording) "NO AR • GRAVANDO" else "CABINE PRONTA",
+                                color = if (isRecording) AccentRed else AccentCyan,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
                             )
                         }
 
-                        Row {
-                            IconButton(onClick = {
-                                if (isEditingThis) {
-                                    expandedEditFileName = null
-                                } else {
-                                    expandedEditFileName = file.name
-                                    draftCustomTitle = meta?.customTitle?.ifBlank { file.nameWithoutExtension }
-                                        ?: file.nameWithoutExtension
-                                    draftNotes = meta?.qualityLabel ?: ""
-                                    draftLinkedSongId = meta?.linkedSongId
-                                }
-                            }) {
-                                Icon(
-                                    Icons.Default.Edit,
-                                    contentDescription = "Editar informações",
-                                    tint = if (isEditingThis) AccentAmber else AccentCyan
+                        BadgePill(
+                            text = "${hwStatus.inputLabel} • ${if (recStereo) "ESTÉREO" else "MONO"}",
+                            color = if (isRecording) AccentRed else AccentGreen
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF080C0F))
+                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = studioClock,
+                            color = if (isRecording) AccentRed else TextPrimary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 34.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (inputEnabled && isInStreamActive) {
+                                    String.format(Locale.US, "%.1f dB", inputLevelDb)
+                                } else "ENTRADA OFF",
+                                color = meterColor,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(CardElevated)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
+                                    .fillMaxHeight()
+                                    .background(meterColor)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(true to "Estéreo (L/R)", false to "Rascunho Mono").forEach { (st, label) ->
+                            val selected = recStereo == st
+                            Surface(
+                                onClick = { if (!isRecording) onToggleStereo(st) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) AccentCyan else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
                                 )
-                            }
-
-                            IconButton(onClick = {
-                                try {
-                                    val uri = FileProvider.getUriForFile(
-                                        context,
-                                        "${context.packageName}.fileprovider",
-                                        file
-                                    )
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "audio/wav"
-                                        putExtra(Intent.EXTRA_STREAM, uri)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Compartilhar áudio"))
-                                } catch (_: Exception) {
-                                }
-                            }) {
-                                Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
-                            }
-
-                            IconButton(onClick = {
-                                if (isThisFile) {
-                                    player.stop()
-                                    playingPath = null
-                                    playingTitle = null
-                                    isPlayerPlaying = false
-                                }
-                                onDeleteRecording(file)
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = AccentRed)
                             }
                         }
                     }
 
-                    FlowRow(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (linkedSong != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
+                            color = TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Surface(
-                                onClick = { onOpenLinkedSongOnStage(linkedSong.id) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = AccentGreen.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, AccentGreen)
+                                onClick = { if (!isRecording) onToggleIncludeInput() },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (recIncludeInput) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (recIncludeInput) AccentCyan else BorderSubtle),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Text(
-                                    text = "Abrir no Palco: ${linkedSong.title}",
-                                    color = AccentGreen,
+                                    text = if (recIncludeInput) "✓ Entrada" else "Entrada",
+                                    color = if (recIncludeInput) AccentCyan else TextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+
+                            Surface(
+                                onClick = { if (!isRecording) onToggleIncludeVs() },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (recIncludeVs) "✓ VS" else "VS",
+                                    color = if (recIncludeVs) AccentGreen else TextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+
+                            Surface(
+                                onClick = { if (!isRecording) onToggleIncludeClick() },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                                border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (recIncludeClick) "✓ Click" else "Click",
+                                    color = if (recIncludeClick) AccentAmber else TextSecondary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    val safeToggleRecord = rememberDebouncedAction(400L, onToggleRecord)
+                    Surface(
+                        onClick = safeToggleRecord,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isRecording) AccentRed else AccentGreen,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .alpha(if (isRecording) pulseAlpha else 1f)
+                                    .clip(if (isRecording) RoundedCornerShape(3.dp) else CircleShape)
+                                    .background(Color.Black)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isRecording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        right = {
+            Text(
+                text = "GRAVAÇÕES SALVAS (${recordings.size})",
+                color = AccentCyan,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+
+            if (recordings.isEmpty()) {
+                ConsoleCard {
+                    Text(
+                        text = "Nenhuma gravação salva ainda.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                recordings.forEach { file ->
+                    val isThisFile = playingPath == file.absolutePath
+                    val meta = recordingsMeta.firstOrNull { it.fileName == file.name }
+                    val displayTitle = meta?.customTitle?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
+                    val linkedSong = bandSongs.firstOrNull { it.id == meta?.linkedSongId }
+                    val isEditingThis = expandedEditFileName == file.name
+
+                    ConsoleCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayTitle,
+                                    color = if (isThisFile) AccentGreen else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val sizeMb = file.length() / (1024f * 1024f)
+                                Text(
+                                    text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Row {
+                                IconButton(onClick = {
+                                    if (isEditingThis) {
+                                        expandedEditFileName = null
+                                    } else {
+                                        expandedEditFileName = file.name
+                                        draftCustomTitle = meta?.customTitle?.ifBlank { file.nameWithoutExtension }
+                                            ?: file.nameWithoutExtension
+                                        draftNotes = meta?.qualityLabel ?: ""
+                                        draftLinkedSongId = meta?.linkedSongId
+                                    }
+                                }) {
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Editar informações",
+                                        tint = if (isEditingThis) AccentAmber else AccentCyan
+                                    )
+                                }
+
+                                IconButton(onClick = {
+                                    try {
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "audio/wav"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Compartilhar áudio"))
+                                    } catch (_: Exception) {
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
+                                }
+
+                                IconButton(onClick = {
+                                    if (isThisFile) {
+                                        player.stop()
+                                        playingPath = null
+                                        playingTitle = null
+                                        isPlayerPlaying = false
+                                    }
+                                    onDeleteRecording(file)
+                                }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = AccentRed)
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (linkedSong != null) {
+                                Surface(
+                                    onClick = { onOpenLinkedSongOnStage(linkedSong.id) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = AccentGreen.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, AccentGreen)
+                                ) {
+                                    Text(
+                                        text = "Abrir no Palco: ${linkedSong.title}",
+                                        color = AccentGreen,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else if (!meta?.linkedSongTitle.isNullOrBlank()) {
+                                BadgePill("Música: ${meta!!.linkedSongTitle}", AccentGreen)
+                            }
+
+                            if (!meta?.qualityLabel.isNullOrBlank() && meta?.qualityLabel != "Estéreo 48 kHz") {
+                                BadgePill(meta!!.qualityLabel, AccentAmber)
+                            }
+
+                            Surface(
+                                onClick = { onPromoteRecordingToVs(file, displayTitle) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentCyan.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, AccentCyan)
+                            ) {
+                                Text(
+                                    text = "+ Usar como VS",
+                                    color = AccentCyan,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
-                        } else if (!meta?.linkedSongTitle.isNullOrBlank()) {
-                            BadgePill("Música: ${meta!!.linkedSongTitle}", AccentGreen)
                         }
 
-                        if (!meta?.qualityLabel.isNullOrBlank() && meta?.qualityLabel != "Estéreo 48 kHz") {
-                            BadgePill(meta!!.qualityLabel, AccentAmber)
-                        }
-
-                        Surface(
-                            onClick = { onPromoteRecordingToVs(file, displayTitle) },
-                            shape = RoundedCornerShape(6.dp),
-                            color = AccentCyan.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, AccentCyan)
-                        ) {
-                            Text(
-                                text = "+ Usar como VS",
-                                color = AccentCyan,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    if (isEditingThis) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF0B1115))
-                                .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                .padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Editar Detalhes & Vínculos",
-                                color = AccentAmber,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-
-                            StageTextField(
-                                value = draftCustomTitle,
-                                onValueChange = { draftCustomTitle = it },
-                                label = "Nome da Gravação",
-                                placeholder = "Ex: Ensaio Trinca - Primeiros Erros"
-                            )
-
-                            StageTextField(
-                                value = draftNotes,
-                                onValueChange = { draftNotes = it },
-                                label = "Anotações / Deixas de Ensaio",
-                                placeholder = "Ex: Virada no refrão + click em L"
-                            )
-
-                            if (bandSongs.isNotEmpty()) {
+                        if (isEditingThis) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF0B1115))
+                                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Text(
-                                    text = "Vincular a uma Música / Letra do Setlist:",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
+                                    text = "Editar Detalhes & Vínculos",
+                                    color = AccentAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
                                 )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        onClick = { draftLinkedSongId = null },
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = if (draftLinkedSongId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                                        border = BorderStroke(1.dp, if (draftLinkedSongId == null) AccentCyan else BorderSubtle)
-                                    ) {
-                                        Text(
-                                            text = "Sem vínculo",
-                                            color = if (draftLinkedSongId == null) AccentCyan else TextSecondary,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
 
-                                    bandSongs.forEach { s ->
-                                        val selected = draftLinkedSongId == s.id
+                                StageTextField(
+                                    value = draftCustomTitle,
+                                    onValueChange = { draftCustomTitle = it },
+                                    label = "Nome da Gravação",
+                                    placeholder = "Ex: Ensaio Trinca - Primeiros Erros"
+                                )
+
+                                StageTextField(
+                                    value = draftNotes,
+                                    onValueChange = { draftNotes = it },
+                                    label = "Anotações / Deixas de Ensaio",
+                                    placeholder = "Ex: Virada no refrão + click em L"
+                                )
+
+                                if (bandSongs.isNotEmpty()) {
+                                    Text(
+                                        text = "Vincular a uma Música / Letra do Setlist:",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         Surface(
-                                            onClick = { draftLinkedSongId = s.id },
+                                            onClick = { draftLinkedSongId = null },
                                             shape = RoundedCornerShape(6.dp),
-                                            color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                                            border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                                            color = if (draftLinkedSongId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                                            border = BorderStroke(1.dp, if (draftLinkedSongId == null) AccentCyan else BorderSubtle)
                                         ) {
                                             Text(
-                                                text = s.title,
-                                                color = if (selected) AccentGreen else TextPrimary,
+                                                text = "Sem vínculo",
+                                                color = if (draftLinkedSongId == null) AccentCyan else TextSecondary,
                                                 fontSize = 11.sp,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                             )
                                         }
+
+                                        bandSongs.forEach { s ->
+                                            val selected = draftLinkedSongId == s.id
+                                            Surface(
+                                                onClick = { draftLinkedSongId = s.id },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                                                border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                                            ) {
+                                                Text(
+                                                    text = s.title,
+                                                    color = if (selected) AccentGreen else TextPrimary,
+                                                    fontSize = 11.sp,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { expandedEditFileName = null }) {
+                                        Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Button(
+                                        onClick = {
+                                            val chosenSong = bandSongs.firstOrNull { it.id == draftLinkedSongId }
+                                            onSaveRecordingMeta(
+                                                RecordingMetadata(
+                                                    fileName = file.name,
+                                                    customTitle = draftCustomTitle.trim(),
+                                                    linkedSongId = chosenSong?.id,
+                                                    linkedSongTitle = chosenSong?.title ?: "",
+                                                    qualityLabel = draftNotes.trim()
+                                                )
+                                            )
+                                            expandedEditFileName = null
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
+                        }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                TextButton(onClick = { expandedEditFileName = null }) {
-                                    Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+                        val estimatedMs = remember(file.absolutePath, file.length()) {
+                            estimateWavDurationMs(file)
+                        }
+                        val curMs = if (isThisFile) playerPosMs else 0
+                        val durMs = when {
+                            isThisFile && playerDurMs > 0 -> playerDurMs
+                            estimatedMs > 0 -> estimatedMs
+                            else -> 1
+                        }
+
+                        Slider(
+                            value = curMs.toFloat().coerceIn(0f, durMs.toFloat()),
+                            onValueChange = { targetMs ->
+                                if (!isThisFile) {
+                                    player.playFile(file) {
+                                        isPlayerPlaying = false
+                                        playerPosMs = 0
+                                    }
+                                    playingPath = file.absolutePath
+                                    playingTitle = displayTitle
+                                    playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
+                                    isPlayerPlaying = true
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
+                                player.seekToMs(targetMs.toInt())
+                                playerPosMs = targetMs.toInt()
+                            },
+                            valueRange = 0f..durMs.toFloat(),
+                            colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isThisFile) StageStudioExtensions.formatDurationMs(curMs) else "00:00",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isThisFile) {
+                                            player.skipByMs(-10_000)
+                                            playerPosMs = player.getCurrentMs()
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, BorderSubtle),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("-10s", color = TextPrimary, fontSize = 12.sp)
+                                }
+
                                 Button(
                                     onClick = {
-                                        val chosenSong = bandSongs.firstOrNull { it.id == draftLinkedSongId }
-                                        onSaveRecordingMeta(
-                                            RecordingMetadata(
-                                                fileName = file.name,
-                                                customTitle = draftCustomTitle.trim(),
-                                                linkedSongId = chosenSong?.id,
-                                                linkedSongTitle = chosenSong?.title ?: "",
-                                                qualityLabel = draftNotes.trim()
-                                            )
-                                        )
-                                        expandedEditFileName = null
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    val estimatedMs = remember(file.absolutePath, file.length()) {
-                        estimateWavDurationMs(file)
-                    }
-                    val curMs = if (isThisFile) playerPosMs else 0
-                    val durMs = when {
-                        isThisFile && playerDurMs > 0 -> playerDurMs
-                        estimatedMs > 0 -> estimatedMs
-                        else -> 1
-                    }
-
-                    Slider(
-                        value = curMs.toFloat().coerceIn(0f, durMs.toFloat()),
-                        onValueChange = { targetMs ->
-                            if (!isThisFile) {
-                                player.playFile(file) {
-                                    isPlayerPlaying = false
-                                    playerPosMs = 0
-                                }
-                                playingPath = file.absolutePath
-                                playingTitle = displayTitle
-                                playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
-                                isPlayerPlaying = true
-                            }
-                            player.seekToMs(targetMs.toInt())
-                            playerPosMs = targetMs.toInt()
-                        },
-                        valueRange = 0f..durMs.toFloat(),
-                        colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isThisFile) StageStudioExtensions.formatDurationMs(curMs) else "00:00",
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (isThisFile) {
-                                        player.skipByMs(-10_000)
-                                        playerPosMs = player.getCurrentMs()
-                                    }
-                                },
-                                border = BorderStroke(1.dp, BorderSubtle),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text("-10s", color = TextPrimary, fontSize = 12.sp)
-                            }
-
-                            Button(
-                                onClick = {
-                                    if (isThisFile && isPlayerPlaying) {
-                                        player.pause()
-                                        isPlayerPlaying = false
-                                    } else {
-                                        player.playFile(file) {
+                                        if (isThisFile && isPlayerPlaying) {
+                                            player.pause()
                                             isPlayerPlaying = false
-                                            playerPosMs = 0
+                                        } else {
+                                            player.playFile(file) {
+                                                isPlayerPlaying = false
+                                                playerPosMs = 0
+                                            }
+                                            playingPath = file.absolutePath
+                                            playingTitle = displayTitle
+                                            playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
+                                            isPlayerPlaying = true
                                         }
-                                        playingPath = file.absolutePath
-                                        playingTitle = displayTitle
-                                        playerDurMs = player.getDurationMs().takeIf { it > 0 } ?: estimatedMs
-                                        isPlayerPlaying = true
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isThisFile && isPlayerPlaying) AccentAmber else AccentGreen,
-                                    contentColor = Color.Black
-                                ),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = if (isThisFile && isPlayerPlaying) "Pausar" else "Ouvir",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isThisFile && isPlayerPlaying) AccentAmber else AccentGreen,
+                                        contentColor = Color.Black
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isThisFile && isPlayerPlaying) "Pausar" else "Ouvir",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isThisFile) {
+                                            player.skipByMs(10_000)
+                                            playerPosMs = player.getCurrentMs()
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, BorderSubtle),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("+10s", color = TextPrimary, fontSize = 12.sp)
+                                }
                             }
 
-                            OutlinedButton(
-                                onClick = {
-                                    if (isThisFile) {
-                                        player.skipByMs(10_000)
-                                        playerPosMs = player.getCurrentMs()
-                                    }
+                            Text(
+                                text = when {
+                                    isThisFile && playerDurMs > 0 -> StageStudioExtensions.formatDurationMs(playerDurMs)
+                                    estimatedMs > 0 -> StageStudioExtensions.formatDurationMs(estimatedMs)
+                                    else -> "--:--"
                                 },
-                                border = BorderStroke(1.dp, BorderSubtle),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text("+10s", color = TextPrimary, fontSize = 12.sp)
-                            }
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
                         }
-
-                        Text(
-                            text = when {
-                                isThisFile && playerDurMs > 0 -> StageStudioExtensions.formatDurationMs(playerDurMs)
-                                estimatedMs > 0 -> StageStudioExtensions.formatDurationMs(estimatedMs)
-                                else -> "--:--"
-                            },
-                            color = TextSecondary,
-                            fontSize = 11.sp
-                        )
                     }
                 }
             }
         }
-    }
+    )
 }
 
 // ============================================================================
@@ -2578,11 +2400,30 @@ internal fun SubmenuPill(
     showArrow: Boolean = false,
     onClick: () -> Unit
 ) {
+    // Etapa 4 (UI): cor e seta animadas para o estado aberto/fechado ficar claro ao toque.
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (active) activeColor.copy(alpha = 0.22f) else CardElevated,
+        animationSpec = tween(180),
+        label = "pill_bg"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (active) activeColor else BorderSubtle,
+        animationSpec = tween(180),
+        label = "pill_border"
+    )
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (active) 180f else 0f,
+        animationSpec = tween(220),
+        label = "pill_arrow"
+    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(6.dp),
-        color = if (active) activeColor.copy(alpha = 0.22f) else CardElevated,
-        border = BorderStroke(1.dp, if (active) activeColor else BorderSubtle)
+        color = bg,
+        border = BorderStroke(1.dp, stroke),
+        interactionSource = interaction,
+        modifier = Modifier.pressScale(interaction, 0.94f)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2597,16 +2438,236 @@ internal fun SubmenuPill(
             )
             if (showArrow) {
                 Icon(
-                    imageVector = if (active) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = null,
                     tint = if (active) activeColor else TextSecondary,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier
+                        .size(14.dp)
+                        .rotate(arrowRotation)
                 )
             }
         }
     }
 }
 
+// ============================================================================
+// ETAPA 4 (UI): LAYOUT ADAPTATIVO, SUBMENUS ANIMADOS E FEEDBACK DE TOQUE
+// ============================================================================
+
+/** Largura mínima útil para dividir a tela em 2 painéis (celular deitado ≈ 640–900 dp). */
+internal val TWO_PANE_MIN_WIDTH = 560.dp
+
+/**
+ * Retrato: uma coluna rolável com [single] (ou [left] + [right]).
+ * Paisagem (orientação deitada ou janela larga): 2 painéis lado a lado, cada um com rolagem própria,
+ * para nenhum controle ficar cortado na altura curta do celular deitado.
+ */
+@Composable
+internal fun AdaptivePaneLayout(
+    landscapeHint: Boolean? = null,
+    leftWeight: Float = 1f,
+    rightWeight: Float = 1f,
+    left: @Composable ColumnScope.() -> Unit,
+    right: @Composable ColumnScope.() -> Unit,
+    single: (@Composable ColumnScope.() -> Unit)? = null
+) {
+    val configuration = LocalConfiguration.current
+    val isLandscapeConfig = landscapeHint ?: (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH && (isLandscapeConfig || maxWidth > maxHeight)
+        if (twoPane) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(leftWeight)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = left
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(rightWeight)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = right
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (single != null) {
+                    single()
+                } else {
+                    left()
+                    right()
+                }
+            }
+        }
+    }
+}
+
+/** Submenu recolhível com expansão vertical + fade (abre logo abaixo de quem o controla). */
+@Composable
+internal fun StageSubmenuReveal(
+    visible: Boolean,
+    topSpacing: Dp = 8.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(animationSpec = tween(240), expandFrom = Alignment.Top) + fadeIn(tween(200)),
+        exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top) + fadeOut(tween(150))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = topSpacing),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+    }
+}
+
+/** Cabeçalho de seção sanfonada: título, resumo do estado atual e seta girando. */
+@Composable
+internal fun StageSectionToggle(
+    title: String,
+    summary: String,
+    expanded: Boolean,
+    accent: Color,
+    onToggle: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (expanded) accent.copy(alpha = 0.12f) else Color(0xFF0B1115),
+        animationSpec = tween(200),
+        label = "section_bg"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (expanded) accent.copy(alpha = 0.8f) else BorderSubtle,
+        animationSpec = tween(200),
+        label = "section_border"
+    )
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(240),
+        label = "section_arrow"
+    )
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, stroke),
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction, 0.98f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                color = if (expanded) accent else TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+            Text(
+                text = summary,
+                color = TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = if (expanded) "Recolher" else "Expandir",
+                tint = if (expanded) accent else TextSecondary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .rotate(arrowRotation)
+            )
+        }
+    }
+}
+
+/** Encolhe levemente o componente enquanto está pressionado (mola amortecida). */
+@Composable
+internal fun Modifier.pressScale(interactionSource: MutableInteractionSource, pressedScale: Float = 0.92f): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 700f),
+        label = "press_scale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** LED/pad de tempo do metrônomo com pulso animado no tempo ativo (visual apenas, sem tocar no relógio). */
+@Composable
+internal fun BeatLedPad(beat: Int, active: Boolean, accented: Boolean, padSize: Dp) {
+    val ledColor by animateColorAsState(
+        targetValue = when {
+            active && accented -> AccentAmber
+            active -> AccentGreen
+            else -> CardElevated
+        },
+        animationSpec = tween(if (active) 40 else 160),
+        label = "led_color"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1.18f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 900f),
+        label = "led_scale"
+    )
+    Box(
+        modifier = Modifier
+            .size(padSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(ledColor)
+            .border(
+                1.5.dp,
+                if (accented) AccentAmber.copy(alpha = 0.7f) else BorderSubtle,
+                CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "$beat",
+            color = if (active) Color.Black else TextSecondary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoutingSelectorRow(
     label: String,
@@ -2622,10 +2683,15 @@ internal fun RoutingSelectorRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(text = label, color = TextSecondary, fontSize = 12.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = label, color = TextSecondary, fontSize = 12.sp, maxLines = 1)
+        // FlowRow: em telas/painéis estreitos os canais quebram de linha em vez de cortar na borda direita.
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             options.forEach { (mode, text) ->
                 val selected = selectedMode == mode
                 Surface(
@@ -2712,11 +2778,20 @@ internal fun DynamicsToggleRow(
 
 @Composable
 internal fun SmallSquareButton(text: String, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val stroke by animateColorAsState(
+        targetValue = if (pressed) AccentCyan else BorderSubtle,
+        animationSpec = tween(120),
+        label = "square_border"
+    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(8.dp),
         color = CardElevated,
-        border = BorderStroke(1.dp, BorderSubtle)
+        border = BorderStroke(1.dp, stroke),
+        interactionSource = interaction,
+        modifier = Modifier.pressScale(interaction, 0.9f)
     ) {
         Text(
             text = text,
@@ -3277,16 +3352,39 @@ private fun DownbeatTimelineEditor(
         Text(formatSecWithMs(windowStart + spanSec), color = TextSecondary, fontSize = 10.sp)
     }
 
+    // Etapa 4 (UI): passos de 1 tempo sempre à mão; o ajuste fino em ms fica num submenu recolhível.
+    var showFineMs by remember(trackId) { mutableStateOf(false) }
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         SmallSquareButton("◀ 1 tempo") { setDraft(draftSec - beatSec) }
-        SmallSquareButton("−20 ms") { setDraft(draftSec - 0.020f) }
-        SmallSquareButton("−5 ms") { setDraft(draftSec - 0.005f) }
-        SmallSquareButton("+5 ms") { setDraft(draftSec + 0.005f) }
-        SmallSquareButton("+20 ms") { setDraft(draftSec + 0.020f) }
         SmallSquareButton("1 tempo ▶") { setDraft(draftSec + beatSec) }
+        SubmenuPill(
+            text = "Ajuste fino (ms)",
+            active = showFineMs,
+            activeColor = AccentAmber,
+            showArrow = true,
+            onClick = { showFineMs = !showFineMs }
+        )
+    }
+
+    StageSubmenuReveal(visible = showFineMs, topSpacing = 0.dp) {
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(AccentAmber.copy(alpha = 0.06f))
+                .border(1.dp, AccentAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SmallSquareButton("−20 ms") { setDraft(draftSec - 0.020f) }
+            SmallSquareButton("−5 ms") { setDraft(draftSec - 0.005f) }
+            SmallSquareButton("+5 ms") { setDraft(draftSec + 0.005f) }
+            SmallSquareButton("+20 ms") { setDraft(draftSec + 0.020f) }
+        }
     }
 
     FlowRow(

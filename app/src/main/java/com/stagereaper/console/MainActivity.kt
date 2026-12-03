@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -3671,7 +3672,11 @@ private fun GlobalMonitoringBar(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                // Etapa 4 (UI): nomes longos de interface USB não empurram o medidor/botões para fora da tela.
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = 120.dp)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
             )
         }
 
