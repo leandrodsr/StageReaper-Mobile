@@ -881,7 +881,9 @@ object StageStudioExtensions {
             val safeSr = sampleRate.coerceAtLeast(8000)
             val safeFirstSample = firstBeatSample.coerceAtLeast(0L)
             val firstBeatSec = safeFirstSample.toDouble() / safeSr.toDouble()
-            val beatIntervalSec = 60.0 / bpm.toDouble()
+            // Pulso do clique (BPM em semínimas; 6/8 em colcheias = meia semínima) — mesma regra do motor
+            val beatIntervalSec = (60.0 / bpm.toDouble()) *
+                BeatMapReviewEditor.pulseUnitQuarters(timeSigNum, timeSigDen, NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS)
             val playableSec = (durationSec.toDouble() - firstBeatSec).coerceAtLeast(0.0)
             val totalBeats = (playableSec / beatIntervalSec).toInt().coerceIn(0, 4096)
             val beatsArr = JSONArray()

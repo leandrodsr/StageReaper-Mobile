@@ -29,7 +29,8 @@ enum class CompoundSixEightFeel : int {
 };
 
 // Versao do payload canonico do beatmap (.beatmap.json). Todas as posicoes sao samples a 48 kHz.
-constexpr int kBeatMapPayloadVersion = 4;
+// v5: BPM sempre em seminimas (6/8 composto: v4 guardava a seminima pontuada) + diagnosticos de deriva
+constexpr int kBeatMapPayloadVersion = 5;
 constexpr int kBeatMapSampleRate = 48000;
 
 // Candidato de andamento avaliado na prova real (1x, 0.5x, 2x, 1.5x e 2/3x do pulso base).
@@ -61,7 +62,8 @@ struct VsBeatMap {
     int primaryTimeSigNumerator = 4;        // Numerador predominante da musica
     int primaryTimeSigDenominator = 4;      // Denominador predominante da musica
     int lockMode = static_cast<int>(BeatMapLockMode::LOCKED_GRID);
-    int compoundSixEightFeel = static_cast<int>(CompoundSixEightFeel::TWO_DOTTED);
+    // Padrao do app: 6/8 contado em colcheias (6 cliques). BPM sempre em seminimas (convencao de DAW).
+    int compoundSixEightFeel = static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS);
     float regularityScore = 1.0f;           // 0.0..1.0 (1.0 = pulso perfeitamente regular)
     float intervalOutlierRatio = 0.0f;      // Fracao de intervalos que fugiram > 12% da mediana
     bool isUserVerified = false;            // Verdadeiro apos conferencia/ajuste manual do musico
@@ -85,6 +87,10 @@ struct VsBeatMap {
     float secondHalfBpm = 0.0f;
     int tempoChangeCount = 0;               // Mudancas de BPM aceitas (apenas com evidencia persistente)
     int meterChangeCount = 0;               // Mudancas de compasso aceitas (apenas com evidencia persistente)
+    float tempoDriftMs = 0.0f;              // Maior desvio (ms) entre a grade reta e o andamento real acompanhado
+    bool autoFollowsDrift = false;          // Mapa variavel escolhido automaticamente por deriva de andamento
+    float phaseLockRatio = 0.0f;            // Ataque nas batidas / ataque entre batidas (1.0 = sem travamento)
+    float pulseSalience = 0.0f;             // Saliencia do pulso escolhido no tempograma (familia pulso+colcheia)
     std::vector<TempoCandidate> tempoCandidates;
 
     void clear() {
@@ -101,7 +107,7 @@ struct VsBeatMap {
         primaryTimeSigNumerator = 4;
         primaryTimeSigDenominator = 4;
         lockMode = static_cast<int>(BeatMapLockMode::LOCKED_GRID);
-        compoundSixEightFeel = static_cast<int>(CompoundSixEightFeel::TWO_DOTTED);
+        compoundSixEightFeel = static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS);
         regularityScore = 1.0f;
         intervalOutlierRatio = 0.0f;
         isUserVerified = false;
@@ -121,6 +127,10 @@ struct VsBeatMap {
         secondHalfBpm = 0.0f;
         tempoChangeCount = 0;
         meterChangeCount = 0;
+        tempoDriftMs = 0.0f;
+        autoFollowsDrift = false;
+        phaseLockRatio = 0.0f;
+        pulseSalience = 0.0f;
         tempoCandidates.clear();
     }
 };
@@ -340,14 +350,14 @@ public:
                                   int numChannels,
                                   double sampleRate = kSampleRate,
                                   bool forceVariableMap = false,
-                                  int sixEightFeelPref = static_cast<int>(CompoundSixEightFeel::TWO_DOTTED)) {
+                                  int sixEightFeelPref = static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS)) {
         VsBeatMap result;
         result.lockMode = forceVariableMap
             ? static_cast<int>(BeatMapLockMode::VARIABLE_MAP)
             : static_cast<int>(BeatMapLockMode::LOCKED_GRID);
-        result.compoundSixEightFeel = (sixEightFeelPref == static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS))
-            ? static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS)
-            : static_cast<int>(CompoundSixEightFeel::TWO_DOTTED);
+        result.compoundSixEightFeel = (sixEightFeelPref == static_cast<int>(CompoundSixEightFeel::TWO_DOTTED))
+            ? static_cast<int>(CompoundSixEightFeel::TWO_DOTTED)
+            : static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS);
 
         if (!interleavedData || numChannels <= 0 || sampleRate <= 8000.0) {
             return result;
@@ -392,6 +402,17 @@ public:
         double dcPrevX = 0.0;
         double dcPrevY = 0.0;
 
+        // Copia decimada (~6 kHz) do mono para o croma por batida (troca harmonica = pista forte de Tempo 1).
+        // Passa-baixas de 4a ordem em 2.2 kHz antes de decimar, barato e suficiente para 55-2000 Hz.
+        const int decimFactor = std::max(1, static_cast<int>(std::lround(sampleRate / 6000.0)));
+        const double decimRate = sampleRate / static_cast<double>(decimFactor);
+        Biquad decimLp[2];
+        makeLowpass(decimLp[0], 2200.0, 0.5412, sampleRate);
+        makeLowpass(decimLp[1], 2200.0, 1.3066, sampleRate);
+        std::vector<float> decimated;
+        decimated.reserve(static_cast<size_t>(totalFrames / decimFactor + 1));
+        int decimPhase = 0;
+
         for (int64_t h = 0; h < hopCount; ++h) {
             const int64_t s0 = h * hopSize;
             const int64_t s1 = std::min<int64_t>(totalFrames, s0 + hopSize);
@@ -413,6 +434,13 @@ public:
                 dcPrevY = dcFree;
                 m = dcFree;
                 totalSq += m * m;
+                {
+                    const double lp = decimLp[1].process(decimLp[0].process(m));
+                    if (++decimPhase >= decimFactor) {
+                        decimPhase = 0;
+                        decimated.push_back(static_cast<float>(lp));
+                    }
+                }
 
                 for (int b = 0; b < 4; ++b) {
                     const double y = filters[b].process(m);
@@ -592,6 +620,23 @@ public:
             envRate,
             forceVariableMap
         );
+        // Curva de saliencia: chimbal/pratos (3-8 kHz, quem marca o tempo na bateria) + ataque combinado.
+        // Calibrada nas faixas reais: a aderencia satura em mixes densos, a saliencia por janela nao.
+        std::vector<float> salCurve(static_cast<size_t>(hopCount), 0.0f);
+        {
+            float maxHi = 0.0f;
+            for (int64_t h = scanStartHop; h < scanEndHop; ++h) maxHi = std::max(maxHi, bandOnset[3][static_cast<size_t>(h)]);
+            const float invHi = (maxHi > 1e-6f) ? 1.0f / maxHi : 0.0f;
+            for (int64_t h = scanStartHop; h < scanEndHop; ++h) {
+                const size_t hi = static_cast<size_t>(h);
+                salCurve[hi] = 0.6f * bandOnset[3][hi] * invHi + 0.4f * onset[hi];
+            }
+        }
+        const SalienceBank salBank = buildSalienceBank(salCurve, scanStartHop, scanEndHop, envRate);
+        auto familyOf = [&](const CandidateEval& ce) {
+            return pulseFamilySalience(salBank, static_cast<double>(ce.periodHops));
+        };
+
         size_t selectedCand = 0;
         for (size_t c = 0; c < candidateEvals.size(); ++c) {
             if (std::abs(candidateEvals[c].ratio - 1.0f) < 1e-3f) {
@@ -606,7 +651,19 @@ public:
             const CandidateEval& cur = candidateEvals[selectedCand];
             const bool sesquialtera = std::abs(ce.ratio - 1.5f) < 0.01f || std::abs(ce.ratio - (2.0f / 3.0f)) < 0.01f;
             const double requiredMargin = sesquialtera ? 1.10 : 1.06;
-            if (ce.total > cur.total * requiredMargin && ce.stability + 0.05f >= cur.stability) {
+            bool wins = ce.total > cur.total * requiredMargin && ce.stability + 0.05f >= cur.stability;
+            if (sesquialtera && !salBank.segs.empty()) {
+                // Disputa 1x vs 1.5x / 2/3x: decide pela familia metrica (pulso + colcheia) do tempograma.
+                // A sincope de seminima pontuada engana a autocorrelacao, mas nao o chimbal/condução.
+                const double famAlt = familyOf(ce);
+                const double famCur = familyOf(cur);
+                if (famAlt >= 1.30 * famCur && ce.total >= 0.90 * cur.total) {
+                    wins = true;
+                } else if (famCur >= 1.15 * famAlt) {
+                    wins = false;
+                }
+            }
+            if (wins) {
                 selectedCand = c;
             }
         }
@@ -670,6 +727,9 @@ public:
                     const float ratio = foldedP / lockedP;
                     if (ratio >= 0.47f && ratio <= 0.53f) foldedP *= 2.0f;
                     else if (ratio >= 1.90f && ratio <= 2.10f) foldedP *= 0.5f;
+                    // Sincope de seminima pontuada (1.5x / 2/3x do pulso escolhido) nao e mudanca de andamento
+                    else if (ratio >= 1.44f && ratio <= 1.56f) foldedP /= 1.5f;
+                    else if (ratio >= 0.64f && ratio <= 0.695f) foldedP *= 1.5f;
 
                     const float relDiff = std::abs(foldedP - lockedP) / lockedP;
                     if (relDiff <= 0.025f) {
@@ -711,94 +771,104 @@ public:
             }
         }
 
-        // Programacao Dinamica (Viterbi) para rastrear a sequencia de batidas
-        std::vector<float> cumScore = onset;
-        std::vector<int> backlink(static_cast<size_t>(hopCount), -1);
-        const float kTightness = forceVariableMap ? 48.0f : 78.0f;
-        const float minScale = forceVariableMap ? 0.80f : 0.88f;
-        const float maxScale = forceVariableMap ? 1.22f : 1.14f;
+        // Programacao Dinamica (Viterbi) para rastrear a sequencia de batidas + refinamento sub-hop.
+        // Em lambda: a 2a passada do acompanhamento de deriva reutiliza o mesmo rastreador com periodo local.
+        const int searchEndHop = static_cast<int>(std::min<int64_t>(hopCount - 1, lastAudibleHop + static_cast<int64_t>(0.5 * envRate)));
+        auto trackBeats = [&](const std::vector<float>& periods, float tightness, float minScale, float maxScale,
+                              std::vector<int>& outHops, std::vector<int64_t>& outSamples) -> bool {
+            outHops.clear();
+            outSamples.clear();
+            std::vector<float> cumScore = onset;
+            std::vector<int> backlink(static_cast<size_t>(hopCount), -1);
+            for (int h = std::max(minLag, static_cast<int>(scanStartHop)); h < static_cast<int>(hopCount); ++h) {
+                const float p = periods[static_cast<size_t>(h)];
+                const int sMin = std::max(0, h - static_cast<int>(std::lround(p * maxScale)));
+                const int sMax = std::max(0, h - static_cast<int>(std::lround(p * minScale)));
+                if (sMax <= sMin) continue;
 
-        for (int h = std::max(minLag, static_cast<int>(scanStartHop)); h < static_cast<int>(hopCount); ++h) {
-            const float p = localPeriods[static_cast<size_t>(h)];
-            const int sMin = std::max(0, h - static_cast<int>(std::lround(p * maxScale)));
-            const int sMax = std::max(0, h - static_cast<int>(std::lround(p * minScale)));
-            if (sMax <= sMin) continue;
+                float bestCand = -1e18f;
+                int bestPrev = -1;
+                for (int prev = sMin; prev <= sMax; ++prev) {
+                    const float dt = static_cast<float>(h - prev);
+                    const float logRatio = std::log(dt / p);
+                    const float cand = cumScore[static_cast<size_t>(prev)] - tightness * (logRatio * logRatio);
+                    if (cand > bestCand) {
+                        bestCand = cand;
+                        bestPrev = prev;
+                    }
+                }
+                cumScore[static_cast<size_t>(h)] = onset[static_cast<size_t>(h)] + bestCand;
+                backlink[static_cast<size_t>(h)] = bestPrev;
+            }
 
-            float bestCand = -1e18f;
-            int bestPrev = -1;
-            for (int prev = sMin; prev <= sMax; ++prev) {
-                const float dt = static_cast<float>(h - prev);
-                const float logRatio = std::log(dt / p);
-                const float cand = cumScore[static_cast<size_t>(prev)] - kTightness * (logRatio * logRatio);
-                if (cand > bestCand) {
-                    bestCand = cand;
-                    bestPrev = prev;
+            const int tailStart = std::max(0, searchEndHop - static_cast<int>(1.5f * maxLag));
+            int curr = tailStart;
+            for (int h = tailStart + 1; h <= searchEndHop; ++h) {
+                if (cumScore[static_cast<size_t>(h)] > cumScore[static_cast<size_t>(curr)]) {
+                    curr = h;
                 }
             }
-            cumScore[static_cast<size_t>(h)] = onset[static_cast<size_t>(h)] + bestCand;
-            backlink[static_cast<size_t>(h)] = bestPrev;
-        }
 
-        const int searchEndHop = static_cast<int>(std::min<int64_t>(hopCount - 1, lastAudibleHop + static_cast<int64_t>(0.5 * envRate)));
-        const int tailStart = std::max(0, searchEndHop - static_cast<int>(1.5f * maxLag));
-        int curr = tailStart;
-        for (int h = tailStart + 1; h <= searchEndHop; ++h) {
-            if (cumScore[static_cast<size_t>(h)] > cumScore[static_cast<size_t>(curr)]) {
-                curr = h;
+            outHops.reserve(static_cast<size_t>(hopCount / std::max(1, minLag)));
+            while (curr >= 0) {
+                outHops.push_back(curr);
+                curr = backlink[static_cast<size_t>(curr)];
             }
-        }
+            std::reverse(outHops.begin(), outHops.end());
+
+            if (firstAudibleHop > 0 && outHops.size() > 6) {
+                const int minAudibleHop = std::max(0, static_cast<int>(firstAudibleHop) - static_cast<int>(0.08 * envRate));
+                size_t firstRealIdx = 0;
+                while (firstRealIdx + 4 < outHops.size() && outHops[firstRealIdx] < minAudibleHop) {
+                    ++firstRealIdx;
+                }
+                if (firstRealIdx > 0) {
+                    outHops.erase(outHops.begin(), outHops.begin() + static_cast<std::ptrdiff_t>(firstRealIdx));
+                }
+            }
+            if (outHops.size() < 4) return false;
+
+            // Refinamento sub-hop para o pe exato do transiente (inicio do ataque)
+            outSamples.reserve(outHops.size());
+            for (int bh : outHops) {
+                int foot = bh;
+                const float peakVal = onset[static_cast<size_t>(bh)];
+                if (peakVal > 0.08f) {
+                    const float thresh = 0.22f * peakVal;
+                    for (int back = 1; back <= 6; ++back) {
+                        if (bh - back >= 0 && onset[static_cast<size_t>(bh - back)] >= thresh) {
+                            foot = bh - back;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+
+                float refined = static_cast<float>(foot);
+                if (foot > 0 && foot < static_cast<int>(hopCount) - 1) {
+                    const float y0 = onset[static_cast<size_t>(foot - 1)];
+                    const float y1 = onset[static_cast<size_t>(foot)];
+                    const float y2 = onset[static_cast<size_t>(foot + 1)];
+                    if (y1 >= y0 && y1 >= y2) {
+                        const float denom = y0 - 2.0f * y1 + y2;
+                        if (std::abs(denom) > 1e-6f) {
+                            refined += std::clamp(0.5f * (y0 - y2) / denom, -0.5f, 0.5f);
+                        }
+                    }
+                }
+                outSamples.push_back(static_cast<int64_t>(std::llround(refined * hopSize)));
+            }
+            return true;
+        };
 
         std::vector<int> beatHops;
-        beatHops.reserve(static_cast<size_t>(hopCount / std::max(1, minLag)));
-        while (curr >= 0) {
-            beatHops.push_back(curr);
-            curr = backlink[static_cast<size_t>(curr)];
-        }
-        std::reverse(beatHops.begin(), beatHops.end());
-
-        if (firstAudibleHop > 0 && beatHops.size() > 6) {
-            const int minAudibleHop = std::max(0, static_cast<int>(firstAudibleHop) - static_cast<int>(0.08 * envRate));
-            size_t firstRealIdx = 0;
-            while (firstRealIdx + 4 < beatHops.size() && beatHops[firstRealIdx] < minAudibleHop) {
-                ++firstRealIdx;
-            }
-            if (firstRealIdx > 0) {
-                beatHops.erase(beatHops.begin(), beatHops.begin() + static_cast<std::ptrdiff_t>(firstRealIdx));
-            }
-        }
-
-        if (beatHops.size() < 4) return result;
-
-        // Refinamento sub-hop para o pe exato do transiente (inicio do ataque)
         std::vector<int64_t> rawBeatSamples;
-        rawBeatSamples.reserve(beatHops.size());
-        for (int bh : beatHops) {
-            int foot = bh;
-            const float peakVal = onset[static_cast<size_t>(bh)];
-            if (peakVal > 0.08f) {
-                const float thresh = 0.22f * peakVal;
-                for (int back = 1; back <= 6; ++back) {
-                    if (bh - back >= 0 && onset[static_cast<size_t>(bh - back)] >= thresh) {
-                        foot = bh - back;
-                    } else {
-                        break;
-                    }
-                }
-            }
-
-            float refined = static_cast<float>(foot);
-            if (foot > 0 && foot < static_cast<int>(hopCount) - 1) {
-                const float y0 = onset[static_cast<size_t>(foot - 1)];
-                const float y1 = onset[static_cast<size_t>(foot)];
-                const float y2 = onset[static_cast<size_t>(foot + 1)];
-                if (y1 >= y0 && y1 >= y2) {
-                    const float denom = y0 - 2.0f * y1 + y2;
-                    if (std::abs(denom) > 1e-6f) {
-                        refined += std::clamp(0.5f * (y0 - y2) / denom, -0.5f, 0.5f);
-                    }
-                }
-            }
-            rawBeatSamples.push_back(static_cast<int64_t>(std::llround(refined * hopSize)));
+        if (!trackBeats(localPeriods,
+                        forceVariableMap ? 48.0f : 78.0f,
+                        forceVariableMap ? 0.80f : 0.88f,
+                        forceVariableMap ? 1.22f : 1.14f,
+                        beatHops, rawBeatSamples)) {
+            return result;
         }
 
         std::vector<double> dtList;
@@ -840,6 +910,7 @@ public:
         // 0.01 BPM de resolucao: < 10 ms de deriva acumulada em 4 minutos de grade travada
         result.primaryBpm = std::clamp(static_cast<float>(std::round(bpmForMap * 100.0) / 100.0), 45.0f, 240.0f);
 
+        bool autoVariable = false;  // grade travada trocada pelo acompanhamento da deriva de andamento
         if (!forceVariableMap) {
             const double exactPeriodSamples = (60.0 / static_cast<double>(result.primaryBpm)) * sampleRate;
 
@@ -886,6 +957,84 @@ public:
                     0,
                     static_cast<int>(hopCount - 1)
                 ));
+            }
+
+            // Deriva lenta de andamento (banda ao vivo sem click, ex.: 126 -> 130 BPM em 5 min): a grade
+            // travada sai da musica no meio da faixa. Compara a grade com o acompanhamento suavizado do
+            // Viterbi e, se a deriva for real e o acompanhamento alinhar melhor, publica o mapa variavel.
+            std::vector<double> tracked = smoothDriftingBeats(rawBeatSamples, exactPeriodSamples, 8);
+            if (tracked.size() >= 16) {
+                // 2a passada: Viterbi com o periodo LOCAL da curva acompanhada (sem vies do periodo global,
+                // que puxa cada batida alguns ms para tras/frente quando o andamento real e outro).
+                std::vector<float> followPeriods(static_cast<size_t>(hopCount), static_cast<float>(exactPeriodSamples / hopSize));
+                for (size_t k = 0; k + 1 < tracked.size(); ++k) {
+                    const double pHops = (tracked[k + 1] - tracked[k]) / hopSize;
+                    const int64_t h0 = std::clamp<int64_t>(static_cast<int64_t>(tracked[k] / hopSize), 0, hopCount);
+                    const int64_t h1 = std::clamp<int64_t>(static_cast<int64_t>(tracked[k + 1] / hopSize), 0, hopCount);
+                    for (int64_t h = h0; h < h1; ++h) followPeriods[static_cast<size_t>(h)] = static_cast<float>(pHops);
+                    if (k == 0) {
+                        for (int64_t h = 0; h < h0; ++h) followPeriods[static_cast<size_t>(h)] = static_cast<float>(pHops);
+                    }
+                    if (k + 2 == tracked.size()) {
+                        for (int64_t h = h1; h < hopCount; ++h) followPeriods[static_cast<size_t>(h)] = static_cast<float>(pHops);
+                    }
+                }
+                std::vector<int> hops2;
+                std::vector<int64_t> samples2;
+                if (trackBeats(followPeriods, 90.0f, 0.90f, 1.11f, hops2, samples2) && samples2.size() >= 16) {
+                    std::vector<double> tracked2 = smoothDriftingBeats(samples2, exactPeriodSamples, 2);
+                    if (tracked2.size() >= 16 &&
+                        meanBeatAlignment(onset, tracked2, hopSize) >= meanBeatAlignment(onset, tracked, hopSize)) {
+                        tracked = std::move(tracked2);
+                    }
+                }
+                double cnt = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+                for (size_t k = 0; k < tracked.size(); ++k) {
+                    const double x = static_cast<double>(k);
+                    cnt += 1; sx += x; sy += tracked[k]; sxx += x * x; sxy += x * tracked[k];
+                }
+                const double den = cnt * sxx - sx * sx;
+                double driftMax = 0.0;
+                if (std::abs(den) > 1e-9) {
+                    const double slope = (cnt * sxy - sx * sy) / den;
+                    const double icpt = (sy - slope * sx) / cnt;
+                    for (size_t k = 4; k + 4 < tracked.size(); ++k) {
+                        driftMax = std::max(driftMax, std::abs(tracked[k] - (icpt + slope * static_cast<double>(k))));
+                    }
+                }
+                std::vector<double> lockedPos;
+                lockedPos.reserve(result.beatSamples.size());
+                const double trackFirst = tracked.front();
+                const double trackLast = tracked.back();
+                for (int64_t s : result.beatSamples) {
+                    const double d = static_cast<double>(s);
+                    if (d >= trackFirst && d <= trackLast) lockedPos.push_back(d);
+                }
+                const double alignLocked = meanBeatAlignment(onset, lockedPos, hopSize);
+                const double alignTracked = meanBeatAlignment(onset, tracked, hopSize);
+                result.tempoDriftMs = static_cast<float>(std::round(driftMax / sampleRate * 10000.0) / 10.0);
+                if (driftMax >= kDriftFollowMinSec * sampleRate && alignTracked >= kDriftFollowMinGain * alignLocked) {
+                    autoVariable = true;
+                    result.autoFollowsDrift = true;
+                    result.lockMode = static_cast<int>(BeatMapLockMode::VARIABLE_MAP);
+                    result.beatSamples.clear();
+                    beatHops.clear();
+                    std::vector<double> periods;
+                    for (size_t k = 0; k < tracked.size(); ++k) {
+                        if (tracked[k] < 0.0 || tracked[k] >= static_cast<double>(totalFrames)) continue;
+                        result.beatSamples.push_back(static_cast<int64_t>(std::llround(tracked[k])));
+                        beatHops.push_back(std::clamp<int>(
+                            static_cast<int>(std::llround(tracked[k] / static_cast<double>(hopSize))),
+                            0, static_cast<int>(hopCount - 1)));
+                        if (k > 0) periods.push_back(tracked[k] - tracked[k - 1]);
+                    }
+                    if (!periods.empty()) {
+                        std::nth_element(periods.begin(), periods.begin() + static_cast<std::ptrdiff_t>(periods.size() / 2), periods.end());
+                        const double medP = periods[periods.size() / 2];
+                        result.primaryBpm = std::clamp(static_cast<float>(std::round(60.0 * sampleRate / medP * 100.0) / 100.0), 45.0f, 240.0f);
+                    }
+                    result.firstBeatSample = result.beatSamples.empty() ? 0 : result.beatSamples.front();
+                }
             }
         } else {
             result.beatSamples = std::move(rawBeatSamples);
@@ -954,8 +1103,9 @@ public:
 
         const size_t nBeats = result.beatSamples.size();
         result.localBpms.resize(nBeats, result.primaryBpm);
+        const bool useVariable = forceVariableMap || autoVariable;
         for (size_t i = 0; i + 1 < nBeats; ++i) {
-            if (!forceVariableMap) {
+            if (!useVariable) {
                 result.localBpms[i] = result.primaryBpm;
             } else {
                 const double dtSec = static_cast<double>(result.beatSamples[i + 1] - result.beatSamples[i]) / sampleRate;
@@ -972,10 +1122,17 @@ public:
         // PASSADA 3: Formula de Compasso (4/4, 3/4, 6/8) e Ponto Zero (Downbeat)
         // =====================================================================
         const float beatContrast = computeBeatContrast(onset, beatHops);
+        result.phaseLockRatio = std::round(computePhaseLockRatio(onset, result.beatSamples, hopSize) * 100.0f) / 100.0f;
+        if (!candidateEvals.empty()) {
+            result.pulseSalience = static_cast<float>(std::round(familyOf(candidateEvals[selectedCand]) * 100.0) / 100.0);
+        }
         const bool regularEnough = (outlierRatio <= 0.14f) && (regularityScore >= 0.58f);
         // Confianca alta exige ataque claro, intervalos regulares E um candidato de BPM minimamente aderente
         const bool candidateTrusted = candidateEvals.empty() || selectedConfidence >= 0.30f;
-        result.rhythmicConfidenceHigh = (beatContrast >= 0.14f) && regularEnough && candidateTrusted;
+        // Contraste batida x contratempo cai abaixo de 0.14 em mixes densos (chimbal em colcheias/semicolcheias,
+        // guitarra distorcida): ai vale o travamento de fase da grade (>= 1.6x mais ataque NAS batidas).
+        const bool phaseLocked = (beatContrast >= 0.14f) || (result.phaseLockRatio >= kPhaseLockMinRatio);
+        result.rhythmicConfidenceHigh = phaseLocked && regularEnough && candidateTrusted;
         {
             const float contrastTerm = std::clamp(beatContrast / 0.35f, 0.0f, 1.0f);
             const float overall = 0.55f * selectedConfidence + 0.25f * regularityScore + 0.20f * contrastTerm;
@@ -1046,13 +1203,46 @@ public:
             // Tempo 1 tem forte energia de grave + mudanca harmonica (melodic) e menos caixa pura (backbeat no 2 e 4)
             downbeatBias[i] = 1.60f * lowPk + 0.75f * melPk + 0.65f * totPk - 0.40f * midPk;
         }
+        {
+            // Pistas calibradas nas faixas reais (mix denso, chimbal constante): ataque do grave, troca
+            // harmonica (croma entre batidas) e prato de ataque. Cada uma em escore-z sobre a musica e
+            // somadas ao vies original (escala preservada: o vies fica positivo para a escolha de compasso).
+            const std::vector<float> harm = computeBeatHarmonicChange(decimated, decimRate, result.beatSamples, sampleRate);
+            std::vector<float> lowF(nBeats), crashF(nBeats);
+            for (size_t i = 0; i < nBeats; ++i) {
+                const int h = beatHops[i];
+                lowF[i] = localWindowPeak(bandOnset[0], h, 3);
+                crashF[i] = localWindowPeak(bandOnset[3], h, 3);
+            }
+            auto zscore = [](std::vector<float>& v) {
+                if (v.empty()) return;
+                double mean = 0.0, sq = 0.0;
+                for (float x : v) mean += x;
+                mean /= static_cast<double>(v.size());
+                for (float x : v) sq += (x - mean) * (x - mean);
+                const double sd = std::sqrt(sq / static_cast<double>(v.size()));
+                for (float& x : v) x = (sd > 1e-9) ? static_cast<float>((x - mean) / sd) : 0.0f;
+            };
+            std::vector<float> harmZ = harm;
+            zscore(harmZ);
+            zscore(lowF);
+            zscore(crashF);
+            double biasMean = 0.0;
+            for (float b : downbeatBias) biasMean += std::max(0.0f, b);
+            biasMean = std::max(1e-3, biasMean / static_cast<double>(std::max<size_t>(1, nBeats)));
+            for (size_t i = 0; i < nBeats; ++i) {
+                const double cue = 1.0 * lowF[i] + (harm.empty() ? 0.0 : 1.0 * harmZ[i]) + 0.5 * crashF[i];
+                downbeatBias[i] = static_cast<float>(std::max(0.02 * biasMean,
+                    static_cast<double>(downbeatBias[i]) + 0.45 * biasMean * cue));
+            }
+        }
 
         MeterSpec activeMeter = estimateLocalMeter(
             beatWeights,
             downbeatBias,
             rawSubdivs,
             0,
-            std::min<size_t>(nBeats, 32)
+            std::min<size_t>(nBeats, 64)
         );
 
         // Descobre a fase exata do Tempo 1 (Downbeat offset 0..groupSize-1) dentro do compasso
@@ -1242,6 +1432,31 @@ public:
             rebuildBarMetadata(result);
         }
 
+        // BPM em seminimas (convencao de DAW, mesma do clique manual do app): no 6/8 o rastreador mede a
+        // seminima pontuada; 1 seminima pontuada = 1.5 seminima. Secoes em 6/8 da grade pontuada tambem
+        // convertem o BPM local (as expandidas em colcheias ja sairam em seminimas).
+        if (result.primaryTimeSigDenominator == 8 && result.primaryTimeSigNumerator >= 6 &&
+            (result.primaryTimeSigNumerator % 3) == 0) {
+            constexpr float kDottedToQuarter = 1.5f;
+            result.primaryBpm = std::round(result.primaryBpm * kDottedToQuarter * 100.0f) / 100.0f;
+            result.firstHalfBpm *= kDottedToQuarter;
+            result.secondHalfBpm *= kDottedToQuarter;
+            for (TempoCandidate& tc : result.tempoCandidates) {
+                tc.bpm = std::round(tc.bpm * kDottedToQuarter * 10.0f) / 10.0f;
+                tc.firstHalfBpm *= kDottedToQuarter;
+                tc.secondHalfBpm *= kDottedToQuarter;
+            }
+            if (result.compoundSixEightFeel == static_cast<int>(CompoundSixEightFeel::TWO_DOTTED)) {
+                for (size_t i = 0; i < result.localBpms.size() && i < result.timeSigNumerators.size(); ++i) {
+                    if (result.timeSigDenominators[i] == 8) result.localBpms[i] *= kDottedToQuarter;
+                }
+            } else {
+                // Grade expandida em colcheias: a "tercina" do pulso pontuado ja virou o proprio pulso.
+                // Subdivisao 3 aqui faria a grade travada (-1/+1/TAP) clicar 3x por colcheia.
+                result.detectedSubdivision = 1;
+            }
+        }
+
         result.downbeatSample = result.firstBeatSample;
         result.valid = true;
         return result;
@@ -1267,9 +1482,10 @@ public:
         for (size_t i = 0; i < n; ++i) {
             const int rawNum = std::max(1, map.timeSigNumerators[i]);
             const int den = (map.timeSigDenominators[i] == 8) ? 8 : 4;
-            const bool isSixEightTwoPulse = (rawNum == 6 && den == 8 &&
-                map.compoundSixEightFeel != static_cast<int>(CompoundSixEightFeel::SIX_EIGHTHS));
-            const int beatsPerBar = isSixEightTwoPulse ? 2 : rawNum;
+            // Composto (6/8, 9/8, 12/8) em seminima pontuada: num/3 pulsos; senao 1 pulso por unidade
+            const bool isCompoundDotted = (den == 8 && rawNum >= 6 && (rawNum % 3) == 0 &&
+                map.compoundSixEightFeel == static_cast<int>(CompoundSixEightFeel::TWO_DOTTED));
+            const int beatsPerBar = isCompoundDotted ? rawNum / 3 : rawNum;
 
             if (beatInBar > beatsPerBar) {
                 beatInBar = 1;
@@ -1293,6 +1509,11 @@ private:
 
     static constexpr int kTempoChangeConfirmWindows = 4;   // ~4 s de janelas concordantes
     static constexpr double kMeterChangeMinMargin = 1.10;   // compasso novo precisa vencer por >= 10%
+    // Deriva de andamento (calibrado em Torre da Paineira 126->130 e Dragon Ring 152-156): >= 30 ms de
+    // desvio da grade reta E acompanhamento alinhado >= 5% melhor -> mapa variavel automatico.
+    static constexpr double kDriftFollowMinSec = 0.030;
+    static constexpr float kPhaseLockMinRatio = 1.6f;      // reais: 2.0-3.0 | grade errada: ~1.0
+    static constexpr double kDriftFollowMinGain = 1.05;
 
     struct SignalGate {
         float noiseFloorDb = -96.0f;
@@ -1427,6 +1648,281 @@ private:
             }
         }
         return (slope > 0.0) ? slope : 0.0;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Saliencia de tempograma (Fourier por janela). Mede quanto um pulso e periodico na faixa inteira,
+    // janela a janela (12 s, passo 6 s), relativo a media do espectro de modulacao 40..480 BPM.
+    // Imune a saturacao de aderencia em mixes densos e tolerante a deriva lenta de andamento (+-1.5%).
+    // ---------------------------------------------------------------------------------------------
+    struct SalienceBank {
+        std::vector<std::vector<float>> segs;   // janelas com media removida e janela de Hann
+        std::vector<double> refs;               // magnitude media do espectro de modulacao em cada janela
+    };
+
+    static double dftMagnitude(const std::vector<float>& seg, double cyclesPerHop) {
+        const double w = 2.0 * kPi * cyclesPerHop;
+        const double cw = std::cos(w);
+        const double sw = std::sin(w);
+        double re = 1.0, im = 0.0, accRe = 0.0, accIm = 0.0;
+        for (size_t n = 0; n < seg.size(); ++n) {
+            accRe += static_cast<double>(seg[n]) * re;
+            accIm -= static_cast<double>(seg[n]) * im;
+            const double nre = re * cw - im * sw;
+            im = re * sw + im * cw;
+            re = nre;
+        }
+        return std::sqrt(accRe * accRe + accIm * accIm);
+    }
+
+    static SalienceBank buildSalienceBank(const std::vector<float>& curve, int64_t startHop, int64_t endHop, double envRate) {
+        SalienceBank bank;
+        const int64_t total = endHop - startHop;
+        if (total < static_cast<int64_t>(4.0 * envRate)) return bank;
+        const int64_t win = std::min<int64_t>(total, static_cast<int64_t>(12.0 * envRate));
+        const int64_t step = std::max<int64_t>(1, win / 2);
+        for (int64_t s0 = startHop; s0 + win <= endHop; s0 += step) {
+            std::vector<float> seg(static_cast<size_t>(win));
+            double mean = 0.0;
+            float mx = 0.0f;
+            for (int64_t k = 0; k < win; ++k) {
+                const float v = curve[static_cast<size_t>(s0 + k)];
+                seg[static_cast<size_t>(k)] = v;
+                mean += v;
+                mx = std::max(mx, v);
+            }
+            if (mx <= 1e-6f) continue;
+            mean /= static_cast<double>(win);
+            for (int64_t k = 0; k < win; ++k) {
+                const double hann = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(k) / static_cast<double>(win - 1));
+                seg[static_cast<size_t>(k)] = static_cast<float>((seg[static_cast<size_t>(k)] - mean) * hann);
+            }
+            double ref = 0.0;
+            int refN = 0;
+            for (double bpm = 40.0; bpm <= 480.0; bpm += 6.0) {
+                ref += dftMagnitude(seg, bpm / 60.0 / envRate);
+                refN++;
+            }
+            ref /= std::max(1, refN);
+            if (ref <= 1e-9) continue;
+            bank.segs.push_back(std::move(seg));
+            bank.refs.push_back(ref);
+        }
+        return bank;
+    }
+
+    // Saliencia media (por janela) do pulso de periodo `periodHops`, com busca fina de +-1.5%.
+    static double pulseSalience(const SalienceBank& bank, double periodHops) {
+        if (bank.segs.empty() || periodHops <= 1.0) return 0.0;
+        double sum = 0.0;
+        for (size_t w = 0; w < bank.segs.size(); ++w) {
+            double best = 0.0;
+            for (int k = -3; k <= 3; ++k) {
+                const double f = (1.0 / periodHops) * (1.0 + 0.005 * static_cast<double>(k));
+                best = std::max(best, dftMagnitude(bank.segs[w], f));
+            }
+            sum += best / bank.refs[w];
+        }
+        return sum / static_cast<double>(bank.segs.size());
+    }
+
+    // Familia metrica do pulso: o proprio pulso + metade do peso na colcheia (chimbal/condução).
+    // Distingue pulso real de 1.5x / 2/3x (sincope de seminima pontuada), sem decidir oitavas.
+    static double pulseFamilySalience(const SalienceBank& bank, double periodHops) {
+        return pulseSalience(bank, periodHops) + 0.5 * pulseSalience(bank, periodHops * 0.5);
+    }
+
+    // Travamento de fase: energia de ataque NAS batidas vs. media das 7 posicoes intermediarias (P/8).
+    // ~1.0 = grade sem relacao com a musica; >= 1.25 = grade travada nos ataques reais.
+    static float computePhaseLockRatio(const std::vector<float>& onset,
+                                       const std::vector<int64_t>& beatSamples,
+                                       int hopSize) {
+        if (beatSamples.size() < 8 || onset.empty()) return 0.0f;
+        double onSum = 0.0, offSum = 0.0;
+        int count = 0;
+        for (size_t i = 0; i + 1 < beatSamples.size(); ++i) {
+            const double h0 = static_cast<double>(beatSamples[i]) / hopSize;
+            const double h1 = static_cast<double>(beatSamples[i + 1]) / hopSize;
+            const double p = h1 - h0;
+            if (p < 4.0) continue;
+            onSum += localWindowPeak(onset, static_cast<int>(std::lround(h0)), 1);
+            double off = 0.0;
+            for (int k = 1; k < 8; ++k) {
+                off += localWindowPeak(onset, static_cast<int>(std::lround(h0 + p * k / 8.0)), 1);
+            }
+            offSum += off / 7.0;
+            count++;
+        }
+        if (count < 4 || offSum <= 1e-9) return 0.0f;
+        return static_cast<float>(onSum / offSum);
+    }
+
+    // Alinhamento medio (pico de ataque a +-1 hop) de uma lista de batidas.
+    static double meanBeatAlignment(const std::vector<float>& onset, const std::vector<double>& beatPos, int hopSize) {
+        if (beatPos.empty()) return 0.0;
+        double sum = 0.0;
+        for (double b : beatPos) {
+            sum += localWindowPeak(onset, static_cast<int>(std::lround(b / hopSize)), 1);
+        }
+        return sum / static_cast<double>(beatPos.size());
+    }
+
+    // Acompanhamento de deriva lenta de andamento (gravacao ao vivo, sem click): ajuste linear local
+    // robusto (+-halfWin batidas) sobre as batidas do Viterbi. Remove o jitter do hop sem achatar a curva.
+    static std::vector<double> smoothDriftingBeats(const std::vector<int64_t>& raw, double approxPeriod, int halfWin) {
+        std::vector<double> out;
+        const size_t n = raw.size();
+        if (n < 8 || approxPeriod <= 1.0) {
+            for (int64_t s : raw) out.push_back(static_cast<double>(s));
+            return out;
+        }
+        // Indice musical de cada batida (lacunas do Viterbi contam como batidas puladas)
+        std::vector<double> idx(n, 0.0);
+        for (size_t i = 1; i < n; ++i) {
+            const double dt = static_cast<double>(raw[i] - raw[i - 1]);
+            idx[i] = idx[i - 1] + std::max(1.0, std::round(dt / approxPeriod));
+        }
+        // Uma batida por indice inteiro (inclusive as que o Viterbi pulou), cada uma pelo ajuste local
+        const int64_t lastIdx = static_cast<int64_t>(idx[n - 1]);
+        out.reserve(static_cast<size_t>(lastIdx + 1));
+        size_t lo = 0;
+        for (int64_t k = 0; k <= lastIdx; ++k) {
+            const double kd = static_cast<double>(k);
+            while (lo < n && idx[lo] < kd - halfWin) ++lo;
+            size_t hi = lo;
+            while (hi + 1 < n && idx[hi + 1] <= kd + halfWin) ++hi;
+            const size_t cntWin = (lo < n) ? hi - lo + 1 : 0;
+            double a = 0.0, b = approxPeriod;
+            bool fitted = false;
+            if (cntWin >= 4) {
+                std::vector<char> use(cntWin, 1);
+                for (int iter = 0; iter < 3; ++iter) {
+                    double cnt = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+                    for (size_t j = lo; j <= hi; ++j) {
+                        if (!use[j - lo]) continue;
+                        const double x = idx[j] - kd;
+                        const double y = static_cast<double>(raw[j]);
+                        cnt += 1; sx += x; sy += y; sxx += x * x; sxy += x * y;
+                    }
+                    const double den = cnt * sxx - sx * sx;
+                    if (cnt < 4 || std::abs(den) < 1e-9) break;
+                    b = (cnt * sxy - sx * sy) / den;
+                    a = (sy - b * sx) / cnt;
+                    fitted = true;
+                    for (size_t j = lo; j <= hi; ++j) {
+                        const double resid = static_cast<double>(raw[j]) - (a + b * (idx[j] - kd));
+                        use[j - lo] = std::abs(resid) <= 0.08 * approxPeriod;
+                    }
+                }
+            }
+            if (!fitted) {
+                a = out.empty() ? static_cast<double>(raw[0]) : out.back() + approxPeriod;
+            }
+            out.push_back(a);  // posicao suavizada da batida de indice k
+        }
+        // Garante ordem estrita (nunca duas batidas coladas)
+        for (size_t i = 1; i < out.size(); ++i) {
+            if (out[i] <= out[i - 1] + 0.5 * approxPeriod) out[i] = out[i - 1] + 0.5 * approxPeriod;
+        }
+        return out;
+    }
+
+    // FFT radix-2 iterativa (in-place). n potencia de 2.
+    static void fftInPlace(std::vector<double>& re, std::vector<double>& im) {
+        const size_t n = re.size();
+        for (size_t i = 1, j = 0; i < n; ++i) {
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { std::swap(re[i], re[j]); std::swap(im[i], im[j]); }
+        }
+        for (size_t len = 2; len <= n; len <<= 1) {
+            const double ang = -2.0 * kPi / static_cast<double>(len);
+            const double wr = std::cos(ang), wi = std::sin(ang);
+            for (size_t i = 0; i < n; i += len) {
+                double cr = 1.0, ci = 0.0;
+                for (size_t k = 0; k < len / 2; ++k) {
+                    const size_t a = i + k, b = i + k + len / 2;
+                    const double tr = re[b] * cr - im[b] * ci;
+                    const double ti = re[b] * ci + im[b] * cr;
+                    re[b] = re[a] - tr; im[b] = im[a] - ti;
+                    re[a] += tr; im[a] += ti;
+                    const double ncr = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr;
+                    cr = ncr;
+                }
+            }
+        }
+    }
+
+    // Troca harmonica por batida: croma (12 classes, 55-2000 Hz) medio de cada batida vs. a anterior (L1).
+    // Retorna vazio se nao houver sinal decimado suficiente.
+    static std::vector<float> computeBeatHarmonicChange(const std::vector<float>& dec, double decRate,
+                                                        const std::vector<int64_t>& beatSamples, double sampleRate) {
+        std::vector<float> out;
+        constexpr size_t kN = 1024;
+        constexpr size_t kHop = 256;
+        if (dec.size() < kN * 4 || beatSamples.size() < 4 || decRate < 2000.0) return out;
+        const size_t frames = (dec.size() - kN) / kHop + 1;
+        std::vector<std::array<float, 12>> chroma(frames);
+        std::vector<int> binClass(kN / 2, -1);
+        for (size_t k = 1; k < kN / 2; ++k) {
+            const double f = static_cast<double>(k) * decRate / static_cast<double>(kN);
+            if (f < 55.0 || f > 2000.0) continue;
+            const double midi = 69.0 + 12.0 * std::log2(f / 440.0);
+            binClass[k] = static_cast<int>(((static_cast<long>(std::lround(midi)) % 12) + 12) % 12);
+        }
+        std::vector<double> win(kN);
+        for (size_t i = 0; i < kN; ++i) win[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(i) / (kN - 1));
+        std::vector<double> re(kN), im(kN);
+        for (size_t fr = 0; fr < frames; ++fr) {
+            const size_t off = fr * kHop;
+            for (size_t i = 0; i < kN; ++i) { re[i] = dec[off + i] * win[i]; im[i] = 0.0; }
+            fftInPlace(re, im);
+            std::array<float, 12> c{};
+            double tot = 0.0;
+            for (size_t k = 1; k < kN / 2; ++k) {
+                if (binClass[k] < 0) continue;
+                const double mag = std::sqrt(re[k] * re[k] + im[k] * im[k]);
+                c[static_cast<size_t>(binClass[k])] += static_cast<float>(mag);
+                tot += mag;
+            }
+            if (tot > 1e-12) for (float& v : c) v = static_cast<float>(v / tot);
+            chroma[fr] = c;
+        }
+        // centro do quadro fr em samples da faixa
+        auto frameOfSample = [&](double s) {
+            const double d = s / sampleRate * decRate;  // posicao no sinal decimado
+            return (d - static_cast<double>(kN) / 2.0) / static_cast<double>(kHop);
+        };
+        const size_t n = beatSamples.size();
+        std::vector<std::array<float, 12>> beatChroma(n);
+        std::vector<char> has(n, 0);
+        for (size_t i = 0; i + 1 < n; ++i) {
+            const double f0 = std::ceil(frameOfSample(static_cast<double>(beatSamples[i])));
+            const double f1 = frameOfSample(static_cast<double>(beatSamples[i + 1]));
+            std::array<float, 12> acc{};
+            int cnt = 0;
+            for (double f = std::max(0.0, f0); f < f1 && f < static_cast<double>(frames); f += 1.0) {
+                const auto& c = chroma[static_cast<size_t>(f)];
+                for (size_t k = 0; k < 12; ++k) acc[k] += c[k];
+                cnt++;
+            }
+            if (cnt > 0) {
+                for (float& v : acc) v /= static_cast<float>(cnt);
+                beatChroma[i] = acc;
+                has[i] = 1;
+            }
+        }
+        out.assign(n, 0.0f);
+        for (size_t i = 1; i < n; ++i) {
+            if (!has[i] || !has[i - 1]) continue;
+            float d = 0.0f;
+            for (size_t k = 0; k < 12; ++k) d += std::abs(beatChroma[i][k] - beatChroma[i - 1][k]);
+            out[i] = d;
+        }
+        if (n >= 2) out[0] = out[1];
+        return out;
     }
 
     static double gridPeak(const std::vector<float>& curve, double pos, int radius) {
@@ -1894,6 +2390,8 @@ private:
 
         if (e4 > 0.24f && e4 > e3 * 1.15f && e4 > e2 * 0.78f) return 4;
         if (e3 > 0.25f && e3 > e2 * 1.18f) return 3;
+        // Tercina/colcheias compostas fracas (chimbal baixo sob bumbo forte): dominancia relativa clara
+        if (e3 > 0.10f && e3 > e2 * 1.6f && e3 > e4 * 1.6f) return 3;
         if (e2 > 0.21f) return 2;
         return 1;
     }
@@ -1928,29 +2426,39 @@ private:
                     oddCnt++;
                 }
             }
-            if (evenCnt > 0 && oddCnt > 0 && (evenSum / evenCnt) >= (oddSum / oddCnt)) {
+            // Fase livre: o Tempo 1 do 6/8 pode cair na batida par OU impar da janela (a fase exata e
+            // decidida depois por findBestDownbeatPhaseOffset). Exigir "par" fazia a janela oscilar 6/8 <-> 4/4.
+            if (evenCnt > 0 && oddCnt > 0) {
                 if (outMargin) {
                     const double oddMean = oddSum / oddCnt;
                     const double evenMean = evenSum / evenCnt;
-                    *outMargin = (std::abs(oddMean) > 1e-9) ? std::max(1.0, evenMean / oddMean) : 2.0;
+                    const double hiMean = std::max(evenMean, oddMean);
+                    const double loMean = std::min(evenMean, oddMean);
+                    *outMargin = (std::abs(loMean) > 1e-9) ? std::max(1.0, hiMean / loMean) : 2.0;
                 }
                 return MeterSpec{6, 8};
             }
         }
 
+        // Pontua o agrupamento na MELHOR fase (0..g-1): uma anacruse no inicio da janela nao pode
+        // fazer o 4/4 parecer 3/4 (o Tempo 1 real nao precisa ser a 1a batida da janela).
         auto scoreGrouping = [&](int groupSize) -> double {
             double totalWeight = 0.0;
-            double downbeatWeight = 0.0;
-            int bars = 0;
-            for (size_t i = startIdx; i < endIdx; i += static_cast<size_t>(groupSize)) {
-                downbeatWeight += static_cast<double>(downbeatBias[i]);
-                for (size_t k = 0; k < static_cast<size_t>(groupSize) && (i + k) < endIdx; ++k) {
-                    totalWeight += static_cast<double>(beatWeights[i + k]);
+            for (size_t i = startIdx; i < endIdx; ++i) totalWeight += static_cast<double>(beatWeights[i]);
+            if (totalWeight <= 1e-6) return -1e9;
+            const double meanWeight = totalWeight / static_cast<double>(endIdx - startIdx);
+            double best = -1e9;
+            for (int phase = 0; phase < groupSize; ++phase) {
+                double downbeatWeight = 0.0;
+                int bars = 0;
+                for (size_t i = startIdx + static_cast<size_t>(phase); i < endIdx; i += static_cast<size_t>(groupSize)) {
+                    downbeatWeight += static_cast<double>(downbeatBias[i]);
+                    bars++;
                 }
-                bars++;
+                if (bars < 2) continue;
+                best = std::max(best, (downbeatWeight / static_cast<double>(bars)) / meanWeight);
             }
-            if (bars == 0 || totalWeight <= 1e-6) return -1e9;
-            return (downbeatWeight / static_cast<double>(bars)) / (totalWeight / static_cast<double>(endIdx - startIdx));
+            return best;
         };
 
         const double s4 = scoreGrouping(4) * 1.12;

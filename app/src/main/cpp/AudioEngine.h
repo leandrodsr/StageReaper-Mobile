@@ -167,6 +167,22 @@ public:
     bool isRecording() const { return mIsRecording.load(); }
     int drainRecordingBuffer(int16_t* outBuffer, int maxSamples);
 
+    // Etapa 4 — Relogio da gravacao (CLOCK_MONOTONIC, mesma base do System.nanoTime() do Kotlin).
+    // Instante em que a amostra 0 da gravacao soou (saida: tocou no DAC) ou foi captada (entrada: chegou
+    // no ADC). -1 enquanto a 1a amostra nao saiu ou o Oboe ainda nao tem timestamp confiavel.
+    int64_t getRecordingStartTimeNanos() const;
+    // Latencias medidas (ms) e a compensacao ida-e-volta aplicada ao VS/Click na gravacao com entrada.
+    float getOutputLatencyMs() const { return mOutLatencyMs.load(std::memory_order_relaxed); }
+    float getInputLatencyMs() const { return mInLatencyMs.load(std::memory_order_relaxed); }
+    float getRecordingRoundTripMs() const { return mRoundTripMs.load(std::memory_order_relaxed); }
+    bool isStreamClockSyncValid() const { return mInToOutValid.load(std::memory_order_relaxed); }
+    // Ajuste fino manual da latencia de interface USB (ms, +-250). Positivo = a entrada chega mais tarde
+    // do que o Android informa (o VS/Click da gravacao e pareado com quadros mais antigos).
+    void setRecordingLatencyTrimMs(float trimMs);
+    float getRecordingLatencyTrimMs() const { return mRecLatencyTrimMs.load(std::memory_order_relaxed); }
+    // Servico (fora do callback): le os timestamps do Oboe e atualiza o pareamento entrada <-> saida.
+    void serviceStreamClocks();
+
     // Callbacks Oboe
     oboe::DataCallbackResult onAudioReady(
             oboe::AudioStream* audioStream,
@@ -186,7 +202,7 @@ private:
         int primaryTimeSigNumerator = 4;
         int primaryTimeSigDenominator = 4;
         int lockMode = MAP_MODE_LOCKED_GRID;
-        int compoundSixEightFeel = SIX_EIGHT_TWO_DOTTED;
+        int compoundSixEightFeel = SIX_EIGHT_SIX_EIGHTHS;
         float regularityScore = 1.0f;
         float intervalOutlierRatio = 0.0f;
         bool isUserVerified = false;
@@ -233,8 +249,10 @@ private:
     std::unique_ptr<BeatMap> cloneBeatMap(const BeatMap& src) const;
     void publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately);
     void pushRecordSamples(const int16_t* samples, int count);
-    void pushOutBusFrame(float left, float right);
-    bool popOutBusFrame(float& outLeft, float& outRight);
+    // Barramento VS/Click da gravacao indexado pelo NUMERO DO QUADRO DE SAIDA (nao e mais FIFO):
+    // a entrada le exatamente o quadro que estava soando no fone quando o musico tocou.
+    void writeOutBusFrame(int64_t outFrameIndex, float left, float right);
+    bool readOutBusFrame(double outFramePos, float& outLeft, float& outRight) const;
     void pushMonitorFrame(float left, float right);
     bool popMonitorFrame(float& outLeft, float& outRight);
 
@@ -242,6 +260,8 @@ private:
     std::shared_ptr<oboe::AudioStream> mOutputStream;
     std::shared_ptr<oboe::AudioStream> mInputStream;
 
+    std::atomic<bool> mOutputRunning{false};   // stream de saida iniciado (lido pelo callback/UI)
+    std::atomic<bool> mInputRunning{false};    // stream de entrada iniciado
     std::atomic<bool> mInputEnabled{false};
     std::atomic<bool> mOutputEnabled{true};
     std::atomic<int> mOutputSampleRate{48000};
@@ -266,7 +286,7 @@ private:
     std::atomic<bool> mMapRhythmicConfidenceHigh{true};
     std::atomic<float> mMapRegularityScore{1.0f};
     std::atomic<int> mMapLockMode{MAP_MODE_LOCKED_GRID};
-    std::atomic<int> mSixEightFeelMode{SIX_EIGHT_TWO_DOTTED};
+    std::atomic<int> mSixEightFeelMode{SIX_EIGHT_SIX_EIGHTHS};  // 6/8 contado em colcheias (padrao do app)
     std::atomic<bool> mDetectedTernaryGroup{false};
     std::atomic<int> mDetectedBeatCounter{0};
     std::atomic<int> mTimeSigNumerator{4};
@@ -400,11 +420,34 @@ private:
     std::atomic<bool> mRecIncludeClick{false};
     std::atomic<bool> mRecStereo{true};
 
-    // Barramento Lock-Free para mixagem limpa de VS/Click na gravação (65536 frames estéreo)
+    // Barramento Lock-Free para mixagem limpa de VS/Click na gravação (65536 frames estéreo ~1.36 s)
     static constexpr size_t kOutBusRingFrames = 65536;
     std::vector<float> mOutBusRing;
-    std::atomic<size_t> mOutBusWriteIdx{0};
-    std::atomic<size_t> mOutBusReadIdx{0};
+    std::atomic<int64_t> mOutBusWrittenEnd{0};   // 1 + ultimo quadro de saida escrito no barramento
+
+    // Etapa 4 — contadores de quadros (mesma base de framesWritten/framesRead do Oboe) e relogios
+    std::atomic<int64_t> mOutFrameCounter{0};
+    std::atomic<int64_t> mInFrameCounter{0};
+    std::atomic<int64_t> mRecStartFrame{-1};       // quadro (saida ou entrada) da amostra 0 da gravacao
+    std::atomic<bool> mRecDriverInput{false};      // congelado no startRecording: quem conduz a gravacao
+    std::atomic<double> mInToOutA{0.0};            // quadroSaida = A + B * quadroEntrada (tempo real comum)
+    std::atomic<double> mInToOutB{1.0};
+    std::atomic<bool> mInToOutValid{false};
+    std::atomic<float> mRecLatencyTrimMs{0.0f};
+    std::atomic<float> mOutLatencyMs{-1.0f};
+    std::atomic<float> mInLatencyMs{-1.0f};
+    std::atomic<float> mRoundTripMs{-1.0f};
+    std::atomic<int32_t> mOutLatencyFramesEst{0};  // estimativa sem timestamp (buffer + 1 burst)
+    std::atomic<int32_t> mInLatencyFramesEst{0};
+    double mPairOffsetCur = 0.0;                   // so o callback de entrada: offset atual (com slew)
+    bool mPairOffsetInit = false;
+    struct StreamClockSnapshot {
+        bool outOk = false, inOk = false;
+        int64_t outPos = 0, outNs = 0, inPos = 0, inNs = 0;
+        int outSr = 48000, inSr = 48000;
+    };
+    mutable std::mutex mClockMutex;
+    StreamClockSnapshot mClockSnap;
 
     // Barramento Lock-Free de Monitoração Direta da Entrada (16384 frames estéreo)
     static constexpr size_t kMonitorRingFrames = 16384;
