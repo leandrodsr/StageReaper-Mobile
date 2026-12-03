@@ -8,20 +8,20 @@
 
 ---
 
-## Etapa 1 — Compilação, Assinaturas da Ponte e Prontidão Assíncrona (EM ANDAMENTO)
+## Etapa 1 — Compilação, Assinaturas da Ponte e Prontidão Assíncrona (CONCLUÍDA — PR #1)
 **Objetivo:** Alinhar assinaturas Kotlin/JNI/C++, eliminar leituras prematuras de beatmap assíncrono e tornar `seekVsToZeroPoint()` seguro e previsível.
 **Arquivos (6):** `AudioEngine.h`, `jni_bridge.cpp`, `NativeAudioBridge.kt`, `StageStudioExtensions.kt`, `VideoTabScreen.kt`, `MainActivity.kt`
 
-- [ ] **AudioEngine.h:** Garantir declaração limpa dos métodos/estados consultados pela ponte e pelo relógio do VS/mapa sem alterar símbolos já usados por outras telas.
-- [ ] **jni_bridge.cpp:** Alinhar símbolos `extern "C"` com `external fun` do Kotlin, mantendo nomes/pacotes e expondo com segurança os estados de prontidão/análise do beatmap.
-- [ ] **NativeAudioBridge.kt:** Adicionar/consolidar `seekVsToZeroPoint()` com validação de biblioteca carregada, mapa pronto e limites de duração (retornando resultado explícito), além de helpers seguros (`runCatching`) para checar prontidão e ler a análise consolidada.
-- [ ] **StageStudioExtensions.kt:** Tratar `loadVsTrack` apenas como início de carregamento/análise; aguardar prontidão com timeout e cancelamento fora da UI thread antes de ler/exportar/salvar o mapa, sem mascarar estado pendente como concluído.
-- [ ] **VideoTabScreen.kt:** Manter callback `onStartClickAndVs(Boolean, Boolean)` repassando `includeVs` e `includeClick` no primeiro quadro útil, limpando estados pendentes ao parar ou sair da tela.
-- [ ] **MainActivity.kt:** Alinhar encaminhamento de `onStartClickAndVs`, tratar retorno de `seekVsToZeroPoint()` quando o mapa não estiver pronto, e garantir desligamento imediato do Auto-Sync ao acionar `-1`, `+1` ou `TAP`.
+- [x] **AudioEngine.h:** Garantir declaração limpa dos métodos/estados consultados pela ponte e pelo relógio do VS/mapa sem alterar símbolos já usados por outras telas.
+- [x] **jni_bridge.cpp:** Alinhar símbolos `extern "C"` com `external fun` do Kotlin, mantendo nomes/pacotes e expondo com segurança os estados de prontidão/análise do beatmap.
+- [x] **NativeAudioBridge.kt:** Adicionar/consolidar `seekVsToZeroPoint()` com validação de biblioteca carregada, mapa pronto e limites de duração (retornando resultado explícito), além de helpers seguros (`runCatching`) para checar prontidão e ler a análise consolidada.
+- [x] **StageStudioExtensions.kt:** Tratar `loadVsTrack` apenas como início de carregamento/análise; aguardar prontidão com timeout e cancelamento fora da UI thread antes de ler/exportar/salvar o mapa, sem mascarar estado pendente como concluído.
+- [x] **VideoTabScreen.kt:** Manter callback `onStartClickAndVs(Boolean, Boolean)` repassando `includeVs` e `includeClick` no primeiro quadro útil, limpando estados pendentes ao parar ou sair da tela.
+- [x] **MainActivity.kt:** Alinhar encaminhamento de `onStartClickAndVs`, tratar retorno de `seekVsToZeroPoint()` quando o mapa não estiver pronto, e garantir desligamento imediato do Auto-Sync ao acionar `-1`, `+1` ou `TAP`.
 
 ---
 
-## Etapa 2 — Filtro Anti-Ruído, Mapa Canônico, Candidatos (0.5×/2×/1.5×) e Pontuação (PENDENTE)
+## Etapa 2 — Filtro Anti-Ruído, Mapa Canônico, Candidatos (0.5×/2×/1.5×) e Pontuação (EM ANDAMENTO)
 **Objetivo:** Aplicar filtro anti-ruído inicial, padronizar unidades (48 kHz) e persistência, incluir relação 1.5× junto de 0.5× e 2× na análise offline e calcular aderência, estabilidade e confiança sem pesar o callback do Oboe.
 **Arquivos (3):** `SmartBeatFlywheel.hpp`, `AudioEngine.cpp`, `StageModels.kt`
 
