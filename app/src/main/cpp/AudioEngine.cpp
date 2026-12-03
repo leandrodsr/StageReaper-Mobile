@@ -510,6 +510,7 @@ bool AudioEngine::openOutputStream() {
                                std::memory_order_relaxed);
 
     result = mOutputStream->requestStart();
+    mOutputRunning.store(result == oboe::Result::OK, std::memory_order_release);
     return result == oboe::Result::OK;
 }
 
@@ -547,10 +548,12 @@ bool AudioEngine::openInputStream() {
     mMonReadIdx.store(0);
 
     oboe::Result result = mInputStream->requestStart();
+    mInputRunning.store(result == oboe::Result::OK, std::memory_order_release);
     return result == oboe::Result::OK;
 }
 
 void AudioEngine::closeOutputStream() {
+    mOutputRunning.store(false, std::memory_order_release);
     if (mOutputStream) {
         mOutputStream->stop();
         mOutputStream->close();
@@ -559,6 +562,7 @@ void AudioEngine::closeOutputStream() {
 }
 
 void AudioEngine::closeInputStream() {
+    mInputRunning.store(false, std::memory_order_release);
     if (mInputStream) {
         mInputStream->stop();
         mInputStream->close();
@@ -568,12 +572,14 @@ void AudioEngine::closeInputStream() {
     mDetectedPitchHz.store(0.0f);
 }
 
+// Lidos pelo callback de audio e pela UI: flags atomicas em vez de tocar no shared_ptr do stream, que
+// a troca de dispositivo (USB plugado/desplugado) zera em outra thread — corrida real apontada pelo TSan.
 bool AudioEngine::isOutputStreamActive() const {
-    return mOutputStream && mOutputStream->getState() == oboe::StreamState::Started;
+    return mOutputRunning.load(std::memory_order_acquire);
 }
 
 bool AudioEngine::isInputStreamActive() const {
-    return mInputStream && mInputStream->getState() == oboe::StreamState::Started;
+    return mInputRunning.load(std::memory_order_acquire);
 }
 
 void AudioEngine::resetBeatDetector() {
@@ -2189,8 +2195,9 @@ void AudioEngine::playStartupRockRiff() {
 
 void AudioEngine::startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo) {
     mIsRecording.store(false);
-    mRecWriteIdx.store(0);
-    mRecReadIdx.store(0);
+    // Descarta sobras sem voltar os indices para 0: um bloco em voo do callback (ou o dreno do Kotlin)
+    // nunca escreve/le a mesma posicao do anel que o novo inicio (corrida apontada pelo TSan).
+    mRecReadIdx.store(mRecWriteIdx.load(std::memory_order_acquire), std::memory_order_release);
     mRecIncludeInput.store(includeInput);
     mRecIncludeVs.store(includeVs);
     mRecIncludeClick.store(includeClick);

@@ -260,6 +260,8 @@ private:
     std::shared_ptr<oboe::AudioStream> mOutputStream;
     std::shared_ptr<oboe::AudioStream> mInputStream;
 
+    std::atomic<bool> mOutputRunning{false};   // stream de saida iniciado (lido pelo callback/UI)
+    std::atomic<bool> mInputRunning{false};    // stream de entrada iniciado
     std::atomic<bool> mInputEnabled{false};
     std::atomic<bool> mOutputEnabled{true};
     std::atomic<int> mOutputSampleRate{48000};

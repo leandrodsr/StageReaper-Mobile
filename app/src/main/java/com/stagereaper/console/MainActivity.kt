@@ -519,6 +519,20 @@ internal object BeatMapReviewEditor {
         trackFrames: Long
     ): String? {
         if (!isCandidateUsable(candidate)) return null
+        // Etapa 4 — mapa variável (banda ao vivo / deriva de andamento): 1×, 2× e ½× continuam seguindo
+        // as batidas reais. Só as relações 1,5× / ⅔× caem na grade fixa (não há batida real para seguir).
+        if (base.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP && base.bpm > 0f) {
+            val ratio = candidate.bpm / base.bpm
+            val factor = when {
+                kotlin.math.abs(ratio - 1f) <= 0.02f -> 1
+                kotlin.math.abs(ratio - 2f) <= 0.04f -> 2
+                kotlin.math.abs(ratio - 0.5f) <= 0.01f -> -2
+                else -> 0
+            }
+            if (factor != 0) {
+                rescaleVariableMap(base, auto, factor, candidate, trackFrames)?.let { return it }
+            }
+        }
         val keepUserDownbeat = base.isManual && base.manualLastAction.contains("downbeat", ignoreCase = true)
         val period = periodFrames(candidate.bpm, base.timeSigNumerator, base.timeSigDenominator, base.compoundSixEightFeel)
         val downbeat = when {
@@ -605,6 +619,76 @@ internal object BeatMapReviewEditor {
             outlierRatio = 0.0,
             action = action,
             stats = stats,
+            beatFrames = beats,
+            localBpms = localBpms,
+            barArrays = null
+        )
+    }
+
+    /**
+     * Mapa variável com outro pulso: 1 = mantém as batidas, 2 = insere o ponto médio (dobro), -2 = uma a
+     * cada duas a partir do Tempo 1 (metade). A grade começa num Tempo 1 (o motor numera a partir dali).
+     */
+    private fun rescaleVariableMap(
+        base: BeatMapPayload,
+        auto: BeatMapPayload?,
+        factor: Int,
+        candidate: BeatMapTempoCandidate,
+        trackFrames: Long
+    ): String? {
+        val total = resolveTotalFrames(base, trackFrames)
+        if (total <= 0L) return null
+        val raw = runCatching { JSONObject(base.rawJson) }.getOrNull() ?: return null
+        val src = raw.optJSONArray("beatFrames") ?: return null
+        val frames = ArrayList<Double>(src.length())
+        for (i in 0 until src.length()) {
+            val v = src.optDouble(i, Double.NaN)
+            if (v.isFinite() && v >= 0.0 && v < total.toDouble()) frames.add(v)
+        }
+        if (frames.size < 4) return null
+        val scaled: List<Double> = when (factor) {
+            2 -> buildList {
+                for (i in frames.indices) {
+                    add(frames[i])
+                    if (i + 1 < frames.size) add((frames[i] + frames[i + 1]) / 2.0)
+                }
+            }
+            -2 -> {
+                val dIdx = frames.indices.minByOrNull { kotlin.math.abs(frames[it] - base.downbeatSample.toDouble()) } ?: 0
+                frames.filterIndexed { i, _ -> Math.floorMod(i - dIdx, 2) == 0 }
+            }
+            else -> frames
+        }
+        // Primeira batida = um Tempo 1 (compassos inteiros antes do Tempo 1 marcado)
+        // Mesmo compasso no pulso novo: 4/4 a 2x continua com 4 pulsos por compasso (compassos mais curtos)
+        val bpb = beatsPerBar(base.timeSigNumerator, base.timeSigDenominator, base.compoundSixEightFeel)
+        val dIdx = scaled.indices.minByOrNull { kotlin.math.abs(scaled[it] - base.downbeatSample.toDouble()) } ?: 0
+        val start = Math.floorMod(dIdx, bpb.coerceAtLeast(1))
+        val kept = scaled.drop(start)
+        if (kept.size < 4) return null
+        val unit = pulseUnitQuarters(base.timeSigNumerator, base.timeSigDenominator, base.compoundSixEightFeel)
+        val beats = JSONArray()
+        val localBpms = JSONArray()
+        for (i in kept.indices) {
+            beats.put(Math.round(kept[i]))
+            val dt = if (i + 1 < kept.size) kept[i + 1] - kept[i] else kept[i] - kept[i - 1]
+            // BPM local em semínimas a partir do intervalo real entre pulsos (já no pulso novo)
+            val local = if (dt > 1.0) 60.0 * unit * SR / dt else candidate.bpm.toDouble()
+            localBpms.put(if (local.isFinite()) local.coerceIn(30.0, 300.0) else candidate.bpm.toDouble())
+        }
+        return writePayload(
+            raw = raw,
+            base = base,
+            auto = auto,
+            bpm = candidate.bpm,
+            downbeat = base.downbeatSample.coerceIn(0L, total - 1L),
+            gridAnchor = beats.optLong(0, base.downbeatSample),
+            totalFrames = total,
+            lockMode = NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
+            regularity = raw.optDouble("regularityScore", base.regularityScore.toDouble()),
+            outlierRatio = raw.optDouble("intervalOutlierRatio", 0.0),
+            action = "candidate",
+            stats = candidate,
             beatFrames = beats,
             localBpms = localBpms,
             barArrays = null

@@ -3040,6 +3040,18 @@ private fun BeatMapReviewBody(
             color = TextSecondary,
             fontSize = 11.sp
         )
+        if (map.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP && map.autoFollowsDrift) {
+            // Etapa 4 — banda ao vivo (sem click na gravação): o BPM exibido é a mediana; o Click segue o VS
+            Text(
+                text = String.format(
+                    Locale.US,
+                    "Andamento ao vivo: varia até %.0f ms de uma grade fixa — o Click acompanha o VS batida a batida.",
+                    map.tempoDriftMs
+                ),
+                color = AccentCyan,
+                fontSize = 11.sp
+            )
+        }
 
         if (review.needsAttention) {
             if (review.manualDiscarded) {

@@ -37,10 +37,25 @@
 
 ---
 
-## Etapa 3 — Escolha de Mapa, Linha do Tempo do Downbeat, Persistência e Gravação (EM ANDAMENTO)
+## Etapa 3 — Escolha de Mapa, Linha do Tempo do Downbeat, Persistência e Gravação (CONCLUÍDA — PR #3)
 **Objetivo:** Fechar controle manual (escolher mapa candidato pela porcentagem e posicionar Tempo 1 na linha do tempo), salvar/reabrir mapa revisado sem sobrescrever e alinhar fluxo de VS, Count-In, Joyo Momix e gravação.
 **Arquivos (4):** `StageAudioService.kt`, `MainActivity.kt`, `StagePalcoScreen.kt` (painel de revisão do mapa no Palco), `VideoTabScreen.kt`
 
-- [ ] **StageAudioService.kt:** Manter timeline do VS, Count-In, seek, pausa, loop e retorno do segundo plano sincronizados com o motor nativo e sem conflito com a gravação.
-- [ ] **MainActivity.kt:** Expor seleção do mapa candidato (com porcentagens de aderência/estabilidade e aviso de baixa confiança), linha do tempo para ajuste do Tempo 1 (sem alterar BPM escolhido) e persistência da revisão por faixa sem sobrescrever correções manuais.
-- [ ] **VideoTabScreen.kt:** Consolidar sincronismo de Input, VS, Click e Count-In no início/parada da gravação de vídeo e áudio com Joyo Momix, mantendo visor e controles validados.
+- [x] **StageAudioService.kt:** Manter timeline do VS, Count-In, seek, pausa, loop e retorno do segundo plano sincronizados com o motor nativo e sem conflito com a gravação.
+- [x] **MainActivity.kt:** Expor seleção do mapa candidato (com porcentagens de aderência/estabilidade e aviso de baixa confiança), linha do tempo para ajuste do Tempo 1 (sem alterar BPM escolhido) e persistência da revisão por faixa sem sobrescrever correções manuais.
+- [x] **VideoTabScreen.kt:** Consolidar sincronismo de Input, VS, Click e Count-In no início/parada da gravação de vídeo e áudio com Joyo Momix, mantendo visor e controles validados.
+
+---
+
+## Etapa 4 — Sincronia Fina VS × Click × Gravação, 6/8 e Calibragem Real (EM ANDAMENTO)
+**Objetivo:** Fechar a sincronia de ponta a ponta (VS, metrônomo, Count-In, gravação de áudio/vídeo com Joyo Momix/USB) respeitando as opções congeladas no REC e a latência de hardware, alinhar a numeração de compassos do 6/8 ao clique e calibrar o detector com faixas reais (gabarito conferido em VST).
+**Arquivos:** `SmartBeatFlywheel.hpp`, `AudioEngine.h`, `AudioEngine.cpp`, `jni_bridge.cpp`, `NativeAudioBridge.kt`, `StageVideoEngine.kt`, `VideoTabScreen.kt`, `StageModels.kt`, `MainActivity.kt`, `StagePalcoScreen.kt`, `StageStudioExtensions.kt` + `tools/beatmap-lab/` (bancada de testes no host; MP3s nunca entram no repositório)
+
+- [ ] **Calibragem real (SmartBeatFlywheel.hpp):** Dragon Ring (152–156), Spring Yard Zone (100) e Torre da Paineira (~129) convertidas para PCM 48 kHz com ffmpeg; análise por banda (40–150 Hz, 250 Hz–1,5 kHz, 3–8 kHz), ataque inicial e disputa 0,5×/1,5×/2×; BPM e Tempo 1 cravados sem regredir os cenários da Etapa 2.
+- [ ] **Deriva de andamento (banda ao vivo):** detectar quando a grade fixa sai da música e publicar automaticamente o mapa que acompanha o VS batida a batida (BPM exibido = mediana).
+- [ ] **Confiança em mix denso:** travamento de fase da grade como evidência (o contraste batida × contratempo sozinho reprovava mixes reais) para liberar o relógio do mapa e a detecção do Tempo 1.
+- [ ] **6/8 (AudioEngine.cpp + Kotlin):** semântica única de pulso — BPM sempre em semínimas (convenção de DAW) e 6/8 contado em colcheias por padrão (6 cliques, igual ao clique manual do app); Count-In, grade travada, relógio livre, mapa e linha do tempo do Tempo 1 numerando os compassos exatamente como o metrônomo.
+- [ ] **Gravação × latência USB (AudioEngine + jni_bridge + NativeAudioBridge):** VS/Click da gravação pareados com a entrada pelo relógio do Oboe (timestamps de saída/entrada), compensando a ida-e-volta fone → músico → Joyo/USB e a deriva de relógio da interface; ajuste fino manual persistido.
+- [ ] **Vídeo × áudio (StageVideoEngine.kt + VideoTabScreen.kt):** alinhamento A/V amostra-exato pelo instante de captura do 1º quadro × instante em que a 1ª amostra soou/foi captada, inclusive na troca de bloco de 15 min; opções de Entrada/VS/Click congeladas no REC.
+- [ ] **Auditoria ponta a ponta:** regressão das Etapas 1–4 (carregar VS → mapa/candidatos → Count-In → gravação com/sem Click → exportação), simulação do motor com Oboe falso, estresse com AddressSanitizer/ThreadSanitizer e build no GitHub Actions.
+

@@ -1,0 +1,7 @@
+# Áudio de teste NUNCA entra no repositório (direitos autorais / tamanho)
+*.mp3
+*.wav
+*.pcm
+*.npy
+*.beats
+build/
