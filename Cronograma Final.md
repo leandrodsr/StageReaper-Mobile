@@ -12,8 +12,8 @@
 | **Etapa 1** | `SmartBeatFlywheel.hpp` | P1 — Funcionalidade (Calibragem) | `[x]` Concluída (03/12/2026) |
 | **Etapa 2** | `AudioEngine.h` / `AudioEngine.cpp` | P1 — Funcionalidade (Semínima Padrão) | `[x]` Concluída (antecipada junto da Etapa 1) |
 | **Etapa 3** | `MainActivity.kt` *(Lógica)* | P1 — Funcionalidade (Setlist & UI Sync) | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
-| **Etapa 4** | `MainActivity.kt` *(UI/Layout)* | P2 — Estética & Responsividade | `[ ]` Pendente |
-| **Etapa 5** | `VideoTabScreen.kt` | P2 — Estética & Moldura Vídeo | `[ ]` Pendente |
+| **Etapa 4** | `StagePalcoScreen.kt`, `StageMixerToolsScreen.kt`, `StageSetlistScreen.kt`, `MainActivity.kt` *(UI/Layout)* | P2 — Estética & Responsividade | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK; Afinador manômetro adiado para a etapa seguinte) |
+| **Etapa 5** | `VideoTabScreen.kt` (+ Afinador manômetro herdado da Etapa 4) | P2 — Estética & Moldura Vídeo | `[ ]` Pendente — próxima |
 
 ---
 
@@ -63,6 +63,12 @@
   - [x] **Exibição Condicional:** Exibir BPM, compasso e tom apenas quando preenchidos manualmente pelo usuário ou quando houver um `.beatmap` explicitamente vinculado.
   - [x] **Bloquear Auto-Vínculo Setlist ↔ VS:** Remover qualquer associação automática entre o VS clicado/tocando no Palco e a música selecionada no Setlist; permitir vínculo apenas pelo botão explícito **Vincular VS** dentro do modal de edição da música.
   - [x] **Build & Auditoria Etapa 3:** Testar importação de playlist, seleção de música no Setlist e troca de VS no Palco sem contaminação de dados.
+* **O que foi feito (commit `4e515b9`):**
+  1. `StageModels.kt` — `SetlistSong` sem metadados de fábrica (`bpm: Float? = null`, `timeSignature = ""`, `musicalKey = ""`); `metaSchema = 2` no JSON com migração única dos defaults antigos (120 BPM / padrão da banda / BPM copiado do VS → vazio, `4/4` → vazio, `Em` → vazio); helpers de exibição condicional (`displayBpmLabel`, `displayTimeSignature`, `displayMusicalKey`).
+  2. Importação e criação — playlist do Spotify, busca online de letra e "+ Música" entram zeradas; removida a consulta de BPM externo no Deezer.
+  3. `StageSetlistScreen.kt` — Setlist mostra `-- BPM` quando vazio; compasso/tom só aparecem se digitados ou vindos do `.beatmap` confiável do VS vinculado; modal de edição ganhou o campo **Compasso** e é o único lugar com **Vincular VS** (vale ao Salvar).
+  4. `StagePalcoScreen.kt` / `MainActivity.kt` — VS clicado no Palco vira "VS de palco" temporário (só carrega/toca no motor, nunca grava na música nem cria música); removido o "Vincular" do Palco; ajustes de BPM/compasso no Palco não escrevem na música enquanto um VS de palco não vinculado toca; prioridade do clique = manual da música > `.beatmap` confiável > padrão da banda; subdivisão inicia em `1x`.
+  5. Proteções — JNI, payload v5, 4 relógios e `mRecLatencyTrimMs` intocados; build GitHub Actions `assembleDebug` verde (Kotlin + NDK, 4 ABIs) sem warnings.
 * **Resultado:**
   * **Modelo (`StageModels.kt`):** `SetlistSong` passou a `bpm: Float? = null`, `timeSignature: String = ""` e `musicalKey: String = ""` (sem 120 BPM / 4/4 / `Em` de fábrica). JSON grava `metaSchema = 2`; workspaces antigos migram uma vez (BPM igual a 120, ao padrão da banda ou ao copiado do VS → vazio; `4/4` → vazio; `Em` → vazio).
   * **Importação/criação:** playlist do Spotify (`createSetlistSongsFromSpotify`, sem a consulta de BPM externo no Deezer), busca online de letra e "+ Música" entram zeradas.
@@ -76,14 +82,26 @@
 ## Parte 2 — Estética, Animações e Layout Responsivo (Retrato e Paisagem)
 
 ### Etapa 4: Layout Responsivo Global, Submenus e Afinador Manômetro (`MainActivity.kt` — Bloco Visual)
-* **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/MainActivity.kt` (composables de UI)
+* **Arquivos alterados:** `StagePalcoScreen.kt`, `StageMixerToolsScreen.kt`, `StageSetlistScreen.kt`, `MainActivity.kt` (composables de UI — Afinador e Vídeo ficam para as próximas etapas)
 * **Checklist de Execução:**
-  - [ ] **Cabeçalho do Metrônomo (Retrato):** Separar o título `METRÔNOMO` em linha própria acima dos chips (`Auto-Sync`, `Banda`, `Det`), eliminando a colisão de texto (`METRÔNOMOt: 147`).
-  - [ ] **Quebra Inteligente com `FlowRow`:** Substituir linhas horizontais rígidas no Mixer (`Presets` de entrada) e no Palco por `FlowRow`, eliminando o corte de botões na borda direita (ex.: `Bateria Kit`).
-  - [ ] **Modo Paisagem (Grade de 2 Colunas):** Reorganizar **Palco**, **Mixer** e **Setlist** em 2 painéis lado a lado quando o celular estiver deitado, mantendo todos os controles acessíveis sem cortes verticais.
-  - [ ] **Submenus Sanfonados e Animações:** Agrupar controles secundários em painéis expansíveis (`AnimatedVisibility`) e adicionar feedback animado ao toque nos pads de tempo (`1 2 3 4`), `TAP` e transporte.
-  - [ ] **Afinador Estilo Manômetro Interativo (`Canvas`):** Substituir o indicador linear estático por mostrador semicircular graduado (`-50` a `+50 cents`) com ponteiro balístico amortecido (`animateFloatAsState`), trava visual verde + selo **`AFINADO`** ao estabilizar a nota e texto de instrução posicionado abaixo do mostrador.
-  - [ ] **Build & Auditoria Etapa 4:** Validar layout em retrato e paisagem sem sobreposições ou cortes.
+  - [x] **Cabeçalho do Metrônomo (Retrato):** Separar o título `METRÔNOMO` em linha própria acima dos chips (`Auto-Sync`, `Banda`, `Det`), eliminando a colisão de texto (`METRÔNOMOt: 147`).
+  - [x] **Quebra Inteligente com `FlowRow`:** Substituir linhas horizontais rígidas no Mixer (`Presets` de entrada) e no Palco por `FlowRow`, eliminando o corte de botões na borda direita (ex.: `Bateria Kit`).
+  - [x] **Modo Paisagem (Grade de 2 Colunas):** Reorganizar **Palco**, **Mixer** e **Setlist** em 2 painéis lado a lado quando o celular estiver deitado, mantendo todos os controles acessíveis sem cortes verticais.
+  - [x] **Submenus Sanfonados e Animações:** Agrupar controles secundários em painéis expansíveis (`AnimatedVisibility`) e adicionar feedback animado ao toque nos pads de tempo (`1 2 3 4`), `TAP` e transporte.
+  - [ ] *(Adiado → próxima etapa, junto da Etapa 5)* **Afinador Estilo Manômetro Interativo (`Canvas`):** Substituir o indicador linear estático por mostrador semicircular graduado (`-50` a `+50 cents`) com ponteiro balístico amortecido (`animateFloatAsState`), trava visual verde + selo **`AFINADO`** ao estabilizar a nota e texto de instrução posicionado abaixo do mostrador.
+  - [x] **Build & Auditoria Etapa 4:** Validar layout em retrato e paisagem sem sobreposições ou cortes.
+* **O que foi feito:**
+  1. **Base compartilhada (`StagePalcoScreen.kt`):** `AdaptivePaneLayout` (`BoxWithConstraints` + `LocalConfiguration`) — retrato = coluna única rolável; deitado com ≥ 560 dp = 2 painéis lado a lado, cada um com rolagem própria (nada é escondido nem cortado na altura curta). `StageSubmenuReveal` (`AnimatedVisibility` com `expandVertically` + `fadeIn` / `shrinkVertically` + `fadeOut`), `StageSectionToggle` (cabeçalho sanfonado com resumo do estado e seta girando), `Modifier.pressScale` (mola amortecida ao toque) e `BeatLedPad` (pulso animado de cor/escala no tempo ativo).
+  2. **Palco — colisão do cabeçalho:** `METRÔNOMO` agora tem linha própria (com indicador tocando/parado); os chips `Auto-Sync`, `Banda`, `Det` e `Compasso` ficam num `FlowRow` abaixo — fim do `METRÔNOMOt: 147`. Linha de BPM (`÷2 −1 BPM +1 ×2`) centralizada e `TAP` / `CLICK` numa linha própria com pesos, sem estourar a largura.
+  3. **Palco — submenus:** **Ajustes do Click** recolhível com `Sub`, `Acento 1` e `Saída` (resumo `Sub 1x • Acento • L+R` no cabeçalho). O seletor `Sub` continua lendo o valor do motor (abre em `1x` por padrão) e só muda por toque explícito (`setManualSubdivision` + `onChangeClickSubdivision`, mesma chamada de antes). Lista de VS, opções de saída/velocidade e painel do Mapa abrem com animação. No Mapa, `◀ 1 tempo` / `1 tempo ▶` ficam à mão e o **Ajuste fino (ms)** (−20 / −5 / +5 / +20 ms) virou submenu recolhível.
+  4. **Palco — paisagem:** Metrônomo + Beat LEDs (+ Letra) à esquerda; VS + Mapa (+ Spotify) à direita. Em retrato a ordem original é mantida (Metrônomo → VS → Spotify → Letra). O antigo layout interno "paisagem dentro do cartão" foi substituído pelo cartão único adaptável.
+  5. **Mixer (`StageMixerToolsScreen.kt`):** presets (`Direto Momix`, `Show In-Ear`, `Mic S25`, `Bateria Kit`) e abas `Presets / Ganho & EQ / Dinâmica` em `FlowRow` (quebram de linha, sem cortar na borda direita); seções abrem com `AnimatedVisibility`. `RoutingSelectorRow` (L / R / L+R / Mudo) também passou a `FlowRow` alinhado à direita — vale para Mixer e Palco. Paisagem: Canais VS/Click à esquerda e Entrada/EQ/Presets/Dinâmica à direita.
+  6. **Setlist (`StageSetlistScreen.kt`):** paisagem com cabeçalho, ações (Playlist / Online / + Música) e filtro à esquerda e a lista de músicas (`LazyColumn`) à direita; cartão da música extraído para `SetlistSongCard` sem mudar a lógica (exibição condicional e vínculo manual da Etapa 3 intactos).
+  7. **Gravar:** paisagem com gravador à esquerda e gravações salvas à direita.
+  8. **Feedback de toque:** pads de tempo `1 2 3 4…` pulsam (cor + escala) no tempo ativo; `TAP` pisca e encolhe ao toque; `CLICK/PARAR` e `TOCAR/PAUSAR VS` com transição de cor e escala; chips e botões quadrados com cor/borda animadas.
+  9. **`MainActivity.kt`:** barra de monitoramento em retrato com o rótulo `IN:<interface>` limitado a 120 dp com reticências (nomes longos de interface USB não empurram o medidor e os botões para fora).
+  10. **Proteções:** nenhuma regra de áudio alterada — JNI, payload v5, 4 relógios, `mRecLatencyTrimMs`, semínima `1x` padrão, `SmartBeatFlywheel.hpp` e a lógica zerada/manual do Setlist (Etapa 3) sem toque. Build GitHub Actions `assembleDebug` verde (Kotlin + CMake/NDK em arm64-v8a, armeabi-v7a, x86, x86_64) sem nenhum warning de Kotlin ou NDK. Auditoria do layout feita no código (larguras de 360 dp em retrato e ~760 dp deitado); conferência visual no aparelho fica para a próxima sessão de uso.
+  11. **Fora do escopo desta entrega:** Afinador manômetro (`AfinadorTab`) e aba Vídeo (`VideoTabScreen.kt`) — seguem para as próximas etapas.
 
 ---
 
