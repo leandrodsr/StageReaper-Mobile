@@ -158,12 +158,14 @@ def main():
         core, sources = export(p['name'], fp32)
         onnx.checker.check_model(fp32)
         final = os.path.join(a.out_dir, p['file'])
+        print(p['name'], 'exportado:', os.path.getsize(fp32) // 1_000_000, 'MB', flush=True)
         if p['int8']:
             q = os.path.join(tmp, p['name'] + '_int8.onnx')
             quantize_dynamic(fp32, q, weight_type=QuantType.QInt8, op_types_to_quantize=['MatMul'])
             fp16_storage(q, final)
         else:
             fp16_storage(fp32, final)
+        print(p['file'], 'empacotado:', os.path.getsize(final) // 1_000_000, 'MB', flush=True)
         s32 = session(fp32, a.threads)
         sq = session(final, a.threads)
 
