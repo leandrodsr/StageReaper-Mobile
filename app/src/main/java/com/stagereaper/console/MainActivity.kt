@@ -140,9 +140,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ensurePermissions()
+        // Etapa 5.2: skin e estilo de botão salvos no aparelho, aplicados antes do primeiro quadro.
+        StageSkinState.load(this)
 
         setContent {
-            MaterialTheme(colorScheme = StageColorScheme) {
+            MaterialTheme(colorScheme = stageColorScheme()) {
                 StageReaperApp(onExitApp = {
                     performCompleteShutdown()
                 })
@@ -958,6 +960,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     var currentTab by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showSkinDialog by remember { mutableStateOf(false) }
     var showBandsDialog by remember { mutableStateOf(false) }
     var showHardwareDialog by remember { mutableStateOf(false) }
     var showOnlineSongDialog by remember { mutableStateOf(false) }
@@ -2138,6 +2141,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             inputLevelDb = inputLevelDb,
                             onOpenBands = { showBandsDialog = true },
                             onOpenProfile = { showProfileDialog = true },
+                            onOpenSkins = { showSkinDialog = true },
                             onOpenHardware = { showHardwareDialog = true },
                             onToggleKeepScreenOn = {
                                 keepScreenOn = !keepScreenOn
@@ -2252,6 +2256,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                     .take(2)
                                     .joinToString("") { it.take(1).uppercase() }
                                     .ifBlank { "+" }
+
+                                SkinPaletteButton(onClick = { showSkinDialog = true })
 
                                 Surface(
                                     onClick = { showProfileDialog = true },
@@ -2383,7 +2389,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .background(BgDark)
+                    .background(stageBackgroundBrush())
             ) {
                 if (workspace.bands.isEmpty()) {
                     EmptyWorkspaceWelcome(
@@ -3079,6 +3085,10 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         )
     }
 
+    if (showSkinDialog) {
+        StageSkinDialog(onDismiss = { showSkinDialog = false })
+    }
+
     if (showProfileDialog) {
         ProfileAndBackupDialog(
             profile = workspace.profile,
@@ -3409,6 +3419,7 @@ private fun LandscapeCompactHeader(
     inputLevelDb: Float,
     onOpenBands: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenSkins: () -> Unit,
     onOpenHardware: () -> Unit,
     onToggleKeepScreenOn: () -> Unit,
     onToggleInput: () -> Unit,
@@ -3534,6 +3545,8 @@ private fun LandscapeCompactHeader(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
             )
         }
+
+        SkinPaletteButton(onClick = onOpenSkins, buttonSize = 26.dp)
 
         Surface(
             onClick = onOpenProfile,

@@ -23,14 +23,23 @@ import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -40,6 +49,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +58,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -130,12 +141,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -162,13 +175,13 @@ private val VidBgDark = Color(0xFF0A0F14)
 private val VidCardDark = Color(0xE6111921)
 private val VidHudPill = Color(0xCC0D141B)
 // Etapa 5: mesma identidade visual das abas Palco/Mixer/Setlist (paleta compartilhada).
-private val VidBorder = BorderSubtle
-private val VidCyan = AccentCyan
-private val VidGreen = AccentGreen
-private val VidRed = AccentRed
-private val VidAmber = AccentAmber
-private val VidTextPrimary = TextPrimary
-private val VidTextSecondary = TextSecondary
+private val VidBorder: Color get() = BorderSubtle
+private val VidCyan: Color get() = AccentCyan
+private val VidGreen: Color get() = AccentGreen
+private val VidRed: Color get() = AccentRed
+private val VidAmber: Color get() = AccentAmber
+private val VidTextPrimary: Color get() = TextPrimary
+private val VidTextSecondary: Color get() = TextSecondary
 
 // Etapa 5: submenus de alto contraste (fundo fosco escuro + borda definida).
 private val VidSubmenuBg = Color(0xE60D1418)
@@ -179,6 +192,16 @@ private enum class FramingGuideMode(val label: String) {
     THIRDS("Grade 3x3"),
     REELS_9_16("Guia 9:16")
 }
+
+// Etapa 5.2: menus flutuantes sobem/descem com mola + fade (abrir/fechar suave).
+private val videoSubmenuEnter =
+    fadeIn(tween(180)) +
+        expandVertically(spring(dampingRatio = 0.8f, stiffness = 420f), expandFrom = Alignment.Bottom) +
+        slideInVertically(spring(dampingRatio = 0.8f, stiffness = 420f)) { it / 4 }
+private val videoSubmenuExit =
+    fadeOut(tween(140)) +
+        shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) +
+        slideOutVertically(tween(180)) { it / 4 }
 
 private enum class ActiveVideoSubmenu {
     NONE,
@@ -1574,11 +1597,12 @@ fun VideoTabScreen(
                 ) {
                     submenuPanels()
 
-                    // Linha 1: sincronia + Palco & Visual + Timers (+ Marcar Corte gravando)
+                    // Linha 1: sincronia + Palco & Visual + Timers (+ Marcar Corte gravando) —
+                    // todos com 36 dp de altura (centro vertical igual) e espaçamento uniforme de 8 dp.
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         submenuToggles()
                         markerAction()
@@ -1824,32 +1848,21 @@ private fun TimerStatusPill(
 private fun RecordingQuickActionsRow(
     onMarkHighlight: () -> Unit
 ) {
-    Surface(
-        color = VidHudPill,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, VidCyan),
-        modifier = Modifier.clickable { onMarkHighlight() }
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.Flag,
-                contentDescription = "Marcar Corte",
-                tint = VidCyan,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = "Marcar Corte",
-                color = VidTextPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+    GlassStripChip(solid = false, accent = VidCyan, onClick = onMarkHighlight) {
+        Icon(
+            imageVector = Icons.Default.Flag,
+            contentDescription = "Marcar Corte",
+            tint = VidCyan,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = "Marcar Corte",
+            color = VidTextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -1914,7 +1927,11 @@ private fun RenderActiveSubmenus(
     onSelectAutoStop: (Int) -> Unit
 ) {
     // SUBMENU 1: VÍDEO & LENTE
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.VIDEO) {
+    AnimatedVisibility(
+        visible = openSubmenu == ActiveVideoSubmenu.VIDEO,
+        enter = videoSubmenuEnter,
+        exit = videoSubmenuExit
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1997,7 +2014,11 @@ private fun RenderActiveSubmenus(
     }
 
     // SUBMENU 2: ÁUDIO, GANHO E GATILHO DE PLAY
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.AUDIO) {
+    AnimatedVisibility(
+        visible = openSubmenu == ActiveVideoSubmenu.AUDIO,
+        enter = videoSubmenuEnter,
+        exit = videoSubmenuExit
+    ) {
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2075,7 +2096,11 @@ private fun RenderActiveSubmenus(
     }
 
     // SUBMENU 3: PALCO & VISUAL (Borda REC, Guias, Horizonte, Luz, Tela Palco)
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.STAGE) {
+    AnimatedVisibility(
+        visible = openSubmenu == ActiveVideoSubmenu.STAGE,
+        enter = videoSubmenuEnter,
+        exit = videoSubmenuExit
+    ) {
         val tallyLabel = when (tallyStyleMode) {
             0 -> "Borda REC"
             1 -> "Cantos REC"
@@ -2171,7 +2196,11 @@ private fun RenderActiveSubmenus(
     }
 
     // SUBMENU 4: TIMERS (CONTAGEM INÍCIO + AUTO-STOP COM PISCA DE FLASH)
-    AnimatedVisibility(visible = openSubmenu == ActiveVideoSubmenu.TIMERS) {
+    AnimatedVisibility(
+        visible = openSubmenu == ActiveVideoSubmenu.TIMERS,
+        enter = videoSubmenuEnter,
+        exit = videoSubmenuExit
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2409,6 +2438,7 @@ private fun ShutterRecordButton(
     isRecording: Boolean,
     onClick: () -> Unit
 ) {
+    val haptics = LocalHapticFeedback.current
     val innerSize by animateDpAsState(
         targetValue = if (isRecording) 26.dp else 54.dp,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
@@ -2419,43 +2449,81 @@ private fun ShutterRecordButton(
         animationSpec = tween(220),
         label = "rec_inner_corner"
     )
+    val ringColor by animateColorAsState(
+        targetValue = if (isRecording) VidRed else Color.White,
+        animationSpec = tween(260),
+        label = "rec_ring_color"
+    )
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressGlow by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(120),
+        label = "rec_press_glow"
+    )
+
+    // Anel luminoso: respira em espera; gira (varredura) + halo em expansão durante a gravação.
+    val ring = rememberInfiniteTransition(label = "rec_ring")
+    val sweepDeg by ring.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rec_ring_sweep"
+    )
+    val breath by ring.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "rec_ring_breath"
+    )
 
     Box(
         modifier = Modifier.size(88.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (isRecording) {
-            val halo = rememberInfiniteTransition(label = "rec_halo")
-            val haloProgress by halo.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1100),
-                    repeatMode = RepeatMode.Restart
-                ),
-                label = "rec_halo_progress"
-            )
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val base = 36.dp.toPx()
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val base = 36.dp.toPx()
+            if (isRecording) {
+                drawCircle(color = VidRed.copy(alpha = 0.18f), radius = base + 3.dp.toPx())
                 drawCircle(
-                    color = VidRed.copy(alpha = 0.18f),
-                    radius = base + 3.dp.toPx()
-                )
-                drawCircle(
-                    color = VidRed.copy(alpha = 0.6f * (1f - haloProgress)),
-                    radius = base + haloProgress * 6.dp.toPx(),
+                    color = VidRed.copy(alpha = 0.6f * (1f - breath)),
+                    radius = base + breath * 6.dp.toPx(),
                     style = Stroke(width = 3.dp.toPx())
                 )
+                rotate(degrees = sweepDeg) {
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(Color.Transparent, VidRed.copy(alpha = 0.95f), Color.Transparent)
+                        ),
+                        startAngle = 0f,
+                        sweepAngle = 300f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - base - 2.dp.toPx(), center.y - base - 2.dp.toPx()),
+                        size = Size((base + 2.dp.toPx()) * 2f, (base + 2.dp.toPx()) * 2f),
+                        style = Stroke(width = 2.5.dp.toPx())
+                    )
+                }
+            } else {
+                val idleGlow = 0.10f + 0.10f * kotlin.math.sin(breath * 6.2832f)
+                drawCircle(color = Color.White.copy(alpha = idleGlow + 0.25f * pressGlow), radius = base + 4.dp.toPx())
             }
         }
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .pressScale(interaction, 0.92f)
+                .pressScale(interaction, 0.88f)
                 .clip(CircleShape)
-                .border(4.dp, if (isRecording) VidRed else Color.White, CircleShape)
-                .clickable(interactionSource = interaction, indication = null) { onClick() }
+                .border(4.dp, ringColor, CircleShape)
+                .clickable(interactionSource = interaction, indication = null) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                }
                 .padding(6.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -3349,8 +3417,60 @@ private fun FocusReticle(center: Offset) {
 }
 
 /**
- * Abre/fecha um submenu. Fechado = pílula normal do HUD; aberto = botão sólido de alto contraste
- * "✕ Fechar …" (substitui o antigo "Fechar" translúcido).
+ * Etapa 5.2: chip "glass" da faixa flutuante — altura fixa de 36 dp, conteúdo centralizado na vertical,
+ * vidro escuro translúcido; aberto vira botão sólido de alto contraste. Cores animadas + toque com mola e háptico.
+ */
+@Composable
+private fun GlassStripChip(
+    solid: Boolean,
+    accent: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(
+        targetValue = if (solid) accent else Color(0x8C0B1218),
+        animationSpec = tween(200),
+        label = "glass_chip_fill"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (solid) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.18f),
+        animationSpec = tween(200),
+        label = "glass_chip_stroke"
+    )
+    val shape = stageShape(10.dp)
+    Row(
+        modifier = Modifier
+            .height(36.dp)
+            .pressScale(interaction, 0.94f)
+            .clip(shape)
+            .background(fill)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = if (solid) 0.10f else 0.08f), Color.Transparent)
+                )
+            )
+            .border(1.dp, stroke, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled || solid
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        content = content
+    )
+}
+
+/**
+ * Abre/fecha um submenu. Fechado = chip glass do HUD; aberto = botão sólido de alto contraste
+ * "✕ Fechar …". Altura fixa de 36 dp para alinhar com a faixa de sincronia.
  */
 @Composable
 private fun SubmenuTogglePill(
@@ -3360,44 +3480,31 @@ private fun SubmenuTogglePill(
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    if (open) {
-        val interaction = remember { MutableInteractionSource() }
-        Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(8.dp),
-            color = VidCyan,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
-            interactionSource = interaction,
-            modifier = Modifier.pressScale(interaction, 0.94f)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = closeLabel,
-                    color = Color.Black,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+    GlassStripChip(
+        solid = open,
+        accent = VidCyan,
+        enabled = enabled,
+        onClick = onClick
+    ) {
+        if (open) {
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = null,
+                tint = Color.Black,
+                modifier = Modifier.size(14.dp)
+            )
         }
-    } else {
-        HudTextPill(
-            text = label,
-            active = false,
-            activeColor = VidCyan,
-            enabled = enabled,
-            onClick = onClick
+        Text(
+            text = if (open) closeLabel else label,
+            color = when {
+                open -> Color.Black
+                !enabled -> VidTextSecondary.copy(alpha = 0.5f)
+                else -> VidTextPrimary
+            },
+            fontSize = 12.sp,
+            fontWeight = if (open) FontWeight.ExtraBold else FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -3424,33 +3531,19 @@ private fun SyncAudioStrip(
         )
         return
     }
-    val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
-        color = VidHudPill,
-        border = BorderStroke(1.dp, VidBorder),
-        interactionSource = interaction,
-        modifier = Modifier.pressScale(interaction, 0.96f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SyncSourceTag("IN", includeInput, VidGreen)
-            SyncSourceTag("VS", includeVs, VidCyan)
-            SyncSourceTag("CLK", includeClick, VidAmber)
-            val syncArmed = autoStartPlayback && (includeVs || includeClick)
-            Text(
-                text = if (syncArmed) "▶ SYNC" else "Manual",
-                color = if (syncArmed) VidGreen else VidTextSecondary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+    GlassStripChip(solid = false, accent = VidCyan, onClick = onClick) {
+        SyncSourceTag("IN", includeInput, VidGreen)
+        SyncSourceTag("VS", includeVs, VidCyan)
+        SyncSourceTag("CLK", includeClick, VidAmber)
+        val syncArmed = autoStartPlayback && (includeVs || includeClick)
+        Text(
+            text = if (syncArmed) "▶ SYNC" else "Manual",
+            color = if (syncArmed) VidGreen else VidTextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -3487,7 +3580,7 @@ private fun HudTextPill(
 ) {
     Surface(
         color = if (active) activeColor.copy(alpha = 0.22f) else VidHudPill,
-        shape = RoundedCornerShape(8.dp),
+        shape = stageShape(8.dp),
         border = BorderStroke(1.dp, if (active) activeColor else VidBorder),
         modifier = Modifier.clickable(enabled = enabled) { onClick() }
     ) {
@@ -3516,7 +3609,7 @@ private fun HudIconPill(
 ) {
     Surface(
         color = if (active) activeColor.copy(alpha = 0.22f) else VidHudPill,
-        shape = RoundedCornerShape(8.dp),
+        shape = stageShape(8.dp),
         border = BorderStroke(1.dp, if (active) activeColor else VidBorder),
         modifier = Modifier.clickable { onClick() }
     ) {

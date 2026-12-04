@@ -26,10 +26,6 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -80,7 +76,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,27 +111,18 @@ import kotlin.math.abs
 // PALETA DE CORES & TEMA COMPARTILHADO DO CONSOLE
 // ============================================================================
 
-internal val BgDark = Color(0xFF0A0F12)
-internal val CardDark = Color(0xFF121A1F)
-internal val CardElevated = Color(0xFF18232A)
-internal val AccentCyan = Color(0xFF00E5FF)
-internal val AccentGreen = Color(0xFF1DB954)
-internal val AccentAmber = Color(0xFFFFB300)
-internal val AccentRed = Color(0xFFFF453A)
-internal val TextPrimary = Color(0xFFF2F6F8)
-internal val TextSecondary = Color(0xFF8FA3B0)
-internal val BorderSubtle = Color(0xFF23323C)
-
-internal val StageColorScheme = darkColorScheme(
-    primary = AccentCyan,
-    secondary = AccentGreen,
-    background = BgDark,
-    surface = CardDark,
-    onPrimary = Color.Black,
-    onSecondary = Color.Black,
-    onBackground = TextPrimary,
-    onSurface = TextPrimary
-)
+// Etapa 5.2: as cores vêm da skin ativa (StageSkins.kt). Os nomes continuam os mesmos em todo o app;
+// ler a cor dentro de um Composable faz a tela recompor quando a skin muda.
+internal val BgDark: Color get() = StageSkinState.palette.bgDark
+internal val CardDark: Color get() = StageSkinState.palette.cardDark
+internal val CardElevated: Color get() = StageSkinState.palette.cardElevated
+internal val AccentCyan: Color get() = StageSkinState.palette.accentCyan
+internal val AccentGreen: Color get() = StageSkinState.palette.accentGreen
+internal val AccentAmber: Color get() = StageSkinState.palette.accentAmber
+internal val AccentRed: Color get() = StageSkinState.palette.accentRed
+internal val TextPrimary: Color get() = StageSkinState.palette.textPrimary
+internal val TextSecondary: Color get() = StageSkinState.palette.textSecondary
+internal val BorderSubtle: Color get() = StageSkinState.palette.borderSubtle
 
 // ============================================================================
 // HELPERS COMPARTILHADOS DE ROTEAMENTO, SPOTIFY, SIMILARIDADE E WAV
@@ -1731,29 +1717,6 @@ internal fun GravarTab(
     var draftNotes by remember { mutableStateOf("") }
     var draftLinkedSongId by remember { mutableStateOf<String?>(null) }
 
-    val pulseTransition = rememberInfiniteTransition(label = "tally_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "rec_alpha"
-    )
-
-    val normLevel = ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f)
-    val meterColor = when {
-        !inputEnabled || !isInStreamActive -> TextSecondary.copy(alpha = 0.3f)
-        inputLevelDb > -3f -> AccentRed
-        inputLevelDb > -12f -> AccentAmber
-        else -> AccentGreen
-    }
-
-    val hours = recElapsedSec / 3600
-    val mins = (recElapsedSec % 3600) / 60
-    val secs = recElapsedSec % 60
-    val studioClock = String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1778,218 +1741,24 @@ internal fun GravarTab(
     // Etapa 4 (UI): paisagem → gravador à esquerda e lista de gravações à direita.
     AdaptivePaneLayout(
         left = {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = CardDark,
-                border = BorderStroke(
-                    width = if (isRecording) 2.dp else 1.dp,
-                    color = if (isRecording) AccentRed else BorderSubtle
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .alpha(if (isRecording) pulseAlpha else 0.4f)
-                                    .clip(CircleShape)
-                                    .background(if (isRecording) AccentRed else TextSecondary)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isRecording) "NO AR • GRAVANDO" else "CABINE PRONTA",
-                                color = if (isRecording) AccentRed else AccentCyan,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        BadgePill(
-                            text = "${hwStatus.inputLabel} • ${if (recStereo) "ESTÉREO" else "MONO"}",
-                            color = if (isRecording) AccentRed else AccentGreen
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF080C0F))
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                            .padding(14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = studioClock,
-                            color = if (isRecording) AccentRed else TextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 34.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = if (inputEnabled && isInStreamActive) {
-                                    String.format(Locale.US, "%.1f dB", inputLevelDb)
-                                } else "ENTRADA OFF",
-                                color = meterColor,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(CardElevated)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(if (inputEnabled && isInStreamActive) normLevel else 0f)
-                                    .fillMaxHeight()
-                                    .background(meterColor)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(true to "Estéreo (L/R)", false to "Rascunho Mono").forEach { (st, label) ->
-                            val selected = recStereo == st
-                            Surface(
-                                onClick = { if (!isRecording) onToggleStereo(st) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (selected) AccentCyan else BorderSubtle),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) AccentCyan else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
-                            color = TextSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                onClick = { if (!isRecording) onToggleIncludeInput() },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (recIncludeInput) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (recIncludeInput) AccentCyan else BorderSubtle),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = if (recIncludeInput) "✓ Entrada" else "Entrada",
-                                    color = if (recIncludeInput) AccentCyan else TextSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
-
-                            Surface(
-                                onClick = { if (!isRecording) onToggleIncludeVs() },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (recIncludeVs) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (recIncludeVs) AccentGreen else BorderSubtle),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = if (recIncludeVs) "✓ VS" else "VS",
-                                    color = if (recIncludeVs) AccentGreen else TextSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
-
-                            Surface(
-                                onClick = { if (!isRecording) onToggleIncludeClick() },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (recIncludeClick) AccentAmber.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (recIncludeClick) AccentAmber else BorderSubtle),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = if (recIncludeClick) "✓ Click" else "Click",
-                                    color = if (recIncludeClick) AccentAmber else TextSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    val safeToggleRecord = rememberDebouncedAction(400L, onToggleRecord)
-                    Surface(
-                        onClick = safeToggleRecord,
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isRecording) AccentRed else AccentGreen,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .alpha(if (isRecording) pulseAlpha else 1f)
-                                    .clip(if (isRecording) RoundedCornerShape(3.dp) else CircleShape)
-                                    .background(Color.Black)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = if (isRecording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
-                                color = Color.Black,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
-                            )
-                        }
-                    }
-                }
-            }
+            // Etapa 5.2: cabine de estúdio retro (letreiro NO AR, visor digital, VU, chaves e transporte).
+            RecordingBoothCard(
+                inputLabel = hwStatus.inputLabel,
+                inputEnabled = inputEnabled,
+                isInStreamActive = isInStreamActive,
+                inputLevelDb = inputLevelDb,
+                isRecording = isRecording,
+                recElapsedSec = recElapsedSec,
+                recIncludeInput = recIncludeInput,
+                recIncludeVs = recIncludeVs,
+                recIncludeClick = recIncludeClick,
+                recStereo = recStereo,
+                onToggleIncludeInput = onToggleIncludeInput,
+                onToggleIncludeVs = onToggleIncludeVs,
+                onToggleIncludeClick = onToggleIncludeClick,
+                onToggleStereo = onToggleStereo,
+                onToggleRecord = onToggleRecord
+            )
         },
         right = {
             Text(
@@ -2378,7 +2147,7 @@ internal fun rememberDebouncedAction(cooldownMs: Long = 350L, onClick: () -> Uni
 @Composable
 internal fun ConsoleCard(content: @Composable ColumnScope.() -> Unit) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = stageShape(14.dp),
         color = CardDark,
         border = BorderStroke(1.dp, BorderSubtle),
         modifier = Modifier.fillMaxWidth()
@@ -2419,7 +2188,7 @@ internal fun SubmenuPill(
     )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
+        shape = stageShape(6.dp),
         color = bg,
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,
@@ -2569,7 +2338,7 @@ internal fun StageSectionToggle(
     )
     Surface(
         onClick = onToggle,
-        shape = RoundedCornerShape(10.dp),
+        shape = stageShape(10.dp),
         color = bg,
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,
@@ -2696,7 +2465,7 @@ internal fun RoutingSelectorRow(
                 val selected = selectedMode == mode
                 Surface(
                     onClick = { onSelectMode(mode) },
-                    shape = RoundedCornerShape(6.dp),
+                    shape = stageShape(6.dp),
                     color = when {
                         selected && mode == NativeAudioBridge.ROUTE_MUTE -> AccentRed
                         selected -> AccentCyan
@@ -2738,8 +2507,15 @@ internal fun MixerSliderRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = label, color = TextPrimary, fontSize = 13.sp)
-            Text(text = valueText, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(
+                text = label,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Text(text = valueText, color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
         }
         Slider(
             value = value,
@@ -2787,7 +2563,7 @@ internal fun SmallSquareButton(text: String, onClick: () -> Unit) {
     )
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
+        shape = stageShape(8.dp),
         color = CardElevated,
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,

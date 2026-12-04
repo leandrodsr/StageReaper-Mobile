@@ -23,12 +23,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,8 +43,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -81,6 +85,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -180,7 +185,8 @@ internal fun MixerTab(
         },
         right = {
             ConsoleCard {
-                var openInputSection by remember { mutableStateOf("presets") }
+                // Etapa 5.2: abas segmentadas com indicador deslizante (sempre uma seção aberta).
+                var openInputSection by remember { mutableIntStateOf(0) }
                 val activeDynamicsCount = listOf(hpfEnabled, gateEnabled, compEnabled, limiterEnabled).count { it }
 
                 Row(
@@ -210,145 +216,299 @@ internal fun MixerTab(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SubmenuPill(
-                        text = "Presets",
-                        active = openInputSection == "presets",
-                        activeColor = AccentGreen,
-                        showArrow = true,
-                        onClick = { openInputSection = if (openInputSection == "presets") "" else "presets" }
-                    )
-                    SubmenuPill(
-                        text = "Ganho & EQ",
-                        active = openInputSection == "eq",
-                        activeColor = AccentCyan,
-                        showArrow = true,
-                        onClick = { openInputSection = if (openInputSection == "eq") "" else "eq" }
-                    )
-                    SubmenuPill(
-                        text = "Dinâmica ($activeDynamicsCount/4)",
-                        active = openInputSection == "dynamics",
-                        activeColor = AccentAmber,
-                        showArrow = true,
-                        onClick = { openInputSection = if (openInputSection == "dynamics") "" else "dynamics" }
-                    )
-                }
+                MixerSegmentedTabs(
+                    labels = listOf("Presets", "Ganho & EQ", "Dinâmica $activeDynamicsCount/4"),
+                    accents = listOf(AccentGreen, AccentCyan, AccentAmber),
+                    selected = openInputSection,
+                    onSelect = { openInputSection = it }
+                )
 
-                StageSubmenuReveal(visible = openInputSection == "presets", topSpacing = 10.dp) {
-                    val presets = listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
-                    // FlowRow: os presets quebram de linha em vez de cortar "Bateria Kit" na borda direita.
-                    FlowRow(
+                Spacer(modifier = Modifier.height(10.dp))
+
+                AnimatedContent(
+                    targetState = openInputSection,
+                    transitionSpec = {
+                        val forward = targetState > initialState
+                        (fadeIn(tween(200)) + slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = 420f)) { w ->
+                            if (forward) w / 4 else -w / 4
+                        }) togetherWith (fadeOut(tween(120)) + slideOutHorizontally(tween(160)) { w ->
+                            if (forward) -w / 4 else w / 4
+                        }) using SizeTransform(clip = false)
+                    },
+                    label = "mixer_input_section"
+                ) { section ->
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        presets.forEach { p ->
-                            val selected = activePreset == p
-                            Surface(
-                                onClick = { onSelectPreset(p) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
-                            ) {
+                        when (section) {
+                            0 -> {
+                                // Grade simétrica 2 × 2 (colunas de largura igual)
+                                listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
+                                    .chunked(2)
+                                    .forEach { rowPresets ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowPresets.forEach { p ->
+                                                MixerPresetTile(
+                                                    name = p,
+                                                    selected = activePreset == p,
+                                                    onClick = { onSelectPreset(p) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                            }
+                            1 -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "GANHO & EQ DE 3 BANDAS",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            onChangeInputGain(0f)
+                                            onChangeEq(0f, 0f, 0f)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Zerar EQ", color = AccentGreen, fontSize = 12.sp)
+                                    }
+                                }
+                                MixerInsetPanel {
+                                    MixerSliderRow(
+                                        label = "Ganho (Trim)",
+                                        valueText = String.format(Locale.US, "%+.1f dB", inputGainDb),
+                                        value = inputGainDb,
+                                        range = -18f..18f,
+                                        accent = AccentCyan,
+                                        onValueChange = onChangeInputGain
+                                    )
+                                    HorizontalDivider(color = BorderSubtle)
+                                    MixerSliderRow(
+                                        label = "Grave (100 Hz)",
+                                        valueText = String.format(Locale.US, "%+.1f dB", eqLowDb),
+                                        value = eqLowDb,
+                                        range = -12f..12f,
+                                        accent = AccentCyan,
+                                        onValueChange = { onChangeEq(it, eqMidDb, eqHighDb) }
+                                    )
+                                    MixerSliderRow(
+                                        label = "Médio (1 kHz)",
+                                        valueText = String.format(Locale.US, "%+.1f dB", eqMidDb),
+                                        value = eqMidDb,
+                                        range = -12f..12f,
+                                        accent = AccentCyan,
+                                        onValueChange = { onChangeEq(eqLowDb, it, eqHighDb) }
+                                    )
+                                    MixerSliderRow(
+                                        label = "Agudo (8 kHz)",
+                                        valueText = String.format(Locale.US, "%+.1f dB", eqHighDb),
+                                        value = eqHighDb,
+                                        range = -12f..12f,
+                                        accent = AccentCyan,
+                                        onValueChange = { onChangeEq(eqLowDb, eqMidDb, it) }
+                                    )
+                                }
+                            }
+                            else -> {
                                 Text(
-                                    text = p,
-                                    color = if (selected) AccentGreen else TextPrimary,
+                                    "DINÂMICA & PROTEÇÃO DA GRAVAÇÃO",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    maxLines = 1
                                 )
+                                MixerInsetPanel {
+                                    DynamicsToggleRow(
+                                        title = "Corte de Grave (HPF 60 Hz)",
+                                        subtitle = "Remove ronco de palco e vibração de pedestal",
+                                        checked = hpfEnabled,
+                                        onCheckedChange = { onChangeDynamics(it, gateEnabled, compEnabled, limiterEnabled) }
+                                    )
+                                    HorizontalDivider(color = BorderSubtle)
+                                    DynamicsToggleRow(
+                                        title = "Noise Gate (-50 dB)",
+                                        subtitle = "Silencia chiado de fundo nas pausas",
+                                        checked = gateEnabled,
+                                        onCheckedChange = { onChangeDynamics(hpfEnabled, it, compEnabled, limiterEnabled) }
+                                    )
+                                    HorizontalDivider(color = BorderSubtle)
+                                    DynamicsToggleRow(
+                                        title = "Compressor (3.0:1)",
+                                        subtitle = "Equilibra picos de caixa e ataque na gravação",
+                                        checked = compEnabled,
+                                        onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, it, limiterEnabled) }
+                                    )
+                                    HorizontalDivider(color = BorderSubtle)
+                                    DynamicsToggleRow(
+                                        title = "Limiter de Proteção (-1.5 dB)",
+                                        subtitle = "Evita distorção digital (clipping) no arquivo WAV",
+                                        checked = limiterEnabled,
+                                        onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, it) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+    )
+}
 
-                StageSubmenuReveal(visible = openInputSection == "eq", topSpacing = 10.dp) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("GANHO & EQ DE 3 BANDAS", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        TextButton(
-                            onClick = {
-                                onChangeInputGain(0f)
-                                onChangeEq(0f, 0f, 0f)
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text("Zerar EQ", color = AccentGreen, fontSize = 12.sp)
-                        }
-                    }
+// ============================================================================
+// ETAPA 5.2: ABAS SEGMENTADAS, GRADE DE PRESETS E PAINÉIS NIVELADOS DO MIXER
+// ============================================================================
 
-                    MixerSliderRow(
-                        label = "Ganho (Trim)",
-                        valueText = String.format(Locale.US, "%+.1f dB", inputGainDb),
-                        value = inputGainDb,
-                        range = -18f..18f,
-                        accent = AccentCyan,
-                        onValueChange = onChangeInputGain
-                    )
-                    MixerSliderRow(
-                        label = "Grave (100 Hz)",
-                        valueText = String.format(Locale.US, "%+.1f dB", eqLowDb),
-                        value = eqLowDb,
-                        range = -12f..12f,
-                        accent = AccentCyan,
-                        onValueChange = { onChangeEq(it, eqMidDb, eqHighDb) }
-                    )
-                    MixerSliderRow(
-                        label = "Médio (1 kHz)",
-                        valueText = String.format(Locale.US, "%+.1f dB", eqMidDb),
-                        value = eqMidDb,
-                        range = -12f..12f,
-                        accent = AccentCyan,
-                        onValueChange = { onChangeEq(eqLowDb, it, eqHighDb) }
-                    )
-                    MixerSliderRow(
-                        label = "Agudo (8 kHz)",
-                        valueText = String.format(Locale.US, "%+.1f dB", eqHighDb),
-                        value = eqHighDb,
-                        range = -12f..12f,
-                        accent = AccentCyan,
-                        onValueChange = { onChangeEq(eqLowDb, eqMidDb, it) }
-                    )
-                }
-
-                StageSubmenuReveal(visible = openInputSection == "dynamics", topSpacing = 10.dp) {
-                    Text("DINÂMICA & PROTEÇÃO DA GRAVAÇÃO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-
-                    DynamicsToggleRow(
-                        title = "Corte de Grave (HPF 60 Hz)",
-                        subtitle = "Remove ronco de palco e vibração de pedestal",
-                        checked = hpfEnabled,
-                        onCheckedChange = { onChangeDynamics(it, gateEnabled, compEnabled, limiterEnabled) }
-                    )
-                    DynamicsToggleRow(
-                        title = "Noise Gate (-50 dB)",
-                        subtitle = "Silencia chiado de fundo nas pausas",
-                        checked = gateEnabled,
-                        onCheckedChange = { onChangeDynamics(hpfEnabled, it, compEnabled, limiterEnabled) }
-                    )
-                    DynamicsToggleRow(
-                        title = "Compressor (3.0:1)",
-                        subtitle = "Equilibra picos de caixa e ataque na gravação",
-                        checked = compEnabled,
-                        onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, it, limiterEnabled) }
-                    )
-                    DynamicsToggleRow(
-                        title = "Limiter de Proteção (-1.5 dB)",
-                        subtitle = "Evita distorção digital (clipping) no arquivo WAV",
-                        checked = limiterEnabled,
-                        onCheckedChange = { onChangeDynamics(hpfEnabled, gateEnabled, compEnabled, it) }
+/** Barra de abas segmentada com indicador que desliza (mola) e muda de cor conforme a aba. */
+@Composable
+private fun MixerSegmentedTabs(
+    labels: List<String>,
+    accents: List<Color>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    val accent by animateColorAsState(
+        targetValue = accents.getOrElse(selected) { AccentCyan },
+        animationSpec = tween(220),
+        label = "mixer_tab_accent"
+    )
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(stageShape(10.dp))
+            .background(CardElevated)
+            .border(1.dp, BorderSubtle, stageShape(10.dp))
+    ) {
+        val segmentWidth = maxWidth / labels.size
+        val indicatorX by animateDpAsState(
+            targetValue = segmentWidth * selected,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
+            label = "mixer_tab_indicator"
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorX)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .padding(3.dp)
+                .clip(stageShape(8.dp))
+                .background(accent.copy(alpha = 0.22f))
+                .border(1.dp, accent, stageShape(8.dp))
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            labels.forEachIndexed { idx, label ->
+                val isSelected = idx == selected
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) accents.getOrElse(idx) { AccentCyan } else TextPrimary,
+                    animationSpec = tween(200),
+                    label = "mixer_tab_text"
+                )
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pressScale(interaction, 0.95f)
+                        .clickable(interactionSource = interaction, indication = null) { onSelect(idx) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = textColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
             }
         }
+    }
+}
+
+/** Preset da grade 2 × 2: largura igual, LED de ativo, cor e escala animadas. */
+@Composable
+private fun MixerPresetTile(
+    name: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+        animationSpec = tween(200),
+        label = "preset_bg"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (selected) AccentGreen else BorderSubtle,
+        animationSpec = tween(200),
+        label = "preset_border"
+    )
+    Surface(
+        onClick = onClick,
+        shape = stageShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, stroke),
+        interactionSource = interaction,
+        modifier = modifier
+            .height(48.dp)
+            .pressScale(interaction, 0.95f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) AccentGreen else BorderSubtle)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = name,
+                color = if (selected) AccentGreen else TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Painel interno rebaixado que nivela sliders/chaves do Ganho & EQ e da Dinâmica. */
+@Composable
+private fun MixerInsetPanel(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(stageShape(12.dp))
+            .background(BgDark.copy(alpha = 0.7f))
+            .border(1.dp, BorderSubtle, stageShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        content = content
     )
 }
 
