@@ -66,12 +66,14 @@
 ## CRONOGRAMA DE PRODUÇÃO
 
 ### Etapa 7.1 — Portão alphaTab, Visor & Sincronia com o VS
-- [ ] **7.1.0 Portão de Validação:** Atualizar o toolchain exigido pelo alphaTab (Kotlin 2.1, AGP 8.9, Gradle 8.13, compileSdk 35, plugin Compose do Kotlin), adicionar `net.alphatab:alphaTab`, `abiFilters("arm64-v8a")` e ícone WebP; build verde no CI com relatório de tamanho do APK.
-- [ ] **7.1.1 Arquitetura & Dados:** `ScoreModels.kt` + `ScoreStorage.kt` (`filesDir/studio/<songId>/`, `score.meta.json`), integração somente-leitura com o Setlist (`songId`, VS vinculado, `.beatmap`) e inclusão no Backup `.ZIP`.
-- [ ] **7.1.2 Importação:** `.gp3/.gp4/.gp5/.gpx/.gp` e `.musicxml/.mxl/.xml` via alphaTab, com validação e mensagem de erro amigável.
-- [ ] **7.1.3 Sincronia:** `ScoreSync.kt` — sync points por compasso gerados do `.beatmap` v5, deslocamento de compassos ajustável e cursor alimentado pelo `playhead` do motor (descontada a latência de saída) a cada quadro de tela.
-- [ ] **7.1.4 UI Visor (`StageScoreScreen.kt`):** 7ª aba `Estúdio` (índice 6, barra inferior com 7 itens em retrato e paisagem), visor alphaTab com cores do tema escuro, seletor de faixa estilo Songsterr, transporte do VS (Play/Pause, seek por toque na partitura) e chave `SYNTH | VS | MISTO` (VS ativo; SYNTH/MISTO liberados na 7.2).
+- [x] **7.1.0 Portão de Validação:** Atualizar o toolchain exigido pelo alphaTab (Kotlin 2.1, AGP 8.9, Gradle 8.13, compileSdk 35, plugin Compose do Kotlin), adicionar `net.alphatab:alphaTab`, `abiFilters("arm64-v8a")` e ícone WebP; build verde no CI com relatório de tamanho do APK.
+- [x] **7.1.1 Arquitetura & Dados:** `ScoreModels.kt` + `ScoreStorage.kt` (`filesDir/studio/<songId>/`, `score.meta.json`), integração somente-leitura com o Setlist (`songId`, VS vinculado, `.beatmap`) e inclusão no Backup `.ZIP`.
+- [x] **7.1.2 Importação:** `.gp3/.gp4/.gp5/.gpx/.gp` e `.musicxml/.mxl/.xml` via alphaTab, com validação e mensagem de erro amigável.
+- [x] **7.1.3 Sincronia:** `ScoreSync.kt` — sync points por compasso gerados do `.beatmap` v5, deslocamento de compassos ajustável e cursor alimentado pelo `playhead` do motor (descontada a latência de saída) a cada quadro de tela.
+- [x] **7.1.4 UI Visor (`StageScoreScreen.kt`):** 7ª aba `Estúdio` (índice 6, barra inferior com 7 itens em retrato e paisagem), visor alphaTab com cores do tema escuro, seletor de faixa estilo Songsterr, transporte do VS (Play/Pause, seek por toque na partitura) e chave `SYNTH | VS | MISTO` (VS ativo; SYNTH/MISTO liberados na 7.2).
 - [ ] **7.1.5 Build CI & Checkpoint:** Build verde na `main` e checkboxes marcados.
+
+> **Portão alphaTab (04/12/2026):** aprovado no CI — alphaTab 1.6.3 compila com o toolchain novo; APK só com `arm64-v8a`; artefato comprimido de 19,9 MB → 22,4 MB (+ alphaTab e alphaSkia, compensados pela remoção de 3 ABIs e do PNG). Validação visual no S25 pendente com o APK desta etapa.
 
 ### Etapa 7.2 — Motor de Áudio do Estúdio
 - [ ] **7.2.1 Synth C++:** `StudioSynth.h/.cpp` com `tsf.h`, SONiVOX embutido, `.sf2` externo, lista imutável de eventos MIDI (gerada do alphaTab) lida só pelo callback, agenda sample-accurate no tempo do VS (mapa do `.beatmap`).

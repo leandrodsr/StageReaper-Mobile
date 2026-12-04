@@ -1918,12 +1918,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             ?: activeBand?.defaultTimeSigNum
             ?: 4
 
-        val resolvedDen = when {
-            songManualDen != null -> songManualDen
-            trustedThreePass != null && trustedThreePass.timeSigDenominator in listOf(4, 8) -> trustedThreePass.timeSigDenominator
-            savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigDen in listOf(4, 8) -> vsTrack.detectedTimeSigDen
-            else -> activeBand?.defaultTimeSigDen ?: 4
-        }
+        val resolvedDen = songManualDen
+            ?: trustedThreePass?.timeSigDenominator?.takeIf { it == 4 || it == 8 }
+            ?: vsTrack?.detectedTimeSigDen?.takeIf { savedTrackTempoTrusted && (it == 4 || it == 8) }
+            ?: activeBand?.defaultTimeSigDen
+            ?: 4
 
         // Carregar/importar/trocar VS: clique sempre em semínima (1x). A subdivisão detectada no mapa
         // (colcheia/semicolcheia do dedilhado) é só informativa e nunca é aplicada automaticamente.

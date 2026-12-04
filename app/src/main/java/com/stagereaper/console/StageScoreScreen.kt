@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -401,6 +402,8 @@ private fun AlphaTabScoreView(
 ) {
     var container by remember { mutableStateOf<TouchStampFrameLayout?>(null) }
     var atView by remember { mutableStateOf<AlphaTabView?>(null) }
+    // Conta os "player pronto" do alphaTab: o espelho do Play é reaplicado quando a partitura termina de carregar
+    var playerReadyCount by remember { mutableIntStateOf(0) }
     val bgColor = BgDark.toArgb()
     val cursorColor = AccentGreen
 
@@ -438,6 +441,7 @@ private fun AlphaTabScoreView(
                 view.barCursorFillColor = android.graphics.Color.argb(36, 46, 204, 113)
                 view.selectionFillColor = android.graphics.Color.argb(40, 46, 204, 113)
                 frame.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                view.api.playerReady.on { playerReadyCount++ }
                 container = frame
                 atView = view
             }
@@ -461,7 +465,7 @@ private fun AlphaTabScoreView(
     }
 
     // Espelha Play/Pause do motor (cursor animado entre as batidas enquanto toca)
-    LaunchedEffect(atView, isVsPlaying, score, trackIndex) {
+    LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount) {
         val view = atView ?: return@LaunchedEffect
         runCatching { if (isVsPlaying) view.api.play() else view.api.pause() }
     }
