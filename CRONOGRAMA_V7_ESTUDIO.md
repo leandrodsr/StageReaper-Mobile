@@ -46,7 +46,7 @@
 - **Conversor Offline MP3/WAV → MIDI:** leitura em blocos do `vs_cache/<id>.pcm`, HPSS em C++, detector de bateria (3 bandas já existentes), `Basic Pitch` (<17 mil parâmetros) e quantização na grade do `.beatmap`. Expectativa: rascunho editável (baixo e bateria mais confiáveis que guitarras distorcidas em mixagem).
 
 ### O que FICA DE FORA
-- **Modelos pesados de Stems (ex.: Demucs FP32 de ~300 MB):** aquece o aparelho e drena bateria. HPSS não separa instrumentos — apenas harmônico × percussivo.
+- **Modelos de stems embutidos no APK:** o separador neural (HTDemucs) é opcional e baixado sob demanda do Release (~60 MB cada pacote); nada de modelo pesado dentro do APK ou do Git.
 - **Scraping de HTML de sites de tabs/cifras:** frágil e contrário aos termos de uso desses sites.
 - **`studio_pack.bin`:** desnecessário (ver decisão 6).
 - **Player próprio do alphaTab (AudioTrack):** criaria um segundo relógio de áudio.
@@ -92,18 +92,41 @@
 - [x] **7.3.5 Importações:** `.mid` → partitura (quantização em semicolcheia, guitarra/baixo com resolvedor de braço por programação dinâmica, bateria no canal 10), ChordPro/TXT → aba "Cifra" com transposição; navegador interno com busca automática (música + banda do Setlist), interceptação de downloads `.gp/.mid/.musicxml` e captura do texto selecionado como cifra.
 - [x] **7.3.6 Build CI & Checkpoint:** Build verde na `main` (run 47384775734, sem avisos Kotlin/C++).
 
-### Etapa 7.4 — Conversor Offline MP3/WAV → MIDI, Partitura & Cifras (revisada após bancada de 04/12/2026)
+### Etapa 7.4 — Conversor Offline MP3/WAV → MIDI, Partitura & Cifras (concluída em 04/12/2026)
 > Bancada com o VS real "Creatures of the Night" (Kiss) e o `.gp3` da mesma música:
 > - **Mid/Side:** 99,5% da energia abaixo de 100 Hz está no Mid (bumbo/baixo) e 92,6% entre 100–250 Hz; o Side carrega 26–31% das médias/agudas (guitarras dobradas e pratos), mas **não** deixou os acordes mais nítidos (entropia do cromagrama 3,02 bits no Side × 3,04 no Mid × 3,03 no canal L) e o baixo no Mid ficou só 1,4 ponto mais estável. Conclusão: M/S entra como **roteamento barato** (Mid grave → baixo/bumbo; Side → pista de guitarras), não como ganho principal de precisão.
 > - **Resolvedor de braço:** a primeira função de custo empatava com a escolha ingênua; com penalidade de corda pulada, preferência por formas móveis e "mesma forma de mão" entre acordes, o DP reproduz exatamente o riff do `.gp3` (E8/A10/D10 → E10/A12/D12), enquanto a escolha ingênua dá formas abertas com corda pulada. Já está no app (importação `.mid`).
 > - **Andamento:** a gravação está estável em ~121,4 BPM e o `.gp3` diz 126 BPM — quantizar pela grade do arquivo erraria ~9 s no fim da música; a grade tem de vir do `.beatmap` v5.
-- [ ] **7.4.1 Leitura em Blocos + Mid/Side + Bandas (C++):** `vs_cache/<id>.pcm` em blocos; Mid grave → baixo/bumbo, Side → pista de guitarras; HPSS para o percussivo.
-- [ ] **7.4.2 Importação Direta de Stems (prioritária, 0 MB):** WAV/MP3 por instrumento (ex.: faixas do Suno/DAW) alinhados ao VS; cada stem vira uma faixa da partitura.
-- [ ] **7.4.3 Bateria & Acordes:** transientes de bumbo/caixa/pratos para o Canal 10 GM; cifras por compasso (cromagrama) na grade do `.beatmap`.
-- [ ] **7.4.4 Basic Pitch por stem/banda:** ONNX Runtime (arm64 ~14 MB no APK) ou porte da CNN (<17 mil parâmetros) para C++, decidido por teste no S25.
-- [ ] **7.4.5 Quantização no `.beatmap` v5 + Resolvedor de Braço:** onsets → subdivisão da batida real (interpolada), mesma montagem de partitura do importador `.mid`.
-- [ ] **7.4.6 Separador Neural Opcional (download sob demanda):** HTDemucs 4/6 stems quantizado (int8 ≈ 83 MB; não há versão de ~35 MB com qualidade), baixado uma vez de um *Release* do GitHub para `filesDir` com verificação SHA-256, 100% offline depois; 0 MB no repositório. Depende de aprovação do custo (+~14 MB de runtime no APK e minutos de processamento por música).
-- [ ] **7.4.7 Build CI & Checkpoint.**
+- [x] **7.4.1 Leitura em Blocos + Mid/Side + Bandas (C++):** `StudioTranscribe.h/.cpp` lê o `vs_cache/<id>.pcm` em blocos de 1 MB, gera Centro (L+R) e Lados (L−R) a 22,05 kHz por reamostragem polifásica (Kaiser, −94% do Nyquist) e faz HPSS por mediana para a bateria. Roteamento medido: Centro → baixo/bumbo/caixa/acordes; guitarra = máximo das ativações Centro+Lados (+0,4 ponto; filtrar pelo Lado piorou e foi descartado).
+- [x] **7.4.2 Importação Direta de Stems (prioritária, 0 MB):** WAV/MP3 por instrumento (vários de uma vez), papel sugerido pelo nome do arquivo (drums/bass/vocals/guitar/keys…), alinhamento automático ao VS por correlação cruzada de envelopes (precisão ±2 ms na bancada; só corrige com confiança) e cada stem vira uma faixa da partitura.
+- [x] **7.4.3 Bateria & Acordes:** bumbo/caixa por classificação conjunta de bandas (35–130 Hz, 170 Hz–1 kHz, 1,8–5 kHz), chimbal/prato por 6–10 kHz com cauda, período refratário e latência por peça (medida no stem real) → Canal 10 GM (36/38/42/49). Cifras por batida do `.beatmap` a partir das ativações do Basic Pitch (cromagrama com peso no grave + Viterbi), qualidade 5/maior/menor por trecho; nomes de acorde na partitura + `cifra.txt` (aba "Cifra", com transposição).
+- [x] **7.4.4 Basic Pitch por stem/banda:** ONNX Runtime 1.22 (arm64, `libonnxruntime.so` 18,2 MB no APK) com o `nmp.onnx` oficial (230 KB) baixado no build de um commit fixo e conferido por SHA-256 (0 bytes no Git). Pós-processamento portado para C++ (idêntico ao `note_creation.py`, 17× mais rápido) com nota mínima adaptada ao andamento e re-articulação por ataques nos stems isolados.
+- [x] **7.4.5 Quantização no `.beatmap` v5 + Resolvedor de Braço:** tempo real → semínimas pela grade interpolada do `.beatmap` → semicolcheia → mesma montagem do importador `.mid` (resolvedor de braço por programação dinâmica). Anacruse vira deslocamento de compassos negativo; a partitura abre no modo MISTO (synth + VS) para conferência de ouvido.
+- [x] **7.4.6 Separador Neural Opcional (download sob demanda):** workflow "Modelos do Estúdio" exporta o HTDemucs v4 com STFT/iSTFT fora da rede (fork MIT de sevagh/demucs.onnx) e publica no Release `models-v1`. O app baixa uma vez para `filesDir/studio_models/` (retomada + SHA-256 fixado no código; Token do GitHub do atualizador para o repositório privado), roda 100% offline, e o músico mantém um, os dois ou apaga. STFT/iSTFT, janelas de 7,8 s com 25% de sobreposição e soma triangular em C++ (`DemucsJob`), saídas da rede escritas direto em buffers nativos (sem cópia no heap Java).
+- [x] **7.4.7 Build CI & Checkpoint:** build verde na `main` sem avisos Kotlin/C++ (ver resumo no fim desta etapa).
+
+#### Bancada da Etapa 7.4 (04/12/2026 — VS "Creatures of the Night" + `.gp3`, mesma cadeia C++ do app)
+| Teste | Resultado |
+|---|---|
+| Pós-processamento Basic Pitch C++ × Python oficial | 100% dos inícios iguais (±1 ms); 0,04 s × 0,68 s |
+| Basic Pitch, 4 min de áudio | 2,8–3,1 s (2 threads x86) |
+| Stem limpo (guitarra do `.gp3` sintetizada na grade do `.beatmap`) | F1 **0,97** (altura e semicolcheia exatas); 0,87 com a nota mínima padrão de 11 quadros |
+| VS completo → guitarra (raiz por semicolcheia, classe de altura) | F1 0,32 (voz/solo/baixo vazam; palhetada abafada vira nota longa) |
+| Stem de guitarra do Estúdio HD | F1 0,36 → **0,40** com re-articulação por ataques; trechos em que o `.gp3` bate com a gravação: 0,52–0,62 |
+| Cifras (raiz por batida) | 55% → **68%** com Viterbi (VS); 69% com guitarra+piano+baixo do HD |
+| Bateria: stem sintético na grade real | caixa 1,00 · chimbal 0,98 · bumbo 0,82 (na mixagem a caixa cai para ~0,5) |
+| Bateria: stem real do HD | 95% das caixas e 82% dos bumbos a < 31 ms da semicolcheia |
+| STFT/iSTFT C++ × `torch.stft` | erro relativo 1,6e-7 |
+| Pacote Rápido (`htdemucs`, INT8 no transformer + FP16) | **60,8 MB** (FP32 174 MB); paridade PyTorch × ONNX FP32 53,1 dB; SDR MUSDB igual ao FP32 (bateria 7,6 · baixo 10,7 · voz 11,1 · outros 4,6 dB) |
+| Pacote Estúdio HD (`htdemucs_6s`, FP16) | **59,8 MB** (FP32 115 MB); paridade 39,3 dB; SDR igual ao FP32 |
+| Separação de 4 min (42 janelas de 7,8 s) | 135 s em 2 threads x86 (3,2 s/janela), pico 2,8 GB; no runner do CI 6,8–6,9 s/janela (4 threads) |
+
+> **Tamanhos reais × estimativa:** os dois pacotes ficaram em ~60 MB (e não 83/160 MB): o HTDemucs 6s tem menos parâmetros que o de 4 fontes, e os pesos guardados em FP16/INT8 são dobrados para FP32 ao abrir a sessão — a qualidade medida é a do modelo original. Os dois rodam na mesma velocidade; a diferença entre eles é guitarra e teclado isolados no HD.
+>
+> **Leitura honesta da precisão:** com stem limpo o caminho notas → grade → TAB é praticamente exato; o gargalo é o áudio. Mixagem completa = rascunho (baixo, bateria e cifras primeiro); stems do Suno/DAW ou do Estúdio HD = melhor resultado. O `.gp3` de referência diverge da gravação em intro, ponte e solo, o que rebaixa o F1 global.
+
+#### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
+Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
 
 ### Etapa 7.5 — Auditoria Final, Manual v7.0 & Fechamento
 - [ ] **7.5.1 Varredura & Estresse:** troca `Palco` ↔ `Estúdio`, memória, rotação, restauração de backup `.ZIP`.

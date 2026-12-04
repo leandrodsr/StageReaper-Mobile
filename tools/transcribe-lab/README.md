@@ -32,3 +32,6 @@ BP_MODEL=/caminho/nmp.onnx python3 -I seu_script.py   # usa txlib.py e bp.py
 * **Demucs (STFT/iSTFT C++ × semântica do `torch.stft`):** erro relativo 1,6e-7; janela deslizante com
   "modelo identidade": 41,5 dB (ramo espectral, limitado pelo bin de Nyquist descartado pelo próprio Demucs) e
   85 dB (ramo temporal, limite dos 16 bits).
+* **Separador neural (Release `models-v1`, mesma cadeia C++):** Rápido 60,8 MB e Estúdio HD 59,8 MB, SDR no
+  MUSDB igual ao FP32; 4 min de música = 42 janelas, 135 s em 2 threads x86. Stem de guitarra do HD: F1 0,36 →
+  0,40 com re-articulação por ataques (`onsetTimes`); bateria real: 95% das caixas a < 31 ms da semicolcheia.
