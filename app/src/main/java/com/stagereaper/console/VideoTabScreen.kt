@@ -864,14 +864,6 @@ fun VideoTabScreen(
         if (estimatedRateMbPerMin > 0.1f) (freeMb / estimatedRateMbPerMin).toInt().coerceAtLeast(0) else 0
     }
 
-    val activeAudioSummary = remember(includeInput, includeVs, includeClick) {
-        buildList {
-            if (includeInput) add("IN")
-            if (includeVs) add("VS")
-            if (includeClick) add("CLK")
-        }.joinToString("+").ifEmpty { "IN" }
-    }
-
     val timerBadgeSummary = remember(countdownSeconds, autoStopMinutes) {
         val parts = mutableListOf<String>()
         if (countdownSeconds > 0) parts.add("${countdownSeconds}s")
