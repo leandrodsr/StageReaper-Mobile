@@ -1,11 +1,14 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.stagereaper.console"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.stagereaper.console"
@@ -13,6 +16,11 @@ android {
         targetSdk = 34
         versionCode = 6
         versionName = "6.0"
+
+        // v7.0: todos os aparelhos-alvo (Galaxy S25 e afins) são 64-bit
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
 
         externalNativeBuild {
             cmake {
@@ -55,9 +63,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 
     buildFeatures {
         compose = true
@@ -65,8 +70,10 @@ android {
         buildConfig = true
     }
 
-    composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.8"
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
     }
 
     externalNativeBuild {
@@ -81,6 +88,17 @@ android {
         getByName("main") {
             assets.srcDir(layout.buildDirectory.dir("generated/manual-assets"))
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        // A API Kotlin do alphaTab é marcada com estes opt-ins (transpilada do TypeScript)
+        optIn.addAll(
+            "kotlin.ExperimentalUnsignedTypes",
+            "kotlin.contracts.ExperimentalContracts"
+        )
     }
 }
 
@@ -104,6 +122,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.media:media:1.7.0")
     implementation("com.google.oboe:oboe:1.8.1")
+
+    // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
+    implementation("net.alphatab:alphaTab:1.6.3")
 
     // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
     val cameraxVersion = "1.3.4"

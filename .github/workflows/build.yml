@@ -20,17 +20,31 @@ jobs:
       - name: Install Android NDK and CMake
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
 
       - name: Generate Gradle Wrapper & Build Debug APK
         run: |
-          gradle wrapper --gradle-version 8.5
+          gradle wrapper --gradle-version 8.13
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --warning-mode=summary
 
       - name: Verify offline manual inside APK
         run: |
           unzip -l app/build/outputs/apk/debug/app-debug.apk | grep "assets/MANUAL_STAGEREAPER.md"
+
+      - name: APK size report (v7.0 gate)
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          echo "## APK StageReaper" >> $GITHUB_STEP_SUMMARY
+          echo "Tamanho total: $(du -h $APK | cut -f1) ($(stat -c%s $APK) bytes)" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          unzip -l $APK | grep -E "lib/|\.dex$|assets/" | sort -k1 -n -r | head -40 >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          unzip -l $APK | grep -E "lib/|\.dex$" | sort -k1 -n -r | head -40
+          du -h $APK
+          # Só arm64-v8a: qualquer outra ABI no APK é erro
+          if unzip -l $APK | grep -E "lib/(armeabi-v7a|x86|x86_64)/" ; then echo "ABI inesperada no APK"; exit 1; fi
+          unzip -l $APK | grep "lib/arm64-v8a/libstagereaper_audio.so"
 
       - name: Upload StageReaper APK
         uses: actions/upload-artifact@v4
