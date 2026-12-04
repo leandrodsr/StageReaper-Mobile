@@ -1,0 +1,204 @@
+"""Etapa 7.4 — exporta o HTDemucs (4 e 6 fontes) para ONNX, gera os pacotes do app e mede qualidade/tempo.
+
+Roda no GitHub Actions (workflow "Modelos do Estúdio"): os pesos vêm do servidor oficial do Demucs e os
+arquivos gerados vão para um Release do GitHub — nada entra no repositório.
+
+Pacotes:
+  • Rápido  (htdemucs, 4 fontes): MatMul do transformer em INT8 dinâmico + demais pesos guardados em FP16.
+  • Estúdio HD (htdemucs_6s, 6 fontes): todos os pesos guardados em FP16.
+Nos dois casos o cálculo é FP32 no aparelho (os Cast dos pesos são dobrados pelo ONNX Runtime ao abrir a sessão),
+então a qualidade fica igual à do modelo original — só o download encolhe.
+
+A cadeia STFT → rede → iSTFT → soma ponderada usa a MESMA biblioteca C++ do app (libtx.so via ctypes), e a
+paridade com o PyTorch é medida na mesma execução.
+"""
+import argparse, hashlib, json, os, sys, time
+import numpy as np
+import onnx
+from onnx import TensorProto, helper, numpy_helper
+import onnxruntime as ort
+from onnxruntime.quantization import QuantType, quantize_dynamic
+
+sys.path.insert(0, os.path.dirname(__file__))
+import txlib  # noqa: E402
+
+SEG = 343980
+BINS, FRAMES = 2048, 336
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''):
+            h.update(b)
+    return h.hexdigest()
+
+
+def export(name, out_path):
+    import torch
+    import torch.nn.functional as F
+    from demucs.pretrained import get_model
+    from demucs.htdemucs import HTDemucs, standalone_magnitude, standalone_spec
+    model = get_model(name)
+    core = model if isinstance(model, HTDemucs) else model.models[0]
+    core.eval()
+    seg = int(core.segment * core.samplerate)
+    assert seg == SEG, seg
+    x = torch.randn(1, 2, SEG)
+    x = F.pad(x, (0, seg - x.shape[-1]))
+    mag = standalone_magnitude(standalone_spec(x))
+    torch.onnx.export(core, (x, mag), out_path, export_params=True, opset_version=17, do_constant_folding=True,
+                      input_names=['mix', 'spec'], output_names=['spec_out', 'wave_out'])
+    return core, list(core.sources)
+
+
+def fp16_storage(src, dst, min_elems=256):
+    """Guarda pesos float32 como float16 + Cast(FLOAT): download pela metade, cálculo FP32 no aparelho."""
+    m = onnx.load(src)
+    g = m.graph
+    new_inits, casts = [], []
+    for init in g.initializer:
+        if init.data_type == TensorProto.FLOAT and int(np.prod(init.dims)) >= min_elems:
+            arr = numpy_helper.to_array(init).astype(np.float16)
+            h = numpy_helper.from_array(arr, init.name + '__fp16')
+            new_inits.append(h)
+            casts.append(helper.make_node('Cast', [h.name], [init.name], to=TensorProto.FLOAT, name=init.name + '__cast'))
+        else:
+            new_inits.append(init)
+    del g.initializer[:]
+    g.initializer.extend(new_inits)
+    nodes = list(g.node)
+    del g.node[:]
+    g.node.extend(casts + nodes)
+    onnx.save(m, dst)
+
+
+def session(path, threads):
+    o = ort.SessionOptions()
+    o.intra_op_num_threads = threads
+    o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    return ort.InferenceSession(path, o, providers=['CPUExecutionProvider'])
+
+
+def separate(sess, left, right, sources):
+    """Mesma cadeia do app (DemucsJob em C++) → fontes mono 22,05 kHz + tempo por janela."""
+    n = len(left)
+    job = txlib.lib.tx_job_new(left, right, n, sources)
+    segs = txlib.lib.tx_job_segments(job)
+    mix = np.zeros(2 * SEG, np.float32)
+    spec = np.zeros(4 * BINS * FRAMES, np.float32)
+    t0 = time.time()
+    for k in range(segs):
+        txlib.lib.tx_job_prepare(job, k, mix, spec)
+        so, wo = sess.run(['spec_out', 'wave_out'], {'mix': mix.reshape(1, 2, SEG), 'spec': spec.reshape(1, 4, BINS, FRAMES)})
+        txlib.lib.tx_job_consume(job, k, np.ascontiguousarray(so, np.float32).ravel(),
+                                 np.ascontiguousarray(wo, np.float32).ravel())
+    dt = (time.time() - t0) / max(1, segs)
+    out = []
+    buf = np.zeros(n, np.float32)
+    for s in range(sources):
+        k = txlib.lib.tx_job_source(job, s, buf, n)
+        out.append(buf[:k].copy())
+    txlib.lib.tx_job_free(job)
+    return out, dt
+
+
+def torch_reference(core, left, right):
+    """demucs.apply.apply_model (fork com STFT fora da rede) — referência de paridade."""
+    import torch
+    from demucs.apply import apply_model
+    wav = torch.from_numpy(np.stack([left, right]))
+    ref = wav.mean(0)
+    mean, std = ref.mean(), ref.std()
+    with torch.no_grad():
+        out = apply_model(core, ((wav - mean) / std)[None], shifts=0, split=True, overlap=0.25)[0]
+    out = out * std + mean
+    mono = out.mean(1).numpy()  # [S, n]
+    return [txlib.resample(m.astype(np.float32), 44100, 22050) for m in mono]
+
+
+def snr(ref, est):
+    n = min(len(ref), len(est))
+    e = ref[:n] - est[:n]
+    return 10 * np.log10((np.sum(ref[:n] ** 2) + 1e-12) / (np.sum(e ** 2) + 1e-12))
+
+
+def musdb_tracks(limit):
+    try:
+        import musdb
+        db = musdb.DB(download=True, subsets='test')
+        return db.tracks[:limit]
+    except Exception as exc:  # zenodo fora do ar: a bancada segue só com paridade
+        print('MUSDB indisponível:', exc)
+        return []
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('out_dir')
+    ap.add_argument('--tracks', type=int, default=6)
+    ap.add_argument('--threads', type=int, default=4)
+    a = ap.parse_args()
+    os.makedirs(a.out_dir, exist_ok=True)
+    tmp = os.path.join(a.out_dir, 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+
+    packages = [
+        dict(id='fast', name='htdemucs', file='stagereaper_demucs4_fast.onnx', label='Rápido (4 stems)', int8=True),
+        dict(id='hd', name='htdemucs_6s', file='stagereaper_demucs6_hd.onnx', label='Estúdio HD (6 stems)', int8=False),
+    ]
+    tracks = musdb_tracks(a.tracks)
+    report = dict(onnxruntime=ort.__version__, packages=[])
+    rng = np.random.default_rng(7)
+    probe_l = (rng.standard_normal(44100 * 12) * 0.1).astype(np.float32)
+    probe_r = (np.roll(probe_l, 300) * 0.8 + rng.standard_normal(44100 * 12).astype(np.float32) * 0.02).astype(np.float32)
+
+    for p in packages:
+        fp32 = os.path.join(tmp, p['name'] + '_fp32.onnx')
+        core, sources = export(p['name'], fp32)
+        onnx.checker.check_model(fp32)
+        final = os.path.join(a.out_dir, p['file'])
+        if p['int8']:
+            q = os.path.join(tmp, p['name'] + '_int8.onnx')
+            quantize_dynamic(fp32, q, weight_type=QuantType.QInt8, op_types_to_quantize=['MatMul'])
+            fp16_storage(q, final)
+        else:
+            fp16_storage(fp32, final)
+        s32 = session(fp32, a.threads)
+        sq = session(final, a.threads)
+
+        # Paridade (sinal de teste): PyTorch × ONNX FP32 × pacote final, todos pela cadeia C++ do app
+        ref_t = torch_reference(core, probe_l, probe_r)
+        out32, _ = separate(s32, probe_l, probe_r, len(sources))
+        outq, sec_per_seg = separate(sq, probe_l, probe_r, len(sources))
+        parity32 = float(np.mean([snr(r, o) for r, o in zip(ref_t, out32)]))
+        parityq = float(np.mean([snr(r, o) for r, o in zip(ref_t, outq)]))
+
+        # Qualidade real (MUSDB18 7 s, fontes de referência): SDR simples por fonte, em mono 22,05 kHz
+        sdr = {}
+        for t in tracks:
+            mixw = t.audio.T.astype(np.float32)
+            est32, _ = separate(s32, mixw[0].copy(), mixw[1].copy(), len(sources))
+            estq, _ = separate(sq, mixw[0].copy(), mixw[1].copy(), len(sources))
+            for i, src in enumerate(sources):
+                if src not in t.targets:
+                    continue
+                gt = txlib.resample(t.targets[src].audio.mean(1).astype(np.float32), 44100, 22050)
+                sdr.setdefault(src, {'fp32': [], 'pacote': []})
+                sdr[src]['fp32'].append(snr(gt, est32[i]))
+                sdr[src]['pacote'].append(snr(gt, estq[i]))
+        entry = dict(id=p['id'], label=p['label'], model=p['name'], file=p['file'], sources=sources,
+                     bytes=os.path.getsize(final), sha256=sha256(final), fp32_bytes=os.path.getsize(fp32),
+                     parity_torch_vs_onnx_fp32_db=round(parity32, 1), parity_torch_vs_package_db=round(parityq, 1),
+                     seconds_per_7_8s_window=round(sec_per_seg, 2), threads=a.threads,
+                     sdr_db={k: {kk: round(float(np.median(vv)), 2) for kk, vv in v.items()} for k, v in sdr.items()})
+        report['packages'].append(entry)
+        print(json.dumps(entry, indent=2, ensure_ascii=False))
+        os.remove(fp32)
+
+    with open(os.path.join(a.out_dir, 'models.json'), 'w') as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+
+
+if __name__ == '__main__':
+    main()

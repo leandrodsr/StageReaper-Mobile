@@ -1,0 +1,216 @@
+// v7.0 Estúdio — Etapa 7.4: JNI do núcleo de transcrição (só funções novas; nenhuma assinatura existente mudou).
+#include <jni.h>
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "StudioTranscribe.h"
+
+using namespace stagereaper::tx;
+
+namespace {
+std::string toString(JNIEnv* env, jstring s) {
+    if (s == nullptr) return {};
+    const char* c = env->GetStringUTFChars(s, nullptr);
+    std::string out = c != nullptr ? c : "";
+    if (c != nullptr) env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+std::vector<float> toVector(JNIEnv* env, jfloatArray a) {
+    std::vector<float> v;
+    if (a == nullptr) return v;
+    const jsize n = env->GetArrayLength(a);
+    v.resize(static_cast<size_t>(n));
+    env->GetFloatArrayRegion(a, 0, n, v.data());
+    return v;
+}
+
+jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(v.size()));
+    if (out != nullptr && !v.empty()) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+    return out;
+}
+
+/** Lê o PCM s16le (vs_cache ou stem importado) já em 48 kHz. */
+bool loadPcm48k(const std::string& path, int channels, StereoPcm& pcm) {
+    pcm.sampleRate = 48000;
+    return readPcmS16(path, channels, pcm);
+}
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxMidSide(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
+                                                                   jint channels, jstring outMid, jstring outSide) {
+    StereoPcm pcm;
+    if (!loadPcm48k(toString(env, pcmPath), channels, pcm)) return JNI_FALSE;
+    std::vector<float> mid, side;
+    midSide22k(pcm, mid, side);
+    return (writeF32(toString(env, outMid), mid) && writeF32(toString(env, outSide), side)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono22k(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
+                                                                        jint channels, jstring outPath) {
+    StereoPcm pcm;
+    if (!loadPcm48k(toString(env, pcmPath), channels, pcm)) return JNI_FALSE;
+    std::vector<float> mid, side;
+    midSide22k(pcm, mid, side);
+    return writeF32(toString(env, outPath), mid) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBasicPitchNotes(
+    JNIEnv* env, jobject /*thiz*/, jfloatArray note, jfloatArray onset, jint nFrames, jfloat onsetThreshold,
+    jfloat frameThreshold, jint minNoteFrames, jint minMidi, jint maxMidi, jint monoMode) {
+    BasicPitchParams p;
+    p.onsetThreshold = onsetThreshold;
+    p.frameThreshold = frameThreshold;
+    p.minNoteFrames = std::max(1, static_cast<int>(minNoteFrames));
+    p.minMidi = minMidi;
+    p.maxMidi = maxMidi;
+    std::vector<NoteEvent> ev = basicPitchNotes(toVector(env, note), toVector(env, onset), nFrames, p);
+    if (monoMode == 1) ev = monophonic(ev, true);
+    if (monoMode == 2) ev = monophonic(ev, false);
+    std::vector<float> out;
+    out.reserve(ev.size() * 4);
+    for (const auto& e : ev) {
+        out.push_back(e.startSec);
+        out.push_back(e.endSec);
+        out.push_back(static_cast<float>(e.midi));
+        out.push_back(e.amplitude);
+    }
+    return toJava(env, out);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxChords(JNIEnv* env, jobject /*thiz*/, jfloatArray note,
+                                                                  jint nFrames, jdoubleArray beatSec) {
+    std::vector<double> beats;
+    if (beatSec != nullptr) {
+        const jsize n = env->GetArrayLength(beatSec);
+        beats.resize(static_cast<size_t>(n));
+        env->GetDoubleArrayRegion(beatSec, 0, n, beats.data());
+    }
+    const std::vector<ChordBeat> c = chordsPerBeat(toVector(env, note), nFrames, beats);
+    std::vector<jint> out;
+    out.reserve(c.size() * 2);
+    for (const auto& b : c) {
+        out.push_back(b.root);
+        out.push_back(b.quality);
+    }
+    jintArray arr = env->NewIntArray(static_cast<jsize>(out.size()));
+    if (arr != nullptr && !out.empty()) env->SetIntArrayRegion(arr, 0, static_cast<jsize>(out.size()), out.data());
+    return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxDrums(JNIEnv* env, jobject /*thiz*/, jstring path22k,
+                                                                 jboolean isolated, jfloat sensitivity) {
+    std::vector<float> x;
+    if (!readF32(toString(env, path22k), x)) return env->NewFloatArray(0);
+    DrumParams p;
+    p.isolatedStem = isolated == JNI_TRUE;
+    p.sensitivity = sensitivity;
+    std::vector<float> out;
+    for (const auto& h : detectDrums(x, p)) {
+        out.push_back(h.timeSec);
+        out.push_back(static_cast<float>(h.gmKey));
+        out.push_back(h.velocity);
+    }
+    return toJava(env, out);
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAlign(JNIEnv* env, jobject /*thiz*/, jstring pathA,
+                                                                 jstring pathB, jdouble maxLagSec) {
+    std::vector<float> a, b;
+    jdouble out[2] = {0.0, 0.0};
+    if (readF32(toString(env, pathA), a) && readF32(toString(env, pathB), b)) {
+        double conf = 0.0;
+        out[0] = alignOffsetSec(a, b, maxLagSec, &conf);
+        out[1] = conf;
+    }
+    jdoubleArray arr = env->NewDoubleArray(2);
+    if (arr != nullptr) env->SetDoubleArrayRegion(arr, 0, 2, out);
+    return arr;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Demucs (separador neural opcional)
+// ------------------------------------------------------------------------------------------------
+
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsCreate(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
+                                                                      jint channels, jint sources) {
+    StereoPcm pcm;
+    if (sources <= 0 || !loadPcm48k(toString(env, pcmPath), channels, pcm)) return 0;
+    const Resampler rs(48000, demucs::kSampleRate);
+    StereoPcm mix;
+    mix.sampleRate = demucs::kSampleRate;
+    mix.left = rs.process(pcm.left.data(), pcm.left.size());
+    std::vector<float>().swap(pcm.left);
+    mix.right = rs.process(pcm.right.data(), pcm.right.size());
+    std::vector<float>().swap(pcm.right);
+    try {
+        return reinterpret_cast<jlong>(new DemucsJob(std::move(mix), sources));
+    } catch (...) {
+        return 0;  // sem memória: o Kotlin avisa o músico
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsSegments(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    return job != nullptr ? job->segmentCount() : 0;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsPrepare(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                                       jint k, jobject mixBuf, jobject specBuf) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    if (job == nullptr || k < 0 || k >= job->segmentCount()) return JNI_FALSE;
+    auto* mix = static_cast<float*>(env->GetDirectBufferAddress(mixBuf));
+    auto* spec = static_cast<float*>(env->GetDirectBufferAddress(specBuf));
+    if (mix == nullptr || spec == nullptr) return JNI_FALSE;
+    if (env->GetDirectBufferCapacity(mixBuf) < static_cast<jlong>(2) * demucs::kSegment * 4 ||
+        env->GetDirectBufferCapacity(specBuf) < static_cast<jlong>(4) * demucs::kBins * demucs::kFrames * 4)
+        return JNI_FALSE;
+    job->prepare(k, mix, spec);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsConsume(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                                       jint k, jobject specBuf, jobject waveBuf) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    if (job == nullptr || k < 0 || k >= job->segmentCount()) return JNI_FALSE;
+    auto* spec = static_cast<const float*>(env->GetDirectBufferAddress(specBuf));
+    auto* wave = static_cast<const float*>(env->GetDirectBufferAddress(waveBuf));
+    if (spec == nullptr || wave == nullptr) return JNI_FALSE;
+    const jlong s = job->sources();
+    if (env->GetDirectBufferCapacity(specBuf) < s * 4 * demucs::kBins * demucs::kFrames * 4 ||
+        env->GetDirectBufferCapacity(waveBuf) < s * 2 * demucs::kSegment * 4)
+        return JNI_FALSE;
+    job->consume(k, spec, wave);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsWriteSource(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                                           jint source, jstring outPath) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    if (job == nullptr || source < 0 || source >= job->sources()) return JNI_FALSE;
+    return writeF32(toString(env, outPath), job->sourceMono22k(source)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsFree(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    delete reinterpret_cast<DemucsJob*>(handle);
+}
+
+}  // extern "C"

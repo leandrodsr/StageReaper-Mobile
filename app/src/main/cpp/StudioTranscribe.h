@@ -1,0 +1,200 @@
+// v7.0 Estúdio — Etapa 7.4: núcleo DSP da transcrição offline (sem dependências do Android).
+//
+//  • Leitura em blocos do vs_cache (PCM s16le estéreo 48 kHz) e Mid/Side.
+//  • Reamostragem polifásica (48 k → 22,05 k para o Basic Pitch, 48 k → 44,1 k para o Demucs).
+//  • Pós-processamento do Basic Pitch idêntico ao basic_pitch/note_creation.py (Apache-2.0, Spotify),
+//    com o "truque melodia" em O(n log n) por fila de prioridade (mesma ordem de desempate do numpy).
+//  • Bateria: HPSS por mediana + fluxo espectral por banda (bumbo/caixa/chimbal/prato).
+//  • Cifras: cromagrama das ativações do Basic Pitch por batida do .beatmap + Viterbi.
+//  • Alinhamento de stems por correlação cruzada de envelope.
+//  • Demucs v4 (HTDemucs) com STFT/iSTFT fora da rede (mesmas convenções do torch.stft/istft),
+//    janelas de 7,8 s com 25% de sobreposição e soma ponderada triangular, como demucs/apply.py.
+//
+// Tudo roda fora do callback de áudio (thread de trabalho do Estúdio).
+#pragma once
+
+#include <complex>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace stagereaper {
+namespace tx {
+
+// --------------------------------------------------------------------------------------------
+// FFT complexa radix-2 (tamanhos potência de 2)
+// --------------------------------------------------------------------------------------------
+class Fft {
+public:
+    explicit Fft(int n);
+    int size() const { return n_; }
+    /** In-place. inverse=true NÃO divide por n. */
+    void transform(std::complex<float>* data, bool inverse) const;
+
+private:
+    int n_;
+    std::vector<int> rev_;
+    std::vector<std::complex<float>> tw_;
+};
+
+// --------------------------------------------------------------------------------------------
+// Reamostragem racional (sinc janelado por Kaiser), offline
+// --------------------------------------------------------------------------------------------
+class Resampler {
+public:
+    Resampler(int inRate, int outRate, int zeroCrossings = 16);
+    std::vector<float> process(const float* in, size_t n) const;
+    size_t outputLength(size_t n) const;
+
+private:
+    int up_ = 1;
+    int down_ = 1;
+    int half_ = 1;  // amostras de entrada de cada lado
+    std::vector<float> table_;  // up_ fases × (2*half_) coeficientes
+};
+
+// --------------------------------------------------------------------------------------------
+// Leitura do vs_cache / PCM s16le intercalado
+// --------------------------------------------------------------------------------------------
+struct StereoPcm {
+    std::vector<float> left;
+    std::vector<float> right;
+    int sampleRate = 48000;
+    size_t frames() const { return left.size(); }
+};
+
+/** Lê PCM s16le (1 ou 2 canais) em blocos de 1 MB. Retorna false em erro. */
+bool readPcmS16(const std::string& path, int channels, StereoPcm& out);
+
+/** Mono 22,05 kHz do Mid ((L+R)/2) e do Side ((L-R)/2). */
+void midSide22k(const StereoPcm& pcm, std::vector<float>& mid, std::vector<float>& side);
+
+bool writeF32(const std::string& path, const std::vector<float>& data);
+bool readF32(const std::string& path, std::vector<float>& out);
+
+// --------------------------------------------------------------------------------------------
+// Basic Pitch — pós-processamento (frames a 22050/256 Hz, 88 teclas a partir de A0)
+// --------------------------------------------------------------------------------------------
+struct NoteEvent {
+    float startSec;
+    float endSec;
+    int midi;
+    float amplitude;
+};
+
+struct BasicPitchParams {
+    float onsetThreshold = 0.5f;
+    float frameThreshold = 0.3f;
+    int minNoteFrames = 11;
+    int minMidi = 0;    // 0 = sem limite
+    int maxMidi = 127;  // 127 = sem limite
+    bool inferOnsets = true;
+    bool melodiaTrick = true;
+    int energyTolerance = 11;
+};
+
+/** Tempo (s) do frame [i] da saída "desembrulhada" do Basic Pitch (model_frames_to_time). */
+double basicPitchFrameTime(int frame);
+
+/** note/onset: [nFrames × 88] (cópias — são modificadas). */
+std::vector<NoteEvent> basicPitchNotes(std::vector<float> note, std::vector<float> onset, int nFrames,
+                                       const BasicPitchParams& params);
+
+/** Mantém só a nota mais forte (ou mais grave) por instante: baixo e voz são monofônicos. */
+std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest);
+
+// --------------------------------------------------------------------------------------------
+// Cifras por batida
+// --------------------------------------------------------------------------------------------
+struct ChordBeat {
+    int root = -1;     // 0 = C ... 11 = B; -1 = sem acorde (N.C.)
+    int quality = 0;   // 0 = power chord (5), 1 = maior, 2 = menor
+};
+
+/**
+ * @param note       ativações do Basic Pitch [nFrames × 88]
+ * @param beatSec    início de cada batida (s) na linha do tempo do áudio analisado
+ */
+std::vector<ChordBeat> chordsPerBeat(const std::vector<float>& note, int nFrames, const std::vector<double>& beatSec,
+                                     float changePenalty = 0.5f, float bassWeight = 0.5f);
+
+// --------------------------------------------------------------------------------------------
+// Bateria
+// --------------------------------------------------------------------------------------------
+enum DrumPiece : int { KICK = 36, SNARE = 38, HIHAT = 42, CRASH = 49 };
+
+struct DrumHit {
+    float timeSec;
+    int gmKey;
+    float velocity;  // 0..1
+};
+
+struct DrumParams {
+    bool isolatedStem = false;  // stem de bateria (limiares mais baixos) × mixagem (HPSS mais agressivo)
+    float sensitivity = 1.0f;   // > 1 = mais sensível
+};
+
+std::vector<DrumHit> detectDrums(const std::vector<float>& mono22k, const DrumParams& params);
+
+// --------------------------------------------------------------------------------------------
+// Alinhamento (correlação cruzada de envelopes a 1 kHz). Positivo = [b] atrasado em relação a [a].
+// --------------------------------------------------------------------------------------------
+double alignOffsetSec(const std::vector<float>& a22k, const std::vector<float>& b22k, double maxLagSec,
+                      double* confidence);
+
+// --------------------------------------------------------------------------------------------
+// Demucs v4 (HTDemucs) — STFT fora da rede
+// --------------------------------------------------------------------------------------------
+namespace demucs {
+constexpr int kSampleRate = 44100;
+constexpr int kSegment = 343980;  // 7,8 s (Fraction(39, 5) × 44100)
+constexpr int kNfft = 4096;
+constexpr int kHop = 1024;
+constexpr int kBins = 2048;
+constexpr int kFrames = 336;  // ceil(kSegment / kHop)
+constexpr int kStride = 257985;  // int(0.75 × kSegment)
+
+/** torch.stft(normalized, center, reflect, hann periódica) recortado como standalone_spec → CaC [4 × 2048 × 336]. */
+void spec(const float* left, const float* right, int length, float* outCac);
+/** standalone_ispec para um canal: entrada real/imag [2048 × 336] cada → [length] amostras. */
+void ispec(const float* re, const float* im, int length, float* out);
+}  // namespace demucs
+
+/**
+ * Separação em fontes, janela a janela. O Kotlin roda a sessão ONNX; este objeto prepara as entradas e
+ * acumula as saídas. Saída final: mono 22,05 kHz por fonte (para o Basic Pitch / detector de bateria).
+ */
+class DemucsJob {
+public:
+    DemucsJob(StereoPcm&& mix44k, int sources);
+
+    int segmentCount() const { return static_cast<int>(offsets_.size()); }
+    int sources() const { return sources_; }
+
+    /** mix [2 × kSegment] e spec CaC [4 × kBins × kFrames] da janela [k]. */
+    void prepare(int k, float* mixOut, float* specOut) const;
+    /** specOut [S × 4 × kBins × kFrames], waveOut [S × 2 × kSegment]. */
+    void consume(int k, const float* specIn, const float* waveIn);
+    /** Fonte [s] em mono 22,05 kHz (válido depois de consumir todas as janelas). */
+    std::vector<float> sourceMono22k(int s) const;
+
+private:
+    StereoPcm mix_;
+    int sources_;
+    float mean_ = 0.f;
+    float std_ = 1.f;
+    std::vector<int> offsets_;
+    std::vector<float> weight_;
+    // Janela deslizante de acumulação (só kSegment amostras): o que fica antes da janela k já é definitivo
+    std::vector<std::vector<float>> win_;  // [S] mono 44,1 kHz ponderado
+    std::vector<float> winWeight_;
+    int winStart_ = 0;
+    // Resultado definitivo em 16 bits (mono 44,1 kHz) — 6 fontes × 4 min ≈ 130 MB
+    std::vector<std::vector<int16_t>> final_;
+    std::vector<float> scratch_;
+
+    void flushUntil(int pos);
+};
+
+}  // namespace tx
+}  // namespace stagereaper

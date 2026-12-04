@@ -1,0 +1,54 @@
+// Ponte C para a bancada em Python (ctypes): expõe o núcleo StudioTranscribe sem JNI.
+#include "StudioTranscribe.h"
+#include <cstring>
+#include <memory>
+using namespace stagereaper::tx;
+
+extern "C" {
+int tx_bp_notes(const float* note, const float* onset, int n, float onT, float frT, int minLen, int minMidi, int maxMidi,
+                float* out, int maxOut) {
+    BasicPitchParams p; p.onsetThreshold = onT; p.frameThreshold = frT; p.minNoteFrames = minLen; p.minMidi = minMidi; p.maxMidi = maxMidi;
+    std::vector<float> a(note, note + static_cast<size_t>(n) * 88), b(onset, onset + static_cast<size_t>(n) * 88);
+    auto ev = basicPitchNotes(std::move(a), std::move(b), n, p);
+    int k = 0;
+    for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
+    return static_cast<int>(ev.size());
+}
+int tx_chords(const float* note, int n, const double* beats, int nb, int* roots, int* quals) {
+    std::vector<float> a(note, note + static_cast<size_t>(n) * 88);
+    std::vector<double> b(beats, beats + nb);
+    auto c = chordsPerBeat(a, n, b);
+    for (int i = 0; i < nb; ++i) { roots[i] = c[i].root; quals[i] = c[i].quality; }
+    return nb;
+}
+int tx_drums(const float* x, int n, int isolated, float* out, int maxOut) {
+    DrumParams p; p.isolatedStem = isolated != 0;
+    auto h = detectDrums(std::vector<float>(x, x + n), p);
+    int k = 0;
+    for (auto& e : h) { if (k >= maxOut) break; out[k*3]=e.timeSec; out[k*3+1]=e.gmKey; out[k*3+2]=e.velocity; ++k; }
+    return static_cast<int>(h.size());
+}
+double tx_align(const float* a, int na, const float* b, int nb, double maxLag, double* conf) {
+    return alignOffsetSec(std::vector<float>(a, a + na), std::vector<float>(b, b + nb), maxLag, conf);
+}
+int tx_resample(const float* x, int n, int inRate, int outRate, float* out, int maxOut) {
+    Resampler r(inRate, outRate); auto y = r.process(x, static_cast<size_t>(n));
+    std::memcpy(out, y.data(), sizeof(float) * std::min<size_t>(y.size(), static_cast<size_t>(maxOut)));
+    return static_cast<int>(y.size());
+}
+void tx_spec(const float* l, const float* r, float* out) { demucs::spec(l, r, demucs::kSegment, out); }
+void tx_ispec(const float* re, const float* im, float* out) { demucs::ispec(re, im, demucs::kSegment, out); }
+void* tx_job_new(const float* l, const float* r, int n, int sources) {
+    StereoPcm p; p.left.assign(l, l + n); p.right.assign(r, r + n); p.sampleRate = 44100;
+    return new DemucsJob(std::move(p), sources);
+}
+int tx_job_segments(void* j) { return static_cast<DemucsJob*>(j)->segmentCount(); }
+void tx_job_prepare(void* j, int k, float* mix, float* spec) { static_cast<DemucsJob*>(j)->prepare(k, mix, spec); }
+void tx_job_consume(void* j, int k, const float* spec, const float* wave) { static_cast<DemucsJob*>(j)->consume(k, spec, wave); }
+int tx_job_source(void* j, int s, float* out, int maxOut) {
+    auto v = static_cast<DemucsJob*>(j)->sourceMono22k(s);
+    std::memcpy(out, v.data(), sizeof(float) * std::min<size_t>(v.size(), static_cast<size_t>(maxOut)));
+    return static_cast<int>(v.size());
+}
+void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
+}

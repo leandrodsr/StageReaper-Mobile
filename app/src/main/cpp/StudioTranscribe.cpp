@@ -1,0 +1,976 @@
+// v7.0 Estúdio — Etapa 7.4: núcleo DSP da transcrição offline. Ver StudioTranscribe.h.
+#include "StudioTranscribe.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <numeric>
+#include <queue>
+
+namespace stagereaper {
+namespace tx {
+
+namespace {
+constexpr double kPi = 3.14159265358979323846;
+
+double besselI0(double x) {
+    double sum = 1.0;
+    double term = 1.0;
+    const double q = x * x / 4.0;
+    for (int k = 1; k < 64; ++k) {
+        term *= q / (static_cast<double>(k) * k);
+        sum += term;
+        if (term < sum * 1e-12) break;
+    }
+    return sum;
+}
+
+int gcdInt(int a, int b) {
+    while (b != 0) {
+        const int t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+int nextPow2(int n) {
+    int p = 1;
+    while (p < n) p <<= 1;
+    return p;
+}
+
+std::vector<float> hann(int n) {  // periódica (torch.hann_window)
+    std::vector<float> w(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) w[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * kPi * i / n));
+    return w;
+}
+
+/** Índice com reflexão (modo "reflect" do torch/numpy: a borda não se repete). */
+inline int reflectIndex(int i, int n) {
+    if (n <= 1) return 0;
+    const int period = 2 * (n - 1);
+    i %= period;
+    if (i < 0) i += period;
+    return i < n ? i : period - i;
+}
+}  // namespace
+
+// ============================================================================================
+// FFT
+// ============================================================================================
+Fft::Fft(int n) : n_(n) {
+    rev_.resize(static_cast<size_t>(n));
+    int bits = 0;
+    while ((1 << bits) < n) ++bits;
+    for (int i = 0; i < n; ++i) {
+        int r = 0;
+        for (int b = 0; b < bits; ++b)
+            if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+        rev_[static_cast<size_t>(i)] = r;
+    }
+    tw_.resize(static_cast<size_t>(n / 2));
+    for (int k = 0; k < n / 2; ++k) {
+        const double a = -2.0 * kPi * k / n;
+        tw_[static_cast<size_t>(k)] = std::complex<float>(static_cast<float>(std::cos(a)), static_cast<float>(std::sin(a)));
+    }
+}
+
+void Fft::transform(std::complex<float>* data, bool inverse) const {
+    const int n = n_;
+    for (int i = 0; i < n; ++i) {
+        const int r = rev_[static_cast<size_t>(i)];
+        if (r > i) std::swap(data[i], data[r]);
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+        const int half = len >> 1;
+        const int step = n / len;
+        for (int i = 0; i < n; i += len) {
+            for (int j = 0; j < half; ++j) {
+                std::complex<float> w = tw_[static_cast<size_t>(j * step)];
+                if (inverse) w = std::conj(w);
+                const std::complex<float> u = data[i + j];
+                const std::complex<float> v = data[i + j + half] * w;
+                data[i + j] = u + v;
+                data[i + j + half] = u - v;
+            }
+        }
+    }
+}
+
+// ============================================================================================
+// Resampler
+// ============================================================================================
+Resampler::Resampler(int inRate, int outRate, int zeroCrossings) {
+    const int g = gcdInt(inRate, outRate);
+    up_ = outRate / g;
+    down_ = inRate / g;
+    // Corte (ciclos por amostra de entrada) logo abaixo do Nyquist mais baixo
+    const double cutoff = 0.5 * std::min(1.0, static_cast<double>(up_) / down_) * 0.94;
+    half_ = static_cast<int>(std::ceil(zeroCrossings / (2.0 * cutoff)));
+    const double beta = 8.0;
+    const double i0b = besselI0(beta);
+    table_.assign(static_cast<size_t>(up_) * static_cast<size_t>(2 * half_), 0.f);
+    for (int ph = 0; ph < up_; ++ph) {
+        const double frac = static_cast<double>(ph) / up_;
+        double sum = 0.0;
+        float* row = &table_[static_cast<size_t>(ph) * static_cast<size_t>(2 * half_)];
+        for (int j = 0; j < 2 * half_; ++j) {
+            const double t = frac + half_ - 1 - j;
+            const double x = 2.0 * cutoff * t;
+            const double sinc = std::fabs(x) < 1e-12 ? 1.0 : std::sin(kPi * x) / (kPi * x);
+            const double r = t / half_;
+            const double win = std::fabs(r) >= 1.0 ? 0.0 : besselI0(beta * std::sqrt(1.0 - r * r)) / i0b;
+            const double v = 2.0 * cutoff * sinc * win;
+            row[j] = static_cast<float>(v);
+            sum += v;
+        }
+        if (sum > 1e-12)
+            for (int j = 0; j < 2 * half_; ++j) row[j] = static_cast<float>(row[j] / sum);
+    }
+}
+
+size_t Resampler::outputLength(size_t n) const {
+    return (n * static_cast<size_t>(up_) + static_cast<size_t>(down_) - 1) / static_cast<size_t>(down_);
+}
+
+std::vector<float> Resampler::process(const float* in, size_t n) const {
+    const size_t outLen = outputLength(n);
+    std::vector<float> out(outLen);
+    const int taps = 2 * half_;
+    for (size_t o = 0; o < outLen; ++o) {
+        const uint64_t pos = static_cast<uint64_t>(o) * static_cast<uint64_t>(down_);
+        const int64_t base = static_cast<int64_t>(pos / static_cast<uint64_t>(up_));
+        const int ph = static_cast<int>(pos % static_cast<uint64_t>(up_));
+        const float* row = &table_[static_cast<size_t>(ph) * static_cast<size_t>(taps)];
+        const int64_t first = base - half_ + 1;
+        float acc = 0.f;
+        if (first >= 0 && first + taps <= static_cast<int64_t>(n)) {
+            const float* src = in + first;
+            for (int j = 0; j < taps; ++j) acc += src[j] * row[j];
+        } else {
+            for (int j = 0; j < taps; ++j) {
+                const int64_t k = first + j;
+                if (k >= 0 && k < static_cast<int64_t>(n)) acc += in[k] * row[j];
+            }
+        }
+        out[o] = acc;
+    }
+    return out;
+}
+
+// ============================================================================================
+// Arquivos
+// ============================================================================================
+bool readPcmS16(const std::string& path, int channels, StereoPcm& out) {
+    if (channels != 1 && channels != 2) return false;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return false;
+    out.left.clear();
+    out.right.clear();
+    std::vector<int16_t> block(512 * 1024);  // 1 MB por leitura
+    const float inv = 1.0f / 32768.0f;
+    size_t carry = 0;
+    while (true) {
+        const size_t got = std::fread(block.data() + carry, sizeof(int16_t), block.size() - carry, f);
+        const size_t total = carry + got;
+        if (total == 0) break;
+        const size_t frames = total / static_cast<size_t>(channels);
+        for (size_t i = 0; i < frames; ++i) {
+            const float l = block[i * channels] * inv;
+            const float r = channels == 2 ? block[i * channels + 1] * inv : l;
+            out.left.push_back(l);
+            out.right.push_back(r);
+        }
+        carry = total - frames * static_cast<size_t>(channels);
+        if (carry > 0) std::memmove(block.data(), block.data() + frames * channels, carry * sizeof(int16_t));
+        if (got == 0) break;
+    }
+    std::fclose(f);
+    return !out.left.empty();
+}
+
+void midSide22k(const StereoPcm& pcm, std::vector<float>& mid, std::vector<float>& side) {
+    const size_t n = pcm.frames();
+    std::vector<float> m(n), s(n);
+    for (size_t i = 0; i < n; ++i) {
+        m[i] = 0.5f * (pcm.left[i] + pcm.right[i]);
+        s[i] = 0.5f * (pcm.left[i] - pcm.right[i]);
+    }
+    const Resampler rs(pcm.sampleRate, 22050);
+    mid = rs.process(m.data(), n);
+    std::vector<float>().swap(m);
+    side = rs.process(s.data(), n);
+}
+
+bool writeF32(const std::string& path, const std::vector<float>& data) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (f == nullptr) return false;
+    const size_t w = std::fwrite(data.data(), sizeof(float), data.size(), f);
+    std::fclose(f);
+    return w == data.size();
+}
+
+bool readF32(const std::string& path, std::vector<float>& out) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (f == nullptr) return false;
+    std::fseek(f, 0, SEEK_END);
+    const long bytes = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (bytes <= 0) {
+        std::fclose(f);
+        return false;
+    }
+    out.resize(static_cast<size_t>(bytes) / sizeof(float));
+    const size_t r = std::fread(out.data(), sizeof(float), out.size(), f);
+    std::fclose(f);
+    return r == out.size();
+}
+
+// ============================================================================================
+// Basic Pitch
+// ============================================================================================
+namespace {
+constexpr int kKeys = 88;
+constexpr int kMidiOffset = 21;
+constexpr int kMaxFreqIdx = 87;
+constexpr int kAnnotFrames = 172;
+}  // namespace
+
+double basicPitchFrameTime(int frame) {
+    const double hopSec = 256.0 / 22050.0;
+    const double windowOffset = hopSec * (kAnnotFrames - (43844.0 / 256.0)) + 0.0018;
+    return frame * hopSec - windowOffset * std::floor(static_cast<double>(frame) / kAnnotFrames);
+}
+
+std::vector<NoteEvent> basicPitchNotes(std::vector<float> frames, std::vector<float> onsets, int n,
+                                       const BasicPitchParams& p) {
+    std::vector<NoteEvent> out;
+    if (n <= 2 || frames.size() < static_cast<size_t>(n) * kKeys || onsets.size() < static_cast<size_t>(n) * kKeys) return out;
+    auto at = [](std::vector<float>& m, int t, int f) -> float& { return m[static_cast<size_t>(t) * kKeys + f]; };
+
+    // Faixa de alturas
+    const int lo = std::max(0, p.minMidi - kMidiOffset);
+    const int hi = std::min(kKeys - 1, p.maxMidi - kMidiOffset);
+    for (int t = 0; t < n; ++t)
+        for (int f = 0; f < kKeys; ++f)
+            if (f < lo || f > hi) {
+                at(frames, t, f) = 0.f;
+                at(onsets, t, f) = 0.f;
+            }
+
+    // Onsets inferidos das diferenças de frames (n_diff = 2)
+    if (p.inferOnsets) {
+        std::vector<float> diff(static_cast<size_t>(n) * kKeys, 0.f);
+        float maxDiff = 0.f, maxOnset = 0.f;
+        for (int t = 0; t < n; ++t) {
+            for (int f = 0; f < kKeys; ++f) {
+                maxOnset = std::max(maxOnset, at(onsets, t, f));
+                if (t < 2) continue;
+                const float cur = at(frames, t, f);
+                const float d1 = cur - at(frames, t - 1, f);
+                const float d2 = cur - at(frames, t - 2, f);
+                const float d = std::max(0.f, std::min(d1, d2));
+                diff[static_cast<size_t>(t) * kKeys + f] = d;
+                maxDiff = std::max(maxDiff, d);
+            }
+        }
+        if (maxDiff > 0.f) {
+            const float scale = maxOnset / maxDiff;
+            for (size_t i = 0; i < diff.size(); ++i) onsets[i] = std::max(onsets[i], diff[i] * scale);
+        }
+    }
+
+    // Picos estritos no tempo (argrelmax), percorridos de trás para frente (tempo e altura decrescentes)
+    struct Peak { int t; int f; };
+    std::vector<Peak> peaks;
+    for (int t = 1; t < n - 1; ++t)
+        for (int f = 0; f < kKeys; ++f) {
+            const float v = at(onsets, t, f);
+            if (v > at(onsets, t - 1, f) && v > at(onsets, t + 1, f) && v >= p.onsetThreshold) peaks.push_back({t, f});
+        }
+
+    std::vector<float> rem = frames;
+    std::vector<std::array<int, 3>> events;  // início, fim, f
+    const float ft = p.frameThreshold;
+    for (auto it = peaks.rbegin(); it != peaks.rend(); ++it) {
+        const int s = it->t;
+        const int f = it->f;
+        if (s >= n - 1) continue;
+        int i = s + 1;
+        int k = 0;
+        while (i < n - 1 && k < p.energyTolerance) {
+            k = at(rem, i, f) < ft ? k + 1 : 0;
+            ++i;
+        }
+        i -= k;
+        if (i - s <= p.minNoteFrames) continue;
+        for (int t = s; t < i; ++t) {
+            at(rem, t, f) = 0.f;
+            if (f < kMaxFreqIdx) at(rem, t, f + 1) = 0.f;
+            if (f > 0) at(rem, t, f - 1) = 0.f;
+        }
+        events.push_back({s, i, f});
+    }
+
+    if (p.melodiaTrick) {
+        // Fila de prioridade: maior energia primeiro; empate = menor índice (igual ao np.argmax)
+        using Item = std::pair<float, int64_t>;
+        auto cmp = [](const Item& a, const Item& b) {
+            if (a.first != b.first) return a.first < b.first;
+            return a.second > b.second;
+        };
+        std::priority_queue<Item, std::vector<Item>, decltype(cmp)> heap(cmp);
+        for (int64_t idx = 0; idx < static_cast<int64_t>(n) * kKeys; ++idx)
+            if (rem[static_cast<size_t>(idx)] > ft) heap.push({rem[static_cast<size_t>(idx)], idx});
+        while (!heap.empty()) {
+            const Item top = heap.top();
+            heap.pop();
+            if (rem[static_cast<size_t>(top.second)] != top.first) continue;  // já zerado
+            const int iMid = static_cast<int>(top.second / kKeys);
+            const int f = static_cast<int>(top.second % kKeys);
+            at(rem, iMid, f) = 0.f;
+            auto clear3 = [&](int t) {
+                at(rem, t, f) = 0.f;
+                if (f < kMaxFreqIdx) at(rem, t, f + 1) = 0.f;
+                if (f > 0) at(rem, t, f - 1) = 0.f;
+            };
+            int i = iMid + 1;
+            int k = 0;
+            while (i < n - 1 && k < p.energyTolerance) {
+                k = at(rem, i, f) < ft ? k + 1 : 0;
+                clear3(i);
+                ++i;
+            }
+            const int iEnd = i - 1 - k;
+            i = iMid - 1;
+            k = 0;
+            while (i > 0 && k < p.energyTolerance) {
+                k = at(rem, i, f) < ft ? k + 1 : 0;
+                clear3(i);
+                --i;
+            }
+            const int iStart = i + 1 + k;
+            if (iEnd - iStart <= p.minNoteFrames) continue;
+            events.push_back({iStart, iEnd, f});
+        }
+    }
+
+    out.reserve(events.size());
+    for (const auto& e : events) {
+        double sum = 0.0;
+        for (int t = e[0]; t < e[1]; ++t) sum += at(frames, t, e[2]);
+        const float amp = static_cast<float>(sum / std::max(1, e[1] - e[0]));
+        out.push_back({static_cast<float>(basicPitchFrameTime(e[0])), static_cast<float>(basicPitchFrameTime(e[1])),
+                       e[2] + kMidiOffset, amp});
+    }
+    std::sort(out.begin(), out.end(), [](const NoteEvent& a, const NoteEvent& b) {
+        return a.startSec != b.startSec ? a.startSec < b.startSec : a.midi < b.midi;
+    });
+    return out;
+}
+
+std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest) {
+    std::vector<NoteEvent> sorted = notes;
+    std::sort(sorted.begin(), sorted.end(), [](const NoteEvent& a, const NoteEvent& b) { return a.startSec < b.startSec; });
+    std::vector<NoteEvent> out;
+    size_t i = 0;
+    while (i < sorted.size()) {
+        size_t j = i + 1;
+        while (j < sorted.size() && sorted[j].startSec - sorted[i].startSec < 0.04f) ++j;
+        size_t best = i;
+        for (size_t k = i + 1; k < j; ++k) {
+            const bool better = preferLowest ? (sorted[k].midi < sorted[best].midi && sorted[k].amplitude > 0.6f * sorted[best].amplitude)
+                                             : (sorted[k].amplitude > sorted[best].amplitude);
+            if (better) best = k;
+        }
+        out.push_back(sorted[best]);
+        i = j;
+    }
+    for (size_t k = 0; k + 1 < out.size(); ++k) out[k].endSec = std::min(out[k].endSec, out[k + 1].startSec);
+    return out;
+}
+
+// ============================================================================================
+// Cifras
+// ============================================================================================
+std::vector<ChordBeat> chordsPerBeat(const std::vector<float>& note, int nFrames, const std::vector<double>& beatSec,
+                                     float changePenalty, float bassWeight) {
+    const size_t nb = beatSec.size();
+    std::vector<ChordBeat> out(nb);
+    if (nb < 2 || nFrames <= 0) return out;
+    std::vector<std::array<double, 12>> chroma(nb), scores(nb);
+    std::vector<double> energy(nb, 0.0);
+    std::vector<int> count(nb, 0);
+    std::vector<std::array<double, kKeys>> act(nb);
+    for (auto& a : act) a.fill(0.0);
+    const double lastLen = beatSec[nb - 1] - beatSec[nb - 2];
+    size_t b = 0;
+    for (int t = 0; t < nFrames; ++t) {
+        const double ts = basicPitchFrameTime(t);
+        while (b + 1 < nb && ts >= beatSec[b + 1]) ++b;
+        if (ts < beatSec[0]) continue;
+        if (b == nb - 1 && ts >= beatSec[b] + lastLen) break;
+        const float* row = &note[static_cast<size_t>(t) * kKeys];
+        for (int k = 0; k < kKeys; ++k) act[b][static_cast<size_t>(k)] += row[k];
+        ++count[b];
+    }
+    for (size_t i = 0; i < nb; ++i) {
+        std::array<double, 12> ch{}, bass{};
+        double e = 0.0;
+        for (int k = 0; k < kKeys; ++k) {
+            const double a = count[i] > 0 ? act[i][static_cast<size_t>(k)] / count[i] : 0.0;
+            e += a;
+            ch[static_cast<size_t>((k + kMidiOffset) % 12)] += a * std::exp(-k / 30.0);
+            if (k + kMidiOffset <= 52) bass[static_cast<size_t>((k + kMidiOffset) % 12)] += a;
+        }
+        energy[i] = count[i] >= 3 ? e : 0.0;
+        const double cs = std::accumulate(ch.begin(), ch.end(), 0.0) + 1e-9;
+        const double bs = std::accumulate(bass.begin(), bass.end(), 0.0) + 1e-9;
+        for (int r = 0; r < 12; ++r) {
+            ch[static_cast<size_t>(r)] /= cs;
+            bass[static_cast<size_t>(r)] /= bs;
+        }
+        chroma[i] = ch;
+        for (int r = 0; r < 12; ++r) {
+            const double third = std::max(ch[static_cast<size_t>((r + 4) % 12)], ch[static_cast<size_t>((r + 3) % 12)]);
+            scores[i][static_cast<size_t>(r)] = ch[static_cast<size_t>(r)] + 0.7 * ch[static_cast<size_t>((r + 7) % 12)] +
+                                                0.3 * third + bassWeight * bass[static_cast<size_t>(r)];
+        }
+    }
+    // Viterbi (troca de acorde penalizada)
+    std::vector<std::array<int, 12>> back(nb);
+    std::array<double, 12> prev{};
+    for (int r = 0; r < 12; ++r) prev[static_cast<size_t>(r)] = std::log(scores[0][static_cast<size_t>(r)] + 1e-6);
+    for (size_t i = 1; i < nb; ++i) {
+        std::array<double, 12> cur{};
+        for (int r = 0; r < 12; ++r) {
+            double best = -1e300;
+            int arg = 0;
+            for (int q = 0; q < 12; ++q) {
+                const double v = prev[static_cast<size_t>(q)] - (q == r ? 0.0 : changePenalty);
+                if (v > best) {
+                    best = v;
+                    arg = q;
+                }
+            }
+            cur[static_cast<size_t>(r)] = best + std::log(scores[i][static_cast<size_t>(r)] + 1e-6);
+            back[i][static_cast<size_t>(r)] = arg;
+        }
+        prev = cur;
+    }
+    int r = static_cast<int>(std::max_element(prev.begin(), prev.end()) - prev.begin());
+    for (size_t i = nb; i-- > 0;) {
+        out[i].root = r;
+        if (i > 0) r = back[i][static_cast<size_t>(r)];
+    }
+    // Silêncio → N.C.
+    std::vector<double> sortedE(energy);
+    std::sort(sortedE.begin(), sortedE.end());
+    const double median = sortedE[sortedE.size() / 2];
+    for (size_t i = 0; i < nb; ++i)
+        if (energy[i] < 0.15 * median || energy[i] <= 1e-6) out[i].root = -1;
+    // Qualidade por trecho com a mesma raiz
+    size_t i = 0;
+    while (i < nb) {
+        size_t j = i + 1;
+        while (j < nb && out[j].root == out[i].root) ++j;
+        if (out[i].root >= 0) {
+            std::array<double, 12> sum{};
+            for (size_t k = i; k < j; ++k)
+                for (int c = 0; c < 12; ++c) sum[static_cast<size_t>(c)] += chroma[k][static_cast<size_t>(c)];
+            const int root = out[i].root;
+            const double maj = sum[static_cast<size_t>((root + 4) % 12)];
+            const double mnr = sum[static_cast<size_t>((root + 3) % 12)];
+            const double body = std::max(sum[static_cast<size_t>(root)], sum[static_cast<size_t>((root + 7) % 12)]);
+            const int q = std::max(maj, mnr) < 0.25 * body ? 0 : (maj >= mnr ? 1 : 2);
+            for (size_t k = i; k < j; ++k) out[k].quality = q;
+        }
+        i = j;
+    }
+    return out;
+}
+
+// ============================================================================================
+// Bateria
+// ============================================================================================
+namespace {
+float medianOf(float* v, int n) {
+    std::nth_element(v, v + n / 2, v + n);
+    return v[n / 2];
+}
+
+struct BandOdf {
+    std::vector<float> odf;
+    float p95 = 1.f;
+};
+
+BandOdf bandFlux(const std::vector<float>& mag, int frames, int bins, int b0, int b1) {
+    BandOdf r;
+    r.odf.assign(static_cast<size_t>(frames), 0.f);
+    std::vector<float> prev(static_cast<size_t>(b1 - b0), 0.f), prev2(static_cast<size_t>(b1 - b0), 0.f);
+    for (int t = 0; t < frames; ++t) {
+        double flux = 0.0;
+        for (int k = b0; k < b1; ++k) {
+            const float v = std::log1p(100.f * mag[static_cast<size_t>(t) * bins + k]);
+            const float ref = std::max(prev[static_cast<size_t>(k - b0)], prev2[static_cast<size_t>(k - b0)]);
+            flux += std::max(0.f, v - ref);
+            prev2[static_cast<size_t>(k - b0)] = prev[static_cast<size_t>(k - b0)];
+            prev[static_cast<size_t>(k - b0)] = v;
+        }
+        r.odf[static_cast<size_t>(t)] = static_cast<float>(flux / std::max(1, b1 - b0));
+    }
+    std::vector<float> s(r.odf);
+    if (!s.empty()) {
+        const size_t idx = static_cast<size_t>(0.95 * (s.size() - 1));
+        std::nth_element(s.begin(), s.begin() + static_cast<long>(idx), s.end());
+        r.p95 = std::max(1e-6f, s[idx]);
+    }
+    return r;
+}
+
+std::vector<std::pair<int, float>> pickPeaks(const std::vector<float>& odf, float p95, float sensitivity, int minGap,
+                                             float relThreshold) {
+    std::vector<std::pair<int, float>> peaks;
+    const int n = static_cast<int>(odf.size());
+    const int w = 22;  // ±0,25 s de contexto para o limiar adaptativo
+    std::vector<double> prefix(static_cast<size_t>(n) + 1, 0.0);
+    for (int i = 0; i < n; ++i) prefix[static_cast<size_t>(i) + 1] = prefix[static_cast<size_t>(i)] + odf[static_cast<size_t>(i)];
+    int last = -1000000;
+    for (int t = 2; t < n - 2; ++t) {
+        const float v = odf[static_cast<size_t>(t)];
+        bool isMax = true;
+        for (int d = -3; d <= 3 && isMax; ++d) {
+            if (d == 0 || t + d < 0 || t + d >= n) continue;
+            if (odf[static_cast<size_t>(t + d)] > v) isMax = false;
+        }
+        if (!isMax) continue;
+        const int a = std::max(0, t - w), b = std::min(n, t + w + 1);
+        const double localMean = (prefix[static_cast<size_t>(b)] - prefix[static_cast<size_t>(a)]) / (b - a);
+        const double thr = (1.4 * localMean + relThreshold * p95) / sensitivity;
+        if (v < thr) continue;
+        if (t - last < minGap) {
+            if (!peaks.empty() && v > peaks.back().second) {
+                peaks.back() = {t, v};
+                last = t;
+            }
+            continue;
+        }
+        peaks.push_back({t, v});
+        last = t;
+    }
+    return peaks;
+}
+}  // namespace
+
+std::vector<DrumHit> detectDrums(const std::vector<float>& x, const DrumParams& params) {
+    constexpr int kN = 1024;
+    constexpr int kH = 256;
+    constexpr int kB = kN / 2 + 1;
+    std::vector<DrumHit> hits;
+    if (x.size() < static_cast<size_t>(kN) * 4) return hits;
+    const int frames = static_cast<int>((x.size() - kN) / kH) + 1;
+    const Fft fft(kN);
+    const std::vector<float> win = hann(kN);
+    std::vector<float> mag(static_cast<size_t>(frames) * kB);
+    std::vector<std::complex<float>> buf(kN);
+    for (int t = 0; t < frames; ++t) {
+        const float* src = &x[static_cast<size_t>(t) * kH];
+        for (int i = 0; i < kN; ++i) buf[static_cast<size_t>(i)] = {src[i] * win[static_cast<size_t>(i)], 0.f};
+        fft.transform(buf.data(), false);
+        for (int k = 0; k < kB; ++k) mag[static_cast<size_t>(t) * kB + k] = std::abs(buf[static_cast<size_t>(k)]) / 32.f;
+    }
+    // HPSS por mediana: máscara percussiva suave P²/(P²+H²)
+    {
+        const int lh = params.isolatedStem ? 9 : 17;
+        const int lp = 17;
+        std::vector<float> perc(mag.size());
+        std::vector<float> tmp(static_cast<size_t>(std::max(lh, lp)));
+        for (int t = 0; t < frames; ++t) {
+            for (int k = 0; k < kB; ++k) {
+                int c = 0;
+                for (int d = -lh / 2; d <= lh / 2; ++d) {
+                    const int tt = std::min(frames - 1, std::max(0, t + d));
+                    tmp[static_cast<size_t>(c++)] = mag[static_cast<size_t>(tt) * kB + k];
+                }
+                const float h = medianOf(tmp.data(), c);
+                c = 0;
+                for (int d = -lp / 2; d <= lp / 2; ++d) {
+                    const int kk = std::min(kB - 1, std::max(0, k + d));
+                    tmp[static_cast<size_t>(c++)] = mag[static_cast<size_t>(t) * kB + kk];
+                }
+                const float p = medianOf(tmp.data(), c);
+                const float m = mag[static_cast<size_t>(t) * kB + k];
+                const float mask = (p * p) / (p * p + h * h + 1e-12f);
+                perc[static_cast<size_t>(t) * kB + k] = m * (params.isolatedStem ? std::sqrt(mask) : mask);
+            }
+        }
+        mag.swap(perc);
+    }
+    auto bin = [](double hz) { return static_cast<int>(std::lround(hz * kN / 22050.0)); };
+    const BandOdf kick = bandFlux(mag, frames, kB, bin(35), bin(130));
+    const BandOdf snareBody = bandFlux(mag, frames, kB, bin(170), bin(1000));
+    const BandOdf snareNoise = bandFlux(mag, frames, kB, bin(1800), bin(5000));
+    const BandOdf hat = bandFlux(mag, frames, kB, bin(6000), bin(10000));
+    const float sens = std::max(0.3f, params.sensitivity) * (params.isolatedStem ? 1.25f : 1.0f);
+    const double frameSec = static_cast<double>(kH) / 22050.0;
+    // O pico do fluxo aparece quando o ataque chega ao centro da janela (kN/2) + ~1 quadro (referência = max dos
+    // 2 quadros anteriores); calibrado na bancada com ataques sintéticos de posição exata.
+    const double latency = (kN / 2.0) / 22050.0 + frameSec;
+
+    // Bumbo × caixa: um único detector de ataques graves/médios e classificação conjunta por banda — o vazamento
+    // do tom da caixa no grave e da varredura do bumbo no corpo da caixa não vira golpe duplicado.
+    std::vector<float> lowMid(static_cast<size_t>(frames));
+    for (int t = 0; t < frames; ++t) {
+        const size_t i = static_cast<size_t>(t);
+        lowMid[i] = kick.odf[i] / kick.p95 + 0.5f * snareBody.odf[i] / snareBody.p95 + snareNoise.odf[i] / snareNoise.p95;
+    }
+    float lowMidP95;
+    {
+        std::vector<float> s(lowMid);
+        const size_t idx = static_cast<size_t>(0.95 * static_cast<double>(s.size() - 1));
+        std::nth_element(s.begin(), s.begin() + static_cast<long>(idx), s.end());
+        lowMidP95 = std::max(1e-6f, s[idx]);
+    }
+    auto bandAt = [frames](const BandOdf& b, int t) {
+        float m = 0.f;
+        for (int d = -2; d <= 2; ++d) {
+            const int tt = t + d;
+            if (tt >= 0 && tt < frames) m = std::max(m, b.odf[static_cast<size_t>(tt)]);
+        }
+        return m / b.p95;
+    };
+    float lastKick = -1.f, lastSnare = -1.f;
+    for (const auto& pk : pickPeaks(lowMid, lowMidP95, sens, 5, 0.30f)) {
+        const float lowN = bandAt(kick, pk.first);
+        const float bodyN = bandAt(snareBody, pk.first);
+        const float noiseN = bandAt(snareNoise, pk.first);
+        const float t = static_cast<float>(pk.first * frameSec + latency);
+        const bool isSnare = noiseN >= 0.45f / sens && bodyN >= 0.2f / sens && noiseN >= 0.55f * lowN;
+        const bool isKick = lowN >= 0.45f / sens && (lowN >= 1.3f * noiseN || (!isSnare && lowN >= 0.8f * noiseN));
+        // Período refratário: a cauda do bumbo (varredura grave) não dispara um segundo golpe
+        if (isKick && (lastKick < 0.f || t - lastKick > 0.11f)) {
+            hits.push_back({t, KICK, std::min(1.f, lowN * 0.8f)});
+            lastKick = t;
+        }
+        if (isSnare && (lastSnare < 0.f || t - lastSnare > 0.08f)) {
+            hits.push_back({t, SNARE, std::min(1.f, std::sqrt(noiseN * std::max(bodyN, 0.f)) * 0.8f)});
+            lastSnare = t;
+        }
+    }
+
+    // Chimbal × prato: prato = ataque forte com cauda longa (> 300 ms) na banda aguda
+    std::vector<float> hatEnergy(static_cast<size_t>(frames), 0.f);
+    for (int t = 0; t < frames; ++t) {
+        double e = 0.0;
+        for (int k = bin(6000); k < bin(10000); ++k) e += mag[static_cast<size_t>(t) * kB + k];
+        hatEnergy[static_cast<size_t>(t)] = static_cast<float>(e);
+    }
+    for (const auto& pk : pickPeaks(hat.odf, hat.p95, sens, 5, 0.30f)) {
+        const int t = pk.first;
+        const int tail = std::min(frames - 1, t + 30);
+        const float peakE = std::max(1e-9f, hatEnergy[static_cast<size_t>(t)]);
+        const float tailE = hatEnergy[static_cast<size_t>(tail)];
+        const bool crash = pk.second > 1.6f * hat.p95 && tailE > 0.45f * peakE;
+        hits.push_back({static_cast<float>(t * frameSec + latency), crash ? CRASH : HIHAT,
+                        std::min(1.f, pk.second / hat.p95 * 0.7f)});
+    }
+    std::sort(hits.begin(), hits.end(), [](const DrumHit& a, const DrumHit& b) {
+        return a.timeSec != b.timeSec ? a.timeSec < b.timeSec : a.gmKey < b.gmKey;
+    });
+    return hits;
+}
+
+// ============================================================================================
+// Alinhamento
+// ============================================================================================
+namespace {
+std::vector<float> onsetEnvelope1k(const std::vector<float>& x) {
+    constexpr int kDecim = 22;  // 22050 / 22 ≈ 1002 Hz
+    const size_t n = x.size() / kDecim;
+    std::vector<float> env(n);
+    for (size_t i = 0; i < n; ++i) {
+        double s = 0.0;
+        for (int j = 0; j < kDecim; ++j) s += std::fabs(x[i * kDecim + static_cast<size_t>(j)]);
+        env[i] = static_cast<float>(std::log1p(50.0 * s / kDecim));
+    }
+    std::vector<float> d(n, 0.f);
+    for (size_t i = 1; i < n; ++i) d[i] = std::max(0.f, env[i] - env[i - 1]);
+    const double mean = std::accumulate(d.begin(), d.end(), 0.0) / std::max<size_t>(1, n);
+    for (auto& v : d) v = static_cast<float>(v - mean);
+    return d;
+}
+}  // namespace
+
+double alignOffsetSec(const std::vector<float>& a22k, const std::vector<float>& b22k, double maxLagSec, double* confidence) {
+    if (confidence != nullptr) *confidence = 0.0;
+    const std::vector<float> a = onsetEnvelope1k(a22k);
+    const std::vector<float> b = onsetEnvelope1k(b22k);
+    if (a.size() < 64 || b.size() < 64) return 0.0;
+    const double rate = 22050.0 / 22.0;
+    const int n = nextPow2(static_cast<int>(a.size() + b.size()));
+    const Fft fft(n);
+    std::vector<std::complex<float>> fa(static_cast<size_t>(n)), fb(static_cast<size_t>(n));
+    for (size_t i = 0; i < a.size(); ++i) fa[i] = {a[i], 0.f};
+    for (size_t i = 0; i < b.size(); ++i) fb[i] = {b[i], 0.f};
+    fft.transform(fa.data(), false);
+    fft.transform(fb.data(), false);
+    for (int i = 0; i < n; ++i) fa[static_cast<size_t>(i)] = std::conj(fa[static_cast<size_t>(i)]) * fb[static_cast<size_t>(i)];
+    fft.transform(fa.data(), true);
+    const int maxLag = static_cast<int>(maxLagSec * rate);
+    double best = -1e300, second = -1e300;
+    int bestLag = 0;
+    for (int lag = -maxLag; lag <= maxLag; ++lag) {
+        const int idx = lag >= 0 ? lag : n + lag;
+        if (idx < 0 || idx >= n) continue;
+        const double v = fa[static_cast<size_t>(idx)].real();
+        if (v > best) {
+            if (std::abs(lag - bestLag) > 30) second = best;
+            best = v;
+            bestLag = lag;
+        } else if (v > second && std::abs(lag - bestLag) > 30) {
+            second = v;
+        }
+    }
+    double ea = 0.0, eb = 0.0;
+    for (float v : a) ea += static_cast<double>(v) * v;
+    for (float v : b) eb += static_cast<double>(v) * v;
+    if (confidence != nullptr) {
+        const double norm = best / (n * std::sqrt(std::max(1e-12, ea * eb)));
+        *confidence = std::max(0.0, std::min(1.0, norm));
+    }
+    return bestLag / rate;
+}
+
+// ============================================================================================
+// Demucs
+// ============================================================================================
+namespace demucs {
+namespace {
+const std::vector<float>& window4096() {
+    static const std::vector<float> w = hann(kNfft);
+    return w;
+}
+const Fft& fft4096() {
+    static const Fft f(kNfft);
+    return f;
+}
+}  // namespace
+
+void spec(const float* left, const float* right, int length, float* outCac) {
+    // standalone_spec: reflete pad=1536 à esquerda e pad + le*hl - len à direita; torch.stft center reflete n_fft/2
+    const int le = (length + kHop - 1) / kHop;
+    const int pad = kHop / 2 * 3;
+    const int padRight = pad + le * kHop - length;
+    const int lenPadded = length + pad + padRight;
+    const int total = lenPadded + kNfft;  // + center (2048 de cada lado)
+    std::vector<float> l(static_cast<size_t>(total)), r(static_cast<size_t>(total));
+    for (int i = 0; i < total; ++i) {
+        const int inPadded = reflectIndex(i - kNfft / 2, lenPadded);
+        const int src = reflectIndex(inPadded - pad, length);
+        l[static_cast<size_t>(i)] = left[src];
+        r[static_cast<size_t>(i)] = right[src];
+    }
+    const std::vector<float>& w = window4096();
+    const Fft& fft = fft4096();
+    std::vector<std::complex<float>> buf(kNfft);
+    const float norm = 1.0f / std::sqrt(static_cast<float>(kNfft));
+    const size_t plane = static_cast<size_t>(kBins) * kFrames;
+    for (int fr = 0; fr < le && fr < kFrames; ++fr) {
+        const int start = (fr + 2) * kHop;  // descarta os 2 primeiros quadros
+        for (int i = 0; i < kNfft; ++i)
+            buf[static_cast<size_t>(i)] = {l[static_cast<size_t>(start + i)] * w[static_cast<size_t>(i)],
+                                           r[static_cast<size_t>(start + i)] * w[static_cast<size_t>(i)]};
+        fft.transform(buf.data(), false);
+        for (int k = 0; k < kBins; ++k) {
+            const std::complex<float> a = buf[static_cast<size_t>(k)];
+            const std::complex<float> b = std::conj(buf[static_cast<size_t>((kNfft - k) % kNfft)]);
+            const std::complex<float> xl = 0.5f * (a + b) * norm;
+            const std::complex<float> xr = std::complex<float>(0.f, -0.5f) * (a - b) * norm;
+            const size_t idx = static_cast<size_t>(k) * kFrames + static_cast<size_t>(fr);
+            outCac[0 * plane + idx] = xl.real();
+            outCac[1 * plane + idx] = xl.imag();
+            outCac[2 * plane + idx] = xr.real();
+            outCac[3 * plane + idx] = xr.imag();
+        }
+    }
+}
+
+namespace {
+/** standalone_ispec para dois canais de uma vez (sinais reais → um IFFT complexo por quadro). */
+void ispec2(const float* reL, const float* imL, const float* reR, const float* imR, int length, float* outL, float* outR) {
+    constexpr int kFramesPadded = kFrames + 4;  // F.pad(z, (2, 2))
+    const int pad = kHop / 2 * 3;
+    const int le = kHop * ((length + kHop - 1) / kHop) + 2 * pad;
+    const int olaLen = kNfft + kHop * (kFramesPadded - 1);
+    std::vector<float> olaL(static_cast<size_t>(olaLen), 0.f), olaR(static_cast<size_t>(olaLen), 0.f),
+        env(static_cast<size_t>(olaLen), 0.f);
+    const std::vector<float>& w = window4096();
+    const Fft& fft = fft4096();
+    std::vector<std::complex<float>> buf(kNfft);
+    const float scale = std::sqrt(static_cast<float>(kNfft)) / kNfft;  // normalized=True e irfft (1/N)
+    for (int fp = 0; fp < kFramesPadded; ++fp) {
+        const int fr = fp - 2;
+        const bool hasData = fr >= 0 && fr < kFrames;
+        if (hasData) {
+            for (int k = 0; k <= kNfft / 2; ++k) {
+                std::complex<float> zl(0.f, 0.f), zr(0.f, 0.f);
+                if (k < kBins) {
+                    const size_t idx = static_cast<size_t>(k) * kFrames + static_cast<size_t>(fr);
+                    zl = {reL[idx], k == 0 ? 0.f : imL[idx]};
+                    zr = {reR[idx], k == 0 ? 0.f : imR[idx]};
+                }
+                buf[static_cast<size_t>(k)] = zl + std::complex<float>(0.f, 1.f) * zr;
+                if (k > 0 && k < kNfft / 2)
+                    buf[static_cast<size_t>(kNfft - k)] = std::conj(zl) + std::complex<float>(0.f, 1.f) * std::conj(zr);
+            }
+            fft.transform(buf.data(), true);
+        }
+        const int off = fp * kHop;
+        for (int i = 0; i < kNfft; ++i) {
+            const float wi = w[static_cast<size_t>(i)];
+            if (hasData) {
+                olaL[static_cast<size_t>(off + i)] += buf[static_cast<size_t>(i)].real() * scale * wi;
+                olaR[static_cast<size_t>(off + i)] += buf[static_cast<size_t>(i)].imag() * scale * wi;
+            }
+            env[static_cast<size_t>(off + i)] += wi * wi;
+        }
+    }
+    const int base = kNfft / 2 + pad;  // center=True remove n_fft/2; depois x[pad : pad+length]
+    for (int j = 0; j < length; ++j) {
+        const size_t idx = static_cast<size_t>(base + j);
+        const float e = env[idx] > 1e-11f ? env[idx] : 1.f;
+        outL[j] = olaL[idx] / e;
+        if (outR != nullptr) outR[j] = olaR[idx] / e;
+    }
+    (void)le;
+}
+}  // namespace
+
+void ispec(const float* re, const float* im, int length, float* out) {
+    ispec2(re, im, re, im, length, out, nullptr);
+}
+}  // namespace demucs
+
+DemucsJob::DemucsJob(StereoPcm&& mix44k, int sources) : mix_(std::move(mix44k)), sources_(sources) {
+    const size_t n = mix_.frames();
+    // separate.py: ref = wav.mean(0); wav = (wav - ref.mean()) / ref.std()
+    double sum = 0.0;
+    for (size_t i = 0; i < n; ++i) sum += 0.5 * (mix_.left[i] + mix_.right[i]);
+    const double mean = n > 0 ? sum / n : 0.0;
+    double var = 0.0;
+    for (size_t i = 0; i < n; ++i) {
+        const double d = 0.5 * (mix_.left[i] + mix_.right[i]) - mean;
+        var += d * d;
+    }
+    const double sd = n > 1 ? std::sqrt(var / (n - 1)) : 1.0;
+    mean_ = static_cast<float>(mean);
+    std_ = static_cast<float>(sd > 1e-8 ? sd : 1.0);
+    for (size_t i = 0; i < n; ++i) {
+        mix_.left[i] = (mix_.left[i] - mean_) / std_;
+        mix_.right[i] = (mix_.right[i] - mean_) / std_;
+    }
+    for (int off = 0; off < static_cast<int>(n); off += demucs::kStride) offsets_.push_back(off);
+    const int seg = demucs::kSegment;
+    weight_.resize(static_cast<size_t>(seg));
+    const int halfSeg = seg / 2;
+    for (int i = 0; i < halfSeg; ++i) weight_[static_cast<size_t>(i)] = static_cast<float>(i + 1);
+    for (int i = halfSeg; i < seg; ++i) weight_[static_cast<size_t>(i)] = static_cast<float>(seg - i);
+    const float wmax = *std::max_element(weight_.begin(), weight_.end());
+    for (auto& v : weight_) v /= wmax;
+    win_.assign(static_cast<size_t>(sources_), std::vector<float>(static_cast<size_t>(seg), 0.f));
+    winWeight_.assign(static_cast<size_t>(seg), 0.f);
+    final_.assign(static_cast<size_t>(sources_), std::vector<int16_t>(n, 0));
+    scratch_.resize(static_cast<size_t>(seg) * 2);
+}
+
+void DemucsJob::prepare(int k, float* mixOut, float* specOut) const {
+    const int n = static_cast<int>(mix_.frames());
+    const int off = offsets_[static_cast<size_t>(k)];
+    const int seg = demucs::kSegment;
+    const int chunkLen = std::min(seg, n - off);
+    const int delta = seg - chunkLen;
+    const int start = off - delta / 2;
+    for (int j = 0; j < seg; ++j) {
+        const int src = start + j;
+        const bool ok = src >= 0 && src < n;
+        mixOut[j] = ok ? mix_.left[static_cast<size_t>(src)] : 0.f;
+        mixOut[seg + j] = ok ? mix_.right[static_cast<size_t>(src)] : 0.f;
+    }
+    demucs::spec(mixOut, mixOut + seg, seg, specOut);
+}
+
+void DemucsJob::flushUntil(int pos) {
+    const int seg = demucs::kSegment;
+    const int n = static_cast<int>(mix_.frames());
+    pos = std::min(pos, n);
+    const int count = pos - winStart_;
+    if (count <= 0) return;
+    for (int s = 0; s < sources_; ++s) {
+        std::vector<float>& w = win_[static_cast<size_t>(s)];
+        std::vector<int16_t>& fin = final_[static_cast<size_t>(s)];
+        for (int i = 0; i < count && i < seg; ++i) {
+            const float wt = winWeight_[static_cast<size_t>(i)];
+            const float v = wt > 0.f ? (w[static_cast<size_t>(i)] / wt) * std_ + mean_ : 0.f;
+            const float c = std::max(-1.f, std::min(1.f, v));
+            fin[static_cast<size_t>(winStart_ + i)] = static_cast<int16_t>(std::lrint(c * 32767.f));
+        }
+        if (count < seg) {
+            std::memmove(w.data(), w.data() + count, static_cast<size_t>(seg - count) * sizeof(float));
+            std::fill(w.begin() + (seg - count), w.end(), 0.f);
+        } else {
+            std::fill(w.begin(), w.end(), 0.f);
+        }
+    }
+    if (count < seg) {
+        std::memmove(winWeight_.data(), winWeight_.data() + count, static_cast<size_t>(seg - count) * sizeof(float));
+        std::fill(winWeight_.begin() + (seg - count), winWeight_.end(), 0.f);
+    } else {
+        std::fill(winWeight_.begin(), winWeight_.end(), 0.f);
+    }
+    winStart_ = pos;
+}
+
+void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
+    const int n = static_cast<int>(mix_.frames());
+    const int off = offsets_[static_cast<size_t>(k)];
+    const int seg = demucs::kSegment;
+    flushUntil(off);
+    const int chunkLen = std::min(seg, n - off);
+    const int trim = (seg - chunkLen) / 2;  // center_trim
+    const size_t plane = static_cast<size_t>(demucs::kBins) * demucs::kFrames;
+    float* outL = scratch_.data();
+    float* outR = scratch_.data() + seg;
+    const int rel = off - winStart_;
+    for (int s = 0; s < sources_; ++s) {
+        const float* base = specIn + static_cast<size_t>(s) * 4 * plane;
+        demucs::ispec2(base, base + plane, base + 2 * plane, base + 3 * plane, seg, outL, outR);
+        const float* xtL = waveIn + (static_cast<size_t>(s) * 2 + 0) * static_cast<size_t>(seg);
+        const float* xtR = waveIn + (static_cast<size_t>(s) * 2 + 1) * static_cast<size_t>(seg);
+        std::vector<float>& w = win_[static_cast<size_t>(s)];
+        for (int j = 0; j < chunkLen; ++j) {
+            const int src = j + trim;
+            const float mono = 0.5f * ((outL[src] + xtL[src]) + (outR[src] + xtR[src]));
+            const int dst = rel + j;
+            if (dst >= 0 && dst < seg) w[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * mono;
+        }
+    }
+    for (int j = 0; j < chunkLen; ++j) {
+        const int dst = rel + j;
+        if (dst >= 0 && dst < seg) winWeight_[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)];
+    }
+    if (k == segmentCount() - 1) flushUntil(n);
+}
+
+std::vector<float> DemucsJob::sourceMono22k(int s) const {
+    const std::vector<int16_t>& fin = final_[static_cast<size_t>(s)];
+    std::vector<float> f(fin.size());
+    for (size_t i = 0; i < fin.size(); ++i) f[i] = fin[i] / 32768.f;
+    const Resampler rs(demucs::kSampleRate, 22050);
+    return rs.process(f.data(), f.size());
+}
+
+}  // namespace tx
+}  // namespace stagereaper

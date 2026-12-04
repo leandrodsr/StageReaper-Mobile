@@ -13,6 +13,8 @@ add_library(
         AudioEngine.cpp
         jni_bridge.cpp
         StudioSynth.cpp
+        StudioTranscribe.cpp
+        jni_studio_transcribe.cpp
 )
 
 # v7.0 Estúdio: TinySoundFont (MIT), Signalsmith Stretch + Linear (MIT) — headers de terceiros como SYSTEM

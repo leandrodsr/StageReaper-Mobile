@@ -1,0 +1,63 @@
+name: Modelos do Estúdio (Demucs ONNX)
+
+# v7.0 Etapa 7.4 — gera os pacotes do separador neural opcional e publica num Release do GitHub.
+# Só roda à mão (workflow_dispatch): os modelos NUNCA entram no repositório (0 MB no Git).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release dos modelos'
+        required: true
+        default: 'models-v1'
+      tracks:
+        description: 'Faixas do MUSDB18 (prévias de 7 s) para medir o SDR'
+        required: true
+        default: '6'
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Dependências (PyTorch CPU + Demucs com STFT fora da rede)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy<2" torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx==1.16.2 onnxruntime==1.22.0 dora-search einops "julius>=0.2.3" openunmix pyyaml tqdm musdb stempeg scipy
+          # sevagh/demucs.onnx (MIT): Demucs v4 com spec/ispec fora do grafo, commit fixo
+          git clone https://github.com/sevagh/demucs.onnx /tmp/demucs.onnx
+          git -C /tmp/demucs.onnx checkout 81fa192e6fcc88e35e887f6e6ccce91227f4e6f5
+          pip install --no-deps -e /tmp/demucs.onnx/demucs-for-onnx
+
+      - name: Biblioteca C++ do app (mesma cadeia STFT/iSTFT do aparelho)
+        run: |
+          mkdir -p tools/transcribe-lab/build
+          g++ -O2 -std=c++17 -fPIC -shared -Iapp/src/main/cpp tools/transcribe-lab/capi.cpp \
+            app/src/main/cpp/StudioTranscribe.cpp -o tools/transcribe-lab/build/libtx.so
+
+      - name: Exportar, empacotar e medir
+        run: |
+          python tools/transcribe-lab/export_models.py out --tracks ${{ github.event.inputs.tracks }} --threads 4
+          ls -la out
+          echo "## Modelos do Estúdio" >> $GITHUB_STEP_SUMMARY
+          echo '```json' >> $GITHUB_STEP_SUMMARY
+          cat out/models.json >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+
+      - name: Publicar no Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          NOTES="Pacotes opcionais do separador neural do Estúdio (HTDemucs v4, MIT). Baixados pelo app sob demanda, com verificação SHA-256."
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Modelos do Estúdio ($TAG)" --notes "$NOTES" --latest=false
+          gh release upload "$TAG" out/*.onnx out/models.json --clobber
