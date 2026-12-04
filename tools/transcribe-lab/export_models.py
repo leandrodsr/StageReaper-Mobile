@@ -12,7 +12,7 @@ então a qualidade fica igual à do modelo original — só o download encolhe.
 A cadeia STFT → rede → iSTFT → soma ponderada usa a MESMA biblioteca C++ do app (libtx.so via ctypes), e a
 paridade com o PyTorch é medida na mesma execução.
 """
-import argparse, hashlib, json, os, sys, time
+import argparse, gc, hashlib, json, os, subprocess, sys, time
 import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
@@ -76,6 +76,9 @@ def fp16_storage(src, dst, min_elems=256):
 def session(path, threads):
     o = ort.SessionOptions()
     o.intra_op_num_threads = threads
+    # Pico de memória menor (igual ao app): sem arena e sem plano de memória
+    o.enable_cpu_mem_arena = False
+    o.enable_mem_pattern = False
     o.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return ort.InferenceSession(path, o, providers=['CPUExecutionProvider'])
 
@@ -133,71 +136,95 @@ def musdb_tracks(limit):
         return []
 
 
+PACKAGES = [
+    dict(id='fast', name='htdemucs', file='stagereaper_demucs4_fast.onnx', label='Rápido (4 stems)', int8=True),
+    dict(id='hd', name='htdemucs_6s', file='stagereaper_demucs6_hd.onnx', label='Estúdio HD (6 stems)', int8=False),
+]
+
+
+def mem(tag):
+    try:
+        with open('/proc/self/status') as f:
+            rss = [l for l in f if l.startswith('VmRSS')][0].split()[1]
+        print(f'[{tag}] RSS {int(rss) // 1024} MB', flush=True)
+    except Exception:
+        pass
+
+
+def one(p, out_dir, ntracks, threads):
+    tmp = os.path.join(out_dir, 'tmp')
+    os.makedirs(tmp, exist_ok=True)
+    rng = np.random.default_rng(7)
+    probe_l = (rng.standard_normal(44100 * 10) * 0.1).astype(np.float32)
+    probe_r = (np.roll(probe_l, 300) * 0.8 + rng.standard_normal(44100 * 10).astype(np.float32) * 0.02).astype(np.float32)
+
+    fp32 = os.path.join(tmp, p['name'] + '_fp32.onnx')
+    core, sources = export(p['name'], fp32)
+    print(p['name'], 'exportado:', os.path.getsize(fp32) // 1_000_000, 'MB', flush=True)
+    mem('export')
+    ref_t = torch_reference(core, probe_l, probe_r)
+    del core
+    gc.collect()
+    mem('torch-ref')
+    onnx.checker.check_model(fp32)
+    final = os.path.join(out_dir, p['file'])
+    if p['int8']:
+        q = os.path.join(tmp, p['name'] + '_int8.onnx')
+        quantize_dynamic(fp32, q, weight_type=QuantType.QInt8, op_types_to_quantize=['MatMul'])
+        fp16_storage(q, final)
+        os.remove(q)
+    else:
+        fp16_storage(fp32, final)
+    print(p['file'], 'empacotado:', os.path.getsize(final) // 1_000_000, 'MB', flush=True)
+    mem('pack')
+
+    tracks = musdb_tracks(ntracks)
+    results = {}
+    for tag, path in (('fp32', fp32), ('pacote', final)):
+        sess = session(path, threads)
+        out, sec = separate(sess, probe_l, probe_r, len(sources))
+        results[tag] = dict(parity=float(np.mean([snr(r, o) for r, o in zip(ref_t, out)])), sec=sec, sdr={})
+        for t in tracks:
+            mixw = t.audio.T.astype(np.float32)
+            est, _ = separate(sess, mixw[0].copy(), mixw[1].copy(), len(sources))
+            for i, src in enumerate(sources):
+                if src in t.targets:
+                    gt = txlib.resample(t.targets[src].audio.mean(1).astype(np.float32), 44100, 22050)
+                    results[tag]['sdr'].setdefault(src, []).append(snr(gt, est[i]))
+        del sess
+        gc.collect()
+        mem('ort-' + tag)
+    entry = dict(id=p['id'], label=p['label'], model=p['name'], file=p['file'], sources=sources,
+                 bytes=os.path.getsize(final), sha256=sha256(final), fp32_bytes=os.path.getsize(fp32),
+                 parity_torch_vs_onnx_fp32_db=round(results['fp32']['parity'], 1),
+                 parity_torch_vs_package_db=round(results['pacote']['parity'], 1),
+                 seconds_per_7_8s_window=round(results['pacote']['sec'], 2), threads=threads, musdb_tracks=len(tracks),
+                 sdr_db={src: {tag: round(float(np.median(results[tag]['sdr'][src])), 2) for tag in results}
+                         for src in results['fp32']['sdr']})
+    os.remove(fp32)
+    with open(os.path.join(out_dir, p['id'] + '.json'), 'w') as f:
+        json.dump(entry, f, indent=2, ensure_ascii=False)
+    print(json.dumps(entry, indent=2, ensure_ascii=False), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out_dir')
     ap.add_argument('--tracks', type=int, default=6)
     ap.add_argument('--threads', type=int, default=4)
+    ap.add_argument('--one', default=None)
     a = ap.parse_args()
     os.makedirs(a.out_dir, exist_ok=True)
-    tmp = os.path.join(a.out_dir, 'tmp')
-    os.makedirs(tmp, exist_ok=True)
-
-    packages = [
-        dict(id='fast', name='htdemucs', file='stagereaper_demucs4_fast.onnx', label='Rápido (4 stems)', int8=True),
-        dict(id='hd', name='htdemucs_6s', file='stagereaper_demucs6_hd.onnx', label='Estúdio HD (6 stems)', int8=False),
-    ]
-    tracks = musdb_tracks(a.tracks)
+    if a.one:
+        one(next(p for p in PACKAGES if p['id'] == a.one), a.out_dir, a.tracks, a.threads)
+        return
+    # Um processo por pacote: a memória do PyTorch é devolvida entre as exportações
     report = dict(onnxruntime=ort.__version__, packages=[])
-    rng = np.random.default_rng(7)
-    probe_l = (rng.standard_normal(44100 * 12) * 0.1).astype(np.float32)
-    probe_r = (np.roll(probe_l, 300) * 0.8 + rng.standard_normal(44100 * 12).astype(np.float32) * 0.02).astype(np.float32)
-
-    for p in packages:
-        fp32 = os.path.join(tmp, p['name'] + '_fp32.onnx')
-        core, sources = export(p['name'], fp32)
-        onnx.checker.check_model(fp32)
-        final = os.path.join(a.out_dir, p['file'])
-        print(p['name'], 'exportado:', os.path.getsize(fp32) // 1_000_000, 'MB', flush=True)
-        if p['int8']:
-            q = os.path.join(tmp, p['name'] + '_int8.onnx')
-            quantize_dynamic(fp32, q, weight_type=QuantType.QInt8, op_types_to_quantize=['MatMul'])
-            fp16_storage(q, final)
-        else:
-            fp16_storage(fp32, final)
-        print(p['file'], 'empacotado:', os.path.getsize(final) // 1_000_000, 'MB', flush=True)
-        s32 = session(fp32, a.threads)
-        sq = session(final, a.threads)
-
-        # Paridade (sinal de teste): PyTorch × ONNX FP32 × pacote final, todos pela cadeia C++ do app
-        ref_t = torch_reference(core, probe_l, probe_r)
-        out32, _ = separate(s32, probe_l, probe_r, len(sources))
-        outq, sec_per_seg = separate(sq, probe_l, probe_r, len(sources))
-        parity32 = float(np.mean([snr(r, o) for r, o in zip(ref_t, out32)]))
-        parityq = float(np.mean([snr(r, o) for r, o in zip(ref_t, outq)]))
-
-        # Qualidade real (MUSDB18 7 s, fontes de referência): SDR simples por fonte, em mono 22,05 kHz
-        sdr = {}
-        for t in tracks:
-            mixw = t.audio.T.astype(np.float32)
-            est32, _ = separate(s32, mixw[0].copy(), mixw[1].copy(), len(sources))
-            estq, _ = separate(sq, mixw[0].copy(), mixw[1].copy(), len(sources))
-            for i, src in enumerate(sources):
-                if src not in t.targets:
-                    continue
-                gt = txlib.resample(t.targets[src].audio.mean(1).astype(np.float32), 44100, 22050)
-                sdr.setdefault(src, {'fp32': [], 'pacote': []})
-                sdr[src]['fp32'].append(snr(gt, est32[i]))
-                sdr[src]['pacote'].append(snr(gt, estq[i]))
-        entry = dict(id=p['id'], label=p['label'], model=p['name'], file=p['file'], sources=sources,
-                     bytes=os.path.getsize(final), sha256=sha256(final), fp32_bytes=os.path.getsize(fp32),
-                     parity_torch_vs_onnx_fp32_db=round(parity32, 1), parity_torch_vs_package_db=round(parityq, 1),
-                     seconds_per_7_8s_window=round(sec_per_seg, 2), threads=a.threads,
-                     sdr_db={k: {kk: round(float(np.median(vv)), 2) for kk, vv in v.items()} for k, v in sdr.items()})
-        report['packages'].append(entry)
-        print(json.dumps(entry, indent=2, ensure_ascii=False))
-        os.remove(fp32)
-
+    for p in PACKAGES:
+        subprocess.run([sys.executable, __file__, a.out_dir, '--tracks', str(a.tracks), '--threads', str(a.threads),
+                        '--one', p['id']], check=True)
+        with open(os.path.join(a.out_dir, p['id'] + '.json')) as f:
+            report['packages'].append(json.load(f))
     with open(os.path.join(a.out_dir, 'models.json'), 'w') as f:
         json.dump(report, f, indent=2, ensure_ascii=False)
 
