@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "StudioSynth.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -181,6 +182,20 @@ struct VsPcmView {
     int frames = 0;
 };
 std::atomic<const VsPcmView*> gVsView{nullptr};
+
+// v7.0 Estúdio: "VS silencioso" — transporte com duração e sem dados (o callback lê silêncio), para o modo
+// SYNTH tocar com o MESMO playhead/relógios quando a música não tem VS vinculado.
+void publishSilentVsView(int frames) {
+    auto* view = new VsPcmView();
+    view->data = nullptr;
+    view->channels = 2;
+    view->frames = std::max(1, frames);
+    const VsPcmView* old = gVsView.exchange(view, std::memory_order_acq_rel);
+    if (old) {
+        retireBeatMap(std::shared_ptr<void>(const_cast<VsPcmView*>(old),
+                                            [](void* p) { delete static_cast<VsPcmView*>(p); }));
+    }
+}
 
 void publishVsView(std::shared_ptr<const std::vector<int16_t>> pcm, int channels, int frames) {
     const VsPcmView* next = nullptr;
@@ -2148,6 +2163,34 @@ void AudioEngine::setVsLoop(bool enabled, float startSec, float endSec) {
     mVsLoopEndSec.store(std::max(startSec + 0.25f, endSec));
 }
 
+bool AudioEngine::setStudioSilentTransport(float durationSec) {
+    std::lock_guard<std::mutex> lock(mVsLock);
+    const VsPcmView* current = gVsView.load(std::memory_order_acquire);
+    if (durationSec > 0.0f) {
+        if (current && current->data) return false;   // há VS real: o Estúdio usa ele
+        const int frames = static_cast<int>(std::min(3600.0f, durationSec) * 48000.0f);
+        if (current && !current->data && current->frames == frames) return true;
+        publishSilentVsView(frames);
+        mVsTotalFrames.store(frames, std::memory_order_release);
+        requestGridReanchor();
+        return true;
+    }
+    if (current && !current->data) {
+        mVsPlaying.store(false);
+        mVsPlayheadFrame.store(0.0);
+        gPendingSeekFrame.store(0.0, std::memory_order_release);
+        mVsTotalFrames.store(0, std::memory_order_release);
+        publishVsView(nullptr, 2, 0);
+        requestGridReanchor();
+    }
+    return true;
+}
+
+bool AudioEngine::isStudioSilentTransport() const {
+    const VsPcmView* current = gVsView.load(std::memory_order_acquire);
+    return current && !current->data;
+}
+
 float AudioEngine::getVsPositionSec() const {
     return static_cast<float>(mVsPlayheadFrame.load() / 48000.0);
 }
@@ -2510,6 +2553,12 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const int vsRoute = mVsRouting.load();
     const float vsRate = mVsPlaybackRate.load();
     const bool loopOn = mVsLoopEnabled.load();
+    // v7.0 Estúdio: synth, chave SYNTH|VS|MISTO e stretch (nulo/neutro fora do Estúdio = v6.1 intacta)
+    studio::StudioRuntime* studioRt = studio::StudioRuntime::instanceIfReady();
+    if (studioRt) studioRt->beginBlock(sr);
+    const bool studioStretch = studioRt && studioRt->wantsStretch(vsRate);
+    const bool studioSynth = studioRt && studioRt->synthActive();
+    const float studioVsGain = studioRt ? studioRt->vsGain() : 1.0f;
     const double loopStartFrame = static_cast<double>(mVsLoopStartSec.load()) * 48000.0;
     const double loopEndFrame = static_cast<double>(mVsLoopEndSec.load()) * 48000.0;
     // Quantos frames 48 kHz do VS avancam por sample de saida (ja inclui a taxa de reproducao)
@@ -2915,24 +2964,41 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 }
             } else {
                 const size_t ch = static_cast<size_t>(std::max(1, vsView->channels));
-                const int16_t* buf = vsView->data;
-                const int idx0 = static_cast<int>(playhead);
-                const int idx1 = std::min(idx0 + 1, totalFrames - 1);
-                const float frac = static_cast<float>(playhead - static_cast<double>(idx0));
-                const size_t i0 = static_cast<size_t>(idx0) * ch;
-                const size_t i1 = static_cast<size_t>(idx1) * ch;
+                const int16_t* buf = vsView->data;   // nulo = "VS silencioso" do Estúdio (SYNTH sem VS)
+                float rawL = 0.0f;
+                float rawR = 0.0f;
+                if (buf && studioStretch) {
+                    // Estúdio: velocidade de estudo sem alterar o tom, alinhada ao playhead (leitura à frente)
+                    studioRt->pullVs(buf, vsView->channels, totalFrames, playhead, vsStep, rawL, rawR);
+                } else if (buf) {
+                    const int idx0 = static_cast<int>(playhead);
+                    const int idx1 = std::min(idx0 + 1, totalFrames - 1);
+                    const float frac = static_cast<float>(playhead - static_cast<double>(idx0));
+                    const size_t i0 = static_cast<size_t>(idx0) * ch;
+                    const size_t i1 = static_cast<size_t>(idx1) * ch;
 
-                const float l0 = buf[i0] / 32768.0f;
-                const float l1 = buf[i1] / 32768.0f;
-                const float r0 = (ch > 1) ? buf[i0 + 1] / 32768.0f : l0;
-                const float r1 = (ch > 1) ? buf[i1 + 1] / 32768.0f : l1;
-                const float rawL = l0 + (l1 - l0) * frac;
-                const float rawR = r0 + (r1 - r0) * frac;
+                    const float l0 = buf[i0] / 32768.0f;
+                    const float l1 = buf[i1] / 32768.0f;
+                    const float r0 = (ch > 1) ? buf[i0 + 1] / 32768.0f : l0;
+                    const float r1 = (ch > 1) ? buf[i1 + 1] / 32768.0f : l1;
+                    rawL = l0 + (l1 - l0) * frac;
+                    rawR = r0 + (r1 - r0) * frac;
+                }
 
                 feedBeatDetectorSample(0.5f * (rawL + rawR), sr, true);
 
-                float sL = rawL * vsVol;
-                float sR = rawR * vsVol;
+                // Barramento de playback: VS (com a chave do Estúdio) + synth agendado no mesmo playhead
+                float playL = rawL * studioVsGain;
+                float playR = rawR * studioVsGain;
+                if (studioSynth) {
+                    float synL = 0.0f, synR = 0.0f;
+                    studioRt->pullSynth(playhead, vsStep, synL, synR);
+                    playL += synL;
+                    playR += synR;
+                }
+
+                float sL = playL * vsVol;
+                float sR = playR * vsVol;
 
                 if (vsRoute == ROUTE_L) {
                     float monoVs = 0.5f * (sL + sR);

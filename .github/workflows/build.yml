@@ -45,6 +45,7 @@ jobs:
           # Só arm64-v8a: qualquer outra ABI no APK é erro
           if unzip -l $APK | grep -E "lib/(armeabi-v7a|x86|x86_64)/" ; then echo "ABI inesperada no APK"; exit 1; fi
           unzip -l $APK | grep "lib/arm64-v8a/libstagereaper_audio.so"
+          unzip -l $APK | grep "assets/soundfonts/sonivox.sf2"
 
       - name: Upload StageReaper APK
         uses: actions/upload-artifact@v4

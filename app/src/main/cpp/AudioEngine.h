@@ -119,6 +119,9 @@ public:
     void setVsRouting(int mode);
     void setVsPlaybackRate(float rate);
     void setVsLoop(bool enabled, float startSec, float endSec);
+    // v7.0 Estúdio: transporte "VS silencioso" (SYNTH sem VS vinculado). durationSec <= 0 desliga.
+    bool setStudioSilentTransport(float durationSec);
+    bool isStudioSilentTransport() const;
     float getVsPositionSec() const;
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }

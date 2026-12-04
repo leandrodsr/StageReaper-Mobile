@@ -39,7 +39,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
@@ -48,16 +53,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -79,6 +89,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import alphaTab.model.Color as AtColor
 
 /** Janela após um toque na partitura em que um seek pedido pelo alphaTab é aceito (ms). */
@@ -129,11 +140,11 @@ private fun trackOf(score: Score?, index: Int): Track? {
 }
 
 /**
- * 7ª aba — Estúdio (Etapa 7.1: visor + sincronia com o VS).
+ * 7ª aba — Estúdio (7.1 visor + sincronia; 7.2 synth, SYNTH|VS|MISTO, mixer, velocidade, loop A–B).
  *
  * Fonte única: a música ativa do Setlist e o VS/.beatmap já vinculados a ela. O cursor verde segue o
  * playhead real do motor Oboe (descontada a latência de saída), convertido em compasso pelos sync points
- * gerados do `.beatmap` v5.
+ * gerados do `.beatmap` v5. O synth toca os eventos MIDI da partitura agendados no MESMO playhead.
  */
 @Composable
 fun StudioTab(
@@ -146,11 +157,24 @@ fun StudioTab(
     vsDurSec: Float,
     onToggleVsPlay: () -> Unit,
     onGoToSetlist: () -> Unit,
-    onStatusMessage: (String) -> Unit
+    onStatusMessage: (String) -> Unit,
+    onLeaveStudio: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val songId = activeSong?.id
+
+    // Ao sair da aba (ou trocar de tela) o motor volta exatamente ao estado do Palco
+    val leaveStudio by rememberUpdatedState(onLeaveStudio)
+    DisposableEffect(Unit) {
+        onDispose { leaveStudio() }
+    }
+    var synthReady by remember { mutableStateOf(false) }
+    var soundFontName by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        synthReady = withContext(Dispatchers.IO) { StudioNativeBridge.ensureReady(context) }
+        soundFontName = StudioNativeBridge.soundFontName
+    }
 
     if (activeSong == null || songId == null) {
         StudioEmptyState(
@@ -168,8 +192,17 @@ fun StudioTab(
     var loadError by remember(songId) { mutableStateOf<String?>(null) }
     var showTrackSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var audioMode by remember { mutableStateOf(StudioAudioMode.VS) }
-    var syncPointCount by remember(songId) { mutableStateOf(0) }
+    var syncPointCount by remember(songId) { mutableIntStateOf(0) }
+    var syncRevision by remember(songId) { mutableIntStateOf(0) }
+    var built by remember(songId) { mutableStateOf<StudioMidi.Built?>(null) }
+    var speed by remember { mutableStateOf(StudioSpeed.S100) }
+    var loopOn by remember(songId) { mutableStateOf(false) }
+    var loopA by remember(songId) { mutableIntStateOf(0) }
+    var loopB by remember(songId) { mutableIntStateOf(3) }
+    var silentActive by remember(songId) { mutableStateOf(false) }
+    var visualOffsetMs by remember { mutableIntStateOf(StudioPrefs.visualOffsetMs(context)) }
+    var synthVolume by remember { mutableFloatStateOf(StudioPrefs.synthVolume(context)) }
+    var syncExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(songId) {
         loading = true
@@ -238,12 +271,64 @@ fun StudioTab(
         return
     }
 
-    // Sync points gerados do .beatmap — refeitos quando a grade ou o deslocamento mudam
-    LaunchedEffect(readyScore, beatGrid, readyMeta.barOffset, readyMeta.fineOffsetMs) {
+    // Sync points gerados do .beatmap — refeitos quando a grade ou o deslocamento mudam. Em seguida o MIDI
+    // da partitura é regenerado no tempo do VS (mesmos sync points do cursor) e entregue ao synth nativo.
+    LaunchedEffect(readyScore, beatGrid, readyMeta.barOffset, readyMeta.fineOffsetMs, synthReady) {
         val fallbackMs = (beatPayload?.downbeatSec ?: 0f) * 1000.0
         syncPointCount = ScoreSync.applySyncPoints(
             readyScore, beatGrid, readyMeta.barOffset, readyMeta.fineOffsetMs, fallbackMs
         )
+        syncRevision++
+        val result = withContext(Dispatchers.Default) { runCatching { StudioMidi.build(readyScore) } }
+        result.onSuccess { b ->
+            built = b
+            if (synthReady) StudioNativeBridge.setEvents(b.events)
+        }.onFailure {
+            built = null
+            onStatusMessage("Não foi possível gerar o MIDI desta partitura: ${it.message ?: "erro"}")
+        }
+    }
+
+    // Chave SYNTH|VS|MISTO + mixer (Solo/Mute por canal) + "VS silencioso" quando a música não tem VS
+    val audioMode = readyMeta.audioMode
+    LaunchedEffect(audioMode, synthReady, hasStageAudio, built, readyMeta.mutedTracks, readyMeta.soloTracks, synthVolume) {
+        if (!synthReady) return@LaunchedEffect
+        StudioNativeBridge.setChannelGains(studioChannelGains(readyScore, readyMeta))
+        StudioNativeBridge.setSynthVolume(synthVolume)
+        StudioNativeBridge.setSynthEnabled(audioMode.usesSynth)
+        StudioNativeBridge.setVsGain(if (audioMode.usesVs) 1f else 0f)
+        val endSec = ((built?.endMs ?: 0.0) / 1000.0 + 2.0).toFloat()
+        silentActive = if (!hasStageAudio && audioMode.usesSynth && built != null) {
+            StudioNativeBridge.setSilentTransport(endSec)
+        } else {
+            if (!hasStageAudio) StudioNativeBridge.setSilentTransport(0f)
+            false
+        }
+    }
+
+    // Velocidade de estudo sem alterar o tom (Signalsmith Stretch; bypass em 100%)
+    LaunchedEffect(speed, synthReady) {
+        StudioNativeBridge.setPreservePitch(true)
+        if (NativeAudioBridge.isLoaded) NativeAudioBridge.setVsPlaybackRate(speed.rate)
+    }
+
+    // Loop A–B por compassos (índices na ordem tocada, com repetições) convertido em segundos do VS
+    val bars = built?.bars.orEmpty()
+    val currentBarIdx = remember(bars, vsPosSec) {
+        val posMs = vsPosSec * 1000.0
+        var idx = 0
+        for (i in bars.indices) if (bars[i].startMs <= posMs + 1.0) idx = i
+        idx
+    }
+    LaunchedEffect(loopOn, loopA, loopB, bars) {
+        if (!NativeAudioBridge.isLoaded) return@LaunchedEffect
+        if (loopOn && bars.isNotEmpty()) {
+            val a = loopA.coerceIn(0, bars.lastIndex)
+            val b = loopB.coerceIn(a, bars.lastIndex)
+            NativeAudioBridge.setVsLoop(true, (bars[a].startMs / 1000.0).toFloat(), (bars[b].endMs / 1000.0).toFloat())
+        } else {
+            NativeAudioBridge.setVsLoop(false, 0f, 0f)
+        }
     }
 
     val scoreView: @Composable (Modifier) -> Unit = { modifier ->
@@ -254,7 +339,9 @@ fun StudioTab(
             landscape = isLandscape,
             vsDurSec = vsDurSec,
             isVsPlaying = isVsPlaying,
-            syncRevision = syncPointCount * 1_000_003 + readyMeta.barOffset * 7919 + readyMeta.fineOffsetMs
+            syncRevision = syncRevision,
+            playbackSpeed = speed.rate.toDouble(),
+            visualOffsetMs = visualOffsetMs
         )
     }
 
@@ -293,7 +380,36 @@ fun StudioTab(
                     ))
                 }
             },
-            onResetOffsets = { updateMeta { it.copy(barOffset = 0, fineOffsetMs = 0) } }
+            onResetOffsets = { updateMeta { it.copy(barOffset = 0, fineOffsetMs = 0) } },
+            visualOffsetMs = visualOffsetMs,
+            onVisualOffset = { delta ->
+                val next = (visualOffsetMs + delta).coerceIn(-StudioPrefs.VISUAL_OFFSET_LIMIT_MS, StudioPrefs.VISUAL_OFFSET_LIMIT_MS)
+                visualOffsetMs = next
+                StudioPrefs.setVisualOffsetMs(context, next)
+            },
+            expanded = syncExpanded || isLandscape,
+            onToggleExpanded = { syncExpanded = !syncExpanded }
+        )
+    }
+    val canPlay = hasStageAudio || silentActive
+    val practice: @Composable () -> Unit = {
+        StudioPracticeBar(
+            stacked = isLandscape,
+            speed = speed,
+            onSpeed = { speed = it },
+            loopOn = loopOn,
+            hasBars = bars.isNotEmpty(),
+            loopStartNumber = bars.getOrNull(loopA.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
+            loopEndNumber = bars.getOrNull(loopB.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
+            onToggleLoop = {
+                if (!loopOn) {
+                    loopA = currentBarIdx
+                    loopB = (currentBarIdx + 3).coerceAtMost(maxOf(0, bars.lastIndex))
+                }
+                loopOn = !loopOn
+            },
+            onLoopStart = { delta -> loopA = (loopA + delta).coerceIn(0, loopB) },
+            onLoopEnd = { delta -> loopB = (loopB + delta).coerceIn(loopA, maxOf(loopA, bars.lastIndex)) }
         )
     }
     val transport: @Composable () -> Unit = {
@@ -301,15 +417,23 @@ fun StudioTab(
             vertical = isLandscape,
             audioMode = audioMode,
             onAudioMode = { mode ->
-                if (mode.availableNow) audioMode = mode
-                else onStatusMessage("${mode.label} chega na Etapa 7.2 (sintetizador .sf2 no motor Oboe).")
+                when {
+                    mode.usesSynth && !synthReady -> onStatusMessage("Sintetizador indisponível neste aparelho.")
+                    !mode.usesSynth && !hasStageAudio ->
+                        onStatusMessage("Esta música não tem VS vinculado: use SYNTH ou vincule um VS no Setlist.")
+                    else -> updateMeta { it.copy(audioMode = mode) }
+                }
             },
             isPlaying = isVsPlaying,
-            canPlay = hasStageAudio,
+            canPlay = canPlay,
             posSec = vsPosSec,
             durSec = vsDurSec,
             onPlayPause = {
-                if (hasStageAudio) onToggleVsPlay() else onStatusMessage("Vincule um VS a esta música no Setlist.")
+                when {
+                    hasStageAudio -> onToggleVsPlay()
+                    silentActive -> NativeAudioBridge.setVsPlaying(!isVsPlaying)
+                    else -> onStatusMessage("Sem VS vinculado: escolha SYNTH para tocar só a partitura.")
+                }
             }
         )
     }
@@ -335,6 +459,7 @@ fun StudioTab(
                     onDelete = { showDeleteConfirm = true }
                 )
                 transport()
+                practice()
                 syncPanel()
                 AlphaTabCredit()
             }
@@ -346,21 +471,52 @@ fun StudioTab(
             Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    syncPanel()
                     transport()
+                    practice()
+                    syncPanel()
                     AlphaTabCredit()
                 }
             }
         }
     }
 
+    val soundFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { StudioNativeBridge.importSoundFont(context, uri) }
+            result.onSuccess {
+                soundFontName = it
+                onStatusMessage("SoundFont carregada no sintetizador.")
+            }.onFailure { onStatusMessage(it.message ?: "Falha ao carregar a SoundFont") }
+        }
+    }
     if (showTrackSheet) {
-        StudioTrackSheet(
+        StudioMixerSheet(
             score = readyScore,
-            selectedIndex = readyMeta.displayedTrackIndex,
-            onSelect = { idx ->
+            meta = readyMeta,
+            synthVolume = synthVolume,
+            soundFontName = soundFontName,
+            onSelectDisplayed = { idx ->
                 updateMeta { it.copy(displayedTrackIndex = idx) }
                 showTrackSheet = false
+            },
+            onToggleSolo = { idx ->
+                updateMeta { m -> m.copy(soloTracks = if (idx in m.soloTracks) m.soloTracks - idx else m.soloTracks + idx) }
+            },
+            onToggleMute = { idx ->
+                updateMeta { m -> m.copy(mutedTracks = if (idx in m.mutedTracks) m.mutedTracks - idx else m.mutedTracks + idx) }
+            },
+            onSynthVolume = { v ->
+                synthVolume = v
+                StudioPrefs.setSynthVolume(context, v)
+            },
+            onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
+            onDefaultSoundFont = {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
+                    soundFontName = StudioNativeBridge.soundFontName
+                    onStatusMessage(if (ok) "SoundFont padrão (SONiVOX) carregada." else "Falha ao carregar a SoundFont padrão.")
+                }
             },
             onDismiss = { showTrackSheet = false }
         )
@@ -405,8 +561,12 @@ private fun AlphaTabScoreView(
     landscape: Boolean,
     vsDurSec: Float,
     isVsPlaying: Boolean,
-    syncRevision: Int
+    syncRevision: Int,
+    playbackSpeed: Double,
+    visualOffsetMs: Int
 ) {
+    val currentVisualOffset by rememberUpdatedState(visualOffsetMs)
+    val currentSpeed by rememberUpdatedState(playbackSpeed)
     var container by remember { mutableStateOf<TouchStampFrameLayout?>(null) }
     var atView by remember { mutableStateOf<AlphaTabView?>(null) }
     // Conta os "player pronto" do alphaTab: o espelho do Play é reaplicado quando a partitura termina de carregar
@@ -471,6 +631,12 @@ private fun AlphaTabScoreView(
         runCatching { view.api.updateSyncPoints() }
     }
 
+    // Velocidade de estudo: o alphaTab recebe o tempo do VS (mídia) e só usa a velocidade para animar o cursor
+    LaunchedEffect(atView, playbackSpeed, playerReadyCount) {
+        val view = atView ?: return@LaunchedEffect
+        runCatching { view.api.playbackSpeed = playbackSpeed }
+    }
+
     // Espelha Play/Pause do motor (cursor animado entre as batidas enquanto toca)
     LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount) {
         val view = atView ?: return@LaunchedEffect
@@ -505,7 +671,14 @@ private fun AlphaTabScoreView(
             val playing = NativeAudioBridge.isVsPlaying()
             // O que o músico OUVE quando ESTE quadro chegar à tela: playhead renderizado, menos a latência até o
             // fone, mais ~2 quadros do pipeline de exibição (o quadro calculado agora aparece depois)
-            val audibleMs = if (playing) max(0.0, rawMs - outLatencyMs + 2.0 * frameIntervalMs) else rawMs
+            // e menos o atraso visual calibrado para este aparelho (positivo = cursor mais tarde). Tudo isso é
+            // tempo real; na linha do tempo do VS vale × velocidade de estudo.
+            val audibleMs = if (playing) {
+                val realMs = outLatencyMs - 2.0 * frameIntervalMs + currentVisualOffset
+                max(0.0, rawMs - realMs * currentSpeed.coerceIn(0.25, 2.0))
+            } else {
+                rawMs
+            }
             if (lastSentMs.isNaN() || abs(audibleMs - lastSentMs) >= 0.5) {
                 runCatching { output.updatePosition(audibleMs) }
                 lastSentMs = audibleMs
@@ -610,7 +783,11 @@ private fun StudioSyncPanel(
     fineOffsetMs: Int,
     onBarOffset: (Int) -> Unit,
     onFineOffset: (Int) -> Unit,
-    onResetOffsets: () -> Unit
+    onResetOffsets: () -> Unit,
+    visualOffsetMs: Int,
+    onVisualOffset: (Int) -> Unit,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit
 ) {
     val (statusText, statusColor) = when {
         !hasVs -> "Sem VS vinculado: o cursor fica parado" to AccentAmber
@@ -619,11 +796,22 @@ private fun StudioSyncPanel(
         else -> "Sincronia pelo .beatmap: $syncPoints compassos" to AccentGreen
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(stageShape(8.dp)).clickable(onClick = onToggleExpanded)
+        ) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
             Spacer(Modifier.width(6.dp))
-            Text(statusText, color = TextSecondary, fontSize = 11.sp, maxLines = 2)
+            Text(statusText, color = TextSecondary, fontSize = 11.sp, maxLines = 2, modifier = Modifier.weight(1f))
+            if (!stacked) {
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Recolher ajustes de sincronia" else "Mostrar ajustes de sincronia",
+                    tint = TextSecondary, modifier = Modifier.size(18.dp)
+                )
+            }
         }
+        if (!expanded) return@Column
         val barValue = if (barOffset > 0) "+$barOffset" else "$barOffset"
         val reset: @Composable () -> Unit = {
             if (barOffset != 0 || fineOffsetMs != 0) {
@@ -632,11 +820,14 @@ private fun StudioSyncPanel(
                         .padding(horizontal = 6.dp, vertical = 4.dp))
             }
         }
+        val visualValue = if (visualOffsetMs > 0) "+$visualOffsetMs ms" else "$visualOffsetMs ms"
         if (stacked) {
             StepperChip(label = "Compasso", value = barValue, modifier = Modifier.fillMaxWidth(),
                 onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
-            StepperChip(label = "Ajuste", value = "${fineOffsetMs} ms", modifier = Modifier.fillMaxWidth(),
+            StepperChip(label = "Ajuste da música", value = "${fineOffsetMs} ms", modifier = Modifier.fillMaxWidth(),
                 onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
+            StepperChip(label = "Tela do aparelho (todas)", value = visualValue, modifier = Modifier.fillMaxWidth(),
+                onMinus = { onVisualOffset(-5) }, onPlus = { onVisualOffset(+5) })
             reset()
         } else {
             Row(
@@ -647,8 +838,10 @@ private fun StudioSyncPanel(
                     onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
                 StepperChip(label = "Ajuste", value = "${fineOffsetMs} ms",
                     onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
-                reset()
+                StepperChip(label = "Tela", value = visualValue,
+                    onMinus = { onVisualOffset(-5) }, onPlus = { onVisualOffset(+5) })
             }
+            reset()
         }
     }
 }
@@ -700,11 +893,7 @@ private fun StudioTransport(
                 val selected = mode == audioMode
                 Text(
                     text = mode.label,
-                    color = when {
-                        selected -> Color.Black
-                        mode.availableNow -> TextPrimary
-                        else -> TextSecondary.copy(alpha = 0.55f)
-                    },
+                    color = if (selected) Color.Black else TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
@@ -764,67 +953,234 @@ private fun AlphaTabCredit() {
     )
 }
 
+/** Ganho por canal MIDI a partir do Solo/Mute das faixas (canal sem faixa fica em 1). */
+private fun studioChannelGains(score: Score, meta: StudioScoreMeta): FloatArray {
+    val gains = FloatArray(16) { 1f }
+    val used = BooleanArray(16)
+    val audible = BooleanArray(16)
+    score.tracks.forEachIndexed { idx, track ->
+        val info = track.playbackInfo
+        for (chD in listOf(info.primaryChannel, info.secondaryChannel)) {
+            val ch = chD.toInt()
+            if (ch !in 0..15) continue
+            used[ch] = true
+            if (meta.isTrackAudible(idx)) audible[ch] = true
+        }
+    }
+    for (ch in 0 until 16) if (used[ch]) gains[ch] = if (audible[ch]) 1f else 0f
+    return gains
+}
+
+private data class InstrumentLabel(val icon: String, val name: String)
+
+private fun instrumentOf(track: Track): InstrumentLabel {
+    val percussion = runCatching { track.staves.length > 0.0 && track.staves[0].isPercussion }.getOrDefault(false)
+    if (percussion) return InstrumentLabel("🥁", "Bateria")
+    return when (track.playbackInfo.program.toInt()) {
+        in 0..7 -> InstrumentLabel("🎹", "Piano")
+        in 8..23 -> InstrumentLabel("🎹", "Teclas")
+        in 24..31 -> InstrumentLabel("🎸", "Guitarra")
+        in 32..39 -> InstrumentLabel("🎸", "Baixo")
+        in 40..51 -> InstrumentLabel("🎻", "Cordas")
+        in 52..55 -> InstrumentLabel("🎤", "Voz")
+        in 56..63 -> InstrumentLabel("🎺", "Metais")
+        in 64..79 -> InstrumentLabel("🎷", "Sopros")
+        else -> InstrumentLabel("🎵", "Instrumento")
+    }
+}
+
 @Composable
-private fun StudioTrackSheet(
+private fun StudioPracticeBar(
+    stacked: Boolean,
+    speed: StudioSpeed,
+    onSpeed: (StudioSpeed) -> Unit,
+    loopOn: Boolean,
+    hasBars: Boolean,
+    loopStartNumber: Int,
+    loopEndNumber: Int,
+    onToggleLoop: () -> Unit,
+    onLoopStart: (Int) -> Unit,
+    onLoopEnd: (Int) -> Unit
+) {
+    val speedRow: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.clip(stageShape(12.dp)).background(BgDark).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            StudioSpeed.entries.forEach { s ->
+                val selected = s == speed
+                Text(
+                    s.label,
+                    color = if (selected) Color.Black else TextPrimary,
+                    fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = Modifier
+                        .clip(stageShape(10.dp))
+                        .background(if (selected) AccentGreen else Color.Transparent)
+                        .clickable { onSpeed(s) }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+    val loopToggle: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(stageShape(10.dp))
+                .background(if (loopOn) AccentAmber else BgDark)
+                .clickable(enabled = hasBars, onClick = onToggleLoop)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(Icons.Default.Repeat, contentDescription = "Loop A–B", tint = if (loopOn) Color.Black else TextPrimary,
+                modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (loopOn) "Loop" else "Loop A–B", color = if (loopOn) Color.Black else TextPrimary,
+                fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        }
+    }
+    val loopRange: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            StepperChip(label = "Início", value = "c.$loopStartNumber", onMinus = { onLoopStart(-1) }, onPlus = { onLoopStart(+1) })
+            StepperChip(label = "Fim", value = "c.$loopEndNumber", onMinus = { onLoopEnd(-1) }, onPlus = { onLoopEnd(+1) })
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (stacked) {
+            speedRow()
+            loopToggle()
+            if (loopOn) loopRange()
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                speedRow()
+                Spacer(Modifier.weight(1f))
+                loopToggle()
+            }
+            if (loopOn) loopRange()
+        }
+    }
+}
+
+@Composable
+private fun StudioMixerSheet(
     score: Score,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
+    meta: StudioScoreMeta,
+    synthVolume: Float,
+    soundFontName: String,
+    onSelectDisplayed: (Int) -> Unit,
+    onToggleSolo: (Int) -> Unit,
+    onToggleMute: (Int) -> Unit,
+    onSynthVolume: (Float) -> Unit,
+    onImportSoundFont: () -> Unit,
+    onDefaultSoundFont: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val tracks = remember(score) { score.tracks.toList() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
             Column(Modifier.padding(14.dp)) {
-                Text("Faixas", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                Text("Mixer", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally))
-                Spacer(Modifier.height(4.dp))
-                Text("Solo/Mute por faixa chegam com o sintetizador (Etapa 7.2).", color = TextSecondary, fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.CenterHorizontally))
-                Spacer(Modifier.height(10.dp))
-                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Synth", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(44.dp))
+                    Slider(
+                        value = synthVolume,
+                        onValueChange = onSynthVolume,
+                        valueRange = 0f..1.5f,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(thumbColor = AccentCyan, activeTrackColor = AccentCyan)
+                    )
+                    Text("${(synthVolume * 100).roundToInt()}", color = TextPrimary, fontSize = 12.sp,
+                        modifier = Modifier.width(34.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "SoundFont: ${soundFontName.ifBlank { "carregando…" }}",
+                        color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onImportSoundFont) { Text(".sf2", color = AccentCyan, fontSize = 12.sp) }
+                    TextButton(onClick = onDefaultSoundFont) { Text("Padrão", color = TextSecondary, fontSize = 12.sp) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     tracks.forEachIndexed { idx, track ->
-                        val selected = idx == selectedIndex
-                        val percussion = runCatching { track.staves.length > 0.0 && track.staves[0].isPercussion }
-                            .getOrDefault(false)
+                        val displayed = idx == meta.displayedTrackIndex
+                        val audible = meta.isTrackAudible(idx)
+                        val solo = idx in meta.soloTracks
+                        val muted = idx in meta.mutedTracks
+                        val instrument = instrumentOf(track)
+                        val fg = if (displayed) Color.Black else TextPrimary
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(stageShape(12.dp))
-                                .background(if (selected) AccentCyan.copy(alpha = 0.9f) else BgDark)
-                                .clickable { onSelect(idx) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .background(if (displayed) AccentCyan.copy(alpha = 0.9f) else BgDark)
+                                .clickable { onSelectDisplayed(idx) }
+                                .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(34.dp).clip(CircleShape)
-                                    .background(if (selected) Color.Black.copy(alpha = 0.15f) else CardDark)
-                            ) {
-                                Text(if (percussion) "🥁" else "🎸", fontSize = 16.sp)
-                            }
-                            Spacer(Modifier.width(10.dp))
+                            Box(Modifier.size(8.dp).clip(CircleShape)
+                                .background(if (audible) AccentGreen else TextSecondary.copy(alpha = 0.3f)))
+                            Spacer(Modifier.width(8.dp))
+                            Text(instrument.icon, fontSize = 18.sp)
+                            Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
+                                Text(track.name.ifBlank { "Faixa ${idx + 1}" }, color = fg, fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    track.name.ifBlank { "Faixa ${idx + 1}" },
-                                    color = if (selected) Color.Black else TextPrimary,
-                                    fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                    listOf(instrument.name, track.shortName.takeIf { it.isNotBlank() && it != track.name })
+                                        .filterNotNull().joinToString(" · "),
+                                    color = if (displayed) Color.Black.copy(alpha = 0.7f) else TextSecondary,
+                                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
-                                if (track.shortName.isNotBlank() && track.shortName != track.name) {
-                                    Text(track.shortName, color = if (selected) Color.Black.copy(alpha = 0.7f) else TextSecondary,
-                                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                            }
+                            MixerToggle(
+                                active = solo,
+                                activeColor = AccentAmber,
+                                onClick = { onToggleSolo(idx) }
+                            ) { tint ->
+                                Icon(Icons.Default.Headphones, contentDescription = "Solo", tint = tint, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            MixerToggle(
+                                active = muted,
+                                activeColor = AccentRed,
+                                onClick = { onToggleMute(idx) }
+                            ) { tint ->
+                                Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "Mute", tint = tint,
+                                    modifier = Modifier.size(20.dp))
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("Toque na faixa para exibi-la. Solo tem prioridade sobre Mute.", color = TextSecondary, fontSize = 10.sp)
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
                     Text("Fechar", color = TextSecondary)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MixerToggle(
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    content: @Composable (Color) -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(40.dp)
+            .clip(stageShape(10.dp))
+            .background(if (active) activeColor else CardDark)
+            .clickable(onClick = onClick)
+    ) {
+        content(if (active) Color.Black else TextPrimary)
     }
 }
 

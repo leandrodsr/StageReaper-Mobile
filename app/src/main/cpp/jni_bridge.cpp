@@ -892,3 +892,112 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingLatencyTrimMs(
 }
 
 } // extern "C"
+
+// ============================================================================
+// v7.0 Estúdio — StudioNativeBridge (funções novas; nenhuma assinatura existente foi alterada)
+// ============================================================================
+#include "StudioSynth.h"
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioInit(JNIEnv* /*env*/, jobject /*thiz*/) {
+    studio::StudioRuntime::init();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioLoadSoundFont(JNIEnv* env, jobject /*thiz*/,
+                                                                         jbyteArray data) {
+    if (!data) return JNI_FALSE;
+    const jsize len = env->GetArrayLength(data);
+    if (len <= 0) return JNI_FALSE;
+    std::vector<jbyte> bytes(static_cast<size_t>(len));
+    env->GetByteArrayRegion(data, 0, len, bytes.data());
+    return studio::StudioRuntime::init().loadSoundFont(bytes.data(), static_cast<int>(len)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioHasSoundFont(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return studio::StudioRuntime::init().hasSoundFont() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetEvents(JNIEnv* env, jobject /*thiz*/,
+                                                                     jdoubleArray frames, jintArray packed) {
+    auto& rt = studio::StudioRuntime::init();
+    if (!frames || !packed) {
+        rt.clearEvents();
+        return;
+    }
+    const jsize n = std::min(env->GetArrayLength(frames), env->GetArrayLength(packed));
+    if (n <= 0) {
+        rt.clearEvents();
+        return;
+    }
+    std::vector<jdouble> f(static_cast<size_t>(n));
+    std::vector<jint> p(static_cast<size_t>(n));
+    env->GetDoubleArrayRegion(frames, 0, n, f.data());
+    env->GetIntArrayRegion(packed, 0, n, p.data());
+    std::vector<int32_t> packed32(p.begin(), p.end());
+    rt.setEvents(f.data(), packed32.data(), static_cast<int>(n));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioClearEvents(JNIEnv* /*env*/, jobject /*thiz*/) {
+    studio::StudioRuntime::init().clearEvents();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetChannelGains(JNIEnv* env, jobject /*thiz*/,
+                                                                           jfloatArray gains) {
+    if (!gains) return;
+    auto& rt = studio::StudioRuntime::init();
+    const jsize n = std::min<jsize>(env->GetArrayLength(gains), studio::StudioRuntime::kChannels);
+    std::vector<jfloat> g(static_cast<size_t>(std::max<jsize>(0, n)));
+    if (n > 0) env->GetFloatArrayRegion(gains, 0, n, g.data());
+    for (int c = 0; c < studio::StudioRuntime::kChannels; ++c) {
+        rt.setChannelGain(c, c < n ? static_cast<float>(g[static_cast<size_t>(c)]) : 1.0f);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetSynthEnabled(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                                           jboolean enabled) {
+    studio::StudioRuntime::init().setSynthEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetSynthVolume(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                                          jfloat volume) {
+    studio::StudioRuntime::init().setSynthVolume(static_cast<float>(volume));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetVsGain(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                                     jfloat gain) {
+    studio::StudioRuntime::init().setVsGain(static_cast<float>(gain));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetPreservePitch(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                                            jboolean enabled) {
+    studio::StudioRuntime::init().setPreservePitch(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioResetToStage(JNIEnv* /*env*/, jobject /*thiz*/) {
+    studio::StudioRuntime::init().resetToStage();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetSilentTransport(JNIEnv* /*env*/, jobject /*thiz*/,
+                                                                              jfloat durationSec) {
+    return getEngine().setStudioSilentTransport(static_cast<float>(durationSec)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioIsSilentTransport(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return getEngine().isStudioSilentTransport() ? JNI_TRUE : JNI_FALSE;
+}
+
+}  // extern "C"

@@ -3062,7 +3062,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             vsDurSec = vsDurSec,
                             onToggleVsPlay = { handleToggleVsPlay() },
                             onGoToSetlist = { currentTab = 2 },
-                            onStatusMessage = { statusToastBanner = it }
+                            onStatusMessage = { statusToastBanner = it },
+                            onLeaveStudio = {
+                                // Palco intacto: sem synth/stretch/VS silencioso; velocidade e loop do Palco de volta
+                                StudioNativeBridge.resetToStage()
+                                if (NativeAudioBridge.isLoaded) {
+                                    NativeAudioBridge.setVsPlaybackRate(vsRate)
+                                    if (loopEnabled) NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
+                                    else NativeAudioBridge.setVsLoop(false, 0f, 0f)
+                                }
+                            }
                         )
                     }
                 }

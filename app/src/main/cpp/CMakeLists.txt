@@ -12,7 +12,12 @@ add_library(
         SHARED
         AudioEngine.cpp
         jni_bridge.cpp
+        StudioSynth.cpp
 )
+
+# v7.0 Estúdio: TinySoundFont (MIT), Signalsmith Stretch + Linear (MIT) — headers de terceiros como SYSTEM
+# (avisos de código de terceiros não poluem o build do app)
+target_include_directories(stagereaper_audio SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 target_link_libraries(
         stagereaper_audio

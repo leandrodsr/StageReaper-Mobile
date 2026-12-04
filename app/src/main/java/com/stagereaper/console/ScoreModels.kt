@@ -1,5 +1,6 @@
 package com.stagereaper.console
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -26,8 +27,17 @@ data class StudioScoreMeta(
      */
     val barOffset: Int = 0,
     /** Ajuste fino (ms) somado a todos os sync points: positivo = o cursor anda mais tarde. */
-    val fineOffsetMs: Int = 0
+    val fineOffsetMs: Int = 0,
+    /** Mixer do Estúdio (índices de faixa do alphaTab). */
+    val mutedTracks: Set<Int> = emptySet(),
+    val soloTracks: Set<Int> = emptySet(),
+    /** Última chave de áudio usada nesta música. */
+    val audioMode: StudioAudioMode = StudioAudioMode.VS
 ) {
+    /** A faixa soa? (Solo tem prioridade sobre Mute, como no Songsterr/Guitar Pro.) */
+    fun isTrackAudible(index: Int): Boolean =
+        if (soloTracks.isNotEmpty()) index in soloTracks else index !in mutedTracks
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("schema", SCHEMA)
         put("version", VERSION)
@@ -41,6 +51,9 @@ data class StudioScoreMeta(
         put("displayedTrackIndex", displayedTrackIndex)
         put("barOffset", barOffset)
         put("fineOffsetMs", fineOffsetMs)
+        put("mutedTracks", JSONArray(mutedTracks.sorted()))
+        put("soloTracks", JSONArray(soloTracks.sorted()))
+        put("audioMode", audioMode.name)
     }
 
     companion object {
@@ -63,8 +76,22 @@ data class StudioScoreMeta(
                 importedAtMs = obj.optLong("importedAtMs", 0L),
                 displayedTrackIndex = obj.optInt("displayedTrackIndex", 0).coerceAtLeast(0),
                 barOffset = obj.optInt("barOffset", 0).coerceIn(-BAR_OFFSET_LIMIT, BAR_OFFSET_LIMIT),
-                fineOffsetMs = obj.optInt("fineOffsetMs", 0).coerceIn(-FINE_OFFSET_LIMIT_MS, FINE_OFFSET_LIMIT_MS)
+                fineOffsetMs = obj.optInt("fineOffsetMs", 0).coerceIn(-FINE_OFFSET_LIMIT_MS, FINE_OFFSET_LIMIT_MS),
+                mutedTracks = intSet(obj.optJSONArray("mutedTracks")),
+                soloTracks = intSet(obj.optJSONArray("soloTracks")),
+                audioMode = StudioAudioMode.entries.firstOrNull { it.name == obj.optString("audioMode", "") }
+                    ?: StudioAudioMode.VS
             )
+        }
+
+        private fun intSet(arr: JSONArray?): Set<Int> {
+            if (arr == null) return emptySet()
+            val out = LinkedHashSet<Int>()
+            for (i in 0 until arr.length()) {
+                val v = arr.optInt(i, -1)
+                if (v in 0..255) out.add(v)
+            }
+            return out
         }
     }
 }
@@ -88,9 +115,17 @@ enum class StudioScoreFormat(val wireName: String, val label: String) {
     }
 }
 
-/** Chave tripla de áudio do Estúdio. SYNTH e MISTO entram na Etapa 7.2. */
-enum class StudioAudioMode(val label: String, val availableNow: Boolean) {
-    SYNTH("SYNTH", false),
-    VS("VS", true),
-    MIXED("MISTO", false)
+/** Chave tripla de áudio do Estúdio. */
+enum class StudioAudioMode(val label: String, val usesSynth: Boolean, val usesVs: Boolean) {
+    SYNTH("SYNTH", true, false),
+    VS("VS", false, true),
+    MIXED("MISTO", true, true)
+}
+
+/** Velocidades de estudo (sem alterar o tom). */
+enum class StudioSpeed(val rate: Float, val label: String) {
+    S50(0.50f, "50%"),
+    S75(0.75f, "75%"),
+    S85(0.85f, "85%"),
+    S100(1.00f, "100%")
 }
