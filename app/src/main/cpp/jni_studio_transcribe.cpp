@@ -87,6 +87,14 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBasicPitchNotes(
     return toJava(env, out);
 }
 
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxOnsets(JNIEnv* env, jobject /*thiz*/, jstring path22k,
+                                                                  jfloat k) {
+    std::vector<float> x;
+    if (!readF32(toString(env, path22k), x)) return env->NewFloatArray(0);
+    return toJava(env, onsetTimes(x, k));
+}
+
 JNIEXPORT jintArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxChords(JNIEnv* env, jobject /*thiz*/, jfloatArray note,
                                                                   jint nFrames, jdoubleArray beatSec) {

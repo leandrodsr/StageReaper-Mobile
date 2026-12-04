@@ -28,6 +28,12 @@ int tx_drums(const float* x, int n, int isolated, float* out, int maxOut) {
     for (auto& e : h) { if (k >= maxOut) break; out[k*3]=e.timeSec; out[k*3+1]=e.gmKey; out[k*3+2]=e.velocity; ++k; }
     return static_cast<int>(h.size());
 }
+int tx_onsets(const float* x, int n, float k, float* out, int maxOut) {
+    auto o = onsetTimes(std::vector<float>(x, x + n), k);
+    int c = 0;
+    for (float v : o) { if (c >= maxOut) break; out[c++] = v; }
+    return static_cast<int>(o.size());
+}
 double tx_align(const float* a, int na, const float* b, int nb, double maxLag, double* conf) {
     return alignOffsetSec(std::vector<float>(a, a + na), std::vector<float>(b, b + nb), maxLag, conf);
 }

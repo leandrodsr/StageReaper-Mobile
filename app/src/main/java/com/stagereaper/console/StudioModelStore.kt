@@ -35,18 +35,18 @@ object StudioModelStore {
         FAST(
             label = "Pacote Rápido (4 stems)",
             fileName = "stagereaper_demucs4_fast.onnx",
-            bytes = 0L,
-            sha256 = "",
+            bytes = 60_802_426L,
+            sha256 = "e001f9277250363ae6971ae23316f9330167ca04d5f0346eebb8ece20bde3620",
             sources = listOf("drums", "bass", "other", "vocals"),
-            description = "Bateria, Baixo, Voz e Outros. Pesos INT8/FP16 — ideal para tirar bases de ensaio."
+            description = "Bateria, Baixo, Voz e Outros (guitarra + teclado juntos). HTDemucs v4 com pesos INT8/FP16."
         ),
         HD(
             label = "Pacote Estúdio HD (6 stems)",
             fileName = "stagereaper_demucs6_hd.onnx",
-            bytes = 0L,
-            sha256 = "",
+            bytes = 59_818_848L,
+            sha256 = "0a21453025d5d748191c6a488c906e6da7369c4bb7ab6126d61b6b82c5d65294",
             sources = listOf("drums", "bass", "other", "vocals", "guitar", "piano"),
-            description = "Bateria, Baixo, Voz, Guitarra, Piano/Teclado e Outros — guitarra e teclado isolados."
+            description = "Bateria, Baixo, Voz, Guitarra, Piano/Teclado e Outros — guitarra e teclado isolados (HTDemucs 6s, FP16)."
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"

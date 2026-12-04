@@ -36,6 +36,11 @@ int gcdInt(int a, int b) {
     return a;
 }
 
+float medianSmall(float* v, int n) {
+    std::nth_element(v, v + n / 2, v + n);
+    return v[n / 2];
+}
+
 int nextPow2(int n) {
     int p = 1;
     while (p < n) p <<= 1;
@@ -372,6 +377,60 @@ std::vector<NoteEvent> basicPitchNotes(std::vector<float> frames, std::vector<fl
     return out;
 }
 
+std::vector<float> onsetTimes(const std::vector<float>& x, float k, float minGapSec) {
+    constexpr int kN = 1024;
+    constexpr int kH = 256;
+    constexpr int kB = kN / 2 + 1;
+    std::vector<float> out;
+    if (x.size() < static_cast<size_t>(kN) * 4) return out;
+    const int frames = static_cast<int>((x.size() - kN) / kH) + 1;
+    const Fft fft(kN);
+    const std::vector<float> win = hann(kN);
+    std::vector<std::complex<float>> buf(kN);
+    std::vector<float> prev(kB, 0.f), prev2(kB, 0.f), cur(kB);
+    std::vector<float> flux(static_cast<size_t>(frames), 0.f);
+    for (int t = 0; t < frames; ++t) {
+        const float* src = &x[static_cast<size_t>(t) * kH];
+        for (int i = 0; i < kN; ++i) buf[static_cast<size_t>(i)] = {src[i] * win[static_cast<size_t>(i)], 0.f};
+        fft.transform(buf.data(), false);
+        double f = 0.0;
+        for (int b = 0; b < kB; ++b) {
+            cur[static_cast<size_t>(b)] = std::log1p(100.f * std::abs(buf[static_cast<size_t>(b)]));
+            if (t > 0) f += std::max(0.f, cur[static_cast<size_t>(b)] - std::max(prev[static_cast<size_t>(b)], t > 1 ? prev2[static_cast<size_t>(b)] : prev[static_cast<size_t>(b)]));
+        }
+        flux[static_cast<size_t>(t)] = static_cast<float>(f);
+        prev2.swap(prev);
+        prev = cur;
+    }
+    std::vector<float> sorted(flux);
+    std::nth_element(sorted.begin(), sorted.begin() + static_cast<long>(sorted.size() / 2), sorted.end());
+    const float globalMedian = sorted[sorted.size() / 2];
+    constexpr int kMed = 22;  // mediana móvel de 45 quadros (~0,5 s)
+    std::vector<float> tmp(2 * kMed + 1);
+    const double frameSec = static_cast<double>(kH) / 22050.0;
+    const double center = (kN / 2.0) / 22050.0;
+    double last = -1e9;
+    for (int t = 3; t < frames - 3; ++t) {
+        const float v = flux[static_cast<size_t>(t)];
+        bool isMax = true;
+        for (int d = 1; d <= 3 && isMax; ++d)
+            if (!(v > flux[static_cast<size_t>(t - d)] && v > flux[static_cast<size_t>(t + d)])) isMax = false;
+        if (!isMax) continue;
+        int c = 0;
+        for (int d = -kMed; d <= kMed; ++d) {
+            const int tt = std::min(frames - 1, std::max(0, t + d));
+            tmp[static_cast<size_t>(c++)] = flux[static_cast<size_t>(tt)];
+        }
+        const float med = medianSmall(tmp.data(), c);
+        if (v <= med * k + 0.5f * globalMedian) continue;
+        const double ts = t * frameSec + center;
+        if (ts - last <= minGapSec) continue;
+        out.push_back(static_cast<float>(ts));
+        last = ts;
+    }
+    return out;
+}
+
 std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest) {
     std::vector<NoteEvent> sorted = notes;
     std::sort(sorted.begin(), sorted.end(), [](const NoteEvent& a, const NoteEvent& b) { return a.startSec < b.startSec; });
@@ -652,11 +711,12 @@ std::vector<DrumHit> detectDrums(const std::vector<float>& x, const DrumParams& 
         const bool isKick = lowN >= 0.45f / sens && (lowN >= 1.3f * noiseN || (!isSnare && lowN >= 0.8f * noiseN));
         // Período refratário: a cauda do bumbo (varredura grave) não dispara um segundo golpe
         if (isKick && (lastKick < 0.f || t - lastKick > 0.11f)) {
-            hits.push_back({t, KICK, std::min(1.f, lowN * 0.8f)});
+            // O grave sobe mais devagar: o pico do fluxo chega ~18 ms depois do ataque (stem real do Demucs)
+            hits.push_back({t - 0.018f, KICK, std::min(1.f, lowN * 0.8f)});
             lastKick = t;
         }
         if (isSnare && (lastSnare < 0.f || t - lastSnare > 0.08f)) {
-            hits.push_back({t, SNARE, std::min(1.f, std::sqrt(noiseN * std::max(bodyN, 0.f)) * 0.8f)});
+            hits.push_back({t - 0.006f, SNARE, std::min(1.f, std::sqrt(noiseN * std::max(bodyN, 0.f)) * 0.8f)});
             lastSnare = t;
         }
     }
@@ -674,7 +734,7 @@ std::vector<DrumHit> detectDrums(const std::vector<float>& x, const DrumParams& 
         const float peakE = std::max(1e-9f, hatEnergy[static_cast<size_t>(t)]);
         const float tailE = hatEnergy[static_cast<size_t>(tail)];
         const bool crash = pk.second > 1.6f * hat.p95 && tailE > 0.45f * peakE;
-        hits.push_back({static_cast<float>(t * frameSec + latency), crash ? CRASH : HIHAT,
+        hits.push_back({static_cast<float>(t * frameSec + latency - 0.006), crash ? CRASH : HIHAT,
                         std::min(1.f, pk.second / hat.p95 * 0.7f)});
     }
     std::sort(hits.begin(), hits.end(), [](const DrumHit& a, const DrumHit& b) {

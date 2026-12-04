@@ -100,6 +100,13 @@ double basicPitchFrameTime(int frame);
 std::vector<NoteEvent> basicPitchNotes(std::vector<float> note, std::vector<float> onset, int nFrames,
                                        const BasicPitchParams& params);
 
+/**
+ * Ataques de um stem ISOLADO (fluxo espectral log de banda larga, limiar = k × mediana móvel de 0,5 s).
+ * Usado para re-articular notas repetidas (palhetada abafada em semicolcheia) que o Basic Pitch funde
+ * numa nota longa: na bancada, +3 pontos de F1 no stem de guitarra.
+ */
+std::vector<float> onsetTimes(const std::vector<float>& mono22k, float k = 2.0f, float minGapSec = 0.07f);
+
 /** Mantém só a nota mais forte (ou mais grave) por instante: baixo e voz são monofônicos. */
 std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest);
 

@@ -166,6 +166,27 @@ object StudioTranscriber {
         else -> PitchProfile(36, 96, 0)
     }
 
+    /**
+     * Re-articulação: num stem isolado, um ataque no meio de uma nota longa divide a nota (palhetada abafada em
+     * semicolcheia vira notas repetidas, como na TAB). Nunca na mixagem completa: lá a bateria dividiria tudo.
+     */
+    private fun splitAtOnsets(notes: List<TxNote>, onsetsSec: FloatArray, shiftSec: Double): List<TxNote> {
+        if (onsetsSec.isEmpty()) return notes
+        val on = DoubleArray(onsetsSec.size) { onsetsSec[it] - shiftSec }
+        val out = ArrayList<TxNote>(notes.size * 2)
+        for (n in notes) {
+            var start = n.start
+            var idx = java.util.Arrays.binarySearch(on, n.start + 0.06).let { if (it < 0) -it - 1 else it }
+            while (idx < on.size && on[idx] < n.end - 0.06) {
+                out.add(TxNote(start, on[idx], n.key, n.velocity))
+                start = on[idx]
+                idx++
+            }
+            out.add(TxNote(start, n.end, n.key, n.velocity))
+        }
+        return out
+    }
+
     private fun notesFrom(bp: BpOut, part: Part, source: Source, minFrames: Int, shiftSec: Double): List<TxNote> {
         val p = profileFor(part, source)
         val raw = StudioTranscribeNative.basicPitchNotes(bp.note, bp.onset, bp.frames, 0.5f, 0.3f, minFrames, p.minMidi, p.maxMidi, p.mono)
@@ -192,12 +213,17 @@ object StudioTranscriber {
         report: MutableList<String>, progress: (Float, String) -> Unit
     ) {
         val sources = pack.sources.size
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        check(mi.availMem > 1_200L * 1024 * 1024) {
+            "Pouca memória livre (${mi.availMem / (1024 * 1024)} MB). Feche outros apps e tente de novo."
+        }
         progress(0.02f, "Preparando o áudio para o separador (${pack.label})…")
         val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources)
         check(handle != 0L) { "Memória insuficiente para separar esta música." }
         try {
             val model = StudioModelStore.file(context, pack).absolutePath
-            StudioOnnx.open(null, model, if (accel == StudioAccel.NNAPI) StudioAccel.NNAPI else accel).use { s ->
+            StudioOnnx.open(null, model, accel, lowMemory = true).use { s ->
                 val env = StudioOnnx.env
                 fun direct(floats: Long): ByteBuffer = ByteBuffer.allocateDirect((floats * 4).toInt()).order(ByteOrder.nativeOrder())
                 val mix = direct(2L * DEMUCS_SEG)
@@ -408,7 +434,10 @@ object StudioTranscriber {
             }
             var bp = bpOut[t.path] ?: continue
             if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
-            val notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
+            var notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
+            if (t.isolated && t.part in setOf(Part.GUITAR, Part.BASS, Part.KEYS)) {
+                notes = splitAtOnsets(notes, StudioTranscribeNative.onsets(t.path, 2.0f), t.shiftSec)
+            }
             parts.add(t.part to notes)
             report.add("${t.part.label}: ${notes.size} notas")
         }

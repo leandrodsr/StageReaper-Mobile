@@ -27,6 +27,10 @@ object StudioTranscribeNative {
         nativeTxBasicPitchNotes(note, onset, frames, onsetThreshold, frameThreshold, minNoteFrames, minMidi, maxMidi, monoMode)
     }.getOrDefault(FloatArray(0))
 
+    /** Ataques (s) de um stem isolado — re-articulação de notas repetidas. */
+    fun onsets(path22k: String, k: Float): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxOnsets(path22k, k) }.getOrDefault(FloatArray(0))
+
     /** Pares (raiz 0–11 ou -1, qualidade 0 = "5", 1 = maior, 2 = menor) por batida. */
     fun chords(note: FloatArray, frames: Int, beatSec: DoubleArray): IntArray =
         if (!ready) IntArray(0) else runCatching { nativeTxChords(note, frames, beatSec) }.getOrDefault(IntArray(0))
@@ -60,6 +64,7 @@ object StudioTranscribeNative {
         note: FloatArray, onset: FloatArray, nFrames: Int, onsetThreshold: Float, frameThreshold: Float,
         minNoteFrames: Int, minMidi: Int, maxMidi: Int, monoMode: Int
     ): FloatArray
+    private external fun nativeTxOnsets(path22k: String, k: Float): FloatArray
     private external fun nativeTxChords(note: FloatArray, nFrames: Int, beatSec: DoubleArray): IntArray
     private external fun nativeTxDrums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray
     private external fun nativeTxAlign(pathA: String, pathB: String, maxLagSec: Double): DoubleArray
@@ -102,8 +107,13 @@ object StudioOnnx {
 
     private fun threads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
-    private fun options(accel: StudioAccel, useXnnpack: Boolean): OrtSession.SessionOptions {
+    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean): OrtSession.SessionOptions {
         val o = OrtSession.SessionOptions()
+        if (lowMemory) {
+            // Separador neural: sem arena nem plano de memória — o pico de RAM cai e nada fica retido entre janelas
+            o.setCPUArenaAllocator(false)
+            o.setMemoryPatternOptimization(false)
+        }
         o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         o.setIntraOpNumThreads(threads())
         // Sem espera ativa: as threads não ficam girando entre janelas (menos calor e bateria)
@@ -120,7 +130,7 @@ object StudioOnnx {
      * Cria a sessão tentando o acelerador pedido e caindo para XNNPACK/CPU se o aparelho recusar.
      * [bytes] (modelo embutido) ou [path] (pacote baixado).
      */
-    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel): Session {
+    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false): Session {
         val attempts = when (accel) {
             StudioAccel.NNAPI -> listOf(StudioAccel.NNAPI to false, StudioAccel.AUTO to true, StudioAccel.CPU to false)
             StudioAccel.AUTO -> listOf(StudioAccel.AUTO to true, StudioAccel.CPU to false)
@@ -128,7 +138,7 @@ object StudioOnnx {
         }
         var last: Throwable? = null
         for ((mode, xnn) in attempts) {
-            val opts = options(mode, xnn)
+            val opts = options(mode, xnn, lowMemory)
             try {
                 val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
                 val label = when {
