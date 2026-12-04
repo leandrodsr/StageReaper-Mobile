@@ -13,15 +13,17 @@
 | **Etapa 2** | `AudioEngine.h` / `AudioEngine.cpp` | P1 — Funcionalidade (Semínima Padrão) | `[x]` Concluída (antecipada junto da Etapa 1) |
 | **Etapa 3** | `MainActivity.kt` *(Lógica)* | P1 — Funcionalidade (Setlist & UI Sync) | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
 | **Etapa 4** | `StagePalcoScreen.kt`, `StageMixerToolsScreen.kt`, `StageSetlistScreen.kt`, `MainActivity.kt` *(UI/Layout)* | P2 — Estética & Responsividade | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK; Afinador manômetro adiado para a etapa seguinte) |
-| **Etapa 5** | `VideoTabScreen.kt` (+ Afinador manômetro herdado da Etapa 4) | P2 — Estética & Moldura Vídeo | `[ ]` Pendente — próxima |
+| **Etapa 5** | `VideoTabScreen.kt`, `StageMixerToolsScreen.kt` *(Afinador manômetro herdado da Etapa 4)* | P2 — Estética & Moldura Vídeo | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
+
+> **Status geral: cronograma concluído — 5/5 etapas entregues (03/12/2026).** Próximo passo: conferência visual e de uso no aparelho (retrato e paisagem).
 
 ---
 
 ## Diretrizes Obrigatórias para Todas as Etapas
 
-- [ ] **Preservar a Arquitetura v5 Atual:** Manter intactos o payload `stagereaper.beatmap` v5 (BPM sempre em semínimas), os 4 relógios isolados no callback Oboe (`AudioEngine.cpp`), o anel indexado de gravação e a compensação de latência USB (`mRecLatencyTrimMs`).
-- [ ] **Mínimo de Toques por Arquivo:** Cada arquivo C++ ou Kotlin deve receber todas as suas alterações estruturais de uma só vez dentro da respectiva etapa.
-- [ ] **Auditoria Contínua de Erros (Build & Regressão):** Ao concluir cada etapa, verificar assinaturas JNI, compilação limpa (CMake/NDK + Kotlin/Compose) e ausência de regressões antes de marcar a etapa como concluída.
+- [x] **Preservar a Arquitetura v5 Atual:** Manter intactos o payload `stagereaper.beatmap` v5 (BPM sempre em semínimas), os 4 relógios isolados no callback Oboe (`AudioEngine.cpp`), o anel indexado de gravação e a compensação de latência USB (`mRecLatencyTrimMs`).
+- [x] **Mínimo de Toques por Arquivo:** Cada arquivo C++ ou Kotlin deve receber todas as suas alterações estruturais de uma só vez dentro da respectiva etapa.
+- [x] **Auditoria Contínua de Erros (Build & Regressão):** Ao concluir cada etapa, verificar assinaturas JNI, compilação limpa (CMake/NDK + Kotlin/Compose) e ausência de regressões antes de marcar a etapa como concluída.
 
 ---
 
@@ -88,7 +90,7 @@
   - [x] **Quebra Inteligente com `FlowRow`:** Substituir linhas horizontais rígidas no Mixer (`Presets` de entrada) e no Palco por `FlowRow`, eliminando o corte de botões na borda direita (ex.: `Bateria Kit`).
   - [x] **Modo Paisagem (Grade de 2 Colunas):** Reorganizar **Palco**, **Mixer** e **Setlist** em 2 painéis lado a lado quando o celular estiver deitado, mantendo todos os controles acessíveis sem cortes verticais.
   - [x] **Submenus Sanfonados e Animações:** Agrupar controles secundários em painéis expansíveis (`AnimatedVisibility`) e adicionar feedback animado ao toque nos pads de tempo (`1 2 3 4`), `TAP` e transporte.
-  - [ ] *(Adiado → próxima etapa, junto da Etapa 5)* **Afinador Estilo Manômetro Interativo (`Canvas`):** Substituir o indicador linear estático por mostrador semicircular graduado (`-50` a `+50 cents`) com ponteiro balístico amortecido (`animateFloatAsState`), trava visual verde + selo **`AFINADO`** ao estabilizar a nota e texto de instrução posicionado abaixo do mostrador.
+  - [x] *(Adiado e concluído na Etapa 5)* **Afinador Estilo Manômetro Interativo (`Canvas`):** Substituir o indicador linear estático por mostrador semicircular graduado (`-50` a `+50 cents`) com ponteiro balístico amortecido (`animateFloatAsState`), trava visual verde + selo **`AFINADO`** ao estabilizar a nota e texto de instrução posicionado abaixo do mostrador.
   - [x] **Build & Auditoria Etapa 4:** Validar layout em retrato e paisagem sem sobreposições ou cortes.
 * **O que foi feito:**
   1. **Base compartilhada (`StagePalcoScreen.kt`):** `AdaptivePaneLayout` (`BoxWithConstraints` + `LocalConfiguration`) — retrato = coluna única rolável; deitado com ≥ 560 dp = 2 painéis lado a lado, cada um com rolagem própria (nada é escondido nem cortado na altura curta). `StageSubmenuReveal` (`AnimatedVisibility` com `expandVertically` + `fadeIn` / `shrinkVertically` + `fadeOut`), `StageSectionToggle` (cabeçalho sanfonado com resumo do estado e seta girando), `Modifier.pressScale` (mola amortecida ao toque) e `BeatLedPad` (pulso animado de cor/escala no tempo ativo).
@@ -105,11 +107,24 @@
 
 ---
 
-### Etapa 5: Moldura de Estúdio e Contraste na Aba Vídeo (`VideoTabScreen.kt`)
-* **Arquivo alterado:** `app/src/main/java/com/example/stagereaper/VideoTabScreen.kt`
+### Etapa 5: Moldura de Estúdio e Contraste na Aba Vídeo (`VideoTabScreen.kt`) + Afinador Manômetro
+* **Arquivos alterados:** `app/src/main/java/com/stagereaper/console/VideoTabScreen.kt`, `app/src/main/java/com/stagereaper/console/StageMixerToolsScreen.kt` (`AfinadorTab`)
 * **Checklist de Execução:**
-  - [ ] **Moldura de Estúdio / Viewfinder Frame:** Envolver o preview da câmera em moldura estilizada com gradiente escuro, cantoneiras estilo cinema e borda iluminada (pulsando em vermelho quando `Borda REC` está ativa), eliminando as faixas pretas vazias acima e abaixo da imagem.
-  - [ ] **VU Integrado:** Posicionar o medidor VU na borda superior da moldura sem invadir o quadro da câmera.
-  - [ ] **Submenus de Alto Contraste:** Aplicar fundo fosco escuro (`#E60D1418`) com borda definida nos painéis `Áudio: VS+CLK`, `Palco & Visual` e `Timers`, e substituir o botão `Fechar` translúcido por botão sólido de alto contraste.
-  - [ ] **Animação REC & Modo Paisagem:** Adicionar halo pulsante animado no botão `REC` durante a gravação e organizar os controles em coluna lateral direita quando o celular estiver deitado.
-  - [ ] **Build & Auditoria Final (Etapa 5):** Compilação completa do APK/Bundle sem erros ou regressões em nenhuma das 6 abas.
+  - [x] **Afinador Analógico Estilo Manômetro (herdado da Etapa 4):** Mostrador semicircular graduado (`-50` a `+50 cents`), ponteiro balístico amortecido, zona central verde de afinação cravada com selo **`AFINADO`**, leitura de nota + oitava + cents + Hz, instrução abaixo do mostrador e adaptação retrato/paisagem.
+  - [x] **Moldura de Estúdio / Viewfinder Frame:** Envolver o preview da câmera em moldura estilizada com gradiente escuro, cantoneiras estilo cinema e borda iluminada (pulsando em vermelho quando `Borda REC` está ativa), eliminando as faixas pretas vazias acima e abaixo da imagem.
+  - [x] **VU Integrado:** Posicionar o medidor VU na borda superior da moldura sem invadir o quadro da câmera.
+  - [x] **Submenus de Alto Contraste:** Aplicar fundo fosco escuro (`#E60D1418`) com borda definida nos painéis `Áudio: VS+CLK`, `Palco & Visual` e `Timers`, e substituir o botão `Fechar` translúcido por botão sólido de alto contraste.
+  - [x] **Animação REC & Modo Paisagem:** Adicionar halo pulsante animado no botão `REC` durante a gravação e organizar os controles em coluna lateral direita quando o celular estiver deitado.
+  - [x] **Build & Auditoria Final (Etapa 5):** Compilação completa do APK/Bundle sem erros ou regressões em nenhuma das 6 abas.
+* **O que foi feito:**
+  1. **Afinador manômetro (`StageMixerToolsScreen.kt` → `AfinadorTab`):** mostrador semicircular desenhado em `Canvas` — face com gradiente radial, aro metálico, faixas vermelho (±15–50) / âmbar (±5–15) / verde central (±5), graduação a cada 2 cents com traço médio a cada 5 e números a cada 10 (`-50 … 0 … +50`), indicadores `♭` / `♯` que acendem fora da zona e legenda `CENTS`. Ponteiro cônico com contrapeso e sombra, movido por `animateFloatAsState` com mola amortecida (`dampingRatio 0.62`, `stiffness 140`) — sobe e assenta sem tremer.
+  2. **Leitura e trava:** nota grande + oitava (ex.: `A`₄), desvio `±x.x cents` e frequência em Hz; a última nota válida fica segura por 650 ms quando o sinal some (o ponteiro não despenca entre ataques). Trava verde com histerese: entra com |cents| ≤ 3 por 350 ms na mesma nota e só sai acima de 5 cents; ao travar, a zona central brilha e o selo **`✓ AFINADO`** aparece com fade + mola (altura fixa, sem pulo de layout). Texto de instrução sempre abaixo do mostrador ("Nota baixa (♭): aperte a corda…", "Afinado — pode tocar" etc.).
+  3. **Afinador retrato/paisagem:** usa o `AdaptivePaneLayout` da Etapa 4 — retrato em coluna (mostrador → modos/alvos/tom); deitado em 2 painéis (mostrador à esquerda, Cromático/Bateria, cordas/peças e "Ouvir Tom Alvo" à direita). Alvos passaram de rolagem horizontal para `FlowRow` (quebram de linha, sem cortar). Lógica de modos, alvos e `playReferenceTone` sem alteração.
+  4. **Moldura de estúdio (`VideoTabScreen.kt`):** o preview fica dentro de uma moldura com gradiente escuro, aro iluminado (ciano em espera, **vermelho pulsando** com `Borda REC`, âmbar se clipar) com halo externo e cantoneiras estilo cinema sobre a imagem (vermelhas pulsando com `Cantos REC`). A moldura é calculada na proporção exata do preview (`computeStudioFrameGeometry`), eliminando as faixas pretas vazias acima/abaixo da imagem. A antiga borda tally de tela inteira foi substituída pela moldura.
+  5. **VU integrado:** régua de VU por LEDs (28 segmentos verde/âmbar/vermelho, limiares −12 dB e −3 dB) na borda superior da moldura, fora do quadro da câmera, com selo `● REC` / `STBY`, `VU`/`CLIP!`, dB e aviso de espaço baixo ou nome da música.
+  6. **Submenus de alto contraste:** `Vídeo`, `Áudio: VS+CLK`, `Palco & Visual`, `Timers`, painel de EV e banner de status com fundo fosco `#E60D1418` e borda definida (`#3B5263`). O botão "Fechar" translúcido virou botão sólido ciano com texto preto e ícone `✕` ("Fechar Áudio", "Fechar Palco"…). Linhas de Timers em `FlowRow` (não cortam na coluna estreita).
+  7. **Gravação / sincronia VS + Click:** nova faixa `SyncAudioStrip` mostra o que entra no vídeo (`IN` / `VS` / `CLK` com LEDs nas cores do app) e `▶ SYNC` quando VS + Click disparam junto do REC; toque abre o submenu de Áudio. A Aba Vídeo passou a usar a mesma paleta das abas Palco/Mixer/Setlist (`AccentCyan/Green/Amber/Red`, `TextPrimary/Secondary`, `BorderSubtle`). A lógica de disparo no primeiro quadro (`onFirstVideoFrameReady`), latência USB e trim continuam idênticos.
+  8. **Animação REC:** botão REC com halo pulsante em expansão durante a gravação, transição animada círculo → quadrado (mola) e encolhimento ao toque (`pressScale`).
+  9. **Retrato e paisagem:** retrato = faixa superior (formato/timer/temperatura/HUD), moldura no meio e base com submenus, sincronia, zoom/marcadores e transporte (Galeria • REC • Câmera). Deitado (≥ 480 dp) = **2 colunas**: moldura à esquerda e coluna lateral direita com status, sincronia, submenus roláveis, zoom/marcadores e transporte — nada cortado na altura curta. A `SurfaceView` da câmera fica sempre no mesmo ponto da árvore Compose: girar o aparelho só reposiciona a moldura, sem recriar a superfície (gravação em andamento não é interrompida). Bônus: o tap-to-focus agora mede coordenadas sobre o próprio quadro da câmera (antes incluía as faixas pretas).
+  10. **Proteções:** nenhuma regra de áudio alterada — `AudioEngine`, `SmartBeatFlywheel.hpp`, JNI, payload v5, 4 relógios, `mRecLatencyTrimMs`, semínima `1x` padrão, lógica zerada/manual do Setlist (Etapa 3) e layouts responsivos de Palco/Mixer/Setlist/Gravar (Etapa 4) sem toque; diff restrito a `VideoTabScreen.kt` e `StageMixerToolsScreen.kt` (só o bloco do Afinador).
+  11. **Build & auditoria:** GitHub Actions `assembleDebug` verde (Kotlin + CMake/NDK em arm64-v8a, armeabi-v7a, x86, x86_64) sem nenhum warning de Kotlin ou NDK (o único aviso da primeira passada — variável `activeAudioSummary` sem uso — foi removido). Auditoria do layout feita no código (360 dp em retrato e ~760 dp deitado) para Afinador e Vídeo; Palco, Mixer, Setlist e Gravar não foram tocados nesta etapa; conferência visual no aparelho fica para a próxima sessão de uso.
