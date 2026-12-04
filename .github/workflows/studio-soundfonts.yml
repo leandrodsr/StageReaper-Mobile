@@ -1,0 +1,56 @@
+name: SoundFonts do Estúdio
+
+# v7.0 — pacotes .sf2 opcionais do Mixer do Estúdio, publicados num Release (0 MB no repositório).
+#  • FluidR3_GM.sf2 (Frank Wen, licença MIT) — pacote Debian fluid-soundfont-gm.
+#  • GeneralUser GS v2.0.3 (S. Christian Collins, licença livre com redistribuição) — commit fixo do repositório oficial.
+# Cada arquivo é conferido no TinySoundFont (o mesmo sintetizador do app) antes da publicação.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release das SoundFonts'
+        required: true
+        default: 'soundfonts-v1'
+
+permissions:
+  contents: write
+
+jobs:
+  soundfonts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Baixar as SoundFonts
+        run: |
+          mkdir -p out work
+          cd work
+          sudo apt-get update -qq
+          apt-get download fluid-soundfont-gm
+          dpkg -x fluid-soundfont-gm_*.deb fluid
+          cp "$(find fluid -name FluidR3_GM.sf2 | head -1)" ../out/FluidR3_GM.sf2
+          cp fluid/usr/share/doc/fluid-soundfont-gm/copyright ../out/FluidR3_GM_LICENSE.txt
+          git clone https://github.com/mrbumpy409/GeneralUser-GS gugs
+          git -C gugs checkout 684543d5e5efaef08d02be50dcda8d552478fa60
+          cp gugs/GeneralUser-GS.sf2 ../out/GeneralUser-GS-v2.0.3.sf2
+          cp gugs/documentation/LICENSE.txt ../out/GeneralUser-GS_LICENSE.txt
+
+      - name: Conferir no TinySoundFont
+        run: |
+          g++ -O2 -std=c++17 -Iapp/src/main/cpp/third_party/tsf tools/sf2-lab/sf2_check.cpp -o sf2_check
+          for f in out/*.sf2; do echo "== $f"; ./sf2_check "$f"; done
+          ls -la out
+          echo "## SoundFonts" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          for f in out/*.sf2; do echo "$(basename $f) $(stat -c%s $f) $(sha256sum $f | cut -d' ' -f1)" >> $GITHUB_STEP_SUMMARY; done
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          for f in out/*.sf2; do echo "$(basename $f) $(stat -c%s $f) $(sha256sum $f | cut -d' ' -f1)"; done
+
+      - name: Publicar no Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "SoundFonts do Estúdio ($TAG)" --notes "SoundFonts opcionais do Mixer do Estúdio (FluidR3_GM — MIT; GeneralUser GS v2.0.3 — licença livre). Baixadas pelo app sob demanda, com verificação SHA-256." --latest=false
+          gh release upload "$TAG" out/* --clobber
