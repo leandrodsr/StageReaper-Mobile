@@ -16,7 +16,10 @@
 | **Etapa 5** | `VideoTabScreen.kt`, `StageMixerToolsScreen.kt` *(Afinador manômetro herdado da Etapa 4)* | P2 — Estética & Moldura Vídeo | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
 | **Etapa 5.1** | `VideoTabScreen.kt`, `StageMixerToolsScreen.kt` *(polimento após teste no Galaxy S25)* | P2 — Vídeo estilo câmera nativa & Animações do Afinador | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
 | **Etapa 5.2** | `StageRecordBooth.kt` *(novo)*, `StageSkins.kt` *(novo)*, `StagePalcoScreen.kt`, `StageMixerToolsScreen.kt`, `VideoTabScreen.kt`, `MainActivity.kt` | P2 — Cabine Retro, Alinhamento Mixer/Vídeo & Skins | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
+| **Auditoria Geral** | `AudioEngine.cpp`, `MainActivity.kt`, `StageVideoEngine.kt`, `AndroidManifest.xml`, `MANUAL_STAGEREAPER.md` *(novo)*, `StageManualScreen.kt` *(novo)*, `app/build.gradle.kts`, `tools/beatmap-lab` | P1 — Bugs, Testes, Manual Oficial & Manual Offline | `[x]` Concluída (03/12/2026 — build CI verde, 0 warnings Kotlin/NDK) |
 
+> **Fechamento (03/12/2026): Auditoria Geral concluída** — varredura de bugs com correções, bateria de testes (bancada nativa com ASan/UBSan/TSan + auditoria estática por funcionalidade), `MANUAL_STAGEREAPER.md` criado na raiz e embutido no app (Perfil → **Manual Oficial do StageReaper**).
+>
 > **Status geral: cronograma concluído — Etapas 1 a 5.2 entregues (03/12/2026).** A 5.1 corrigiu os pontos do teste real do APK da Etapa 5 no Galaxy S25; a 5.2 trouxe a cabine retro na aba Gravar, o alinhamento fino de Mixer/Vídeo e o sistema de skins. Próximo passo: nova conferência no aparelho (incluindo as 3 skins e os 2 estilos de botão).
 
 ---
@@ -187,4 +190,35 @@
   5. **Cabeçalho (`MainActivity.kt`):** `SkinPaletteButton` discreto antes do avatar (34 dp em pé, 26 dp no cabeçalho compacto deitado) e o modal `StageSkinDialog` com prévia de cores de cada skin.
   6. **Proteções:** nenhum arquivo C++/JNI, `SmartBeatFlywheel.hpp`, payload v5, 4 relógios, `mRecLatencyTrimMs`, semínima `1x` ou lógica do Setlist tocado. As telas da Etapa 4 só recebem cor/canto da skin (mesmas medidas). Afinador e geometria do Vídeo da 5.1 sem alteração de proporção.
   7. **Build:** GitHub Actions `assembleDebug` verde na primeira passada (Kotlin + CMake/NDK em arm64-v8a, armeabi-v7a, x86, x86_64), 0 warnings de Kotlin ou NDK. Conferência visual no S25 fica para o próximo teste.
+
+---
+
+### Auditoria Geral: Varredura de Bugs, Bateria de Testes, Manual Oficial & Manual Offline no App
+* **Arquivos alterados:** `app/src/main/cpp/AudioEngine.cpp`, `MainActivity.kt`, `StageVideoEngine.kt`, `AndroidManifest.xml`, `app/build.gradle.kts`, `tools/beatmap-lab/engine_stress.cpp`; **novos:** `MANUAL_STAGEREAPER.md` (raiz) e `StageManualScreen.kt`.
+* **Checklist de Execução:**
+  - [x] **Fase 1 — Varredura profunda:** motor nativo/JNI (corridas, vazamentos, underruns, divisões por zero, trava em semínima 1x), ciclo de vida Android/UI (coroutines, listeners, E/S de WAV/MP4, rotação durante gravação, skins em `SharedPreferences`) e correção blindada dos bugs reais.
+  - [x] **Fase 2 — Bateria de testes:** `tools/beatmap-lab` completo (13 cenários sintéticos, motor ponta a ponta, estresse ASan/UBSan e TSan) + auditoria estática de fluxo por funcionalidade.
+  - [x] **Fase 3 — `MANUAL_STAGEREAPER.md`:** 12 capítulos (apresentação/arquitetura, guia rápido de palco e roteamento Momix/XR12/In-Ear, cada aba botão a botão, skins/backup, checklist pré-show e solução de problemas).
+  - [x] **Fase 4 — Manual offline no Perfil:** card **Manual Oficial do StageReaper** no modal de Perfil (retrato e paisagem, sem mexer na barra inferior) abrindo leitor Compose com busca rápida e capítulos recolhíveis, nas cores e cantos da skin ativa.
+  - [x] **Fase 5 — Build & fechamento:** GitHub Actions `assembleDebug` verde (Kotlin + CMake/NDK em arm64-v8a, armeabi-v7a, x86, x86_64), 0 warnings; registro neste cronograma e commit na `main`.
+* **Bugs encontrados e corrigidos (Fase 1):**
+  1. **Tom de referência / vinheta — corrida entre UI e callback (`AudioEngine.cpp`):** a UI zerava a fase (float comum) e gravava o contador de amostras enquanto o callback fazia `contador = valorLido − 1`; um toque em **Ouvir Tom Alvo** durante um tom em andamento podia ser perdido (o callback sobrescrevia o pedido novo) e a fase era escrita por duas threads. **Correção:** a UI agora só posta um pedido atômico (`gRefToneRequest` / `gRiffRequest`); o callback aplica o pedido no início do bloco e é o único dono do contador e das fases. Sem mudança de som, JNI ou assinatura.
+  2. **Gravação WAV — exceção de E/S derrubava o app (`MainActivity.kt`):** `recordAudioLoop` rodava em `scope.launch` sem tratamento; disco cheio ou erro de escrita lançava `IOException` não capturada (crash) e o motor seguia gravando no vazio. **Correção:** captura da falha (preservando o cancelamento normal), `stopRecording()` no motor, estado `isRecording` zerado e aviso "Gravação interrompida: falha ao salvar o WAV". O cabeçalho do WAV continua sendo fechado no `finally`, então o áudio gravado até ali é preservado.
+  3. **Foco por toque no fim da gravação de vídeo (`StageVideoEngine.kt`):** checagem e uso de `encoderInputSurface!!` em momentos diferentes enquanto a thread de parada zera a superfície (NPE engolido; o toque não focava). **Correção:** captura local da superfície antes de montar o pedido de captura.
+  4. **Recriação da Activity no meio do show (`AndroidManifest.xml`):** `configChanges` cobria só rotação/tamanho; plugar um hub/dispositivo USB que se anuncia como teclado, trocar o modo escuro ou a densidade recriava a Activity e perdia o estado da gravação em andamento. **Correção:** `keyboard|navigation|uiMode|density` adicionados (layout e skins inalterados).
+* **Itens auditados sem defeito:** JNI (`GetStringUTFChars`/`GetPrimitiveArrayCritical` sempre liberados, tamanhos validados), importação de `.beatmap` (números não finitos e arrays desordenados recusados), anéis lock-free de gravação/monitor/barramento, `setBpm`/compasso/subdivisão com limites (sem divisão por zero), semínima `1x` padrão em carga de VS/reset, troca de dispositivo serializada por `mStreamLock`, callback de dispositivos de áudio com `unregister` no `onDispose`, serviço em primeiro plano com tipos e `try/catch`, skins com `valueOf` protegido, rotação sem recriar a `SurfaceView` da câmera.
+* **Resultado dos testes (Fase 2):**
+  | Bancada | Resultado |
+  | :--- | :--- |
+  | Cenários sintéticos (`synth_suite`) | 13/13 OK (incl. 6/8, violão 96 anti-2×, ao vivo 116→132→122) |
+  | Motor ponta a ponta (`engine_sim`, Oboe simulado) | 0 falhas — clique × VS ≤ 0,73 ms, Count-In no Tempo 1 (0,021 ms), 6/8 em colcheias, gravação com ida-e-volta 25/60/180 ms e deriva USB 150 ppm compensadas |
+  | Estresse ASan/UBSan (`-Wall -Wextra` sem avisos) | limpo — ~5.000 operações × ~24.000 blocos de áudio |
+  | Estresse TSan | limpo — ~2.700 operações × ~13.000 blocos de áudio |
+  | Cobertura nova do estresse | `playReferenceTone`, `playStartupRockRiff`, EQ/ganho, dinâmica/gate, monitor direto, `unloadVsTrack`, rotas L/R/L+R/Mudo |
+  | Auditoria estática por função | motor 48 kHz (saída float 32 bits), entrada Mic S25/USB, saída Tela/Fone; metrônomo (1x padrão, ±1, TAP, Sub, Acento, Auto-Sync); VS/.beatmap v5/ms/Tempo 1; Setlist zerado + vínculo manual; Mixer (rotas e 4 presets); Afinador (Cromático/Cordas, Bateria Hz, tom, trava); Gravar (L/R, Mono, Entrada+VS+Click); Vídeo (1080p/60p, zoom, foco, trava, SYNC, Palco & Visual, Timers); 3 skins + 2 estilos |
+* **Manual (Fases 3 e 4):**
+  1. `MANUAL_STAGEREAPER.md` na raiz é a fonte única: a tarefa Gradle `copyManualAsset` copia o arquivo para os assets a cada build (nenhuma cópia duplicada no repositório).
+  2. `StageManualScreen.kt`: leitor em tela cheia (`Dialog`) que interpreta o Markdown em capítulos (`##`), seções (`###`), listas, notas, tabelas (grade quando estreitas; fichas quando largas, legíveis em pé) e `código`; busca sem acento e sem diferenciar maiúsculas com destaque das ocorrências e atalhos (`XR12`, `Momix`, `Click`, `Auto-Sync`, `WAV`, `Latência`, `In-Ear`, `Tempo 1`); acordeão com mola; cores, fundo e cantos da skin ativa (`stageShape`, `stageBackgroundBrush`).
+  3. Perfil: card **Manual Oficial do StageReaper** logo abaixo do título; o manual abre por cima do Perfil e, ao fechar, volta para ele. Barra inferior e demais telas sem alteração.
+* **Proteções:** payload `.beatmap` v5, 4 relógios, `mRecLatencyTrimMs`, assinaturas JNI, semínima `1x`, Setlist zerado/vínculo manual, layouts responsivos e skins sem mudança visual.
 

@@ -85,7 +85,7 @@ android {
 }
 
 // Fonte única do manual: copia a cópia da raiz para os assets a cada build (sem duplicar o arquivo no repo)
-val copyManualAsset by tasks.registering(Copy::class) {
+val copyManualAsset = tasks.register<Copy>("copyManualAsset") {
     from(rootProject.file("MANUAL_STAGEREAPER.md"))
     into(layout.buildDirectory.dir("generated/manual-assets"))
 }
