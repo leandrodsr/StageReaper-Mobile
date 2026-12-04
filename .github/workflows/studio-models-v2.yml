@@ -1,0 +1,54 @@
+name: Modelos do Estúdio v2 (Guitab + Beat This! + cifras)
+
+# v7.4 — pacote "Guitarra → TAB" opcional: Guitab E25/E24 (MIT, Daniele Morotti), Beat This! small0/final0 (MIT,
+# CPJKU/JKU Linz) e o modelo de cifras do Guitab, já exportados para ONNX pelo autor. O workflow só baixa de um
+# commit/arquivo fixo, confere que abrem no ONNX Runtime do app e republica num Release (0 MB no repositório).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release'
+        required: true
+        default: 'models-v2'
+
+permissions:
+  contents: write
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Baixar e conferir
+        run: |
+          pip install -q "numpy<2" onnxruntime==1.22.0
+          mkdir -p out && cd out
+          BASE=https://huggingface.co/danmor/guitab/resolve/main
+          for f in guitab_e25.onnx guitab_e24.onnx beat_this_small0_int8.onnx beat_this_final0_int8.onnx chord_model.onnx; do
+            curl -fsSL -o $f "$BASE/$f"
+          done
+          GT=https://raw.githubusercontent.com/DanieleMorotti/guitab/b2537dcd1ad68fa2c1cde35496a353b0a33081d6
+          curl -fsSL -o guitab_dsp.json $GT/docs/assets/dsp.json
+          curl -fsSL -o guitab_models.json $GT/docs/models.json
+          curl -fsSL -o GUITAB_LICENSE.txt $GT/LICENSE
+          curl -fsSL -o BEAT_THIS_LICENSE.txt https://raw.githubusercontent.com/CPJKU/beat_this/main/LICENSE
+          python - <<'PY'
+          import onnxruntime as ort, glob, hashlib, os
+          for f in sorted(glob.glob('*.onnx')):
+              s = ort.InferenceSession(f, providers=['CPUExecutionProvider'])
+              ins = [(i.name, i.shape) for i in s.get_inputs()]; outs = [(o.name, o.shape) for o in s.get_outputs()]
+              h = hashlib.sha256(open(f,'rb').read()).hexdigest()
+              print(f, os.path.getsize(f), h, ins, outs)
+          for f in sorted(glob.glob('*.json')):
+              print(f, os.path.getsize(f), hashlib.sha256(open(f,'rb').read()).hexdigest())
+          PY
+      - name: Publicar no Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" -R ${{ github.repository }} >/dev/null 2>&1 || gh release create "$TAG" -R ${{ github.repository }} --title "Modelos do Estúdio ($TAG)" --notes "Guitab (MIT), Beat This! (MIT) e modelo de cifras do Guitab, em ONNX, para o Estúdio. Baixados sob demanda com SHA-256." --latest=false
+          gh release upload "$TAG" -R ${{ github.repository }} out/* --clobber
