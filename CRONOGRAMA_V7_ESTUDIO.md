@@ -22,7 +22,7 @@
 2. **Áudio sempre no Oboe (relógio mestre único):** o alphaTab roda em modo *External Media* — só desenha e recebe a posição do motor; nunca toca áudio por conta própria. O cursor segue o `playhead` real do VS descontada a latência de saída.
 3. **Sync points gerados do `.beatmap` v5:** cada compasso da partitura é ancorado no frame real do VS, com ajuste de deslocamento em compassos pelo músico.
 4. **Time-stretch:** `Signalsmith Stretch` (MIT) no `Estúdio`; no `Palco` o varispeed atual continua sendo o padrão (latência mínima), com "manter tom" apenas como opção desligada por padrão. Em 1,00x o caminho de áudio é idêntico ao da v6.1.
-5. **Synth:** `TinySoundFont` no callback do Oboe com `tsf_set_max_voices` pré-alocado; SoundFont padrão SONiVOX (Apache-2.0, pequeno) embutido + importação de `.sf2` externo.
+5. **Synth:** `TinySoundFont` no callback do Oboe com `tsf_set_max_voices` pré-alocado; SoundFont padrão SONiVOX (Apache-2.0, 1,3 MB) embutido + importação de `.sf2` externo. Eventos MIDI sempre em frames do VS: a transcrição da 7.4 gera uma partitura alphaTab e reaproveita o mesmo caminho.
 6. **APK:** `abiFilters("arm64-v8a")`, ícone em WebP. O `studio_pack.bin` foi **descartado** (SONiVOX e Basic Pitch são pequenos e o APK já é compactado). Minify/R8 fica para a 7.5 (exige regras para JNI e alphaTab).
 7. **Navegador enxuto:** somente download direto de arquivos (`.gp`, `.mid`, `.musicxml`) e colagem/captura de texto de cifra/ChordPro. Sem scraping de páginas.
 8. **Formato de projeto:** arquivo-fonte importado preservado + `score.meta.json` (vínculo com VS, deslocamento de compassos, faixas). A partir da 7.3 (edição), o canônico passa a ser `score.gp` exportado pelo alphaTab. Tudo entra no Backup `.ZIP`.
@@ -76,11 +76,12 @@
 > **Portão alphaTab (04/12/2026):** aprovado no CI — alphaTab 1.6.3 compila com o toolchain novo; APK só com `arm64-v8a`; artefato comprimido de 19,9 MB → 22,4 MB (+ alphaTab e alphaSkia, compensados pela remoção de 3 ABIs e do PNG). Validação visual no S25 pendente com o APK desta etapa.
 
 ### Etapa 7.2 — Motor de Áudio do Estúdio
-- [ ] **7.2.1 Synth C++:** `StudioSynth.h/.cpp` com `tsf.h`, SONiVOX embutido, `.sf2` externo, lista imutável de eventos MIDI (gerada do alphaTab) lida só pelo callback, agenda sample-accurate no tempo do VS (mapa do `.beatmap`).
-- [ ] **7.2.2 Chave `SYNTH | VS | MISTO` + Mixer:** Solo/Mute/volume por faixa (folha estilo Songsterr); transporte "VS silencioso" quando não há VS.
-- [ ] **7.2.3 Time-Stretch:** `VsStretcher.h` com Signalsmith Stretch no Estúdio (50/75/85/100%), compensação da latência do stretcher nos 4 relógios, bypass em 1,00x; opção "manter tom" no Palco desligada por padrão.
-- [ ] **7.2.4 Loop A–B por compassos** convertido para segundos do VS pelos sync points.
-- [ ] **7.2.5 Build CI & Checkpoint.**
+- [x] **7.2.1 Synth C++:** `StudioSynth.h/.cpp` com `tsf.h` no callback Oboe (vozes e 16 canais pré-alocados fora do áudio), SONiVOX embutido (`assets/soundfonts/sonivox.sf2`), importação de `.sf2` externo, lista imutável de eventos MIDI (gerada pelo alphaTab em `StudioMidi.kt`) agendada em frames do VS pelos mesmos sync points do cursor; "VS silencioso" no `SYNTH` puro sem VS vinculado.
+- [x] **7.2.2 Chave `SYNTH | VS | MISTO`:** modos ativos no transporte, salvos por música; synth e VS no mesmo barramento de playback (volume/roteamento do VS).
+- [x] **7.2.3 Mixer por Trilha:** folha modal com ícone do instrumento, Solo/Mute por faixa (ganho por canal MIDI somado ao CC7/CC11), volume do synth e troca de SoundFont.
+- [x] **7.2.4 Time-Stretch:** `VsStretcher.h` (Signalsmith Stretch) em 50/75/85/100% com leitura à frente — latência zero em relação ao playhead, 4 relógios intactos (teste local: alinhamento ≤ 1,6 ms); bypass em 1,00x; `Palco` restaurado (velocidade e loop) ao sair da aba.
+- [x] **7.2.5 Calibração Global & Loop A–B:** atraso visual do aparelho (preferência global, soma ao ajuste fino da música) e loop A–B por compassos na ordem tocada (com repetições).
+- [ ] **7.2.6 Build CI & Checkpoint:** Build verde na `main` sem warnings e checkboxes marcados.
 
 ### Etapa 7.3 — Edição Touch, Letras & Importações Complementares
 - [ ] **7.3.1 Letras sob as notas:** sílabas por batida, edição inline, migração das `syncedLines` do Setlist.
