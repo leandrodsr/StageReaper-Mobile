@@ -67,8 +67,12 @@ object ScoreStorage {
     }
 
     /** Lê a partitura com o alphaTab (detecção automática do formato). Rodar fora da UI thread. */
-    fun parseScore(bytes: ByteArray): Score =
-        ScoreLoader.loadScoreFromBytes(Uint8Array(bytes.asUByteArray()), Settings())
+    fun parseScore(bytes: ByteArray): Score {
+        StudioAlphaTabCompat.ensure()
+        val score = ScoreLoader.loadScoreFromBytes(Uint8Array(bytes.asUByteArray()), Settings())
+        StudioAlphaTabCompat.repairTempos(score)
+        return score
+    }
 
     fun loadScore(context: Context, meta: StudioScoreMeta): Result<Score> = runCatching {
         val bytes = readSource(context, meta) ?: error("Arquivo da partitura não encontrado")

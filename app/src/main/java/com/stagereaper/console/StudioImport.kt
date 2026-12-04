@@ -148,7 +148,11 @@ object StudioMidiImport {
     private class BarSlot(val start: Int, val length: Int, val num: Int, val den: Int)
     private class Segment(val start: Int, val end: Int, val keys: IntArray?, val fingering: StudioFretResolver.Fingering?)
 
-    fun toScore(parsed: Parsed, title: String, artist: String): Score {
+    /**
+     * @param legatoSlots v7.4 (transcrição): pausa de até N semicolcheias entre duas notas é absorvida pela nota
+     * anterior — a TAB não fica picotada de pausas de 1/16 que o ouvido não percebe (na bateria, até 1 tempo).
+     */
+    fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0): Score {
         require(parsed.notes.isNotEmpty()) { "O MIDI não tem notas" }
         val per16 = parsed.division / 4.0
         fun q(tick: Long): Int = (tick / per16).roundToLong().toInt()
@@ -212,7 +216,7 @@ object StudioMidiImport {
             score.addTrack(track)
             val staff = Staff()
             when (kind) {
-                Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false }
+                Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
                 Kind.GUITAR -> Tuning.getDefaultTuningFor(6.0)?.let { staff.stringTuning = it }
                 Kind.BASS -> Tuning.getDefaultTuningFor(4.0)?.let { staff.stringTuning = it }
                 Kind.OTHER -> staff.showTablature = false
@@ -237,7 +241,9 @@ object StudioMidiImport {
                 if (s > cursor) segments.add(Segment(cursor, s, null, null))
                 val maxEnd = byOnset.getValue(onsets[i]).maxOf { q(it.end) }
                 val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
-                val e = maxOf(s + 1, minOf(maxEnd, nextOnset, endSlot))
+                var e = maxOf(s + 1, minOf(maxEnd, nextOnset, endSlot))
+                val fill = if (kind == Kind.DRUMS && legatoSlots > 0) 4 else legatoSlots
+                if (fill > 0 && nextOnset - e in 1..fill) e = minOf(nextOnset, endSlot)
                 segments.add(Segment(s, e, chords[i], fingerings?.get(i)))
                 cursor = e
             }
@@ -246,6 +252,7 @@ object StudioMidiImport {
             for (b in bars) {
                 val bar = Bar()
                 if (kind == Kind.BASS) bar.clef = Clef.F4
+                if (kind == Kind.DRUMS) bar.clef = Clef.Neutral
                 staff.addBar(bar)
                 val voice = Voice()
                 bar.addVoice(voice)
@@ -260,7 +267,7 @@ object StudioMidiImport {
                         applyUnits(beat, units)
                         val continuation = p != seg.start
                         if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
-                            addNotes(beat, kind, seg, tied = continuation)
+                            addNotes(beat, kind, seg, tied = continuation, track = track)
                         }
                         voice.addBeat(beat)
                         p += units
@@ -274,12 +281,12 @@ object StudioMidiImport {
 
     private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), OTHER("Instrumento") }
 
-    private fun addNotes(beat: Beat, kind: Kind, seg: Segment, tied: Boolean) {
+    private fun addNotes(beat: Beat, kind: Kind, seg: Segment, tied: Boolean, track: Track) {
         val keys = seg.keys ?: return
         when (kind) {
             Kind.DRUMS -> for (k in keys) {
                 val n = Note()
-                n.percussionArticulation = k.toDouble()
+                n.percussionArticulation = StudioEditor.explicitArticulationIndex(track, k).toDouble()
                 beat.addNote(n)
             }
             Kind.GUITAR, Kind.BASS -> {

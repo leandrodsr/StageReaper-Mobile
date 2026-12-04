@@ -2,6 +2,7 @@ package com.stagereaper.console
 
 import alphaTab.AlphaTabView
 import alphaTab.LayoutMode
+import alphaTab.NotationElement
 import alphaTab.PlayerMode
 import alphaTab.ScrollMode
 import alphaTab.Settings
@@ -120,7 +121,14 @@ private class TouchStampFrameLayout(context: Context) : FrameLayout(context) {
 }
 
 private fun buildAlphaTabSettings(landscape: Boolean): Settings = Settings().apply {
+    StudioAlphaTabCompat.ensure()
     core.engine = "skia"
+    // O título/artista já estão no cabeçalho do Estúdio: o cabeçalho interno do alphaTab só roubava área da TAB
+    for (element in listOf(
+        NotationElement.ScoreTitle, NotationElement.ScoreSubTitle, NotationElement.ScoreArtist,
+        NotationElement.ScoreAlbum, NotationElement.ScoreWords, NotationElement.ScoreMusic,
+        NotationElement.ScoreWordsAndMusic, NotationElement.ScoreCopyright
+    )) notation.elements.set(element, false)
     display.layoutMode = if (landscape) LayoutMode.Horizontal else LayoutMode.Page
     display.scale = if (landscape) 0.95 else 0.9
     // Folga no fim: o painel de transporte/sincronia nunca cobre a última linha da TAB
@@ -924,6 +932,10 @@ fun StudioTab(
                 StudioPrefs.setSynthVolume(context, v)
             },
             onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
+            onSoundFontChanged = { name ->
+                soundFontName = name
+                onStatusMessage("SoundFont ativa: $name")
+            },
             onDefaultSoundFont = {
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
@@ -1011,7 +1023,8 @@ private fun AlphaTabScoreView(
                 val touchedAt = container?.lastTouchUptimeMs ?: 0L
                 if (SystemClock.uptimeMillis() - touchedAt > TOUCH_SEEK_WINDOW_MS) return
                 if (!time.isFinite()) return
-                NativeAudioBridge.seekVs((max(0.0, time) / 1000.0).toFloat())
+                // Blindagem: nunca além do fim do VS (um andamento corrompido no arquivo não pode mandar o motor longe)
+                NativeAudioBridge.seekVs((time.coerceIn(0.0, durMs) / 1000.0).toFloat())
             }
             // O transporte é do motor Oboe (botão Play do Estúdio); o alphaTab só espelha o estado
             override fun play() {}

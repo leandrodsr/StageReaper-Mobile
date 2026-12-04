@@ -917,6 +917,17 @@ Java_com_stagereaper_console_StudioNativeBridge_nativeStudioLoadSoundFont(JNIEnv
 }
 
 JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioLoadSoundFontFile(JNIEnv* env, jobject /*thiz*/,
+                                                                             jstring path) {
+    if (!path) return JNI_FALSE;
+    const char* c = env->GetStringUTFChars(path, nullptr);
+    if (!c) return JNI_FALSE;
+    const bool ok = studio::StudioRuntime::init().loadSoundFontFile(c);
+    env->ReleaseStringUTFChars(path, c);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_StudioNativeBridge_nativeStudioHasSoundFont(JNIEnv* /*env*/, jobject /*thiz*/) {
     return studio::StudioRuntime::init().hasSoundFont() ? JNI_TRUE : JNI_FALSE;
 }

@@ -76,6 +76,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBasicPitchNotes(
     std::vector<NoteEvent> ev = basicPitchNotes(toVector(env, note), toVector(env, onset), nFrames, p);
     if (monoMode == 1) ev = monophonic(ev, true);
     if (monoMode == 2) ev = monophonic(ev, false);
+    if (monoMode == 3) ev = suppressHarmonics(ev);
     std::vector<float> out;
     out.reserve(ev.size() * 4);
     for (const auto& e : ev) {

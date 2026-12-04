@@ -5,6 +5,8 @@
 #include "tsf/tsf.h"
 
 #include "StudioSynth.h"
+
+#include <cstdio>
 #include "VsStretcher.h"
 
 #include <algorithm>
@@ -67,7 +69,28 @@ void StudioRuntime::retire(std::shared_ptr<void> obj) {
 
 bool StudioRuntime::loadSoundFont(const void* data, int size) {
     if (!data || size <= 0) return false;
-    tsf* f = tsf_load_memory(data, size);
+    return installFont(tsf_load_memory(data, size));
+}
+
+bool StudioRuntime::loadSoundFontFile(const char* path) {
+    if (!path || !*path) return false;
+    // Lê direto do arquivo: SoundFonts grandes (FluidR3 ~140 MB) não passam pelo heap Java
+    FILE* fp = std::fopen(path, "rb");
+    if (!fp) return false;
+    tsf_stream stream;
+    stream.data = fp;
+    stream.read = [](void* data, void* ptr, unsigned int size) -> int {
+        return static_cast<int>(std::fread(ptr, 1, size, static_cast<FILE*>(data)));
+    };
+    stream.skip = [](void* data, unsigned int count) -> int {
+        return std::fseek(static_cast<FILE*>(data), static_cast<long>(count), SEEK_CUR) == 0 ? 1 : 0;
+    };
+    tsf* f = tsf_load(&stream);
+    std::fclose(fp);
+    return installFont(f);
+}
+
+bool StudioRuntime::installFont(tsf* f) {
     if (!f) return false;
     // Tudo que aloca acontece aqui, fora do callback: vozes pré-alocadas e 16 canais inicializados
     tsf_set_output(f, TSF_STEREO_INTERLEAVED, 48000, 0.0f);

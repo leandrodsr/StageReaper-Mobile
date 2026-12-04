@@ -32,6 +32,12 @@ object StudioNativeBridge {
             initialized = true
         }
         if (runCatching { nativeStudioHasSoundFont() }.getOrDefault(false)) return true
+        StudioSoundFontStore.selected(context)?.let { pack ->
+            if (StudioSoundFontStore.isInstalled(context, pack) && loadSoundFontFile(StudioSoundFontStore.file(context, pack).absolutePath)) {
+                soundFontName = pack.label
+                return true
+            }
+        }
         val custom = customSoundFontFile(context)
         if (custom.isFile && loadSoundFontBytes(runCatching { custom.readBytes() }.getOrNull())) {
             soundFontName = "Personalizada (.sf2)"
@@ -48,9 +54,28 @@ object StudioNativeBridge {
         if (ok) {
             soundFontName = "SONiVOX GM"
             customSoundFontFile(context).delete()
+            StudioSoundFontStore.select(context, null)
         }
         return ok
     }
+
+    /** v7.4: ativa um pacote .sf2 baixado (FluidR3 / GeneralUser GS) — lido direto do arquivo pelo C++. */
+    @Synchronized
+    fun useSoundFontPack(context: Context, pack: StudioSoundFontStore.Pack): Result<String> = runCatching {
+        check(ready) { "Motor de áudio indisponível" }
+        if (!initialized) {
+            nativeStudioInit()
+            initialized = true
+        }
+        check(StudioSoundFontStore.isInstalled(context, pack)) { "Baixe o pacote antes de usar." }
+        check(loadSoundFontFile(StudioSoundFontStore.file(context, pack).absolutePath)) { "O sintetizador não conseguiu ler esta SoundFont" }
+        StudioSoundFontStore.select(context, pack)
+        soundFontName = pack.label
+        soundFontName
+    }
+
+    private fun loadSoundFontFile(path: String): Boolean =
+        runCatching { nativeStudioLoadSoundFontFile(path) }.getOrDefault(false)
 
     /** Importa um .sf2 do usuário (validado pelo cabeçalho RIFF/sfbk e pelo próprio TinySoundFont). */
     @Synchronized
@@ -74,6 +99,7 @@ object StudioNativeBridge {
         val file = customSoundFontFile(context)
         file.parentFile?.mkdirs()
         file.writeBytes(bytes)
+        StudioSoundFontStore.select(context, null)
         soundFontName = "Personalizada (.sf2)"
         soundFontName
     }
@@ -144,6 +170,7 @@ object StudioNativeBridge {
     private external fun nativeStudioInit()
     private external fun nativeStudioLoadSoundFont(data: ByteArray): Boolean
     private external fun nativeStudioHasSoundFont(): Boolean
+    private external fun nativeStudioLoadSoundFontFile(path: String): Boolean
     private external fun nativeStudioSetEvents(frames: DoubleArray, packed: IntArray)
     private external fun nativeStudioClearEvents()
     private external fun nativeStudioSetChannelGains(gains: FloatArray)
@@ -179,5 +206,76 @@ object StudioPrefs {
     fun setSynthVolume(context: Context, value: Float) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putFloat(KEY_SYNTH_VOLUME, value.coerceIn(0f, 1.5f)).apply()
+    }
+}
+
+/**
+ * v7.4: SoundFonts opcionais do Mixer, num Release do GitHub (0 MB no repositório), baixadas uma vez para
+ * `filesDir/studio_soundfonts/` com retomada e SHA-256 fixado no app. Ambas conferidas no TinySoundFont no CI.
+ */
+object StudioSoundFontStore {
+    const val RELEASE_TAG = "soundfonts-v1"
+    private const val DIR = "studio_soundfonts"
+    private const val PREFS = "stagereaper_studio"
+    private const val KEY_PACK = "soundfont_pack"
+
+    enum class Pack(
+        val label: String,
+        val fileName: String,
+        val bytes: Long,
+        val sha256: String,
+        val description: String
+    ) {
+        FLUID_HD(
+            label = "Estúdio Completo HD (FluidR3 GM)",
+            fileName = "FluidR3_GM.sf2",
+            bytes = 148_398_306L,
+            sha256 = "74594e8f4250680adf590507a306655a299935343583256f3b722c48a1bc1cb0",
+            description = "General MIDI completo (Frank Wen, licença MIT). Usa ~300 MB de RAM com a música aberta."
+        ),
+        ROCK_HD(
+            label = "Rock & Metal (GeneralUser GS 2.0.3)",
+            fileName = "GeneralUser-GS-v2.0.3.sf2",
+            bytes = 32_319_396L,
+            sha256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe",
+            description = "GM/GS com overdrive e distorção encorpados, baixos elétricos e kits Rock/Power (S. Christian Collins, licença livre)."
+        );
+
+        val sizeLabel: String get() = "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
+    }
+
+    fun file(context: Context, pack: Pack): File = File(File(context.filesDir, DIR), pack.fileName)
+    private fun marker(context: Context, pack: Pack): File = File(File(context.filesDir, DIR), pack.fileName + ".sha256")
+    private fun partial(context: Context, pack: Pack): File = File(File(context.filesDir, DIR), pack.fileName + ".part")
+
+    fun isInstalled(context: Context, pack: Pack): Boolean {
+        val f = file(context, pack)
+        if (!f.isFile || f.length() != pack.bytes) return false
+        val m = marker(context, pack)
+        return m.isFile && runCatching { m.readText().trim() }.getOrDefault("") == pack.sha256
+    }
+
+    fun selected(context: Context): Pack? {
+        val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PACK, null) ?: return null
+        return Pack.entries.firstOrNull { it.name == name }
+    }
+
+    fun select(context: Context, pack: Pack?) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
+            if (pack == null) remove(KEY_PACK) else putString(KEY_PACK, pack.name)
+        }.apply()
+    }
+
+    suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> =
+        StudioModelStore.downloadReleaseAsset(
+            context, RELEASE_TAG, pack.fileName, pack.bytes, pack.sha256,
+            file(context, pack), partial(context, pack), marker(context, pack), pack.sizeLabel, onProgress
+        )
+
+    fun delete(context: Context, pack: Pack): Boolean {
+        if (selected(context) == pack) select(context, null)
+        var ok = true
+        listOf(file(context, pack), marker(context, pack), partial(context, pack)).forEach { if (it.exists() && !it.delete()) ok = false }
+        return ok
     }
 }

@@ -57,6 +57,8 @@ public:
 
     // ---------------- Controle (UI/JNI) ----------------
     bool loadSoundFont(const void* data, int size);
+    /** v7.4: SoundFont grande (pacote baixado) carregada direto do arquivo. */
+    bool loadSoundFontFile(const char* path);
     bool hasSoundFont() const;
     void setEvents(const double* frames, const int32_t* packed, int count);
     void clearEvents();
@@ -84,6 +86,7 @@ private:
     void retire(std::shared_ptr<void> obj);
 
     // Áudio: agenda e renderiza um pedaço do synth a partir de [playhead]
+    bool installFont(tsf* f);
     void synthChase(tsf* f, const EventList* list, double playhead);
     void synthApply(tsf* f, const Event& e);
     void synthRenderChunk(tsf* f, const EventList* list, double playhead, double step);

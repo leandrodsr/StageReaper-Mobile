@@ -78,26 +78,39 @@ object StudioModelStore {
      * Baixa (ou retoma) o pacote. Repositório privado: usa o Token do GitHub salvo em Perfil → Atualizações
      * (mesmo do atualizador do app). [onProgress] recebe (baixados, total).
      */
-    suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> {
+        if (!pack.published) return Result.failure(IllegalStateException("Este pacote ainda não foi publicado no Release $RELEASE_TAG."))
+        return downloadReleaseAsset(
+            context, RELEASE_TAG, pack.fileName, pack.bytes, pack.sha256,
+            file(context, pack), partial(context, pack), marker(context, pack), pack.sizeLabel, onProgress
+        )
+    }
+
+    /**
+     * Download genérico de um asset de Release do GitHub (modelos e SoundFonts): retomada por Range, Token só
+     * para api.github.com, SHA-256 fixado no app e marcador `.sha256` gravado só depois da conferência.
+     */
+    suspend fun downloadReleaseAsset(
+        context: Context, tag: String, fileName: String, bytes: Long, sha: String,
+        target: File, part: File, marker: File, sizeLabel: String, onProgress: (Long, Long) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            check(pack.published) { "Este pacote ainda não foi publicado no Release $RELEASE_TAG." }
-            check(StageStudioExtensions.hasEnoughStorage(context, pack.bytes + 64L * 1024 * 1024)) {
-                "Espaço insuficiente: são necessários ${pack.sizeLabel} livres (+64 MB de folga)."
+            check(StageStudioExtensions.hasEnoughStorage(context, bytes + 64L * 1024 * 1024)) {
+                "Espaço insuficiente: são necessários $sizeLabel livres (+64 MB de folga)."
             }
-            dir(context).mkdirs()
-            val part = partial(context, pack)
-            if (part.isFile && part.length() > pack.bytes) part.delete()
+            target.parentFile?.mkdirs()
+            if (part.isFile && part.length() > bytes) part.delete()
             val token = StageAutoUpdater.loadGithubToken(context)
-            val url = resolveAssetUrl(pack, token)
+            val url = resolveAssetUrl(tag, fileName, token)
             var have = if (part.isFile) part.length() else 0L
-            if (have < pack.bytes) {
+            if (have < bytes) {
                 val conn = openWithRedirects(url, token, have)
                 try {
                     val code = conn.responseCode
                     if (code == 404 || code == 401 || code == 403) {
                         error(
-                            if (token.isBlank()) "O Release dos modelos é privado: configure o Token do GitHub em Perfil → Atualizações."
-                            else "Pacote não encontrado no Release $RELEASE_TAG (HTTP $code)."
+                            if (token.isBlank()) "O Release é privado: configure o Token do GitHub em Perfil → Atualizações."
+                            else "Arquivo não encontrado no Release $tag (HTTP $code)."
                         )
                     }
                     check(code == 200 || code == 206) { "Falha no download (HTTP $code)" }
@@ -116,9 +129,9 @@ object StudioModelStore {
                                 if (n < 0) break
                                 out.write(buf, 0, n)
                                 have += n
-                                if (have - lastReport > 1_000_000L || have >= pack.bytes) {
+                                if (have - lastReport > 1_000_000L || have >= bytes) {
                                     lastReport = have
-                                    onProgress(have, pack.bytes)
+                                    onProgress(have, bytes)
                                 }
                             }
                         }
@@ -127,29 +140,27 @@ object StudioModelStore {
                     conn.disconnect()
                 }
             }
-            check(part.length() == pack.bytes) { "Download incompleto (${part.length()} de ${pack.bytes} bytes). Tente de novo para retomar." }
-            val digest = sha256(part)
-            if (digest != pack.sha256) {
+            check(part.length() == bytes) { "Download incompleto (${part.length()} de $bytes bytes). Tente de novo para retomar." }
+            if (sha256(part) != sha) {
                 part.delete()
                 error("Arquivo corrompido (SHA-256 não confere). O download foi descartado.")
             }
-            val target = file(context, pack)
             target.delete()
             if (!part.renameTo(target)) {
                 part.copyTo(target, overwrite = true)
                 part.delete()
             }
-            marker(context, pack).writeText(pack.sha256)
-            onProgress(pack.bytes, pack.bytes)
+            marker.writeText(sha)
+            onProgress(bytes, bytes)
         }
     }
 
-    private fun resolveAssetUrl(pack: Pack, token: String): String {
-        val public = "${StageAutoUpdater.REPO_WEB_URL}/releases/download/$RELEASE_TAG/${pack.fileName}"
+    private fun resolveAssetUrl(tag: String, fileName: String, token: String): String {
+        val public = "${StageAutoUpdater.REPO_WEB_URL}/releases/download/$tag/$fileName"
         if (token.isBlank()) return public
         // Repositório privado: o asset é baixado pela API (api.github.com/.../assets/ID) com o Token
         return runCatching {
-            val api = "https://api.github.com/repos/${StageAutoUpdater.GITHUB_OWNER}/${StageAutoUpdater.GITHUB_REPO}/releases/tags/$RELEASE_TAG"
+            val api = "https://api.github.com/repos/${StageAutoUpdater.GITHUB_OWNER}/${StageAutoUpdater.GITHUB_REPO}/releases/tags/$tag"
             val conn = (URL(api).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 30000
@@ -163,7 +174,7 @@ object StudioModelStore {
                 val assets = json.optJSONArray("assets") ?: return public
                 for (i in 0 until assets.length()) {
                     val a = assets.optJSONObject(i) ?: continue
-                    if (a.optString("name") == pack.fileName) return a.optString("url").ifBlank { public }
+                    if (a.optString("name") == fileName) return a.optString("url").ifBlank { public }
                 }
                 public
             } finally {
@@ -198,7 +209,7 @@ object StudioModelStore {
                 return conn
             }
         }
-        error("Redirecionamentos demais ao baixar o modelo")
+        error("Redirecionamentos demais no download")
     }
 
     private fun sha256(f: File): String {

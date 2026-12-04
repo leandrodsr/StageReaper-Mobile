@@ -48,7 +48,10 @@ object StudioEditor {
     // Bytes <-> partitura
     // ------------------------------------------------------------------
 
-    fun exportGp(score: Score): ByteArray = Gp7Exporter().export(score, Settings()).toByteArray()
+    fun exportGp(score: Score): ByteArray {
+        StudioAlphaTabCompat.ensure()
+        return Gp7Exporter().export(score, Settings()).toByteArray()
+    }
 
     /** MIDI (SMF) da partitura no andamento do arquivo — para levar a outros apps/DAWs. */
     fun exportMidi(score: Score): ByteArray {
@@ -307,16 +310,25 @@ object StudioEditor {
     private fun articulationIndexFor(track: Track, gm: Int): Int {
         val list = track.percussionArticulations
         if (list.length <= 0.0) return gm   // arquivos GP3-5: o índice É o número GM
+        return explicitArticulationIndex(track, gm)
+    }
+
+    /**
+     * v7.4: índice de articulação SEMPRE explícito (cria a lista da faixa se preciso). Partituras geradas no app
+     * (MIDI importado, transcrição) precisam disso: sem lista, o exportador GP7 usa o kit padrão do Guitar Pro e o
+     * índice deixa de ser o número GM — a bateria ficava muda e desenhada como notas na clave de Sol.
+     */
+    internal fun explicitArticulationIndex(track: Track, gm: Int): Int {
+        val list = track.percussionArticulations
         for (i in 0 until list.length.toInt()) {
             if (list[i].outputMidiNumber.toInt() == gm) return i
         }
-        val articulation = articulationFor(gm) ?: return gm
-        list.push(articulation)
+        list.push(articulationFor(gm))
         return list.length.toInt() - 1
     }
 
-    /** Articulações GM das 9 peças do editor (mesmos valores do mapa interno do alphaTab). */
-    private fun articulationFor(gm: Int): InstrumentArticulation? {
+    /** Articulações GM (mesmos valores do mapa interno do alphaTab); peças fora do editor ganham uma linha próxima. */
+    private fun articulationFor(gm: Int): InstrumentArticulation {
         val black = MusicFontSymbol.NoteheadBlack
         val half = MusicFontSymbol.NoteheadHalf
         val whole = MusicFontSymbol.NoteheadWhole
@@ -331,7 +343,14 @@ object StudioEditor {
             46 -> InstrumentArticulation("hiHat", -1.0, 46.0, MusicFontSymbol.NoteheadCircleX, MusicFontSymbol.NoteheadCircleX, MusicFontSymbol.NoteheadCircleX)
             49 -> InstrumentArticulation("crash", -2.0, 49.0, MusicFontSymbol.NoteheadHeavyX, MusicFontSymbol.NoteheadHeavyX, MusicFontSymbol.NoteheadHeavyX)
             51 -> InstrumentArticulation("ride", 0.0, 51.0, x, x, x)
-            else -> null
+            35 -> InstrumentArticulation("kickDrum", 8.0, 35.0, black, half, whole)
+            37, 39, 40 -> InstrumentArticulation("snare", 3.0, gm.toDouble(), if (gm == 37) x else black, half, whole)
+            43 -> InstrumentArticulation("tom", 6.0, 43.0, black, half, whole)
+            44 -> InstrumentArticulation("hiHat", 9.0, 44.0, x, x, x)
+            47, 50 -> InstrumentArticulation("tom", if (gm == 47) 3.0 else 1.0, gm.toDouble(), black, half, whole)
+            52, 55, 57 -> InstrumentArticulation("crash", -2.0, gm.toDouble(), MusicFontSymbol.NoteheadHeavyX, MusicFontSymbol.NoteheadHeavyX, MusicFontSymbol.NoteheadHeavyX)
+            53, 59 -> InstrumentArticulation("ride", 0.0, gm.toDouble(), x, x, x)
+            else -> InstrumentArticulation("percussion", 1.0, gm.toDouble(), black, half, whole)
         }
     }
 

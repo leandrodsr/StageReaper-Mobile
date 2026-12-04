@@ -19,7 +19,7 @@ object StudioTranscribeNative {
     fun pcmToMono22k(pcmPath: String, channels: Int, outPath: String): Boolean =
         ready && runCatching { nativeTxPcmToMono22k(pcmPath, channels, outPath) }.getOrDefault(false)
 
-    /** Quádruplas (início s, fim s, MIDI, amplitude). [monoMode]: 0 = polifônico, 1 = mais grave, 2 = mais forte. */
+    /** Quádruplas (início s, fim s, MIDI, amplitude). [monoMode]: 0 = polifônico, 1 = mais grave, 2 = mais forte, 3 = polifônico sem harmônicos fantasmas. */
     fun basicPitchNotes(
         note: FloatArray, onset: FloatArray, frames: Int, onsetThreshold: Float, frameThreshold: Float,
         minNoteFrames: Int, minMidi: Int, maxMidi: Int, monoMode: Int

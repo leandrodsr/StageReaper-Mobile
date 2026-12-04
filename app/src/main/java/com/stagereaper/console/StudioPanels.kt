@@ -56,6 +56,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -539,12 +540,13 @@ internal fun StudioMixerSheet(
     onSynthVolume: (Float) -> Unit,
     onImportSoundFont: () -> Unit,
     onDefaultSoundFont: () -> Unit,
+    onSoundFontChanged: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val tracks = remember(score) { score.tracks.toList() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
-            Column(Modifier.padding(14.dp)) {
+            Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
                 Text("Mixer", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally))
                 Spacer(Modifier.height(8.dp))
@@ -569,6 +571,7 @@ internal fun StudioMixerSheet(
                     TextButton(onClick = onImportSoundFont) { Text(".sf2", color = AccentCyan, fontSize = 12.sp) }
                     TextButton(onClick = onDefaultSoundFont) { Text("Padrão", color = TextSecondary, fontSize = 12.sp) }
                 }
+                StudioSoundFontPacks(onSoundFontChanged = onSoundFontChanged, onDefaultSoundFont = onDefaultSoundFont)
                 Spacer(Modifier.height(6.dp))
                 Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -673,8 +676,14 @@ internal fun StudioEmptyState(
     tertiaryLabel: String? = null,
     onTertiary: () -> Unit = {}
 ) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+    // Rolagem: em retrato e em paisagem todos os botões continuam alcançáveis (nada some fora da tela)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier.widthIn(max = 560.dp)) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -682,7 +691,7 @@ internal fun StudioEmptyState(
             ) {
                 Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(40.dp))
                 Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(message, color = TextSecondary, fontSize = 13.sp)
+                Text(message, color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                 Button(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
@@ -721,3 +730,72 @@ internal val LedGreen = Color(0xFF30D158)
 
 /** Loop A–B em três toques: marca A no compasso atual, marca B, desliga. */
 internal enum class StudioLoopState { OFF, A_SET, ACTIVE }
+
+/** v7.4: SoundFonts opcionais (Release soundfonts-v1): baixar uma vez, usar, apagar. */
+@Composable
+private fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaultSoundFont: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf<StudioSoundFontStore.Pack?>(null) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var message by remember { mutableStateOf<String?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        StudioSoundFontStore.Pack.entries.forEach { pack ->
+            val installed = version >= 0 && StudioSoundFontStore.isInstalled(context, pack)
+            val active = installed && StudioSoundFontStore.selected(context) == pack
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(BgDark).padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(pack.label + if (active) " ✓" else "", color = if (active) AccentGreen else TextPrimary,
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(pack.sizeLabel + " · " + pack.description, color = TextSecondary, fontSize = 10.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    if (busy == pack) {
+                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                    }
+                }
+                when {
+                    busy != null -> Unit
+                    !installed -> TextButton(onClick = {
+                        busy = pack
+                        message = null
+                        progress = 0f
+                        scope.launch {
+                            val r = StudioSoundFontStore.download(context, pack) { done, total -> progress = (done.toDouble() / total).toFloat() }
+                            val failure = r.exceptionOrNull()
+                            val loaded = if (failure != null) Result.failure(failure)
+                            else withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
+                            loaded.onSuccess(onSoundFontChanged)
+                            message = loaded.exceptionOrNull()?.message
+                            busy = null
+                            version++
+                        }
+                    }) { Text("Baixar", color = AccentCyan, fontSize = 12.sp) }
+                    !active -> TextButton(onClick = {
+                        busy = pack
+                        progress = 0f
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
+                            r.onSuccess(onSoundFontChanged)
+                            message = r.exceptionOrNull()?.message
+                            busy = null
+                            version++
+                        }
+                    }) { Text("Usar", color = AccentGreen, fontSize = 12.sp) }
+                    else -> Unit
+                }
+                if (installed && busy == null) {
+                    TextButton(onClick = {
+                        StudioSoundFontStore.delete(context, pack)
+                        if (active) onDefaultSoundFont()
+                        version++
+                    }) { Text("Apagar", color = LedRed, fontSize = 12.sp) }
+                }
+            }
+        }
+        message?.let { Text(it, color = LedRed, fontSize = 11.sp) }
+    }
+}

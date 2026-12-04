@@ -431,6 +431,26 @@ std::vector<float> onsetTimes(const std::vector<float>& x, float k, float minGap
     return out;
 }
 
+std::vector<NoteEvent> suppressHarmonics(const std::vector<NoteEvent>& notes, float ratio) {
+    std::vector<NoteEvent> out;
+    out.reserve(notes.size());
+    for (size_t i = 0; i < notes.size(); ++i) {
+        const NoteEvent& n = notes[i];
+        const float dur = std::max(1e-3f, n.endSec - n.startSec);
+        bool ghost = false;
+        for (size_t j = 0; j < notes.size() && !ghost; ++j) {
+            if (j == i) continue;
+            const NoteEvent& low = notes[j];
+            const int interval = n.midi - low.midi;
+            if (interval != 12 && interval != 19 && interval != 24 && interval != 28 && interval != 31) continue;
+            const float overlap = std::min(n.endSec, low.endSec) - std::max(n.startSec, low.startSec);
+            if (overlap > 0.5f * dur && n.amplitude < ratio * low.amplitude) ghost = true;
+        }
+        if (!ghost) out.push_back(n);
+    }
+    return out;
+}
+
 std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest) {
     std::vector<NoteEvent> sorted = notes;
     std::sort(sorted.begin(), sorted.end(), [](const NoteEvent& a, const NoteEvent& b) { return a.startSec < b.startSec; });

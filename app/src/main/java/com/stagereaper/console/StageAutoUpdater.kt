@@ -166,6 +166,9 @@ object StageAutoUpdater {
         for (i in 0 until releases.length()) {
             val json = releases.optJSONObject(i) ?: continue
             if (json.optBoolean("draft", false)) continue
+            // Releases de dados do Estúdio (modelos de IA, SoundFonts) não são versões do app
+            val tag = json.optString("tag_name", "")
+            if (tag.startsWith("models-", ignoreCase = true) || tag.startsWith("soundfonts-", ignoreCase = true)) continue
             val info = parseRelease(json) ?: continue
             val current = best
             // Maior versão vence; empate (ex.: V6.0 e V6.0.Final) fica com a que tem APK.

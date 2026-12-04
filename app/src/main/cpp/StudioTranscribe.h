@@ -107,6 +107,15 @@ std::vector<NoteEvent> basicPitchNotes(std::vector<float> note, std::vector<floa
  */
 std::vector<float> onsetTimes(const std::vector<float>& mono22k, float k = 2.0f, float minGapSec = 0.07f);
 
+/**
+ * Remove harmônicos fantasmas (oitava, 12ª, 2 oitavas, 17ª, 19ª acima de uma nota que soa junto): a distorção
+ * da guitarra gera parciais fortes que o Basic Pitch marca como notas. Remove a nota alta quando ela se sobrepõe
+ * em ≥ 50% a uma nota grave e não é mais forte que ela (ratio 1,0 — conservador). Bancada: +0,6 ponto de F1 exato e
+ * +2 de precisão contra o .gp3 do Kiss; em músicas sem gabarito a fidelidade de croma cai ~2 pontos, por isso não
+ * se usa um limiar mais agressivo.
+ */
+std::vector<NoteEvent> suppressHarmonics(const std::vector<NoteEvent>& notes, float ratio = 1.0f);
+
 /** Mantém só a nota mais forte (ou mais grave) por instante: baixo e voz são monofônicos. */
 std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest);
 

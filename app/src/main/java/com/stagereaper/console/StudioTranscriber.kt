@@ -159,11 +159,11 @@ object StudioTranscriber {
     private class PitchProfile(val minMidi: Int, val maxMidi: Int, val mono: Int)
 
     private fun profileFor(part: Part, source: Source): PitchProfile = when (part) {
-        Part.GUITAR -> PitchProfile(40, 88, 0)
+        Part.GUITAR -> PitchProfile(40, 88, 3)
         Part.BASS -> if (source == Source.MIX) PitchProfile(28, 52, 1) else PitchProfile(28, 67, 1)
-        Part.KEYS -> PitchProfile(21, 108, 0)
+        Part.KEYS -> PitchProfile(21, 108, 3)
         Part.VOCALS -> PitchProfile(40, 84, 2)
-        else -> PitchProfile(36, 96, 0)
+        else -> PitchProfile(36, 96, 3)
     }
 
     /**
@@ -393,6 +393,16 @@ object StudioTranscriber {
             }
         }
 
+        // 1b) Stem praticamente vazio (ex.: "piano" numa música sem teclado) só geraria notas fantasmas
+        if (req.source != Source.MIX) {
+            val rms = tracks.map { it.path }.distinct().associateWith { rmsOf(it) }
+            val loudest = rms.values.maxOrNull() ?: 0.0
+            val silent = tracks.filter { (rms[it.path] ?: 0.0) < 0.12 * loudest }
+            for (t in silent) report.add("${t.part.label}: stem quase vazio (${String.format(Locale.US, "%.0f", 20 * kotlin.math.log10(max(1e-6, rms[t.path] ?: 0.0)))} dBFS) — ignorado.")
+            tracks.removeAll(silent.toSet())
+            chordPaths = chordPaths.filter { (rms[it] ?: rmsOf(it)) >= 0.12 * loudest }
+        }
+
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
         val needBp = tracks.filter { it.part != Part.DRUMS }.map { it.path }.toMutableSet()
         if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
@@ -435,7 +445,8 @@ object StudioTranscriber {
             var bp = bpOut[t.path] ?: continue
             if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
             var notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
-            if (t.isolated && t.part in setOf(Part.GUITAR, Part.BASS, Part.KEYS)) {
+            // Re-articulação só onde a bancada mostrou ganho (guitarra/teclado); no baixo ela piorou a fidelidade
+            if (t.isolated && t.part in setOf(Part.GUITAR, Part.KEYS)) {
                 notes = splitAtOnsets(notes, StudioTranscribeNative.onsets(t.path, 2.0f), t.shiftSec)
             }
             parts.add(t.part to notes)
@@ -494,6 +505,14 @@ object StudioTranscriber {
                 i += n
             }
         }
+    }
+
+    private fun rmsOf(path: String): Double {
+        val x = runCatching { readF32(path) }.getOrNull() ?: return 0.0
+        if (x.isEmpty()) return 0.0
+        var sum = 0.0
+        for (v in x) sum += v.toDouble() * v
+        return kotlin.math.sqrt(sum / x.size)
     }
 
     private fun readF32(path: String): FloatArray {
@@ -627,12 +646,13 @@ object TxScoreBuilder {
         val parsed = StudioMidiImport.Parsed(
             division = TPQ,
             notes = notes,
-            tempos = listOf(0L to grid.bpm),
+            // Andamento inteiro na partitura (como o Guitar Pro): a sincronia real vem dos sync points do .beatmap
+            tempos = listOf(0L to grid.bpm.roundToInt().coerceIn(30, 300).toDouble()),
             timeSigs = listOf(Triple(0L, grid.num, grid.den)),
             trackNames = names,
             programs = programs
         )
-        val score = StudioMidiImport.toScore(parsed, title, artist)
+        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 2)
         var cifra: List<String>? = null
         if (chordBeats != null) {
             applyChords(score, grid, q0, chordBeats)

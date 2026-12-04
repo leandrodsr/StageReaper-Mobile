@@ -16,8 +16,8 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "6.0"
+        versionCode = 7
+        versionName = "7.0"
 
         // v7.0: todos os aparelhos-alvo (Galaxy S25 e afins) são 64-bit
         ndk {
