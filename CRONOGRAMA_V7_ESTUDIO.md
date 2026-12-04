@@ -113,6 +113,20 @@
   - **Medido e não aplicado:** ajuste local da fase da grade pelos ataques da bateria — melhora a guitarra de A Vila (+12 pontos na grade ±20 ms, gravação ao vivo com a fase oscilando ±25 ms) mas piora baixo e Spring Yard; fica para o "Recalibrar com stems" depois da v7.0.
 - [x] **7.4.9 SoundFonts opcionais no Mixer (Release `soundfonts-v1`, 0 MB no Git):** "Estúdio Completo HD" = FluidR3_GM (148 MB, Frank Wen, **licença MIT** — não CC-BY) e "Rock & Metal" = GeneralUser GS 2.0.3 (32 MB, licença livre com redistribuição; overdrive/distorção, baixos e kits rock). Não existe banco GM "rock/metal" de 100–150 MB com licença de redistribuição verificável, então o pacote Rock usa o GeneralUser GS. As duas conferidas no TinySoundFont no CI (guitarras 29/30, baixo, piano e bumbo/caixa/chimbal/prato no canal 10 soando), carregadas direto do arquivo pelo C++ (sem passar pelo heap Java). Botões `.sf2` e `Padrão` mantidos.
 
+- [x] **7.4.10 Introdução do VS preservada + comparativo de modelos (04/12/2026):**
+  - **Corte da introdução:** a decodificação já guardava 100% do áudio; o corte vinha do app pular para o Tempo 1 ao carregar o VS e ao dar Play, e do Count-In começar o VS só 1 compasso antes do Tempo 1. Agora o VS carrega e toca desde 0 ms (o relógio do mapa já conta a intro/anacruse em fase); o Count-In só é usado quando não come áudio — com introdução longa, o VS toca desde 0:00 e o clique da própria intro faz a contagem. Sincronia do motor intocada.
+  - **Comparativo na bancada (mesma cadeia do app, gabarito `.gp3` do Kiss + A Vila e Spring Yard Zone):**
+
+| Candidato | Resultado | Decisão |
+|---|---|---|
+| **Guitab E25/E24** (MIT, áudio → TAB) no stem de guitarra distorcida do HD | notas F1 0,24–0,31, corda+casa 0,20–0,26 | **Não promovido:** Basic Pitch + filtros + resolvedor de braço dá 0,36 (feito para violão fingerstyle; distorção pesada fora do treino). Fica disponível no Release `models-v2` para um futuro modo "violão/guitarra limpa". |
+| **Beat This! final0** (MIT, 22 MB INT8) | erro dos ataques até a semicolcheia: A Vila 0,232 → **0,081**; Kiss 0,130 → 0,116; Spring instável (CV 0,25) | **Promovido** como grade neural opcional com escolha automática por música (só troca quando o erro cai ≥ 25% e a rede está estável) + `grid.json` para o cursor. |
+| Beat This! small0 (3,8 MB) | A Vila 0,103, Kiss 0,119 | Pior que o final0 nos dois; não usado. |
+| Filtro passa-banda antes do Basic Pitch (80 Hz–5 kHz na guitarra) | F1 0,280 → **0,211** | **Rejeitado:** o modelo usa os harmônicos; o stem separado já faz o papel do filtro. Bandas por peça continuam só no detector de bateria. |
+| Encaixe por tercinas | batidas com cara de tercina: Kiss 2%, A Vila 0%, Spring 8–18% com grade instável | Não promovido (sem ganho comprovado); figuras atuais do editor mantidas. |
+| ADTOF Frame_RNN (bateria) | licença **CC BY-NC-SA** (não comercial), TensorFlow + front-end madmom, sem gabarito de bateria para provar ganho | Não incluído; documentado. |
+| HPPNet / PerceiverTF (baixo/teclado) | HPPNet só tem pesos de piano (MAESTRO); PerceiverTF sem pesos públicos | Não disponível. |
+
 #### Bancada da Etapa 7.4 (04/12/2026 — VS "Creatures of the Night" + `.gp3`, mesma cadeia C++ do app)
 | Teste | Resultado |
 |---|---|
