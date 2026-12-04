@@ -1,0 +1,216 @@
+package com.stagereaper.console
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * v7.0 Estúdio — Etapa 7.4: pacotes opcionais do separador neural (HTDemucs v4 em ONNX).
+ *
+ * Os arquivos ficam num Release do GitHub (gerados pelo workflow "Modelos do Estúdio"; 0 MB no repositório),
+ * são baixados UMA vez para `filesDir/studio_models/` com retomada e verificação SHA-256 fixada no app, e
+ * depois tudo roda 100% offline. O músico pode manter um, os dois ou apagar.
+ */
+object StudioModelStore {
+    const val RELEASE_TAG = "models-v1"
+    private const val DIR = "studio_models"
+
+    enum class Pack(
+        val label: String,
+        val fileName: String,
+        val bytes: Long,
+        val sha256: String,
+        /** Ordem das fontes na saída da rede. */
+        val sources: List<String>,
+        val description: String
+    ) {
+        FAST(
+            label = "Pacote Rápido (4 stems)",
+            fileName = "stagereaper_demucs4_fast.onnx",
+            bytes = 0L,
+            sha256 = "",
+            sources = listOf("drums", "bass", "other", "vocals"),
+            description = "Bateria, Baixo, Voz e Outros. Pesos INT8/FP16 — ideal para tirar bases de ensaio."
+        ),
+        HD(
+            label = "Pacote Estúdio HD (6 stems)",
+            fileName = "stagereaper_demucs6_hd.onnx",
+            bytes = 0L,
+            sha256 = "",
+            sources = listOf("drums", "bass", "other", "vocals", "guitar", "piano"),
+            description = "Bateria, Baixo, Voz, Guitarra, Piano/Teclado e Outros — guitarra e teclado isolados."
+        );
+
+        val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"
+        val published: Boolean get() = bytes > 0 && sha256.length == 64
+    }
+
+    fun dir(context: Context): File = File(context.filesDir, DIR)
+    fun file(context: Context, pack: Pack): File = File(dir(context), pack.fileName)
+    private fun marker(context: Context, pack: Pack): File = File(dir(context), pack.fileName + ".sha256")
+    private fun partial(context: Context, pack: Pack): File = File(dir(context), pack.fileName + ".part")
+
+    /** Baixado e conferido (o SHA-256 completo é verificado no fim do download e gravado no marcador). */
+    fun isInstalled(context: Context, pack: Pack): Boolean {
+        val f = file(context, pack)
+        if (!f.isFile || !pack.published || f.length() != pack.bytes) return false
+        val m = marker(context, pack)
+        return m.isFile && runCatching { m.readText().trim() }.getOrDefault("") == pack.sha256
+    }
+
+    fun partialBytes(context: Context, pack: Pack): Long = partial(context, pack).let { if (it.isFile) it.length() else 0L }
+
+    fun delete(context: Context, pack: Pack): Boolean {
+        var ok = true
+        listOf(file(context, pack), marker(context, pack), partial(context, pack)).forEach { if (it.exists() && !it.delete()) ok = false }
+        return ok
+    }
+
+    /**
+     * Baixa (ou retoma) o pacote. Repositório privado: usa o Token do GitHub salvo em Perfil → Atualizações
+     * (mesmo do atualizador do app). [onProgress] recebe (baixados, total).
+     */
+    suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            check(pack.published) { "Este pacote ainda não foi publicado no Release $RELEASE_TAG." }
+            check(StageStudioExtensions.hasEnoughStorage(context, pack.bytes + 64L * 1024 * 1024)) {
+                "Espaço insuficiente: são necessários ${pack.sizeLabel} livres (+64 MB de folga)."
+            }
+            dir(context).mkdirs()
+            val part = partial(context, pack)
+            if (part.isFile && part.length() > pack.bytes) part.delete()
+            val token = StageAutoUpdater.loadGithubToken(context)
+            val url = resolveAssetUrl(pack, token)
+            var have = if (part.isFile) part.length() else 0L
+            if (have < pack.bytes) {
+                val conn = openWithRedirects(url, token, have)
+                try {
+                    val code = conn.responseCode
+                    if (code == 404 || code == 401 || code == 403) {
+                        error(
+                            if (token.isBlank()) "O Release dos modelos é privado: configure o Token do GitHub em Perfil → Atualizações."
+                            else "Pacote não encontrado no Release $RELEASE_TAG (HTTP $code)."
+                        )
+                    }
+                    check(code == 200 || code == 206) { "Falha no download (HTTP $code)" }
+                    if (code == 200 && have > 0) {
+                        // Servidor ignorou a retomada: recomeça do zero
+                        part.delete()
+                        have = 0L
+                    }
+                    conn.inputStream.use { input ->
+                        FileOutputStream(part, have > 0).use { out ->
+                            val buf = ByteArray(256 * 1024)
+                            var lastReport = 0L
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                have += n
+                                if (have - lastReport > 1_000_000L || have >= pack.bytes) {
+                                    lastReport = have
+                                    onProgress(have, pack.bytes)
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            check(part.length() == pack.bytes) { "Download incompleto (${part.length()} de ${pack.bytes} bytes). Tente de novo para retomar." }
+            val digest = sha256(part)
+            if (digest != pack.sha256) {
+                part.delete()
+                error("Arquivo corrompido (SHA-256 não confere). O download foi descartado.")
+            }
+            val target = file(context, pack)
+            target.delete()
+            if (!part.renameTo(target)) {
+                part.copyTo(target, overwrite = true)
+                part.delete()
+            }
+            marker(context, pack).writeText(pack.sha256)
+            onProgress(pack.bytes, pack.bytes)
+        }
+    }
+
+    private fun resolveAssetUrl(pack: Pack, token: String): String {
+        val public = "${StageAutoUpdater.REPO_WEB_URL}/releases/download/$RELEASE_TAG/${pack.fileName}"
+        if (token.isBlank()) return public
+        // Repositório privado: o asset é baixado pela API (api.github.com/.../assets/ID) com o Token
+        return runCatching {
+            val api = "https://api.github.com/repos/${StageAutoUpdater.GITHUB_OWNER}/${StageAutoUpdater.GITHUB_REPO}/releases/tags/$RELEASE_TAG"
+            val conn = (URL(api).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 30000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "StageReaper-Android")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                if (conn.responseCode != 200) return public
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val assets = json.optJSONArray("assets") ?: return public
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    if (a.optString("name") == pack.fileName) return a.optString("url").ifBlank { public }
+                }
+                public
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrDefault(public)
+    }
+
+    /** Segue redirecionamentos à mão: o Token só vai para api.github.com; a retomada (Range) vai em todos. */
+    private fun openWithRedirects(startUrl: String, token: String, rangeStart: Long): HttpURLConnection {
+        var url = URL(startUrl)
+        var sendAuth = token.isNotBlank() && url.host.equals("api.github.com", ignoreCase = true)
+        repeat(8) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 20000
+                readTimeout = 60000
+                setRequestProperty("User-Agent", "StageReaper-Android")
+                setRequestProperty("Accept", "application/octet-stream")
+                if (sendAuth) setRequestProperty("Authorization", "Bearer $token")
+                if (rangeStart > 0) setRequestProperty("Range", "bytes=$rangeStart-")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                check(!location.isNullOrBlank()) { "Redirecionamento sem destino (HTTP $code)" }
+                url = URL(url, location)
+                sendAuth = sendAuth && url.host.equals("api.github.com", ignoreCase = true)
+            } else {
+                return conn
+            }
+        }
+        error("Redirecionamentos demais ao baixar o modelo")
+    }
+
+    private fun sha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(f).use { input ->
+            val buf = ByteArray(1 shl 20)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+}

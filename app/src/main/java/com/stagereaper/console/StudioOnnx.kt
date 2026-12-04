@@ -1,0 +1,150 @@
+package com.stagereaper.console
+
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import ai.onnxruntime.providers.NNAPIFlags
+import android.content.Context
+import java.util.EnumSet
+
+/**
+ * v7.0 Estúdio — Etapa 7.4: ponte JNI do núcleo de transcrição (StudioTranscribe.cpp). Só funções novas.
+ * Tudo aqui roda numa thread de trabalho (nunca no callback de áudio nem na UI).
+ */
+object StudioTranscribeNative {
+    private val ready: Boolean get() = NativeAudioBridge.isLoaded
+
+    fun midSide(pcmPath: String, channels: Int, outMid: String, outSide: String): Boolean =
+        ready && runCatching { nativeTxMidSide(pcmPath, channels, outMid, outSide) }.getOrDefault(false)
+
+    fun pcmToMono22k(pcmPath: String, channels: Int, outPath: String): Boolean =
+        ready && runCatching { nativeTxPcmToMono22k(pcmPath, channels, outPath) }.getOrDefault(false)
+
+    /** Quádruplas (início s, fim s, MIDI, amplitude). [monoMode]: 0 = polifônico, 1 = mais grave, 2 = mais forte. */
+    fun basicPitchNotes(
+        note: FloatArray, onset: FloatArray, frames: Int, onsetThreshold: Float, frameThreshold: Float,
+        minNoteFrames: Int, minMidi: Int, maxMidi: Int, monoMode: Int
+    ): FloatArray = if (!ready) FloatArray(0) else runCatching {
+        nativeTxBasicPitchNotes(note, onset, frames, onsetThreshold, frameThreshold, minNoteFrames, minMidi, maxMidi, monoMode)
+    }.getOrDefault(FloatArray(0))
+
+    /** Pares (raiz 0–11 ou -1, qualidade 0 = "5", 1 = maior, 2 = menor) por batida. */
+    fun chords(note: FloatArray, frames: Int, beatSec: DoubleArray): IntArray =
+        if (!ready) IntArray(0) else runCatching { nativeTxChords(note, frames, beatSec) }.getOrDefault(IntArray(0))
+
+    /** Triplas (tempo s, tecla GM, velocidade 0–1). */
+    fun drums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxDrums(path22k, isolated, sensitivity) }.getOrDefault(FloatArray(0))
+
+    /** [deslocamento s, confiança 0–1]: positivo = [pathB] atrasado em relação a [pathA]. */
+    fun align(pathA: String, pathB: String, maxLagSec: Double): DoubleArray =
+        if (!ready) doubleArrayOf(0.0, 0.0) else runCatching { nativeTxAlign(pathA, pathB, maxLagSec) }
+            .getOrDefault(doubleArrayOf(0.0, 0.0))
+
+    fun demucsCreate(pcmPath: String, channels: Int, sources: Int): Long =
+        if (!ready) 0L else runCatching { nativeDemucsCreate(pcmPath, channels, sources) }.getOrDefault(0L)
+
+    fun demucsSegments(handle: Long): Int = if (handle == 0L) 0 else nativeDemucsSegments(handle)
+    fun demucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer): Boolean =
+        handle != 0L && nativeDemucsPrepare(handle, k, mix, spec)
+    fun demucsConsume(handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer): Boolean =
+        handle != 0L && nativeDemucsConsume(handle, k, spec, wave)
+    fun demucsWriteSource(handle: Long, source: Int, outPath: String): Boolean =
+        handle != 0L && nativeDemucsWriteSource(handle, source, outPath)
+    fun demucsFree(handle: Long) {
+        if (handle != 0L) nativeDemucsFree(handle)
+    }
+
+    private external fun nativeTxMidSide(pcmPath: String, channels: Int, outMid: String, outSide: String): Boolean
+    private external fun nativeTxPcmToMono22k(pcmPath: String, channels: Int, outPath: String): Boolean
+    private external fun nativeTxBasicPitchNotes(
+        note: FloatArray, onset: FloatArray, nFrames: Int, onsetThreshold: Float, frameThreshold: Float,
+        minNoteFrames: Int, minMidi: Int, maxMidi: Int, monoMode: Int
+    ): FloatArray
+    private external fun nativeTxChords(note: FloatArray, nFrames: Int, beatSec: DoubleArray): IntArray
+    private external fun nativeTxDrums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray
+    private external fun nativeTxAlign(pathA: String, pathB: String, maxLagSec: Double): DoubleArray
+    private external fun nativeDemucsCreate(pcmPath: String, channels: Int, sources: Int): Long
+    private external fun nativeDemucsSegments(handle: Long): Int
+    private external fun nativeDemucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer): Boolean
+    private external fun nativeDemucsConsume(handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer): Boolean
+    private external fun nativeDemucsWriteSource(handle: Long, source: Int, outPath: String): Boolean
+    private external fun nativeDemucsFree(handle: Long)
+}
+
+/** Aceleração do ONNX Runtime escolhida pelo músico (o Auto testa e cai para a CPU sozinho). */
+enum class StudioAccel(val label: String) {
+    AUTO("Auto"),
+    NNAPI("NNAPI"),
+    CPU("CPU")
+}
+
+/**
+ * v7.0 Estúdio — Etapa 7.4: um único ONNX Runtime (Basic Pitch embutido + separador neural opcional).
+ * XNNPACK para as redes convolucionais/transformer no CPU (ARM NEON/dotprod), NNAPI opcional (NPU/GPU do
+ * aparelho). Sessões sempre fora da UI thread.
+ */
+object StudioOnnx {
+    const val BASIC_PITCH_ASSET = "models/basic_pitch_nmp.onnx"
+
+    val env: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+
+    /** Sessão + rótulo do acelerador efetivamente usado (para o relatório da transcrição). */
+    class Session(
+        val session: OrtSession,
+        val accelerator: String,
+        private val options: OrtSession.SessionOptions
+    ) : AutoCloseable {
+        override fun close() {
+            runCatching { session.close() }
+            runCatching { options.close() }
+        }
+    }
+
+    private fun threads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+
+    private fun options(accel: StudioAccel, useXnnpack: Boolean): OrtSession.SessionOptions {
+        val o = OrtSession.SessionOptions()
+        o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        o.setIntraOpNumThreads(threads())
+        // Sem espera ativa: as threads não ficam girando entre janelas (menos calor e bateria)
+        o.addConfigEntry("session.intra_op.allow_spinning", "0")
+        when (accel) {
+            StudioAccel.NNAPI -> o.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16))
+            StudioAccel.AUTO -> if (useXnnpack) o.addXnnpack(mapOf("intra_op_num_threads" to threads().toString()))
+            StudioAccel.CPU -> Unit
+        }
+        return o
+    }
+
+    /**
+     * Cria a sessão tentando o acelerador pedido e caindo para XNNPACK/CPU se o aparelho recusar.
+     * [bytes] (modelo embutido) ou [path] (pacote baixado).
+     */
+    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel): Session {
+        val attempts = when (accel) {
+            StudioAccel.NNAPI -> listOf(StudioAccel.NNAPI to false, StudioAccel.AUTO to true, StudioAccel.CPU to false)
+            StudioAccel.AUTO -> listOf(StudioAccel.AUTO to true, StudioAccel.CPU to false)
+            StudioAccel.CPU -> listOf(StudioAccel.CPU to false)
+        }
+        var last: Throwable? = null
+        for ((mode, xnn) in attempts) {
+            val opts = options(mode, xnn)
+            try {
+                val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
+                val label = when {
+                    mode == StudioAccel.NNAPI -> "NNAPI (FP16)"
+                    xnn -> "XNNPACK + CPU (${threads()} threads)"
+                    else -> "CPU (${threads()} threads)"
+                }
+                return Session(s, label, opts)
+            } catch (t: Throwable) {
+                last = t
+                runCatching { opts.close() }
+            }
+        }
+        throw IllegalStateException("ONNX Runtime não abriu o modelo: ${last?.message ?: "erro"}", last)
+    }
+
+    fun basicPitchBytes(context: Context): ByteArray =
+        context.assets.open(BASIC_PITCH_ASSET).use { it.readBytes() }
+}

@@ -669,7 +669,9 @@ internal fun StudioEmptyState(
     actionLabel: String,
     onAction: () -> Unit,
     secondaryLabel: String? = null,
-    onSecondary: () -> Unit = {}
+    onSecondary: () -> Unit = {},
+    tertiaryLabel: String? = null,
+    onTertiary: () -> Unit = {}
 ) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
         Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
@@ -696,6 +698,13 @@ internal fun StudioEmptyState(
                         Spacer(Modifier.width(6.dp))
                         Text(secondaryLabel, fontWeight = FontWeight.Bold)
                     }
+                }
+                if (tertiaryLabel != null) {
+                    Button(
+                        onClick = onTertiary,
+                        colors = ButtonDefaults.buttonColors(containerColor = BgDark, contentColor = AccentGreen),
+                        shape = stageShape(10.dp)
+                    ) { Text(tertiaryLabel, fontWeight = FontWeight.Bold) }
                 }
                 AlphaTabCredit()
             }

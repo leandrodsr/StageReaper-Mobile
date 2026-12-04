@@ -131,6 +131,28 @@ object ScoreStorage {
         return ImportKind.ScoreImported(meta, score)
     }
 
+    /**
+     * v7.4: grava a partitura gerada pela transcrição (canônica em `score.gp`), com o deslocamento de compassos
+     * calculado na grade do `.beatmap` e a chave MISTO (synth + VS) para conferir de ouvido. A cifra gerada
+     * substitui a da música quando [cifra] não é null.
+     */
+    fun saveTranscription(
+        context: Context, songId: String, built: Score, displayName: String, barOffset: Int, cifra: List<String>?
+    ): ImportKind.ScoreImported {
+        val dir = songDir(context, songId) ?: error("Música inválida para o Estúdio")
+        val gp = StudioEditor.exportGp(built)
+        val score = parseScore(gp)
+        replaceSources(dir, "$SOURCE_BASENAME.gp", gp)
+        writeAtomic(File(dir, EDITED_FILE), gp)
+        val meta = saveNewMeta(context, songId, EDITED_FILE, displayName, StudioScoreFormat.TRANSCRIPTION, score).copy(
+            barOffset = barOffset.coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT),
+            audioMode = StudioAudioMode.MIXED
+        )
+        if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
+        if (cifra != null) saveCifra(context, songId, cifra)
+        return ImportKind.ScoreImported(meta, score)
+    }
+
     /** Grava a versão editada (`score.gp`, canônica a partir da 7.3) e aponta o projeto para ela. */
     fun saveEdited(context: Context, meta: StudioScoreMeta, gpBytes: ByteArray): StudioScoreMeta? {
         val dir = songDir(context, meta.songId) ?: return null

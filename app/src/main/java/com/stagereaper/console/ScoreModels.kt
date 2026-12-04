@@ -99,7 +99,9 @@ data class StudioScoreMeta(
 enum class StudioScoreFormat(val wireName: String, val label: String) {
     GUITAR_PRO("guitarpro", "Guitar Pro"),
     MUSICXML("musicxml", "MusicXML"),
-    MIDI("midi", "MIDI");
+    MIDI("midi", "MIDI"),
+    /** v7.4: partitura gerada pela transcrição offline (VS, stems ou separador neural). */
+    TRANSCRIPTION("transcricao", "Transcrição");
 
     companion object {
         fun fromWire(value: String?): StudioScoreFormat =

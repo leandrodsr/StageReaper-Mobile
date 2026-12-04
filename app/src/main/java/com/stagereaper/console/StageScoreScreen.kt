@@ -238,6 +238,8 @@ fun StudioTab(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showBrowser by remember { mutableStateOf(false) }
+    var showTranscribe by remember { mutableStateOf(false) }
+    val txState = remember(songId) { StudioTranscribeState() }
     var syncPointCount by remember(songId) { mutableIntStateOf(0) }
     var syncRevision by remember(songId) { mutableIntStateOf(0) }
     var built by remember(songId) { mutableStateOf<StudioMidi.Built?>(null) }
@@ -292,8 +294,11 @@ fun StudioTab(
                     showCifra = false
                     loadError = null
                     onStatusMessage(
-                        if (kind.meta.format == StudioScoreFormat.MIDI) "MIDI convertido em partitura: ${kind.meta.originalFileName}"
-                        else "Partitura importada: ${kind.meta.originalFileName}"
+                        when (kind.meta.format) {
+                            StudioScoreFormat.MIDI -> "MIDI convertido em partitura: ${kind.meta.originalFileName}"
+                            StudioScoreFormat.TRANSCRIPTION -> "Transcrição pronta: confira no modo MISTO (synth + VS)."
+                            else -> "Partitura importada: ${kind.meta.originalFileName}"
+                        }
                     )
                 }
                 is ScoreStorage.ImportKind.CifraImported -> {
@@ -394,10 +399,90 @@ fun StudioTab(
                 hasCifra = cifra != null,
                 onImport = launchImport,
                 onWebSearch = { showBrowser = true },
+                onTranscribe = { showTranscribe = true },
                 onExportGp = { export("gp") },
                 onExportMidi = { export("mid") },
                 onDeleteScore = { showDeleteConfirm = true },
                 onDismiss = { showMenu = false }
+            )
+        }
+    }
+
+    // ---------------- Transcrição offline (7.4) ----------------
+    val vsPcmPath = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
+    fun keepScreenOn(on: Boolean) {
+        val window = (context as? android.app.Activity)?.window ?: return
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    DisposableEffect(txState) {
+        onDispose {
+            txState.job?.cancel()
+            keepScreenOn(false)
+        }
+    }
+    fun startTranscription(choice: StudioTranscribeChoice) {
+        if (txState.running) return
+        val request = StudioTranscriber.Request(
+            songId = songId,
+            title = activeSong.title,
+            artist = activeSong.artist,
+            vsPcmPath = vsPcmPath,
+            beatMapJson = activeVsTrack?.beatMapPayload,
+            source = choice.source,
+            parts = choice.parts,
+            stems = choice.stems,
+            accel = choice.accel,
+            reuseSeparatedStems = choice.reuseStems
+        )
+        txState.reset()
+        txState.running = true
+        txState.phase = "Preparando…"
+        keepScreenOn(true)
+        txState.job = scope.launch {
+            try {
+                val outcome = StudioTranscriber.run(context, request) { p, phase ->
+                    txState.progress = p
+                    txState.phase = phase
+                }
+                val saved = withContext(Dispatchers.IO) {
+                    ScoreStorage.saveTranscription(
+                        context, songId, outcome.score, "Transcrição · ${choice.source.label}", outcome.barOffset, outcome.cifra
+                    )
+                }
+                handleImport(Result.success(saved))
+                if (outcome.cifra != null) cifra = outcome.cifra
+                txState.report = outcome.report
+                txState.finished = true
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                txState.error = "Transcrição cancelada."
+            } catch (t: Throwable) {
+                txState.error = t.message ?: "Falha na transcrição"
+            } finally {
+                txState.running = false
+                keepScreenOn(false)
+            }
+        }
+    }
+    val transcribeDialog: @Composable () -> Unit = {
+        if (showTranscribe) {
+            StudioTranscribeDialog(
+                songId = songId,
+                hasVs = vsPcmPath != null,
+                vsPcmPath = vsPcmPath,
+                gridTrusted = beatGrid != null,
+                hasScore = score != null,
+                state = txState,
+                onStart = { startTranscription(it) },
+                onCancelJob = { txState.job?.cancel() },
+                onOpenResult = {
+                    showTranscribe = false
+                    txState.reset()
+                },
+                onDismiss = {
+                    showTranscribe = false
+                    if (!txState.running) txState.reset()
+                }
             )
         }
     }
@@ -442,15 +527,19 @@ fun StudioTab(
             StudioEmptyState(
                 title = activeSong.title,
                 message = loadError ?: ("Importe a partitura/tablatura (Guitar Pro .gp3 a .gp, MusicXML ou MIDI) ou a cifra " +
-                    "(ChordPro/TXT) desta música — ou busque na web com o nome e a banda já preenchidos."),
+                    "(ChordPro/TXT) desta música, busque na web com o nome e a banda já preenchidos — ou transcreva " +
+                    "do próprio VS, de stems ou com o separador neural, tudo offline."),
                 actionLabel = "Importar arquivo",
                 onAction = launchImport,
                 secondaryLabel = "Buscar na web",
-                onSecondary = { showBrowser = true }
+                onSecondary = { showBrowser = true },
+                tertiaryLabel = "Transcrever do áudio",
+                onTertiary = { showTranscribe = true }
             )
         }
         menuDialog()
         browserDialog()
+        transcribeDialog()
         return
     }
 
@@ -876,6 +965,7 @@ fun StudioTab(
     }
     menuDialog()
     browserDialog()
+    transcribeDialog()
 }
 
 /**

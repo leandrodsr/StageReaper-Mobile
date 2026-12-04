@@ -87,6 +87,8 @@ android {
     sourceSets {
         getByName("main") {
             assets.srcDir(layout.buildDirectory.dir("generated/manual-assets"))
+            // v7.4: modelo Basic Pitch (Spotify, Apache-2.0, 230 KB) baixado no build — 0 bytes no repositório
+            assets.srcDir(layout.buildDirectory.dir("generated/studio-model-assets"))
         }
     }
 }
@@ -107,8 +109,27 @@ val copyManualAsset = tasks.register<Copy>("copyManualAsset") {
     from(rootProject.file("MANUAL_STAGEREAPER.md"))
     into(layout.buildDirectory.dir("generated/manual-assets"))
 }
+// v7.4: Basic Pitch (ICASSP 2022, ONNX) de um commit fixo do repositório oficial, conferido por SHA-256
+val basicPitchCommit = "fa5997af0a8210982619003269994a1be25eddf3"
+val basicPitchSha256 = "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec"
+val basicPitchOut = layout.buildDirectory.file("generated/studio-model-assets/models/basic_pitch_nmp.onnx")
+val fetchBasicPitchModel = tasks.register("fetchBasicPitchModel") {
+    outputs.file(basicPitchOut)
+    doLast {
+        val target = basicPitchOut.get().asFile
+        fun sha256(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        if (target.isFile && sha256(target.readBytes()) == basicPitchSha256) return@doLast
+        val url = "https://raw.githubusercontent.com/spotify/basic-pitch/$basicPitchCommit/basic_pitch/saved_models/icassp_2022/nmp.onnx"
+        val bytes = java.net.URI(url).toURL().openStream().use { it.readBytes() }
+        check(sha256(bytes) == basicPitchSha256) { "Basic Pitch: SHA-256 não confere ($url)" }
+        target.parentFile.mkdirs()
+        target.writeBytes(bytes)
+    }
+}
 tasks.named("preBuild") {
     dependsOn(copyManualAsset)
+    dependsOn(fetchBasicPitchModel)
 }
 
 dependencies {
@@ -125,6 +146,9 @@ dependencies {
 
     // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
     implementation("net.alphatab:alphaTab:1.6.3")
+
+    // v7.4 Estúdio: ONNX Runtime (MIT) — Basic Pitch embutido + separador neural opcional (XNNPACK/NNAPI)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
     val cameraxVersion = "1.3.4"

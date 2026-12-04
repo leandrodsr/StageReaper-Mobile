@@ -1,0 +1,673 @@
+package com.stagereaper.console
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtSession
+import alphaTab.model.Score
+import android.content.Context
+import android.net.Uri
+import android.os.SystemClock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import java.util.Locale
+import kotlin.coroutines.coroutineContext
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * v7.0 Estúdio — Etapa 7.4: conversor offline de áudio → partitura, tablatura e cifras.
+ *
+ * Fontes de áudio:
+ *  • VS (padrão, sem download): vs_cache lido em blocos em C++, Mid/Side + bandas, Basic Pitch embutido.
+ *  • Stems importados (0 MB): WAV/MP3 por instrumento (Suno, DAW), alinhados ao VS por correlação.
+ *  • Separador neural opcional (HTDemucs 4 ou 6 stems, baixado uma vez do Release do GitHub).
+ *
+ * Em todos os casos: notas e golpes → posições musicais pela grade REAL do `.beatmap` v5 → mesma montagem de
+ * partitura do importador `.mid` (resolvedor de braço por programação dinâmica) → `score.gp` canônico.
+ */
+object StudioTranscriber {
+
+    enum class Source(val label: String, val needsVs: Boolean) {
+        MIX("VS (Mid/Side, rápido)", true),
+        STEMS("Stems importados", false),
+        NEURAL_FAST("IA Rápido (4 stems)", true),
+        NEURAL_HD("IA Estúdio HD (6 stems)", true)
+    }
+
+    enum class Part(val label: String, val program: Int) {
+        GUITAR("Guitarra", 29),
+        BASS("Baixo", 33),
+        DRUMS("Bateria", 0),
+        KEYS("Teclado", 0),
+        VOCALS("Voz (melodia)", 53),
+        OTHER("Outros", 48),
+        CHORDS("Cifra", 0);
+
+        companion object {
+            val INSTRUMENTS = listOf(GUITAR, BASS, DRUMS, KEYS, VOCALS, OTHER)
+
+            /** Papel sugerido pelo nome do arquivo do stem (Suno/DAW). */
+            fun guess(fileName: String): Part {
+                val n = fileName.lowercase(Locale.ROOT)
+                return when {
+                    Regex("drum|bateria|perc|kit").containsMatchIn(n) -> DRUMS
+                    Regex("bass|baixo").containsMatchIn(n) -> BASS
+                    Regex("vocal|voz|voice|vox|lead ?vox|backing").containsMatchIn(n) -> VOCALS
+                    Regex("guit|gtr|violao|violão").containsMatchIn(n) -> GUITAR
+                    Regex("piano|key|teclad|synth|organ|orgao|órgão").containsMatchIn(n) -> KEYS
+                    else -> OTHER
+                }
+            }
+        }
+    }
+
+    class StemInput(val uri: Uri, val name: String, val role: Part?)
+
+    class Request(
+        val songId: String,
+        val title: String,
+        val artist: String,
+        val vsPcmPath: String?,
+        val beatMapJson: String?,
+        val source: Source,
+        val parts: Set<Part>,
+        val stems: List<StemInput>,
+        val accel: StudioAccel,
+        val reuseSeparatedStems: Boolean
+    )
+
+    class Outcome(val score: Score, val barOffset: Int, val cifra: List<String>?, val report: List<String>)
+
+    /** Notas em segundos da linha do tempo do VS. */
+    class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int)
+
+    // ------------------------------------------------------------------------------------------------
+    // Basic Pitch
+    // ------------------------------------------------------------------------------------------------
+
+    private const val BP_SAMPLES = 43844
+    private const val BP_OVERLAP_LEN = 30 * 256
+    private const val BP_HOP = BP_SAMPLES - BP_OVERLAP_LEN
+    private const val BP_FRAMES = 172
+    private const val BP_KEEP = BP_FRAMES - 30
+    private const val BP_KEYS = 88
+    private const val BP_BATCH = 4
+    private const val BP_INPUT = "serving_default_input_2:0"
+    private const val BP_NOTE = "StatefulPartitionedCall:1"
+    private const val BP_ONSET = "StatefulPartitionedCall:2"
+    private const val BP_FPS = 22050.0 / 256.0
+
+    class BpOut(val note: FloatArray, val onset: FloatArray, val frames: Int)
+
+    private suspend fun runBasicPitch(session: OrtSession, audio: FloatArray, onWindow: (Int, Int) -> Unit): BpOut {
+        val padded = FloatArray(BP_OVERLAP_LEN / 2 + audio.size)
+        System.arraycopy(audio, 0, padded, BP_OVERLAP_LEN / 2, audio.size)
+        val windows = (padded.size + BP_HOP - 1) / BP_HOP
+        val total = windows * BP_KEEP
+        val note = FloatArray(total * BP_KEYS)
+        val onset = FloatArray(total * BP_KEYS)
+        val env = StudioOnnx.env
+        val inBuf = ByteBuffer.allocateDirect(BP_BATCH * BP_SAMPLES * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        var w = 0
+        while (w < windows) {
+            coroutineContext.ensureActive()
+            val b = minOf(BP_BATCH, windows - w)
+            inBuf.clear()
+            for (i in 0 until b) {
+                val start = (w + i) * BP_HOP
+                val n = minOf(BP_SAMPLES, padded.size - start)
+                inBuf.put(padded, start, n)
+                repeat(BP_SAMPLES - n) { inBuf.put(0f) }
+            }
+            inBuf.flip()
+            OnnxTensor.createTensor(env, inBuf, longArrayOf(b.toLong(), BP_SAMPLES.toLong(), 1L)).use { input ->
+                session.run(mapOf(BP_INPUT to input)).use { res ->
+                    val n = (res.get(BP_NOTE).get() as OnnxTensor).floatBuffer
+                    val o = (res.get(BP_ONSET).get() as OnnxTensor).floatBuffer
+                    for (i in 0 until b) {
+                        for (f in 0 until BP_KEEP) {
+                            val src = (i * BP_FRAMES + f + 15) * BP_KEYS
+                            val dst = ((w + i) * BP_KEEP + f) * BP_KEYS
+                            n.position(src); n.get(note, dst, BP_KEYS)
+                            o.position(src); o.get(onset, dst, BP_KEYS)
+                        }
+                    }
+                }
+            }
+            w += b
+            onWindow(w, windows)
+        }
+        val expected = floor(audio.size.toDouble() / BP_HOP * BP_KEEP).toInt().coerceIn(1, total)
+        return BpOut(note.copyOf(expected * BP_KEYS), onset.copyOf(expected * BP_KEYS), expected)
+    }
+
+    private fun fuseMax(a: BpOut, b: BpOut): BpOut {
+        val n = minOf(a.frames, b.frames)
+        val note = FloatArray(n * BP_KEYS) { max(a.note[it], b.note[it]) }
+        val onset = FloatArray(n * BP_KEYS) { max(a.onset[it], b.onset[it]) }
+        return BpOut(note, onset, n)
+    }
+
+    private class PitchProfile(val minMidi: Int, val maxMidi: Int, val mono: Int)
+
+    private fun profileFor(part: Part, source: Source): PitchProfile = when (part) {
+        Part.GUITAR -> PitchProfile(40, 88, 0)
+        Part.BASS -> if (source == Source.MIX) PitchProfile(28, 52, 1) else PitchProfile(28, 67, 1)
+        Part.KEYS -> PitchProfile(21, 108, 0)
+        Part.VOCALS -> PitchProfile(40, 84, 2)
+        else -> PitchProfile(36, 96, 0)
+    }
+
+    private fun notesFrom(bp: BpOut, part: Part, source: Source, minFrames: Int, shiftSec: Double): List<TxNote> {
+        val p = profileFor(part, source)
+        val raw = StudioTranscribeNative.basicPitchNotes(bp.note, bp.onset, bp.frames, 0.5f, 0.3f, minFrames, p.minMidi, p.maxMidi, p.mono)
+        val out = ArrayList<TxNote>(raw.size / 4)
+        var i = 0
+        while (i + 3 < raw.size) {
+            val vel = (40 + raw[i + 3] * 87f).roundToInt().coerceIn(1, 127)
+            out.add(TxNote(raw[i] - shiftSec, raw[i + 1] - shiftSec, raw[i + 2].toInt(), vel))
+            i += 4
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Demucs
+    // ------------------------------------------------------------------------------------------------
+
+    private const val DEMUCS_SEG = 343980
+    private const val DEMUCS_BINS = 2048
+    private const val DEMUCS_FRAMES = 336
+
+    private suspend fun runDemucs(
+        context: Context, pack: StudioModelStore.Pack, vsPcm: String, outDir: File, accel: StudioAccel,
+        report: MutableList<String>, progress: (Float, String) -> Unit
+    ) {
+        val sources = pack.sources.size
+        progress(0.02f, "Preparando o áudio para o separador (${pack.label})…")
+        val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources)
+        check(handle != 0L) { "Memória insuficiente para separar esta música." }
+        try {
+            val model = StudioModelStore.file(context, pack).absolutePath
+            StudioOnnx.open(null, model, if (accel == StudioAccel.NNAPI) StudioAccel.NNAPI else accel).use { s ->
+                val env = StudioOnnx.env
+                fun direct(floats: Long): ByteBuffer = ByteBuffer.allocateDirect((floats * 4).toInt()).order(ByteOrder.nativeOrder())
+                val mix = direct(2L * DEMUCS_SEG)
+                val spec = direct(4L * DEMUCS_BINS * DEMUCS_FRAMES)
+                val specOut = direct(sources.toLong() * 4 * DEMUCS_BINS * DEMUCS_FRAMES)
+                val waveOut = direct(sources.toLong() * 2 * DEMUCS_SEG)
+                val tMix = OnnxTensor.createTensor(env, mix.asFloatBuffer(), longArrayOf(1, 2, DEMUCS_SEG.toLong()))
+                val tSpec = OnnxTensor.createTensor(env, spec.asFloatBuffer(), longArrayOf(1, 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
+                val tSpecOut = OnnxTensor.createTensor(env, specOut.asFloatBuffer(),
+                    longArrayOf(1, sources.toLong(), 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
+                val tWaveOut = OnnxTensor.createTensor(env, waveOut.asFloatBuffer(), longArrayOf(1, sources.toLong(), 2, DEMUCS_SEG.toLong()))
+                try {
+                    val segments = StudioTranscribeNative.demucsSegments(handle)
+                    val t0 = SystemClock.elapsedRealtime()
+                    for (k in 0 until segments) {
+                        coroutineContext.ensureActive()
+                        check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec)) { "Falha ao preparar a janela ${k + 1}" }
+                        s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
+                            .use { }
+                        check(StudioTranscribeNative.demucsConsume(handle, k, specOut, waveOut)) { "Falha ao montar a janela ${k + 1}" }
+                        val elapsed = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                        val eta = elapsed / (k + 1) * (segments - k - 1)
+                        progress(0.05f + 0.6f * (k + 1) / segments,
+                            String.format(Locale.US, "Separando stems: janela %d de %d · faltam ~%s", k + 1, segments, formatEta(eta)))
+                    }
+                    val total = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                    report.add(String.format(Locale.US, "Separação: %d janelas de 7,8 s em %.0f s (%.1f s/janela) · %s",
+                        segments, total, total / max(1, segments), s.accelerator))
+                } finally {
+                    tMix.close(); tSpec.close(); tSpecOut.close(); tWaveOut.close()
+                }
+            }
+            outDir.mkdirs()
+            pack.sources.forEachIndexed { i, name ->
+                check(StudioTranscribeNative.demucsWriteSource(handle, i, File(outDir, "$name.f32").absolutePath)) {
+                    "Falha ao gravar o stem $name"
+                }
+            }
+        } finally {
+            StudioTranscribeNative.demucsFree(handle)
+        }
+    }
+
+    private fun formatEta(sec: Double): String {
+        val s = sec.roundToInt().coerceAtLeast(0)
+        return if (s >= 60) "${s / 60} min ${s % 60} s" else "$s s"
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Pipeline
+    // ------------------------------------------------------------------------------------------------
+
+    /** Pasta de trabalho (cache: o Android pode limpar; nada aqui entra no Backup). */
+    fun workDir(context: Context, songId: String): File = File(File(context.cacheDir, "studio_tx"), songId)
+
+    /** Stems separados pela IA ainda válidos para este VS? */
+    fun cachedNeuralStems(context: Context, songId: String, pack: StudioModelStore.Pack, vsPcmPath: String?): Boolean {
+        if (vsPcmPath == null) return false
+        val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
+        val stamp = File(dir, "stamp.json")
+        if (!stamp.isFile) return false
+        val vs = File(vsPcmPath)
+        return runCatching {
+            val o = JSONObject(stamp.readText())
+            o.optString("vs") == vs.name && o.optLong("bytes") == vs.length() && o.optString("sha") == pack.sha256 &&
+                pack.sources.all { File(dir, "$it.f32").isFile }
+        }.getOrDefault(false)
+    }
+
+    suspend fun run(context: Context, req: Request, progress: (Float, String) -> Unit): Outcome = withContext(Dispatchers.Default) {
+        val started = SystemClock.elapsedRealtime()
+        val report = mutableListOf<String>()
+        val work = workDir(context, req.songId).apply { mkdirs() }
+        val grid = TxGrid.from(req.beatMapJson)
+        if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
+        val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
+        val vsPcm = req.vsPcmPath?.takeIf { File(it).isFile }
+        if (req.source.needsVs) checkNotNull(vsPcm) { "Esta música não tem VS vinculado no Setlist." }
+
+        // 1) Áudio por instrumento (mono 22,05 kHz) + deslocamento em relação ao VS
+        class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean)
+        val tracks = ArrayList<Track>()
+        var chordPaths = listOf<String>()
+        var chordShift = 0.0
+        var sideForGuitar: String? = null
+        when (req.source) {
+            Source.MIX -> {
+                progress(0.03f, "Lendo o VS em blocos e separando Centro (L+R) e Lados (L−R)…")
+                val mid = File(work, "mid.f32").absolutePath
+                val side = File(work, "side.f32").absolutePath
+                check(StudioTranscribeNative.midSide(vsPcm!!, 2, mid, side)) { "Falha ao ler o VS do cache." }
+                for (p in req.parts) if (p != Part.CHORDS) tracks.add(Track(p, mid, 0.0, false))
+                sideForGuitar = side
+                chordPaths = listOf(mid)
+                report.add("Fonte: VS completo — Centro (voz, baixo, bumbo, caixa) e Lados (guitarras dobradas, pratos).")
+            }
+            Source.STEMS -> {
+                check(req.stems.any { it.role != null }) { "Escolha pelo menos um stem com instrumento definido." }
+                var vsMid: String? = null
+                if (vsPcm != null) {
+                    progress(0.03f, "Lendo o VS para alinhar os stems…")
+                    val mid = File(work, "mid.f32").absolutePath
+                    val side = File(work, "side.f32").absolutePath
+                    if (StudioTranscribeNative.midSide(vsPcm, 2, mid, side)) vsMid = mid
+                }
+                val usable = req.stems.filter { it.role != null }
+                usable.forEachIndexed { i, stem ->
+                    val role = stem.role ?: return@forEachIndexed
+                    coroutineContext.ensureActive()
+                    progress(0.05f + 0.15f * i / usable.size, "Decodificando o stem ${i + 1} de ${usable.size}: ${stem.name}")
+                    val pcm = StageStudioExtensions.decodeUriToStereo48k(context, stem.uri)
+                        ?: error("Não foi possível decodificar o stem \"${stem.name}\".")
+                    val pcmFile = File(work, "stem_$i.pcm")
+                    writePcm(pcmFile, pcm)
+                    val out = File(work, "stem_$i.f32").absolutePath
+                    val ok = StudioTranscribeNative.pcmToMono22k(pcmFile.absolutePath, 2, out)
+                    pcmFile.delete()
+                    check(ok) { "Falha ao converter o stem \"${stem.name}\"." }
+                    var shift = 0.0
+                    if (vsMid != null) {
+                        val a = StudioTranscribeNative.align(vsMid, out, 5.0)
+                        // Só corrige com evidência: stems exportados juntos com a mix costumam estar em 0 ms
+                        if (a.size == 2 && a[1] >= 0.05 && kotlin.math.abs(a[0]) >= 0.003) shift = a[0]
+                        report.add(String.format(Locale.US, "Stem \"%s\" → %s · alinhamento %+.0f ms (confiança %.2f)",
+                            stem.name, role.label, a.getOrElse(0) { 0.0 } * 1000, a.getOrElse(1) { 0.0 }))
+                    } else {
+                        report.add("Stem \"${stem.name}\" → ${role.label} (sem VS: tempo do próprio stem)")
+                    }
+                    tracks.add(Track(role, out, shift, true))
+                }
+                val chordTrack = tracks.firstOrNull { it.part == Part.GUITAR } ?: tracks.firstOrNull { it.part == Part.KEYS }
+                    ?: tracks.firstOrNull { it.part == Part.OTHER } ?: tracks.firstOrNull { it.part != Part.DRUMS }
+                chordPaths = listOfNotNull(chordTrack?.path) + tracks.filter { it.part == Part.BASS && it !== chordTrack }.map { it.path }.take(1)
+                chordShift = chordTrack?.shiftSec ?: 0.0
+                tracks.removeAll { it.part !in req.parts }
+            }
+            Source.NEURAL_FAST, Source.NEURAL_HD -> {
+                val pack = if (req.source == Source.NEURAL_FAST) StudioModelStore.Pack.FAST else StudioModelStore.Pack.HD
+                check(StudioModelStore.isInstalled(context, pack)) { "Baixe o ${pack.label} antes de usar o separador neural." }
+                val dir = File(work, "neural_${pack.name.lowercase(Locale.ROOT)}")
+                if (req.reuseSeparatedStems && cachedNeuralStems(context, req.songId, pack, vsPcm)) {
+                    report.add("Stems da IA reaproveitados (mesmo VS, mesmo pacote).")
+                } else {
+                    dir.deleteRecursively()
+                    runDemucs(context, pack, vsPcm!!, dir, req.accel, report, progress)
+                    val vs = File(vsPcm)
+                    File(dir, "stamp.json").writeText(JSONObject().apply {
+                        put("vs", vs.name); put("bytes", vs.length()); put("sha", pack.sha256)
+                    }.toString())
+                }
+                fun stem(name: String) = File(dir, "$name.f32").absolutePath
+                val hd = pack == StudioModelStore.Pack.HD
+                for (p in req.parts) {
+                    val path = when (p) {
+                        Part.DRUMS -> stem("drums")
+                        Part.BASS -> stem("bass")
+                        Part.VOCALS -> stem("vocals")
+                        Part.GUITAR -> if (hd) stem("guitar") else stem("other")
+                        Part.KEYS -> if (hd) stem("piano") else stem("other")
+                        Part.OTHER -> stem("other")
+                        Part.CHORDS -> null
+                    } ?: continue
+                    tracks.add(Track(p, path, 0.0, true))
+                }
+                chordPaths = if (hd) listOf(stem("guitar"), stem("piano"), stem("bass")) else listOf(stem("other"), stem("bass"))
+                report.add("Fonte: ${pack.label} — " + pack.sources.joinToString(", ") { stemLabel(it) } + ".")
+            }
+        }
+
+        // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
+        val needBp = tracks.filter { it.part != Part.DRUMS }.map { it.path }.toMutableSet()
+        if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
+        val guitarSide = sideForGuitar?.takeIf { req.source == Source.MIX && tracks.any { it.part == Part.GUITAR } }
+        if (guitarSide != null) needBp.add(guitarSide)
+        val bpOut = HashMap<String, BpOut>()
+        if (needBp.isNotEmpty()) {
+            val t0 = SystemClock.elapsedRealtime()
+            StudioOnnx.open(StudioOnnx.basicPitchBytes(context), null, req.accel).use { s ->
+                needBp.forEachIndexed { i, path ->
+                    val audio = readF32(path)
+                    bpOut[path] = runBasicPitch(s.session, audio) { done, total ->
+                        progress(0.68f + 0.22f * (i + done.toFloat() / total) / needBp.size,
+                            "Basic Pitch: faixa ${i + 1} de ${needBp.size} (${100 * done / total}%)")
+                    }
+                }
+                report.add(String.format(Locale.US, "Basic Pitch: %d faixa(s) em %.1f s · %s",
+                    needBp.size, (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator))
+            }
+        }
+
+        progress(0.92f, "Montando partitura na grade do .beatmap…")
+        val parts = ArrayList<Pair<Part, List<TxNote>>>()
+        for (t in tracks.sortedBy { Part.INSTRUMENTS.indexOf(it.part) }) {
+            coroutineContext.ensureActive()
+            if (t.part == Part.DRUMS) {
+                val raw = StudioTranscribeNative.drums(t.path, t.isolated, 1f)
+                val hits = ArrayList<TxNote>(raw.size / 3)
+                var i = 0
+                while (i + 2 < raw.size) {
+                    val start = raw[i] - t.shiftSec
+                    hits.add(TxNote(start, start + 0.1, raw[i + 1].toInt(), (30 + raw[i + 2] * 97f).roundToInt().coerceIn(1, 127)))
+                    i += 3
+                }
+                parts.add(Part.DRUMS to hits)
+                report.add("Bateria: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, caixa ${hits.count { it.key == 38 }}, " +
+                    "chimbal ${hits.count { it.key == 42 }}, prato ${hits.count { it.key == 49 }})")
+                continue
+            }
+            var bp = bpOut[t.path] ?: continue
+            if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
+            val notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
+            parts.add(t.part to notes)
+            report.add("${t.part.label}: ${notes.size} notas")
+        }
+
+        var chordBeats: List<String?>? = null
+        if (Part.CHORDS in req.parts && chordPaths.isNotEmpty()) {
+            val outs = chordPaths.mapNotNull { bpOut[it] }
+            if (outs.isNotEmpty()) {
+                val fused = outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) }
+                val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + chordShift }
+                val pairs = StudioTranscribeNative.chords(fused.note, fused.frames, beatSec)
+                chordBeats = List(grid.frames.size) { i ->
+                    val root = pairs.getOrElse(2 * i) { -1 }
+                    if (root < 0) null else chordName(root, pairs.getOrElse(2 * i + 1) { 0 })
+                }
+                report.add("Cifra: ${chordBeats.filterNotNull().distinct().size} acordes distintos por batida (Viterbi).")
+            }
+        }
+        check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
+
+        val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
+        report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
+            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (deslocamento ${built.barOffset})" else "",
+            (SystemClock.elapsedRealtime() - started) / 1000.0))
+        Outcome(built.score, built.barOffset, built.cifra, report)
+    }
+
+    private fun stemLabel(name: String): String = when (name) {
+        "drums" -> "Bateria"
+        "bass" -> "Baixo"
+        "vocals" -> "Voz"
+        "guitar" -> "Guitarra"
+        "piano" -> "Piano/Teclado"
+        else -> "Outros"
+    }
+
+    private val ROOTS = listOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
+    fun chordName(root: Int, quality: Int): String = ROOTS[root.coerceIn(0, 11)] + when (quality) {
+        0 -> "5"
+        2 -> "m"
+        else -> ""
+    }
+
+    private fun writePcm(file: File, pcm: ShortArray) {
+        FileOutputStream(file).channel.use { ch ->
+            val buf = ByteBuffer.allocateDirect(1 shl 20).order(ByteOrder.LITTLE_ENDIAN)
+            var i = 0
+            while (i < pcm.size) {
+                buf.clear()
+                val n = minOf(pcm.size - i, buf.capacity() / 2)
+                buf.asShortBuffer().put(pcm, i, n)
+                buf.limit(n * 2)
+                while (buf.hasRemaining()) ch.write(buf)
+                i += n
+            }
+        }
+    }
+
+    private fun readF32(path: String): FloatArray {
+        RandomAccessFile(path, "r").use { raf ->
+            val ch = raf.channel
+            val map = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size()).order(ByteOrder.LITTLE_ENDIAN)
+            val out = FloatArray((ch.size() / 4).toInt())
+            map.asFloatBuffer().get(out)
+            return out
+        }
+    }
+}
+
+/** Grade musical do `.beatmap` v5: frame real (48 kHz) de cada batida e posição em semínimas (0 = Tempo 1). */
+class TxGrid(
+    val frames: DoubleArray,
+    val quarterPos: DoubleArray,
+    val barQuarters: Double,
+    val bpm: Double,
+    val num: Int,
+    val den: Int,
+    val fallback: Boolean
+) {
+    val sixteenthSec: Double get() = 15.0 / bpm.coerceIn(30.0, 300.0)
+
+    /** Posição em semínimas de um instante (s) da linha do tempo do VS (interpola; extrapola nas pontas). */
+    fun quarterAt(sec: Double): Double {
+        val f = sec * 48000.0
+        val n = frames.size
+        if (n == 1) return quarterPos[0]
+        val (a, b) = when {
+            f <= frames[0] -> 0 to 1
+            f >= frames[n - 1] -> (n - 2) to (n - 1)
+            else -> {
+                var lo = 0
+                var hi = n - 1
+                while (hi - lo > 1) {
+                    val mid = (lo + hi) ushr 1
+                    if (frames[mid] <= f) lo = mid else hi = mid
+                }
+                lo to hi
+            }
+        }
+        val df = frames[b] - frames[a]
+        if (df <= 1e-9) return quarterPos[a]
+        return quarterPos[a] + (f - frames[a]) * (quarterPos[b] - quarterPos[a]) / df
+    }
+
+    /** Índice da batida que contém a posição [q] (semínimas). */
+    fun beatIndexAt(q: Double): Int {
+        var lo = 0
+        var hi = quarterPos.size - 1
+        if (q <= quarterPos[0]) return 0
+        if (q >= quarterPos[hi]) return hi
+        while (hi - lo > 1) {
+            val mid = (lo + hi) ushr 1
+            if (quarterPos[mid] <= q) lo = mid else hi = mid
+        }
+        return lo
+    }
+
+    companion object {
+        fun from(beatMapJson: String?): TxGrid {
+            val payload = BeatMapPayload.parse(beatMapJson)
+            val grid = ScoreSync.BeatGrid.fromBeatMapJson(beatMapJson)
+            val num = payload?.timeSigNumerator ?: 4
+            val den = payload?.timeSigDenominator ?: 4
+            if (grid != null && payload != null) {
+                return TxGrid(grid.frames, grid.quarterPos, grid.barQuarters, payload.bpm.toDouble(), num, den, false)
+            }
+            // Sem mapa: grade reta (BPM do mapa não confiável ou 120) a partir do início do VS
+            val bpm = (payload?.bpm?.toDouble() ?: 120.0).coerceIn(30.0, 300.0)
+            val count = 4096
+            val beatFrames = 48000.0 * 60.0 / bpm
+            val start = (payload?.downbeatSample ?: 0L).toDouble()
+            val f = DoubleArray(count) { start + it * beatFrames }
+            val q = DoubleArray(count) { it.toDouble() }
+            return TxGrid(f, q, num * 4.0 / den, bpm, num, den, true)
+        }
+    }
+}
+
+/** Notas/golpes em segundos → MIDI interno quantizado na grade → partitura alphaTab (mesmo caminho do `.mid`). */
+object TxScoreBuilder {
+    private const val TPQ = 960
+
+    class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
+
+    fun build(
+        title: String,
+        artist: String,
+        grid: TxGrid,
+        parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
+        chordBeats: List<String?>?
+    ): Built {
+        // Origem = início do compasso que contém a primeira nota (anacruse vira deslocamento negativo)
+        var minQ = Double.MAX_VALUE
+        for ((_, notes) in parts) for (n in notes) minQ = minOf(minQ, grid.quarterAt(n.start))
+        if (chordBeats != null) chordBeats.indexOfFirst { it != null }.takeIf { it >= 0 }?.let { minQ = minOf(minQ, grid.quarterPos[it]) }
+        if (minQ == Double.MAX_VALUE) minQ = 0.0
+        val barQ = grid.barQuarters
+        val limit = StudioScoreMeta.BAR_OFFSET_LIMIT
+        val firstBar = floor(minQ / barQ + 1e-6).toInt().coerceIn(-limit, 0)
+        val q0 = firstBar * barQ
+        fun tick(sec: Double): Long = ((grid.quarterAt(sec) - q0) * TPQ).let { if (it < 0) -1L else it.toLong() }
+
+        val notes = ArrayList<StudioMidiImport.MidiNote>()
+        val names = HashMap<Int, String>()
+        val programs = HashMap<Pair<Int, Int>, Int>()
+        var channel = 0
+        parts.forEachIndexed { trackIdx, (part, list) ->
+            if (list.isEmpty()) return@forEachIndexed
+            val ch = if (part == StudioTranscriber.Part.DRUMS) 9 else { if (channel == 9) channel++; channel++.coerceAtMost(15) }
+            names[trackIdx] = part.label
+            programs[trackIdx to ch] = part.program
+            for (n in list) {
+                val s = tick(n.start)
+                if (s < 0) continue
+                val e = max(s + TPQ / 8, tick(n.end))
+                notes.add(StudioMidiImport.MidiNote(s, e, n.key, n.velocity, ch, trackIdx))
+            }
+        }
+        // Só cifra (sem notas): uma faixa-guia para os nomes dos acordes
+        val chordOnly = notes.isEmpty()
+        if (chordOnly) {
+            names[0] = "Cifra"
+            programs[0 to 0] = 29
+            val last = chordBeats?.indexOfLast { it != null } ?: 0
+            notes.add(StudioMidiImport.MidiNote(((grid.quarterPos[last] - q0) * TPQ).toLong().coerceAtLeast(0), ((grid.quarterPos[last] - q0 + 1) * TPQ).toLong().coerceAtLeast(1), 52, 1, 0, 0))
+        }
+        val parsed = StudioMidiImport.Parsed(
+            division = TPQ,
+            notes = notes,
+            tempos = listOf(0L to grid.bpm),
+            timeSigs = listOf(Triple(0L, grid.num, grid.den)),
+            trackNames = names,
+            programs = programs
+        )
+        val score = StudioMidiImport.toScore(parsed, title, artist)
+        var cifra: List<String>? = null
+        if (chordBeats != null) {
+            applyChords(score, grid, q0, chordBeats)
+            cifra = cifraLines(grid, q0, score.masterBars.length.toInt(), chordBeats)
+        }
+        return Built(score, firstBar, score.masterBars.length.toInt(), cifra)
+    }
+
+    /** Nome do acorde na primeira batida de cada troca, na faixa de guitarra (ou na primeira faixa com altura). */
+    private fun applyChords(score: Score, grid: TxGrid, q0: Double, chordBeats: List<String?>) {
+        val tracks = score.tracks
+        var target = -1
+        for (i in 0 until tracks.length.toInt()) {
+            val st = tracks[i].staves
+            if (st.length > 0.0 && !st[0].isPercussion) { target = i; break }
+        }
+        if (target < 0) return
+        val staff = tracks[target].staves[0]
+        var last: String? = null
+        for (b in 0 until staff.bars.length.toInt()) {
+            val bar = staff.bars[b]
+            val barStart = score.masterBars[b].start / TPQ
+            if (bar.voices.length <= 0.0) continue
+            val voice = bar.voices[0]
+            for (bi in 0 until voice.beats.length.toInt()) {
+                val beat = voice.beats[bi]
+                val q = q0 + barStart + beat.playbackStart / TPQ
+                val name = chordBeats.getOrNull(grid.beatIndexAt(q + 1e-6)) ?: continue
+                if (name == last) continue
+                StudioEditor.setChord(score, StudioEditor.BeatRef(track = target, bar = b, beat = bi), name)
+                last = name
+            }
+        }
+    }
+
+    /** Cifra por compasso ("| G5 | G5 Bb5 |"), 4 compassos por linha, no formato da aba "Cifra". */
+    private fun cifraLines(grid: TxGrid, q0: Double, bars: Int, chordBeats: List<String?>): List<String> {
+        val out = ArrayList<String>()
+        out.add("(Cifra gerada da transcrição — revise no ouvido)")
+        val barQ = grid.barQuarters
+        var line = StringBuilder()
+        var prev: String? = null
+        for (b in 0 until bars) {
+            val names = ArrayList<String>()
+            var q = q0 + b * barQ
+            while (q < q0 + (b + 1) * barQ - 1e-6) {
+                val c = chordBeats.getOrNull(grid.beatIndexAt(q + 1e-6))
+                if (c != null && (names.isEmpty() || names.last() != c)) names.add(c)
+                q += 1.0
+            }
+            val text = when {
+                names.isEmpty() -> "N.C."
+                names.size == 1 && names[0] == prev -> names[0]
+                else -> names.joinToString(" ")
+            }
+            prev = names.lastOrNull() ?: prev
+            if (b % 4 == 0) {
+                if (line.isNotEmpty()) out.add(line.append("|").toString())
+                line = StringBuilder()
+                if (b % 16 == 0) out.add("")
+            }
+            line.append("| ").append(text.replace("N.C.", "-")).append(' ')
+        }
+        if (line.isNotEmpty()) out.add(line.append("|").toString())
+        return out
+    }
+}

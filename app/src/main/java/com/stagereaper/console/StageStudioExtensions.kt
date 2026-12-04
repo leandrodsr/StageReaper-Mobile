@@ -1367,7 +1367,7 @@ object StageStudioExtensions {
             }
         }
 
-    private fun decodeUriToStereo48k(context: Context, uri: Uri): ShortArray? {
+    internal fun decodeUriToStereo48k(context: Context, uri: Uri): ShortArray? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         return try {

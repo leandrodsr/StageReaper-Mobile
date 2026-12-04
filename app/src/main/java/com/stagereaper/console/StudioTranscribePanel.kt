@@ -1,0 +1,377 @@
+package com.stagereaper.console
+
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/** Estado da transcrição em andamento (vive no StudioTab: fechar o diálogo não interrompe o trabalho). */
+class StudioTranscribeState {
+    var running by mutableStateOf(false)
+    var progress by mutableFloatStateOf(0f)
+    var phase by mutableStateOf("")
+    var error by mutableStateOf<String?>(null)
+    var report by mutableStateOf<List<String>>(emptyList())
+    var finished by mutableStateOf(false)
+    var job: Job? = null
+
+    fun reset() {
+        running = false; progress = 0f; phase = ""; error = null; report = emptyList(); finished = false; job = null
+    }
+}
+
+/** Seleção feita no diálogo e entregue ao StudioTab para montar o [StudioTranscriber.Request]. */
+class StudioTranscribeChoice(
+    val source: StudioTranscriber.Source,
+    val parts: Set<StudioTranscriber.Part>,
+    val stems: List<StudioTranscriber.StemInput>,
+    val accel: StudioAccel,
+    val reuseStems: Boolean
+)
+
+private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
+    var role by mutableStateOf(role)
+}
+
+private val ROLE_CYCLE: List<StudioTranscriber.Part?> = StudioTranscriber.Part.INSTRUMENTS + listOf(null)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StudioTranscribeDialog(
+    songId: String,
+    hasVs: Boolean,
+    vsPcmPath: String?,
+    gridTrusted: Boolean,
+    hasScore: Boolean,
+    state: StudioTranscribeState,
+    onStart: (StudioTranscribeChoice) -> Unit,
+    onCancelJob: () -> Unit,
+    onOpenResult: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var source by remember { mutableStateOf(if (hasVs) StudioTranscriber.Source.MIX else StudioTranscriber.Source.STEMS) }
+    val parts = remember {
+        mutableStateMapOf(
+            StudioTranscriber.Part.GUITAR to true, StudioTranscriber.Part.BASS to true, StudioTranscriber.Part.DRUMS to true,
+            StudioTranscriber.Part.KEYS to false, StudioTranscriber.Part.VOCALS to false, StudioTranscriber.Part.OTHER to false,
+            StudioTranscriber.Part.CHORDS to true
+        )
+    }
+    val stems = remember { mutableStateListOf<StemRow>() }
+    var accel by remember { mutableStateOf(StudioAccel.AUTO) }
+    var reuse by remember { mutableStateOf(true) }
+    var packVersion by remember { mutableIntStateOf(0) }
+    val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
+    var downloadMessage by remember { mutableStateOf<String?>(null) }
+
+    val stemLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        for (uri in uris) {
+            val name = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "stem"
+            if (stems.none { it.uri == uri }) stems.add(StemRow(uri, name, StudioTranscriber.Part.guess(name)))
+        }
+    }
+
+    fun packOf(s: StudioTranscriber.Source): StudioModelStore.Pack? = when (s) {
+        StudioTranscriber.Source.NEURAL_FAST -> StudioModelStore.Pack.FAST
+        StudioTranscriber.Source.NEURAL_HD -> StudioModelStore.Pack.HD
+        else -> null
+    }
+
+    Dialog(onDismissRequest = { if (!state.running) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier.padding(14.dp).fillMaxWidth().heightIn(max = 720.dp)
+        ) {
+            Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Transcrever áudio → partitura, TAB e cifra", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "Tudo offline no aparelho. As notas caem na grade real do .beatmap v5 e a TAB usa o resolvedor de braço.",
+                    color = TextSecondary, fontSize = 12.sp
+                )
+
+                if (state.running || state.finished || state.error != null) {
+                    RunPanel(state, onCancelJob = onCancelJob, onOpenResult = onOpenResult, onBack = { state.reset() })
+                    return@Column
+                }
+
+                SectionTitle("Fonte do áudio")
+                val packStamp = packVersion // recomposição após baixar/apagar
+                StudioTranscriber.Source.entries.forEach { s ->
+                    val pack = packOf(s)
+                    val installed = pack != null && packStamp >= 0 && StudioModelStore.isInstalled(context, pack)
+                    val subtitle = when (s) {
+                        StudioTranscriber.Source.MIX -> if (hasVs) "Sem download · Centro/Lados + Basic Pitch. Rascunho rápido e editável." else "Vincule um VS a esta música no Setlist."
+                        StudioTranscriber.Source.STEMS -> "WAV/MP3 já separados por instrumento (ex.: stems do Suno). Melhor precisão, 0 MB."
+                        else -> pack!!.description + " · " + pack.sizeLabel + if (installed) " · baixado ✓" else ""
+                    }
+                    SourceRow(
+                        label = s.label, subtitle = subtitle, selected = source == s,
+                        enabled = !(s.needsVs && !hasVs), onClick = { source = s }
+                    )
+                }
+
+                // ---------- Stems importados ----------
+                if (source == StudioTranscriber.Source.STEMS) {
+                    stems.forEach { row ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(row.name, color = TextPrimary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                            Chip(row.role?.label ?: "Ignorar", active = row.role != null, color = AccentCyan) {
+                                val idx = ROLE_CYCLE.indexOf(row.role)
+                                row.role = ROLE_CYCLE[(idx + 1) % ROLE_CYCLE.size]
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text("✕", color = LedRed, fontSize = 16.sp, modifier = Modifier.clickable { stems.remove(row) }.padding(6.dp))
+                        }
+                    }
+                    Button(
+                        onClick = { stemLauncher.launch(arrayOf("audio/*")) },
+                        colors = ButtonDefaults.buttonColors(containerColor = BgDark, contentColor = AccentCyan), shape = stageShape(10.dp)
+                    ) { Text(if (stems.isEmpty()) "Escolher stems (WAV/MP3)" else "Adicionar stems", fontWeight = FontWeight.Bold) }
+                    Text("Toque no instrumento para trocar. Os stems são alinhados ao VS automaticamente.", color = TextSecondary, fontSize = 11.sp)
+                }
+
+                // ---------- Pacote neural ----------
+                packOf(source)?.let { pack ->
+                    val installed = packVersion >= 0 && StudioModelStore.isInstalled(context, pack)
+                    val dl = downloadProgress[pack]
+                    Surface(color = BgDark, shape = stageShape(12.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(pack.label, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                when {
+                                    installed -> "Instalado (${pack.sizeLabel}) — roda 100% offline."
+                                    !pack.published -> "Pacote ainda não publicado no Release ${StudioModelStore.RELEASE_TAG}."
+                                    else -> "Download único de ${pack.sizeLabel} do Release do GitHub, conferido por SHA-256."
+                                },
+                                color = TextSecondary, fontSize = 12.sp
+                            )
+                            if (dl != null) {
+                                LinearProgressIndicator(progress = { dl }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (!installed && dl == null && pack.published) {
+                                    Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan) {
+                                        downloadMessage = null
+                                        downloadProgress[pack] = StudioModelStore.partialBytes(context, pack).toFloat() / pack.bytes
+                                        scope.launch {
+                                            val r = StudioModelStore.download(context, pack) { done, total ->
+                                                downloadProgress[pack] = (done.toDouble() / total).toFloat()
+                                            }
+                                            downloadProgress.remove(pack)
+                                            downloadMessage = r.exceptionOrNull()?.message
+                                            packVersion++
+                                        }
+                                    }
+                                }
+                                if (installed) {
+                                    Chip("Apagar pacote", active = false, color = LedRed) {
+                                        StudioModelStore.delete(context, pack)
+                                        packVersion++
+                                    }
+                                }
+                            }
+                            downloadMessage?.let { Text(it, color = LedRed, fontSize = 12.sp) }
+                            if (installed && StudioTranscriber.cachedNeuralStems(context, songId, pack, vsPcmPath)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Chip(if (reuse) "Reaproveitar stems já separados ✓" else "Separar de novo", active = reuse, color = AccentGreen) { reuse = !reuse }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Instrumentos ----------
+                SectionTitle("Gerar")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioTranscriber.Part.entries.forEach { p ->
+                        val available = when (source) {
+                            StudioTranscriber.Source.STEMS -> p == StudioTranscriber.Part.CHORDS || stems.any { it.role == p }
+                            StudioTranscriber.Source.NEURAL_FAST -> p != StudioTranscriber.Part.KEYS
+                            else -> true
+                        }
+                        Chip(p.label, active = available && parts[p] == true, color = AccentGreen, enabled = available) {
+                            parts[p] = parts[p] != true
+                        }
+                    }
+                }
+                if (source == StudioTranscriber.Source.MIX) {
+                    Text(
+                        "Na mixagem completa, baixo e bateria saem mais confiáveis que guitarras distorcidas; voz e solos podem " +
+                            "aparecer como notas extras. Para precisão máxima use stems ou o separador neural.",
+                        color = TextSecondary, fontSize = 11.sp
+                    )
+                }
+
+                SectionTitle("Aceleração (ONNX Runtime)")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioAccel.entries.forEach { a -> Chip(a.label, active = accel == a, color = AccentCyan) { accel = a } }
+                }
+                Text("Auto = XNNPACK (NEON) com volta automática para a CPU. NNAPI usa o acelerador do aparelho quando disponível.",
+                    color = TextSecondary, fontSize = 11.sp)
+
+                if (!gridTrusted) Text("Sem .beatmap confiável: a grade fica reta. Revise BPM/Tempo 1 no Setlist para um resultado melhor.",
+                    color = AccentAmber, fontSize = 12.sp)
+                if (hasScore) Text("A transcrição substitui a partitura atual desta música (exporte antes se quiser guardar).",
+                    color = AccentAmber, fontSize = 12.sp)
+
+                val pack = packOf(source)
+                val chosen = parts.filter { it.value }.keys.filter { p ->
+                    when (source) {
+                        StudioTranscriber.Source.STEMS -> p == StudioTranscriber.Part.CHORDS || stems.any { it.role == p }
+                        StudioTranscriber.Source.NEURAL_FAST -> p != StudioTranscriber.Part.KEYS
+                        else -> true
+                    }
+                }.toSet()
+                val ready = chosen.isNotEmpty() && when (source) {
+                    StudioTranscriber.Source.MIX -> hasVs
+                    StudioTranscriber.Source.STEMS -> stems.any { it.role != null }
+                    else -> hasVs && pack != null && packVersion >= 0 && StudioModelStore.isInstalled(context, pack)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDismiss) { Text("Fechar", color = TextSecondary) }
+                    Button(
+                        enabled = ready,
+                        onClick = {
+                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
+                        shape = stageShape(10.dp)
+                    ) { Text("Transcrever", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOpenResult: () -> Unit, onBack: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.running) {
+            LinearProgressIndicator(progress = { state.progress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+            Text(state.phase, color = TextPrimary, fontSize = 13.sp)
+            Text(String.format(Locale.US, "%.0f%%", state.progress * 100), color = TextSecondary, fontSize = 12.sp)
+            Text("Mantenha o app aberto: a tela fica acesa até terminar.", color = TextSecondary, fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onCancelJob) { Text("Cancelar", color = LedRed, fontWeight = FontWeight.Bold) }
+            }
+        } else {
+            state.error?.let { Text(it, color = LedRed, fontSize = 13.sp) }
+            if (state.finished) Text("Transcrição pronta", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            state.report.forEach { Text("• $it", color = TextSecondary, fontSize = 12.sp) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onBack) { Text("Voltar", color = TextSecondary) }
+                if (state.finished) {
+                    Button(
+                        onClick = onOpenResult,
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                        shape = stageShape(10.dp)
+                    ) { Text("Abrir partitura", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+}
+
+@Composable
+private fun SourceRow(label: String, subtitle: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(stageShape(12.dp))
+            .background(if (selected) AccentCyan.copy(alpha = 0.14f) else BgDark)
+            .border(1.dp, if (selected) AccentCyan else BorderSubtle, stageShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(10.dp)
+    ) {
+        Box(
+            Modifier.size(14.dp).clip(CircleShape)
+                .background(if (selected) AccentCyan else Color.Transparent)
+                .border(2.dp, if (enabled) AccentCyan else BorderSubtle, CircleShape)
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, color = if (enabled) TextPrimary else TextSecondary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(subtitle, color = TextSecondary, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun Chip(label: String, active: Boolean, color: Color, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        label,
+        color = when {
+            !enabled -> TextSecondary.copy(alpha = 0.5f)
+            active -> Color.Black
+            else -> TextPrimary
+        },
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier
+            .clip(stageShape(10.dp))
+            .background(if (active && enabled) color else BgDark)
+            .border(1.dp, if (active && enabled) Color.White.copy(alpha = 0.7f) else BorderSubtle, stageShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    )
+}

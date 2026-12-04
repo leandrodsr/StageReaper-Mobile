@@ -354,6 +354,7 @@ internal fun StudioActionsMenu(
     hasCifra: Boolean,
     onImport: () -> Unit,
     onWebSearch: () -> Unit,
+    onTranscribe: () -> Unit,
     onExportGp: () -> Unit,
     onExportMidi: () -> Unit,
     onDeleteScore: () -> Unit,
@@ -365,6 +366,7 @@ internal fun StudioActionsMenu(
                 Text("Estúdio", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 MenuItem("Importar arquivo (.gp, .mid, MusicXML, cifra)") { onDismiss(); onImport() }
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
+                MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }
                 if (hasScore) {
                     MenuItem("Exportar Guitar Pro (.gp)") { onDismiss(); onExportGp() }
                     MenuItem("Exportar MIDI (.mid)") { onDismiss(); onExportMidi() }

@@ -296,7 +296,7 @@ object StageAutoUpdater {
      * (objects.githubusercontent.com / S3), que recusa o cabeçalho Authorization. O Token só vai no
      * primeiro salto (api.github.com).
      */
-    private fun openFollowingRedirects(startUrl: String, token: String): HttpURLConnection {
+    internal fun openFollowingRedirects(startUrl: String, token: String): HttpURLConnection {
         var url = URL(startUrl)
         var sendAuth = token.isNotBlank()
         repeat(6) {
