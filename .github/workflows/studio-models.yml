@@ -30,9 +30,11 @@ jobs:
 
       - name: Dependências (PyTorch CPU + Demucs com STFT fora da rede)
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           python -m pip install --upgrade pip
           pip install "numpy<2" torch==2.3.1 torchaudio==2.3.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install "numpy<2" onnx==1.16.2 onnxruntime==1.22.0 dora-search einops "julius>=0.2.3" openunmix pyyaml tqdm musdb stempeg scipy
+          pip install "numpy<2" onnx==1.16.2 onnxruntime==1.22.0 dora-search einops "julius>=0.2.3" openunmix pyyaml tqdm musdb stempeg scipy cython
+          pip install --no-build-isolation "diffq>=0.2.1"
           # sevagh/demucs.onnx (MIT): Demucs v4 com spec/ispec fora do grafo, commit fixo
           git clone https://github.com/sevagh/demucs.onnx /tmp/demucs.onnx
           git -C /tmp/demucs.onnx checkout 81fa192e6fcc88e35e887f6e6ccce91227f4e6f5
