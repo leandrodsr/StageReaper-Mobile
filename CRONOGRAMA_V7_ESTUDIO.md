@@ -81,7 +81,7 @@
 - [x] **7.2.3 Mixer por Trilha:** folha modal com ícone do instrumento, Solo/Mute por faixa (ganho por canal MIDI somado ao CC7/CC11), volume do synth e troca de SoundFont.
 - [x] **7.2.4 Time-Stretch:** `VsStretcher.h` (Signalsmith Stretch) em 50/75/85/100% com leitura à frente — latência zero em relação ao playhead, 4 relógios intactos (teste local: alinhamento ≤ 1,6 ms); bypass em 1,00x; `Palco` restaurado (velocidade e loop) ao sair da aba.
 - [x] **7.2.5 Calibração Global & Loop A–B:** atraso visual do aparelho (preferência global, soma ao ajuste fino da música) e loop A–B por compassos na ordem tocada (com repetições).
-- [ ] **7.2.6 Build CI & Checkpoint:** Build verde na `main` sem warnings e checkboxes marcados.
+- [x] **7.2.6 Build CI & Checkpoint:** Build verde na `main` (run 47368337005, sem avisos Kotlin/C++) e checkboxes marcados.
 
 ### Etapa 7.3 — Edição Touch, Letras & Importações Complementares
 - [ ] **7.3.1 Letras sob as notas:** sílabas por batida, edição inline, migração das `syncedLines` do Setlist.
