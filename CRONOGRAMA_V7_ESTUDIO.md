@@ -81,22 +81,29 @@
 - [x] **7.2.3 Mixer por Trilha:** folha modal com ícone do instrumento, Solo/Mute por faixa (ganho por canal MIDI somado ao CC7/CC11), volume do synth e troca de SoundFont.
 - [x] **7.2.4 Time-Stretch:** `VsStretcher.h` (Signalsmith Stretch) em 50/75/85/100% com leitura à frente — latência zero em relação ao playhead, 4 relógios intactos (teste local: alinhamento ≤ 1,6 ms); bypass em 1,00x; `Palco` restaurado (velocidade e loop) ao sair da aba.
 - [x] **7.2.5 Calibração Global & Loop A–B:** atraso visual do aparelho (preferência global, soma ao ajuste fino da música) e loop A–B por compassos na ordem tocada (com repetições).
+- [x] **7.2.7 Ajustes pós-teste no S25:** troca de faixa sem tela preta (foto congelada da partitura até o novo desenho + `renderTracks` imediato), botões com "LED" (Solo âmbar, Mute vermelho, Loop A–B em 3 estados: apagado → A marcado → A–B ativo), `−  valor  +` na mesma linha com rótulos `Ajuste (ms)` / `Tela (ms)`, folga inferior na partitura.
 - [x] **7.2.6 Build CI & Checkpoint:** Build verde na `main` (run 47368337005, sem avisos Kotlin/C++) e checkboxes marcados.
 
 ### Etapa 7.3 — Edição Touch, Letras & Importações Complementares
-- [ ] **7.3.1 Letras sob as notas:** sílabas por batida, edição inline, migração das `syncedLines` do Setlist.
-- [ ] **7.3.2 Barra Rítmica & Validador de Compasso** (semibreve a fusa, ponto, tercina, ligadura, pausa).
-- [ ] **7.3.3 Entradas Touch:** braço (6/4 cordas, casas 0–24), grade de bateria GM, seletor de acordes.
-- [ ] **7.3.4 Histórico & Exportação:** `Undo`/`Redo`, `score.gp` canônico, exportação `.mid`/`.gp`.
-- [ ] **7.3.5 Importações:** `.mid` (quantizador próprio), ChordPro/TXT, WebView enxuta com download direto e colagem de cifra.
+- [x] **7.3.1 Letras sob as notas:** sílaba por batida (`beat.lyrics` do alphaTab), edição inline com "Aplicar ▶" (avança para a próxima nota), distribuição de um trecho de letra a partir da nota selecionada e atalho "Usar letra do Setlist" (linhas de acorde removidas).
+- [x] **7.3.2 Barra Rítmica & Validador de Compasso:** semibreve a fusa, ponto, tercina, pausa, inserir/apagar batida; o painel mostra "Compasso completo / Falta / Sobra".
+- [x] **7.3.3 Entradas Touch:** braço interativo (corda × casa 0–24, corda aguda em cima como na TAB), grade de bateria GM (9 peças) e seletor rápido de acordes (+ acorde livre).
+- [x] **7.3.4 Histórico & Exportação:** cada edição é aplicada numa cópia, exportada em `score.gp` (canônico) e recarregada — base do `Undo`/`Redo` (40 passos); exportação `.gp` e `.mid` pelo seletor do Android; `score.gp` entra no Backup `.ZIP`.
+- [x] **7.3.5 Importações:** `.mid` → partitura (quantização em semicolcheia, guitarra/baixo com resolvedor de braço por programação dinâmica, bateria no canal 10), ChordPro/TXT → aba "Cifra" com transposição; navegador interno com busca automática (música + banda do Setlist), interceptação de downloads `.gp/.mid/.musicxml` e captura do texto selecionado como cifra.
 - [ ] **7.3.6 Build CI & Checkpoint.**
 
-### Etapa 7.4 — Conversor Offline MP3/WAV → MIDI, Partitura & Cifras
-- [ ] **7.4.1 Leitura em Blocos & HPSS C++** a partir do `vs_cache/<id>.pcm`.
-- [ ] **7.4.2 Bateria & Acordes:** transientes de bumbo/caixa/pratos para o Canal 10 GM; cifras por compasso (cromagrama).
-- [ ] **7.4.3 Basic Pitch:** teste rápido ONNX Runtime × porte da CNN para C++; inferência para baixo e linhas melódicas.
-- [ ] **7.4.4 Quantização no `.beatmap` v5** (mesmo quantizador do importador `.mid`).
-- [ ] **7.4.5 Build CI & Checkpoint.**
+### Etapa 7.4 — Conversor Offline MP3/WAV → MIDI, Partitura & Cifras (revisada após bancada de 04/12/2026)
+> Bancada com o VS real "Creatures of the Night" (Kiss) e o `.gp3` da mesma música:
+> - **Mid/Side:** 99,5% da energia abaixo de 100 Hz está no Mid (bumbo/baixo) e 92,6% entre 100–250 Hz; o Side carrega 26–31% das médias/agudas (guitarras dobradas e pratos), mas **não** deixou os acordes mais nítidos (entropia do cromagrama 3,02 bits no Side × 3,04 no Mid × 3,03 no canal L) e o baixo no Mid ficou só 1,4 ponto mais estável. Conclusão: M/S entra como **roteamento barato** (Mid grave → baixo/bumbo; Side → pista de guitarras), não como ganho principal de precisão.
+> - **Resolvedor de braço:** a primeira função de custo empatava com a escolha ingênua; com penalidade de corda pulada, preferência por formas móveis e "mesma forma de mão" entre acordes, o DP reproduz exatamente o riff do `.gp3` (E8/A10/D10 → E10/A12/D12), enquanto a escolha ingênua dá formas abertas com corda pulada. Já está no app (importação `.mid`).
+> - **Andamento:** a gravação está estável em ~121,4 BPM e o `.gp3` diz 126 BPM — quantizar pela grade do arquivo erraria ~9 s no fim da música; a grade tem de vir do `.beatmap` v5.
+- [ ] **7.4.1 Leitura em Blocos + Mid/Side + Bandas (C++):** `vs_cache/<id>.pcm` em blocos; Mid grave → baixo/bumbo, Side → pista de guitarras; HPSS para o percussivo.
+- [ ] **7.4.2 Importação Direta de Stems (prioritária, 0 MB):** WAV/MP3 por instrumento (ex.: faixas do Suno/DAW) alinhados ao VS; cada stem vira uma faixa da partitura.
+- [ ] **7.4.3 Bateria & Acordes:** transientes de bumbo/caixa/pratos para o Canal 10 GM; cifras por compasso (cromagrama) na grade do `.beatmap`.
+- [ ] **7.4.4 Basic Pitch por stem/banda:** ONNX Runtime (arm64 ~14 MB no APK) ou porte da CNN (<17 mil parâmetros) para C++, decidido por teste no S25.
+- [ ] **7.4.5 Quantização no `.beatmap` v5 + Resolvedor de Braço:** onsets → subdivisão da batida real (interpolada), mesma montagem de partitura do importador `.mid`.
+- [ ] **7.4.6 Separador Neural Opcional (download sob demanda):** HTDemucs 4/6 stems quantizado (int8 ≈ 83 MB; não há versão de ~35 MB com qualidade), baixado uma vez de um *Release* do GitHub para `filesDir` com verificação SHA-256, 100% offline depois; 0 MB no repositório. Depende de aprovação do custo (+~14 MB de runtime no APK e minutos de processamento por música).
+- [ ] **7.4.7 Build CI & Checkpoint.**
 
 ### Etapa 7.5 — Auditoria Final, Manual v7.0 & Fechamento
 - [ ] **7.5.1 Varredura & Estresse:** troca `Palco` ↔ `Estúdio`, memória, rotação, restauração de backup `.ZIP`.

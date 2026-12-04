@@ -1,0 +1,443 @@
+package com.stagereaper.console
+
+import alphaTab.Settings
+import alphaTab.model.Automation
+import alphaTab.model.Bar
+import alphaTab.model.Beat
+import alphaTab.model.Clef
+import alphaTab.model.MasterBar
+import alphaTab.model.Note
+import alphaTab.model.Score
+import alphaTab.model.Staff
+import alphaTab.model.Track
+import alphaTab.model.Tuning
+import alphaTab.model.Voice
+import kotlin.math.max
+import kotlin.math.roundToLong
+
+/**
+ * v7.0 Estúdio — importação de MIDI (.mid) para partitura/tablatura do alphaTab (Etapa 7.3).
+ *
+ * Quantiza na grade de semicolcheia, resolve corda/casa de guitarra e baixo com o [StudioFretResolver] e monta a
+ * partitura direto no modelo do alphaTab. É o mesmo "caminho de notas → partitura" que a Etapa 7.4 vai usar
+ * para a transcrição do VS (lá a grade vem do `.beatmap` v5).
+ */
+object StudioMidiImport {
+    private const val MAX_BARS = 2000
+    private const val MAX_PARTS = 15
+
+    class MidiNote(val start: Long, val end: Long, val key: Int, val velocity: Int, val channel: Int, val track: Int)
+
+    class Parsed(
+        val division: Int,
+        val notes: List<MidiNote>,
+        val tempos: List<Pair<Long, Double>>,
+        val timeSigs: List<Triple<Long, Int, Int>>,
+        val trackNames: Map<Int, String>,
+        val programs: Map<Pair<Int, Int>, Int>
+    )
+
+    fun isMidi(bytes: ByteArray): Boolean =
+        bytes.size >= 14 && bytes[0] == 'M'.code.toByte() && bytes[1] == 'T'.code.toByte() &&
+            bytes[2] == 'h'.code.toByte() && bytes[3] == 'd'.code.toByte()
+
+    // ------------------------------------------------------------------
+    // Leitura SMF (formatos 0 e 1)
+    // ------------------------------------------------------------------
+
+    fun parse(bytes: ByteArray): Parsed {
+        var pos = 0
+        fun u8(): Int = bytes[pos++].toInt() and 0xFF
+        fun u16(): Int = (u8() shl 8) or u8()
+        fun u32(): Long = (u16().toLong() shl 16) or u16().toLong()
+        fun varLen(): Long {
+            var v = 0L
+            repeat(4) {
+                val b = u8()
+                v = (v shl 7) or (b and 0x7F).toLong()
+                if (b and 0x80 == 0) return v
+            }
+            return v
+        }
+        fun tag(): String { val s = String(bytes, pos, 4, Charsets.US_ASCII); pos += 4; return s }
+
+        require(tag() == "MThd") { "Arquivo MIDI inválido" }
+        val headerLen = u32().toInt()
+        val headerEnd = pos + headerLen
+        u16() // formato
+        val trackCount = u16()
+        val division = u16()
+        require(division and 0x8000 == 0) { "MIDI com tempo SMPTE não é suportado" }
+        require(division > 0) { "MIDI sem resolução de tempo" }
+        pos = headerEnd
+
+        val notes = ArrayList<MidiNote>()
+        val tempos = ArrayList<Pair<Long, Double>>()
+        val sigs = ArrayList<Triple<Long, Int, Int>>()
+        val names = HashMap<Int, String>()
+        val programs = HashMap<Pair<Int, Int>, Int>()
+
+        for (t in 0 until trackCount) {
+            if (pos + 8 > bytes.size) break
+            val id = tag()
+            val len = u32().toInt()
+            val end = minOf(bytes.size, pos + len)
+            if (id != "MTrk") { pos = end; continue }
+            var tick = 0L
+            var running = 0
+            val open = HashMap<Int, ArrayDeque<Pair<Long, Int>>>()   // (ch<<8|key) -> (início, vel)
+            while (pos < end) {
+                tick += varLen()
+                var status = u8()
+                if (status < 0x80) { pos--; status = running } else if (status < 0xF0) running = status
+                when {
+                    status == 0xFF -> {
+                        val type = u8()
+                        val l = varLen().toInt()
+                        val dataStart = pos
+                        when (type) {
+                            0x51 -> if (l >= 3) {
+                                val us = (u8() shl 16) or (u8() shl 8) or u8()
+                                if (us > 0) tempos.add(tick to 60_000_000.0 / us)
+                            }
+                            0x58 -> if (l >= 2) {
+                                val num = u8()
+                                val den = 1 shl u8()
+                                sigs.add(Triple(tick, num, den))
+                            }
+                            0x03 -> if (!names.containsKey(t)) names[t] = String(bytes, pos, l, Charsets.ISO_8859_1).trim()
+                        }
+                        pos = dataStart + l
+                    }
+                    status == 0xF0 || status == 0xF7 -> pos += varLen().toInt()
+                    else -> {
+                        val cmd = status and 0xF0
+                        val ch = status and 0x0F
+                        when (cmd) {
+                            0x80, 0x90 -> {
+                                val key = u8()
+                                val vel = u8()
+                                val k = (ch shl 8) or key
+                                if (cmd == 0x90 && vel > 0) {
+                                    open.getOrPut(k) { ArrayDeque() }.addLast(tick to vel)
+                                } else {
+                                    val q = open[k]
+                                    val on = q?.removeFirstOrNull()
+                                    if (on != null) notes.add(MidiNote(on.first, max(tick, on.first + 1), key, on.second, ch, t))
+                                }
+                            }
+                            0xA0, 0xB0, 0xE0 -> pos += 2
+                            0xC0 -> { val p = u8(); programs.putIfAbsent(t to ch, p) }
+                            0xD0 -> pos += 1
+                            else -> pos = end
+                        }
+                    }
+                }
+            }
+            // notas sem note-off: fecham numa semínima
+            for ((k, q) in open) for (on in q) notes.add(MidiNote(on.first, on.first + division, k and 0xFF, on.second, k shr 8, t))
+            pos = end
+        }
+        return Parsed(division, notes, tempos.sortedBy { it.first }, sigs.sortedBy { it.first }, names, programs)
+    }
+
+    // ------------------------------------------------------------------
+    // Notas → partitura alphaTab
+    // ------------------------------------------------------------------
+
+    private class BarSlot(val start: Int, val length: Int, val num: Int, val den: Int)
+    private class Segment(val start: Int, val end: Int, val keys: IntArray?, val fingering: StudioFretResolver.Fingering?)
+
+    fun toScore(parsed: Parsed, title: String, artist: String): Score {
+        require(parsed.notes.isNotEmpty()) { "O MIDI não tem notas" }
+        val per16 = parsed.division / 4.0
+        fun q(tick: Long): Int = (tick / per16).roundToLong().toInt()
+
+        // Compassos (mudanças de fórmula aplicadas no compasso em que caem)
+        val lastSlot = parsed.notes.maxOf { max(q(it.end), q(it.start) + 1) }
+        val bars = ArrayList<BarSlot>()
+        var slot = 0
+        var num = 4
+        var den = 4
+        val sigs = parsed.timeSigs.map { Triple(q(it.first), it.second.coerceIn(1, 32), if (it.third in listOf(2, 4, 8, 16)) it.third else 4) }
+        while (slot < lastSlot && bars.size < MAX_BARS) {
+            sigs.lastOrNull { it.first <= slot }?.let { num = it.second; den = it.third }
+            val len = max(1, num * 16 / den)
+            bars.add(BarSlot(slot, len, num, den))
+            slot += len
+        }
+        if (bars.isEmpty()) bars.add(BarSlot(0, 16, 4, 4))
+        val endSlot = bars.last().start + bars.last().length
+
+        val score = Score()
+        score.title = title
+        score.artist = artist
+        val firstTempo = parsed.tempos.firstOrNull()?.second ?: 120.0
+        score.tempo = firstTempo
+        var lastTempo = -1.0
+        for (b in bars) {
+            val mb = MasterBar()
+            mb.timeSignatureNumerator = b.num.toDouble()
+            mb.timeSignatureDenominator = b.den.toDouble()
+            val tempoHere = parsed.tempos.lastOrNull { q(it.first) <= b.start }?.second ?: firstTempo
+            if (tempoHere != lastTempo) {
+                mb.tempoAutomations.push(Automation.buildTempoAutomation(false, 0.0, tempoHere, 2.0))
+                lastTempo = tempoHere
+            }
+            score.addMasterBar(mb)
+        }
+
+        // Partes = (faixa MIDI, canal)
+        val parts = parsed.notes.groupBy { it.track to it.channel }.entries
+            .sortedWith(compareBy({ it.key.second == 9 }, { it.key.first }, { it.key.second }))
+            .take(MAX_PARTS)
+        var nextChannel = 0
+        for ((key, notes) in parts) {
+            val (trackIdx, ch) = key
+            val percussion = ch == 9
+            val program = parsed.programs[key] ?: 0
+            val kind = when {
+                percussion -> Kind.DRUMS
+                program in 24..31 -> Kind.GUITAR
+                program in 32..39 -> Kind.BASS
+                else -> Kind.OTHER
+            }
+            val track = Track()
+            track.name = parsed.trackNames[trackIdx]?.takeIf { it.isNotBlank() } ?: kind.label
+            track.shortName = kind.label
+            track.playbackInfo.program = program.toDouble()
+            val outCh = if (percussion) 9 else { if (nextChannel == 9) nextChannel++; nextChannel++.coerceAtMost(15) }
+            track.playbackInfo.primaryChannel = outCh.toDouble()
+            track.playbackInfo.secondaryChannel = outCh.toDouble()
+            score.addTrack(track)
+            val staff = Staff()
+            when (kind) {
+                Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false }
+                Kind.GUITAR -> Tuning.getDefaultTuningFor(6.0)?.let { staff.stringTuning = it }
+                Kind.BASS -> Tuning.getDefaultTuningFor(4.0)?.let { staff.stringTuning = it }
+                Kind.OTHER -> staff.showTablature = false
+            }
+            track.addStaff(staff)
+
+            // Onsets quantizados → segmentos (nota/acorde ou pausa) em toda a linha do tempo
+            val byOnset = notes.groupBy { q(it.start) }.toSortedMap()
+            val onsets = byOnset.keys.toList()
+            val tuning = if (kind == Kind.GUITAR || kind == Kind.BASS) {
+                val t = staff.tuning
+                val n = t.length.toInt()
+                IntArray(n) { t[n - 1 - it].toInt() }
+            } else IntArray(0)
+            val chords = onsets.map { s -> byOnset.getValue(s).map { it.key }.distinct().toIntArray() }
+            val fingerings = if (tuning.isNotEmpty()) StudioFretResolver.resolve(chords, tuning) else null
+            val segments = ArrayList<Segment>()
+            var cursor = 0
+            for (i in onsets.indices) {
+                val s = onsets[i].coerceAtMost(endSlot - 1)
+                if (s < cursor) continue
+                if (s > cursor) segments.add(Segment(cursor, s, null, null))
+                val maxEnd = byOnset.getValue(onsets[i]).maxOf { q(it.end) }
+                val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
+                val e = maxOf(s + 1, minOf(maxEnd, nextOnset, endSlot))
+                segments.add(Segment(s, e, chords[i], fingerings?.get(i)))
+                cursor = e
+            }
+            if (cursor < endSlot) segments.add(Segment(cursor, endSlot, null, null))
+
+            for (b in bars) {
+                val bar = Bar()
+                if (kind == Kind.BASS) bar.clef = Clef.F4
+                staff.addBar(bar)
+                val voice = Voice()
+                bar.addVoice(voice)
+                val barEnd = b.start + b.length
+                for (seg in segments) {
+                    val s = maxOf(seg.start, b.start)
+                    val e = minOf(seg.end, barEnd)
+                    if (e <= s) continue
+                    var p = s
+                    for (units in decompose(e - s)) {
+                        val beat = Beat()
+                        applyUnits(beat, units)
+                        val continuation = p != seg.start
+                        if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
+                            addNotes(beat, kind, seg, tied = continuation)
+                        }
+                        voice.addBeat(beat)
+                        p += units
+                    }
+                }
+            }
+        }
+        score.finish(Settings())
+        return score
+    }
+
+    private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), OTHER("Instrumento") }
+
+    private fun addNotes(beat: Beat, kind: Kind, seg: Segment, tied: Boolean) {
+        val keys = seg.keys ?: return
+        when (kind) {
+            Kind.DRUMS -> for (k in keys) {
+                val n = Note()
+                n.percussionArticulation = k.toDouble()
+                beat.addNote(n)
+            }
+            Kind.GUITAR, Kind.BASS -> {
+                val frets = seg.fingering?.frets ?: return
+                for (stringIdx in frets.indices) {
+                    if (frets[stringIdx] < 0) continue
+                    val n = Note()
+                    n.string = (stringIdx + 1).toDouble()
+                    n.fret = frets[stringIdx].toDouble()
+                    n.isTieDestination = tied
+                    beat.addNote(n)
+                }
+            }
+            Kind.OTHER -> for (k in keys) {
+                val n = Note()
+                n.octave = (k / 12).toDouble()
+                n.tone = (k % 12).toDouble()
+                n.isTieDestination = tied
+                beat.addNote(n)
+            }
+        }
+    }
+
+    /** Divide [sixteenths] em figuras representáveis (semibreve ... semicolcheia, com ponto). */
+    private fun decompose(sixteenths: Int): List<Int> {
+        val out = ArrayList<Int>()
+        var rest = sixteenths
+        val values = intArrayOf(16, 12, 8, 6, 4, 3, 2, 1)
+        while (rest > 0) {
+            val v = values.first { it <= rest }
+            out.add(v)
+            rest -= v
+        }
+        return out
+    }
+
+    private fun applyUnits(beat: Beat, units: Int) {
+        val (value, dotted) = when (units) {
+            16 -> 1 to false
+            12 -> 2 to true
+            8 -> 2 to false
+            6 -> 4 to true
+            4 -> 4 to false
+            3 -> 8 to true
+            2 -> 8 to false
+            else -> 16 to false
+        }
+        beat.duration = StudioEditor.durationOf(value)
+        beat.dots = if (dotted) 1.0 else 0.0
+        beat.isEmpty = false
+    }
+}
+
+/**
+ * v7.0 Estúdio — cifras ChordPro (`[C]letra`, `{title:}`, `{soc}`) e TXT (acordes sobre a letra), com
+ * transposição. A cifra fica em `studio/<songId>/cifra.txt` (formato "acordes sobre a letra").
+ */
+object StudioChordPro {
+    private val CHORD = Regex("^[A-G](#|b)?(m|maj|min|dim|aug|sus|add|M)?[0-9]*(\\([^)]*\\))?((sus|add|maj|M|b|#)?[0-9]*)*(/[A-G](#|b)?)?$")
+    private val SHARPS = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val FLATS = listOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+
+    data class Sheet(val title: String, val artist: String, val lines: List<String>)
+
+    fun looksLikeChordPro(text: String): Boolean =
+        Regex("\\[[A-G][^\\]]{0,8}\\]").containsMatchIn(text) || Regex("\\{(title|t|soc|start_of_chorus)").containsMatchIn(text)
+
+    /** Converte ChordPro ou TXT em linhas "acordes sobre a letra". */
+    fun parse(text: String): Sheet {
+        val src = text.replace("\r\n", "\n").replace('\r', '\n')
+        if (!looksLikeChordPro(src)) return Sheet("", "", src.lines().map { it.trimEnd() }.dropLastWhile { it.isBlank() })
+        var title = ""
+        var artist = ""
+        val out = ArrayList<String>()
+        for (raw in src.lines()) {
+            val line = raw.trimEnd()
+            val directive = Regex("^\\{\\s*([a-zA-Z_]+)\\s*(:\\s*(.*))?}\\s*$").find(line.trim())
+            if (directive != null) {
+                val name = directive.groupValues[1].lowercase()
+                val value = directive.groupValues[3].trim()
+                when (name) {
+                    "title", "t" -> title = value
+                    "artist", "subtitle", "st" -> if (artist.isBlank()) artist = value
+                    "comment", "c", "ci", "comment_italic" -> out.add("($value)")
+                    "soc", "start_of_chorus" -> out.add("[Refrão]")
+                    "eoc", "end_of_chorus" -> out.add("")
+                    "sov", "start_of_verse" -> out.add("")
+                }
+                continue
+            }
+            if (!line.contains('[')) { out.add(line); continue }
+            val chords = StringBuilder()
+            val lyric = StringBuilder()
+            var i = 0
+            while (i < line.length) {
+                val c = line[i]
+                if (c == '[') {
+                    val close = line.indexOf(']', i)
+                    if (close > i) {
+                        val chord = line.substring(i + 1, close)
+                        while (chords.length < lyric.length) chords.append(' ')
+                        if (chords.isNotEmpty() && chords.last() != ' ') chords.append(' ')
+                        chords.append(chord)
+                        i = close + 1
+                        continue
+                    }
+                }
+                lyric.append(c)
+                i++
+            }
+            if (chords.isNotBlank()) out.add(chords.toString().trimEnd())
+            if (lyric.isNotBlank()) out.add(lyric.toString().trimEnd())
+        }
+        return Sheet(title, artist, out.dropLastWhile { it.isBlank() })
+    }
+
+    fun isChordLine(line: String): Boolean {
+        val tokens = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return false
+        return tokens.any { CHORD.matches(it) } &&
+            tokens.all { CHORD.matches(it) || it == "|" || it == "-" || it.startsWith("(") }
+    }
+
+    fun transposeLine(line: String, semitones: Int, preferFlats: Boolean): String {
+        if (semitones % 12 == 0 || !isChordLine(line)) return line
+        val sb = StringBuilder()
+        var i = 0
+        while (i < line.length) {
+            if (line[i] == ' ') { sb.append(' '); i++; continue }
+            var j = i
+            while (j < line.length && line[j] != ' ') j++
+            val token = line.substring(i, j)
+            val replaced = if (CHORD.matches(token)) transposeChord(token, semitones, preferFlats) else token
+            sb.append(replaced)
+            // mantém o alinhamento: compensa diferença de tamanho nos espaços seguintes
+            var k = j
+            var spaces = 0
+            while (k < line.length && line[k] == ' ') { spaces++; k++ }
+            val adjust = token.length - replaced.length
+            if (k < line.length) repeat(maxOf(1, spaces + adjust)) { sb.append(' ') }
+            i = k
+        }
+        return sb.toString()
+    }
+
+    private fun transposeChord(chord: String, semitones: Int, preferFlats: Boolean): String {
+        val slash = chord.indexOf('/')
+        val main = if (slash >= 0) chord.substring(0, slash) else chord
+        val bass = if (slash >= 0) chord.substring(slash + 1) else null
+        return transposeRoot(main, semitones, preferFlats) + (bass?.let { "/" + transposeRoot(it, semitones, preferFlats) } ?: "")
+    }
+
+    private fun transposeRoot(text: String, semitones: Int, preferFlats: Boolean): String {
+        val rootLen = if (text.length > 1 && (text[1] == '#' || text[1] == 'b')) 2 else 1
+        val root = text.substring(0, rootLen)
+        val idx = SHARPS.indexOf(root).takeIf { it >= 0 } ?: FLATS.indexOf(root)
+        if (idx < 0) return text
+        val n = ((idx + semitones) % 12 + 12) % 12
+        return (if (preferFlats) FLATS[n] else SHARPS[n]) + text.substring(rootLen)
+    }
+}

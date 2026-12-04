@@ -22,13 +22,11 @@ object ScoreStorage {
     const val ROOT_DIR = "studio"
     const val META_FILE = "score.meta.json"
     private const val SOURCE_BASENAME = "source"
+    const val EDITED_FILE = "score.gp"
+    const val CIFRA_FILE = "cifra.txt"
+    private val CIFRA_EXTENSIONS = setOf("cho", "chordpro", "chopro", "crd", "pro", "txt")
     private const val MAX_IMPORT_BYTES = 20L * 1024L * 1024L
     private val SAFE_SEGMENT = Regex("^[A-Za-z0-9._-]{1,128}$")
-
-    sealed class ImportResult {
-        data class Success(val meta: StudioScoreMeta, val score: Score) : ImportResult()
-        data class Failure(val message: String) : ImportResult()
-    }
 
     fun rootDir(context: Context): File = File(context.filesDir, ROOT_DIR)
 
@@ -77,65 +75,160 @@ object ScoreStorage {
         parseScore(bytes)
     }
 
+    /** O que um arquivo importado virou. */
+    sealed class ImportKind {
+        data class ScoreImported(val meta: StudioScoreMeta, val score: Score) : ImportKind()
+        data class CifraImported(val lines: List<String>) : ImportKind()
+    }
+
     /**
-     * Importa um arquivo de partitura para a música [songId]: valida com o alphaTab ANTES de gravar e só
-     * então substitui o projeto anterior. Rodar fora da UI thread.
+     * Importa um arquivo para a música [songId], decidindo pelo conteúdo/extensão:
+     * partitura (GP3–GP8, MusicXML), MIDI (.mid → partitura gerada) ou cifra (ChordPro/TXT).
+     * Valida ANTES de gravar e só então substitui o projeto anterior. Rodar fora da UI thread.
      */
-    fun importFromUri(context: Context, songId: String, uri: Uri): ImportResult {
-        val dir = songDir(context, songId) ?: return ImportResult.Failure("Música inválida para o Estúdio")
-        val displayName = queryDisplayName(context, uri) ?: "partitura"
+    fun importFromUri(context: Context, songId: String, uri: Uri): Result<ImportKind> = runCatching {
+        val displayName = queryDisplayName(context, uri) ?: "arquivo"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { readLimited(it) }
+            ?: error("Não foi possível abrir o arquivo")
+        importBytes(context, songId, bytes, displayName)
+    }
+
+    fun importBytes(context: Context, songId: String, bytes: ByteArray, displayName: String): ImportKind {
+        val dir = songDir(context, songId) ?: error("Música inválida para o Estúdio")
+        require(bytes.isNotEmpty()) { "Arquivo vazio" }
         val ext = displayName.substringAfterLast('.', "").lowercase()
 
-        val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { readLimited(it) }
-        }.getOrElse { return ImportResult.Failure(it.message ?: "Falha ao ler o arquivo") }
-            ?: return ImportResult.Failure("Não foi possível abrir o arquivo")
-        if (bytes.isEmpty()) return ImportResult.Failure("Arquivo vazio")
+        if (StudioMidiImport.isMidi(bytes) || ext == "mid" || ext == "midi") {
+            val parsed = runCatching { StudioMidiImport.parse(bytes) }.getOrElse { error("MIDI inválido: ${it.message}") }
+            val built = StudioMidiImport.toScore(parsed, displayName.substringBeforeLast('.'), "")
+            val gp = StudioEditor.exportGp(built)
+            val score = parseScore(gp)
+            replaceSources(dir, "$SOURCE_BASENAME.mid", bytes)
+            writeAtomic(File(dir, EDITED_FILE), gp)
+            return ImportKind.ScoreImported(saveNewMeta(context, songId, EDITED_FILE, displayName, StudioScoreFormat.MIDI, score), score)
+        }
+
+        if (ext in CIFRA_EXTENSIONS || (StudioScoreFormat.fromExtension(ext) == null && looksLikeText(bytes) &&
+                guessFormat(bytes) != StudioScoreFormat.MUSICXML)) {
+            val text = decodeText(bytes)
+            val sheet = StudioChordPro.parse(text)
+            require(sheet.lines.any { it.isNotBlank() }) { "A cifra está vazia" }
+            saveCifra(context, songId, sheet.lines)
+            return ImportKind.CifraImported(sheet.lines)
+        }
 
         val score = runCatching { parseScore(bytes) }.getOrElse {
-            return ImportResult.Failure(
-                "Formato não reconhecido. Use Guitar Pro (.gp3 a .gp) ou MusicXML (.musicxml/.mxl/.xml)."
-            )
+            error("Formato não reconhecido. Use Guitar Pro (.gp3 a .gp), MusicXML, MIDI (.mid) ou cifra (.cho/.txt).")
         }
-        if (score.tracks.length <= 0.0 || score.masterBars.length <= 0.0) {
-            return ImportResult.Failure("A partitura não tem faixas ou compassos")
-        }
-
+        require(score.tracks.length > 0.0 && score.masterBars.length > 0.0) { "A partitura não tem faixas ou compassos" }
         val format = StudioScoreFormat.fromExtension(ext) ?: guessFormat(bytes)
         val safeExt = ext.takeIf { StudioScoreFormat.fromExtension(it) != null } ?: "bin"
         val sourceName = "$SOURCE_BASENAME.$safeExt"
-
-        return runCatching<ImportResult> {
-            dir.mkdirs()
-            val tmp = File(dir, "$sourceName.tmp")
-            FileOutputStream(tmp).use { it.write(bytes) }
-            // Remove fontes antigas com outra extensão antes de promover a nova
-            dir.listFiles()?.forEach { f ->
-                if (f.name.startsWith("$SOURCE_BASENAME.") && f.name != tmp.name) f.delete()
-            }
-            val target = File(dir, sourceName)
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            val meta = StudioScoreMeta(
-                songId = songId,
-                sourceFileName = sourceName,
-                originalFileName = displayName,
-                format = format,
-                title = score.title,
-                artist = score.artist,
-                displayedTrackIndex = 0,
-                barOffset = if (ScoreSync.looksLikePickupBar(score)) -1 else 0
-            )
-            if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
-            ImportResult.Success(meta, score)
-        }.getOrElse { ImportResult.Failure(it.message ?: "Falha ao salvar a partitura") }
+        replaceSources(dir, sourceName, bytes)
+        val meta = saveNewMeta(context, songId, sourceName, displayName, format, score).let { m ->
+            if (ScoreSync.looksLikePickupBar(score)) m.copy(barOffset = -1).also { saveMeta(context, it) } else m
+        }
+        return ImportKind.ScoreImported(meta, score)
     }
 
+    /** Grava a versão editada (`score.gp`, canônica a partir da 7.3) e aponta o projeto para ela. */
+    fun saveEdited(context: Context, meta: StudioScoreMeta, gpBytes: ByteArray): StudioScoreMeta? {
+        val dir = songDir(context, meta.songId) ?: return null
+        return runCatching {
+            writeAtomic(File(dir, EDITED_FILE), gpBytes)
+            val next = meta.copy(sourceFileName = EDITED_FILE)
+            if (!saveMeta(context, next)) error("meta")
+            next
+        }.getOrNull()
+    }
+
+    // ---------------- Cifra ----------------
+
+    fun loadCifra(context: Context, songId: String): List<String>? {
+        val dir = songDir(context, songId) ?: return null
+        val f = File(dir, CIFRA_FILE)
+        return if (f.isFile) runCatching { f.readText(Charsets.UTF_8).lines() }.getOrNull() else null
+    }
+
+    fun saveCifra(context: Context, songId: String, lines: List<String>): Boolean {
+        val dir = songDir(context, songId) ?: return false
+        return runCatching {
+            dir.mkdirs()
+            writeAtomic(File(dir, CIFRA_FILE), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun deleteCifra(context: Context, songId: String): Boolean {
+        val dir = songDir(context, songId) ?: return false
+        return File(dir, CIFRA_FILE).let { !it.exists() || it.delete() }
+    }
+
+    private fun saveNewMeta(
+        context: Context, songId: String, sourceName: String, displayName: String,
+        format: StudioScoreFormat, score: Score
+    ): StudioScoreMeta {
+        val meta = StudioScoreMeta(
+            songId = songId,
+            sourceFileName = sourceName,
+            originalFileName = displayName,
+            format = format,
+            title = score.title,
+            artist = score.artist,
+            displayedTrackIndex = 0
+        )
+        if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
+        return meta
+    }
+
+    /** Substitui o arquivo-fonte (e descarta uma edição antiga: nova importação = projeto novo). */
+    private fun replaceSources(dir: File, sourceName: String, bytes: ByteArray) {
+        dir.mkdirs()
+        val tmp = File(dir, "$sourceName.tmp")
+        FileOutputStream(tmp).use { it.write(bytes) }
+        dir.listFiles()?.forEach { f ->
+            if ((f.name.startsWith("$SOURCE_BASENAME.") || f.name == EDITED_FILE) && f.name != tmp.name) f.delete()
+        }
+        val target = File(dir, sourceName)
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun writeAtomic(target: File, bytes: ByteArray) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        FileOutputStream(tmp).use { it.write(bytes) }
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+    }
+
+    private fun looksLikeText(bytes: ByteArray): Boolean {
+        val n = minOf(bytes.size, 2048)
+        var bad = 0
+        for (i in 0 until n) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b == 0) return false
+            if (b < 9 || (b in 14..31)) bad++
+        }
+        return bad * 50 < n
+    }
+
+    private fun decodeText(bytes: ByteArray): String {
+        val utf8 = String(bytes, Charsets.UTF_8)
+        return if (utf8.contains('\uFFFD')) String(bytes, Charsets.ISO_8859_1) else utf8
+    }
+
+    /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida. */
     fun deleteProject(context: Context, songId: String): Boolean {
         val dir = songDir(context, songId) ?: return false
-        return !dir.exists() || dir.deleteRecursively()
+        if (!dir.exists()) return true
+        var ok = true
+        dir.listFiles()?.forEach { f -> if (f.name != CIFRA_FILE && !f.delete()) ok = false }
+        return ok
     }
 
     // ------------------------------------------------------------------
@@ -185,7 +278,7 @@ object ScoreStorage {
             val n = input.read(buf)
             if (n < 0) break
             total += n
-            if (total > MAX_IMPORT_BYTES) error("Arquivo grande demais para uma partitura (máx. 20 MB)")
+            if (total > MAX_IMPORT_BYTES) error("Arquivo grande demais (máx. 20 MB)")
             out.write(buf, 0, n)
         }
         return out.toByteArray()

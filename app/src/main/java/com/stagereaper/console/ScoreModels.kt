@@ -98,7 +98,8 @@ data class StudioScoreMeta(
 
 enum class StudioScoreFormat(val wireName: String, val label: String) {
     GUITAR_PRO("guitarpro", "Guitar Pro"),
-    MUSICXML("musicxml", "MusicXML");
+    MUSICXML("musicxml", "MusicXML"),
+    MIDI("midi", "MIDI");
 
     companion object {
         fun fromWire(value: String?): StudioScoreFormat =
