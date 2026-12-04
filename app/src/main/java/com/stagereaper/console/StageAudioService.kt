@@ -8,169 +8,365 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+
+data class StageTransportSnapshot(
+    val title: String = "StageReaper Pronto",
+    val subtitle: String = "Motor 48 kHz • Palco ao Vivo",
+    val isPlaying: Boolean = false,
+    val isRecording: Boolean = false,
+    val recordingElapsedSec: Int = 0,
+    val inputActive: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    /** Velocidade real do VS (Etapa 3): a tela de bloqueio extrapola a posição com ela. */
+    val playbackSpeed: Float = 1.0f,
+    /** Count-In em andamento: seek externo é ignorado para não desalinhar a entrada do VS. */
+    val isCountingIn: Boolean = false
+)
 
 class StageAudioService : Service() {
 
-    companion object {
-        const val CHANNEL_ID = "stagereaper_audio_channel"
-        const val NOTIF_ID = 2048
-        const val ACTION_UPDATE = "com.stagereaper.console.ACTION_UPDATE"
-        const val ACTION_STOP = "com.stagereaper.console.ACTION_STOP"
-        const val EXTRA_STATUS = "extra_status"
-        const val EXTRA_RECORDING = "extra_recording"
-
-        fun syncService(context: Context, active: Boolean, statusText: String, isRecording: Boolean) {
-            try {
-                if (!active) {
-                    val stopIntent = Intent(context, StageAudioService::class.java).apply {
-                        action = ACTION_STOP
-                    }
-                    context.startService(stopIntent)
-                    return
-                }
-                val intent = Intent(context, StageAudioService::class.java).apply {
-                    action = ACTION_UPDATE
-                    putExtra(EXTRA_STATUS, statusText)
-                    putExtra(EXTRA_RECORDING, isRecording)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
-            } catch (_: Throwable) {
-                // Evita crash caso o sistema adie o serviço em segundo plano
-            }
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var mediaSession: MediaSessionCompat? = null
+    private val cachedArt by lazy {
+        try {
+            BitmapFactory.decodeResource(resources, R.drawable.ic_stagereaper)
+        } catch (_: Exception) {
+            null
         }
     }
-
-    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
-        acquireWakeLock()
+
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StageReaper::StageWakeLock")?.apply {
+            setReferenceCounted(false)
+            acquire(6 * 60 * 60 * 1000L)
+        }
+
+        mediaSession = MediaSessionCompat(this, "StageReaperSession").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                // Play/Pause do fone, relógio ou tela de bloqueio são IDEMPOTENTES: um "Play" nunca pausa
+                // o palco e um "Pause" nunca dispara VS/Click. Durante a gravação não mexem no transporte
+                // (parar a gravação é só pelo Stop / "Parar e Salvar").
+                override fun onPlay() {
+                    val snap = currentSnapshot
+                    if (snap.isRecording || snap.isPlaying) return
+                    onSystemPlayPause?.invoke()
+                }
+
+                override fun onPause() {
+                    val snap = currentSnapshot
+                    if (snap.isRecording || !snap.isPlaying) return
+                    onSystemPlayPause?.invoke()
+                }
+
+                override fun onStop() {
+                    val snap = currentSnapshot
+                    if (snap.isRecording) {
+                        onSystemStopRecording?.invoke()
+                    } else if (snap.isPlaying) {
+                        onSystemPlayPause?.invoke()
+                    }
+                }
+
+                override fun onSeekTo(pos: Long) {
+                    val snap = currentSnapshot
+                    // Seek externo no meio da gravação ou do Count-In desalinharia VS, Click e o arquivo gravado.
+                    if (snap.isRecording || snap.isCountingIn) return
+                    onSystemSeekTo?.invoke(pos.coerceAtLeast(0L))
+                }
+            })
+            isActive = true
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            releaseWakeLock()
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                } else {
-                    @Suppress("DEPRECATION")
-                    stopForeground(true)
-                }
-            } catch (_: Throwable) {
-            }
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        refreshForegroundNotification()
 
-        val status = intent?.getStringExtra(EXTRA_STATUS) ?: "Motor de Áudio 48kHz Ativo"
-        val isRec = intent?.getBooleanExtra(EXTRA_RECORDING, false) ?: false
-        val notification = buildNotification(status, isRec)
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val serviceType = if (isRec) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                }
-                startForeground(NOTIF_ID, notification, serviceType)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            } else {
-                startForeground(NOTIF_ID, notification)
+        when (intent?.action) {
+            ACTION_TOGGLE_PLAY -> {
+                onSystemPlayPause?.invoke()
             }
-        } catch (_: Throwable) {
-            // Fallback seguro no Android 14/15/16 caso o tipo microphone seja restrito
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                } else {
-                    startForeground(NOTIF_ID, notification)
-                }
-            } catch (_: Throwable) {
+            ACTION_STOP_RECORDING -> {
+                onSystemStopRecording?.invoke()
+            }
+            ACTION_EXIT_APP -> {
+                onSystemExitApp?.invoke()
                 stopSelf()
+                return START_NOT_STICKY
             }
         }
 
         return START_STICKY
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    fun refreshForegroundNotification() {
+        val snap = currentSnapshot
+        updateMediaSession(snap)
+        val notification = buildNotification(snap)
 
-    override fun onDestroy() {
-        releaseWakeLock()
-        super.onDestroy()
-    }
-
-    private fun acquireWakeLock() {
         try {
-            if (wakeLock?.isHeld == true) return
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StageReaper::AudioClockWakeLock").apply {
-                setReferenceCounted(false)
-                acquire()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val needsMic = snap.inputActive || snap.isRecording
+                val serviceType = if (needsMic) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                }
+                startForeground(NOTIFICATION_ID, notification, serviceType)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 
-    private fun releaseWakeLock() {
+    private fun updateMediaSession(snap: StageTransportSnapshot) {
+        val session = mediaSession ?: return
+        val art = cachedArt
+
+        val displayTitle = if (snap.isRecording) {
+            "● REC NO AR (${StageStudioExtensions.formatDuration(snap.recordingElapsedSec.toFloat())})"
+        } else {
+            snap.title
+        }
+
+        val metadataBuilder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, snap.subtitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "StageReaper Console")
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, snap.durationMs.coerceAtLeast(0L))
+
+        if (art != null) {
+            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
+        }
+        session.setMetadata(metadataBuilder.build())
+
+        val stateCode = when {
+            snap.isRecording || snap.isPlaying -> PlaybackStateCompat.STATE_PLAYING
+            else -> PlaybackStateCompat.STATE_PAUSED
+        }
+
+        val baseActions = PlaybackStateCompat.ACTION_PLAY or
+                PlaybackStateCompat.ACTION_PAUSE or
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_STOP
+        // Sem barra de seek na tela de bloqueio enquanto grava ou conta o Count-In.
+        val actions = if (snap.isRecording || snap.isCountingIn || snap.durationMs <= 0L) {
+            baseActions
+        } else {
+            baseActions or PlaybackStateCompat.ACTION_SEEK_TO
+        }
+        val speed = if (stateCode == PlaybackStateCompat.STATE_PLAYING && !snap.isRecording) {
+            snap.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1.0f
+        } else if (stateCode == PlaybackStateCompat.STATE_PLAYING) {
+            1.0f
+        } else {
+            0f
+        }
+
+        val playbackState = PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .setState(stateCode, snap.positionMs.coerceAtLeast(0L), speed)
+            .build()
+
+        session.setPlaybackState(playbackState)
+    }
+
+    override fun onDestroy() {
+        instance = null
+        if (NativeAudioBridge.isLoaded) {
+            if (NativeAudioBridge.isRecording()) {
+                NativeAudioBridge.stopRecording()
+            }
+            NativeAudioBridge.setMetronomePlaying(false)
+            NativeAudioBridge.setVsPlaying(false)
+        }
+        try {
+            mediaSession?.isActive = false
+            mediaSession?.release()
+            mediaSession = null
+        } catch (_: Exception) {
+        }
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
         }
-        wakeLock = null
+        super.onDestroy()
     }
+
+    override fun onBind(intent: Intent?): IBinder? = null
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "StageReaper Motor de Áudio",
+                "StageReaper Áudio ao Vivo",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Mantém o metrônomo, VS e gravação ativos com a tela apagada"
+                description = "Player de palco, metrônomo, VS e gravação na tela de bloqueio"
                 setShowBadge(false)
             }
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.createNotificationChannel(channel)
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(statusText: String, isRecording: Boolean): Notification {
+    private fun buildNotification(snap: StageTransportSnapshot): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val pendingIntent = PendingIntent.getActivity(
+        val openPending = PendingIntent.getActivity(
             this,
-            0,
+            10,
             openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (isRecording) "● GRAVANDO — StageReaper" else "StageReaper — Palco Ativo"
+        val playPausePending = PendingIntent.getService(
+            this,
+            11,
+            Intent(this, StageAudioService::class.java).apply { action = ACTION_TOGGLE_PLAY },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(title)
-            .setContentText(statusText)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        val stopRecPending = PendingIntent.getService(
+            this,
+            12,
+            Intent(this, StageAudioService::class.java).apply { action = ACTION_STOP_RECORDING },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val exitPending = PendingIntent.getService(
+            this,
+            13,
+            Intent(this, StageAudioService::class.java).apply { action = ACTION_EXIT_APP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val titleText = if (snap.isRecording) {
+            "● REC NO AR • ${StageStudioExtensions.formatDuration(snap.recordingElapsedSec.toFloat())}"
+        } else {
+            snap.title
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(titleText)
+            .setContentText(snap.subtitle)
+            .setSubText("StageReaper")
+            .setSmallIcon(R.drawable.ic_stagereaper)
+            .setContentIntent(openPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(pendingIntent)
-            .build()
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+        if (snap.isRecording) {
+            builder.addAction(
+                android.R.drawable.ic_media_pause,
+                "Parar e Salvar",
+                stopRecPending
+            )
+        } else {
+            val playIcon = if (snap.isPlaying) {
+                android.R.drawable.ic_media_pause
+            } else {
+                android.R.drawable.ic_media_play
+            }
+            val playLabel = if (snap.isPlaying) "Pausar" else "Tocar"
+            builder.addAction(playIcon, playLabel, playPausePending)
+        }
+
+        builder.addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            "Sair",
+            exitPending
+        )
+
+        mediaSession?.sessionToken?.let { token ->
+            builder.setStyle(
+                MediaStyle()
+                    .setMediaSession(token)
+                    .setShowActionsInCompactView(0, 1)
+            )
+        }
+
+        return builder.build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "stagereaper_stage_channel"
+        private const val NOTIFICATION_ID = 2026
+
+        const val ACTION_TOGGLE_PLAY = "com.stagereaper.console.ACTION_TOGGLE_PLAY"
+        const val ACTION_STOP_RECORDING = "com.stagereaper.console.ACTION_STOP_RECORDING"
+        const val ACTION_EXIT_APP = "com.stagereaper.console.ACTION_EXIT_APP"
+
+        @Volatile
+        private var instance: StageAudioService? = null
+
+        @Volatile
+        var currentSnapshot: StageTransportSnapshot = StageTransportSnapshot()
+            private set
+
+        var onSystemPlayPause: (() -> Unit)? = null
+        var onSystemStopRecording: (() -> Unit)? = null
+        var onSystemSeekTo: ((Long) -> Unit)? = null
+        var onSystemExitApp: (() -> Unit)? = null
+
+        fun updateSnapshot(context: Context, snapshot: StageTransportSnapshot) {
+            currentSnapshot = snapshot
+            val activeService = instance
+            if (activeService != null) {
+                activeService.refreshForegroundNotification()
+            } else {
+                try {
+                    val appCtx = context.applicationContext
+                    val intent = Intent(appCtx, StageAudioService::class.java)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        appCtx.startForegroundService(intent)
+                    } else {
+                        appCtx.startService(intent)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        fun shutdownService(context: Context) {
+            try {
+                val appCtx = context.applicationContext
+                appCtx.stopService(Intent(appCtx, StageAudioService::class.java))
+            } catch (_: Exception) {
+            }
+        }
     }
 }

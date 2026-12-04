@@ -1,21 +1,83 @@
 package com.stagereaper.console
 
 import android.content.Context
+import android.os.Environment
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.Locale
 import java.util.UUID
+import java.util.zip.CRC32
 
-enum class HardwarePresetType(val title: String, val subtitle: String) {
-    MIXER_MOMIX("Mesa X12 + Joyo Momix", "Padrão S25: USB Dual-Mono, HPF 40Hz, DSP Mesa"),
-    PHONE_MIC("Mic Celular (Galaxy S25)", "Captação de sala: Gate, HPF 80Hz e Compressor"),
-    EXTERNAL_MIC("Mic Externo / Captador", "Ganho limpo +6dB, HPF 65Hz e Compressor"),
-    PRACTICE_VS("Prática (Só VS + Click)", "Entrada mutada, Click L e VS R para estudo")
+data class MusicianProfile(
+    val name: String = "",
+    val instrument: String = "",
+    val tuningNotes: String = "",
+    val photoBase64: String? = null
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("instrument", instrument)
+        put("tuningNotes", tuningNotes)
+        if (photoBase64 != null) put("photoBase64", photoBase64)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): MusicianProfile {
+            if (obj == null) return MusicianProfile()
+            return MusicianProfile(
+                name = obj.optString("name", ""),
+                instrument = obj.optString("instrument", ""),
+                tuningNotes = obj.optString("tuningNotes", ""),
+                photoBase64 = obj.optString("photoBase64", "").ifBlank { null }
+            )
+        }
+    }
 }
 
-enum class RecFormatMode(val code: Int, val label: String, val detail: String) {
-    STUDIO_24_STEREO(0, "Estúdio 24-bit Estéreo", "48kHz • Máxima fidelidade (~17 MB/min)"),
-    STANDARD_16_STEREO(1, "Show 16-bit Estéreo", "48kHz • Qualidade CD (~11,5 MB/min)"),
-    COMPACT_16_MONO(2, "Show Longo 16-bit Mono", "48kHz • Ideal p/ Momix (~5,7 MB/min)")
+data class MixerState(
+    val masterVolume: Float = 1.0f,
+    val activePreset: String = "Flat / Neutro",
+    val inputGainDb: Float = 0f,
+    val eqLowDb: Float = 0f,
+    val eqMidDb: Float = 0f,
+    val eqHighDb: Float = 0f,
+    val hpfEnabled: Boolean = false,
+    val gateEnabled: Boolean = false,
+    val compEnabled: Boolean = false,
+    val limiterEnabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("masterVolume", masterVolume.toDouble())
+        put("activePreset", activePreset)
+        put("inputGainDb", inputGainDb.toDouble())
+        put("eqLowDb", eqLowDb.toDouble())
+        put("eqMidDb", eqMidDb.toDouble())
+        put("eqHighDb", eqHighDb.toDouble())
+        put("hpfEnabled", hpfEnabled)
+        put("gateEnabled", gateEnabled)
+        put("compEnabled", compEnabled)
+        put("limiterEnabled", limiterEnabled)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): MixerState {
+            if (obj == null) return MixerState()
+            return MixerState(
+                masterVolume = obj.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
+                activePreset = obj.optString("activePreset", "Flat / Neutro").ifBlank { "Flat / Neutro" },
+                inputGainDb = obj.optDouble("inputGainDb", 0.0).toFloat().coerceIn(-12f, 24f),
+                eqLowDb = obj.optDouble("eqLowDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                eqMidDb = obj.optDouble("eqMidDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                eqHighDb = obj.optDouble("eqHighDb", 0.0).toFloat().coerceIn(-12f, 12f),
+                hpfEnabled = obj.optBoolean("hpfEnabled", false),
+                gateEnabled = obj.optBoolean("gateEnabled", false),
+                compEnabled = obj.optBoolean("compEnabled", false),
+                limiterEnabled = obj.optBoolean("limiterEnabled", true)
+            )
+        }
+    }
 }
 
 data class SongSection(
@@ -24,302 +86,907 @@ data class SongSection(
     val lineIndex: Int = 0
 )
 
-data class SongItem(
+data class SyncedLyricLine(
+    val timeSec: Float,
+    val text: String
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("timeSec", timeSec.toDouble())
+        put("text", text)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SyncedLyricLine {
+            return SyncedLyricLine(
+                timeSec = obj.optDouble("timeSec", 0.0).toFloat(),
+                text = obj.optString("text", "")
+            )
+        }
+    }
+}
+
+/**
+ * Impressão digital do PCM em cache do VS (estéreo 16-bit a 48 kHz).
+ * Liga um mapa revisado à faixa EXATA: se o áudio mudar (reimportação, outro arquivo com o mesmo nome),
+ * a edição manual deixa de valer e o app volta para a detecção automática em vez de desalinhar o clique.
+ */
+object VsTrackFingerprint {
+    const val ALGORITHM = "pcm48k-crc32-v1"
+    private const val CHUNK_BYTES = 65536
+    private const val BYTES_PER_FRAME = 4L // estéreo, 16 bits
+
+    /** Calcula o fingerprint lendo 5 trechos do arquivo (início, 1/4, meio, 3/4, fim). Faça fora da UI thread. */
+    fun compute(file: File): String? = runCatching {
+        if (!file.exists() || !file.isFile) return null
+        val length = file.length()
+        if (length < BYTES_PER_FRAME) return null
+        val crc = CRC32()
+        val buffer = ByteArray(CHUNK_BYTES)
+        RandomAccessFile(file, "r").use { raf ->
+            val positions = listOf(0L, length / 4, length / 2, (length * 3) / 4, (length - CHUNK_BYTES).coerceAtLeast(0L))
+                .map { it - (it % BYTES_PER_FRAME) }
+                .distinct()
+            for (pos in positions) {
+                raf.seek(pos)
+                val toRead = minOf(CHUNK_BYTES.toLong(), length - pos).toInt()
+                val read = raf.read(buffer, 0, toRead)
+                if (read > 0) crc.update(buffer, 0, read)
+            }
+        }
+        "$ALGORITHM:${length / BYTES_PER_FRAME}:${java.lang.Long.toHexString(crc.value)}"
+    }.getOrNull()
+
+    fun compute(filePath: String): String? = if (filePath.isBlank()) null else compute(File(filePath))
+
+    /** Quantidade de frames 48 kHz codificada no fingerprint (ou null se inválido). */
+    fun framesOf(fingerprint: String): Long? {
+        val parts = fingerprint.split(':')
+        if (parts.size != 3 || parts[0] != ALGORITHM) return null
+        return parts[1].toLongOrNull()
+    }
+}
+
+/** Candidato de andamento da prova real (1×, 0,5×, 2×, 1,5×, ⅔×) com as porcentagens da análise. */
+data class BeatMapTempoCandidate(
+    val bpm: Float,
+    val ratio: Float = 1f,
+    val adherencePct: Float = 0f,
+    val stabilityPct: Float = 0f,
+    val confidencePct: Float = 0f,
+    val scorePct: Float = 0f,
+    val firstHalfBpm: Float = 0f,
+    val secondHalfBpm: Float = 0f,
+    val phaseSample: Long = 0L,
+    val selected: Boolean = false
+) {
+    /** Rótulo curto da relação com o BPM escolhido, para a UI ("1×", "½×", "2×", "1,5×", "⅔×"). */
+    val ratioLabel: String
+        get() = when {
+            kotlin.math.abs(ratio - 1f) < 0.02f -> "1×"
+            kotlin.math.abs(ratio - 0.5f) < 0.02f -> "½×"
+            kotlin.math.abs(ratio - 2f) < 0.02f -> "2×"
+            kotlin.math.abs(ratio - 1.5f) < 0.02f -> "1,5×"
+            kotlin.math.abs(ratio - 2f / 3f) < 0.02f -> "⅔×"
+            kotlin.math.abs(ratio - 0.75f) < 0.02f -> "¾×"
+            kotlin.math.abs(ratio - 1f / 3f) < 0.02f -> "⅓×"
+            else -> String.format(Locale.US, "%.2f×", ratio)
+        }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("bpm", bpm.toDouble())
+        put("ratio", ratio.toDouble())
+        put("adherencePct", adherencePct.toDouble())
+        put("stabilityPct", stabilityPct.toDouble())
+        put("confidencePct", confidencePct.toDouble())
+        put("scorePct", scorePct.toDouble())
+        put("firstHalfBpm", firstHalfBpm.toDouble())
+        put("secondHalfBpm", secondHalfBpm.toDouble())
+        put("phaseSample", phaseSample)
+        put("selected", selected)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): BeatMapTempoCandidate = BeatMapTempoCandidate(
+            bpm = obj.optDouble("bpm", 0.0).toFloat(),
+            ratio = obj.optDouble("ratio", 1.0).toFloat(),
+            adherencePct = obj.optDouble("adherencePct", 0.0).toFloat().coerceIn(0f, 100f),
+            stabilityPct = obj.optDouble("stabilityPct", 0.0).toFloat().coerceIn(0f, 100f),
+            confidencePct = obj.optDouble("confidencePct", 0.0).toFloat().coerceIn(0f, 100f),
+            scorePct = obj.optDouble("scorePct", 0.0).toFloat().coerceIn(0f, 100f),
+            firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat(),
+            secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat(),
+            phaseSample = obj.optLong("phaseSample", 0L),
+            selected = obj.optBoolean("selected", false)
+        )
+    }
+}
+
+enum class BeatMapSource(val wireName: String) {
+    AUTO("auto"),
+    MANUAL("manual");
+
+    companion object {
+        fun fromWire(value: String?, userVerified: Boolean): BeatMapSource = when {
+            value.equals("manual", ignoreCase = true) -> MANUAL
+            value.equals("auto", ignoreCase = true) -> AUTO
+            userVerified -> MANUAL
+            else -> AUTO
+        }
+    }
+}
+
+/**
+ * Visão tipada e versionada do payload `.beatmap.json` exportado pelo motor nativo.
+ * Todas as posições são samples a 48 kHz na linha do tempo original do VS.
+ *
+ * Separação explícita:
+ *  - [firstAudibleSample]: primeiro som útil depois do filtro anti-ruído;
+ *  - [gridAnchorSample]: primeira batida da grade (pode ser anacruse);
+ *  - [downbeatSample]: Tempo 1 (o "Ponto Zero" usado pelo Count-In e por `seekVsToZeroPoint`).
+ *
+ * O [rawJson] é mantido intacto para reimportação no motor (`importVsBeatMapJson`).
+ */
+data class BeatMapPayload(
+    val version: Int,
+    val sampleRate: Int,
+    val trackFrames: Long,
+    val source: BeatMapSource,
+    val bpm: Float,
+    val timeSigNumerator: Int,
+    val timeSigDenominator: Int,
+    val subdivision: Int,
+    val lockMode: Int,
+    val firstAudibleSample: Long,
+    val gridAnchorSample: Long,
+    val downbeatSample: Long,
+    val adherencePct: Float,
+    val stabilityPct: Float,
+    val confidencePct: Float,
+    val firstHalfBpm: Float,
+    val secondHalfBpm: Float,
+    val regularityScore: Float,
+    val rhythmicConfidenceHigh: Boolean,
+    val isUserVerified: Boolean,
+    val hasMeterChanges: Boolean,
+    val tempoChangeCount: Int,
+    val meterChangeCount: Int,
+    val candidates: List<BeatMapTempoCandidate>,
+    val autoBpm: Float,
+    val autoDownbeatSample: Long,
+    val manualLastAction: String,
+    val beatCount: Int,
+    val rawJson: String,
+    /** Sensação do 6/8 (colcheias = padrão do app; pontuada = 2 pulsos). BPM sempre em semínimas (v5). */
+    val compoundSixEightFeel: Int = NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS,
+    /** Etapa 4: maior desvio (ms) entre uma grade reta e o andamento real (banda ao vivo sem click). */
+    val tempoDriftMs: Float = 0f,
+    /** Etapa 4: o detector trocou a grade reta pelo mapa que acompanha a deriva de andamento. */
+    val autoFollowsDrift: Boolean = false,
+    /** Etapa 4: ataque nas batidas ÷ ataque entre batidas (~1 = grade solta; ≥ 1,6 = travada). */
+    val phaseLockRatio: Float = 0f
+) {
+    val isManual: Boolean get() = source == BeatMapSource.MANUAL || isUserVerified
+    val isTrusted: Boolean get() = isUserVerified || rhythmicConfidenceHigh
+    val downbeatSec: Float get() = (downbeatSample.toDouble() / SAMPLE_RATE_48K).toFloat()
+    val firstAudibleSec: Float get() = if (firstAudibleSample < 0L) -1f else (firstAudibleSample.toDouble() / SAMPLE_RATE_48K).toFloat()
+    val selectedCandidate: BeatMapTempoCandidate? get() = candidates.firstOrNull { it.selected }
+    val alternativeCandidates: List<BeatMapTempoCandidate> get() = candidates.filterNot { it.selected }
+
+    /** Confiança baixa: a UI deve sugerir revisão (escolher candidato / marcar o Tempo 1). */
+    val needsReview: Boolean get() = !isUserVerified && (!rhythmicConfidenceHigh || confidencePct in 0.01f..54.99f)
+
+    /** O mapa pertence a uma faixa com este número de frames (tolerância de 1 frame). */
+    fun matchesTrackFrames(frames: Long): Boolean =
+        trackFrames <= 0L || frames <= 0L || kotlin.math.abs(trackFrames - frames) <= 1L
+
+    companion object {
+        /** v5: BPM sempre em semínimas (o 6/8 pontuado da v4 guardava semínima pontuada) + diagnósticos de deriva. */
+        const val CURRENT_VERSION = 5
+        const val SAMPLE_RATE_48K = 48000
+
+        /**
+         * Lê payloads nativos v3/v4 (e o JSON legado gerado em Kotlin, v2). Retorna null se não for um mapa
+         * utilizável ou se não estiver em 48 kHz.
+         */
+        fun parse(raw: String?): BeatMapPayload? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val sr = obj.optInt("sampleRate", SAMPLE_RATE_48K)
+                if (sr != SAMPLE_RATE_48K) return null
+                val tsNum = obj.optInt("primaryTimeSigNumerator", obj.optInt("timeSigNum", 4)).coerceIn(1, 16)
+                val tsDen = obj.optInt("primaryTimeSigDenominator", obj.optInt("timeSigDen", 4)).let { if (it == 8) 8 else 4 }
+                val feel = obj.optInt("compoundSixEightFeel", NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS).let {
+                    if (it == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED) it else NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS
+                }
+                // v4 e anteriores: 6/8 pontuado guardava o BPM em semínimas pontuadas (mesma conversão do motor)
+                val legacyFactor = if (obj.optInt("version", 1) < 5 && tsDen == 8 && tsNum >= 6 && tsNum % 3 == 0 &&
+                    feel == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED
+                ) 1.5f else 1f
+                val bpm = obj.optDouble("primaryBpm", obj.optDouble("bpm", 0.0)).toFloat() * legacyFactor
+                if (bpm !in 30f..300f) return null
+
+                val beatFrames = obj.optJSONArray("beatFrames")
+                val legacyBeats = obj.optJSONArray("beats")
+                val beatCount = beatFrames?.length() ?: legacyBeats?.length() ?: 0
+                val firstBeat = obj.optLong("firstBeatSample", 0L).coerceAtLeast(0L)
+                val verified = obj.optBoolean("isUserVerified", false)
+
+                val candidates = mutableListOf<BeatMapTempoCandidate>()
+                obj.optJSONArray("tempoCandidates")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { c ->
+                            val parsed = BeatMapTempoCandidate.fromJson(c)
+                            val cand = if (legacyFactor != 1f) parsed.copy(
+                                bpm = parsed.bpm * legacyFactor,
+                                firstHalfBpm = parsed.firstHalfBpm * legacyFactor,
+                                secondHalfBpm = parsed.secondHalfBpm * legacyFactor
+                            ) else parsed
+                            if (cand.bpm in 30f..300f) candidates.add(cand)
+                        }
+                    }
+                }
+                val auto = obj.optJSONObject("autoDetection")
+                val manual = obj.optJSONObject("manualEdit")
+
+                BeatMapPayload(
+                    version = obj.optInt("version", 1),
+                    sampleRate = sr,
+                    trackFrames = obj.optLong("trackFrames", -1L),
+                    source = BeatMapSource.fromWire(obj.optString("source", ""), verified),
+                    bpm = bpm,
+                    timeSigNumerator = tsNum,
+                    timeSigDenominator = tsDen,
+                    subdivision = obj.optInt("detectedSubdivision", obj.optInt("subdivision", 1)).coerceIn(1, 4),
+                    lockMode = obj.optInt("lockMode", 0),
+                    firstAudibleSample = obj.optLong("firstAudibleSample", -1L),
+                    gridAnchorSample = obj.optLong("gridAnchorSample", firstBeat).coerceAtLeast(0L),
+                    downbeatSample = obj.optLong("downbeatSample", firstBeat).coerceAtLeast(0L),
+                    adherencePct = obj.optDouble("adherencePct", 0.0).toFloat().coerceIn(0f, 100f),
+                    stabilityPct = obj.optDouble("stabilityPct", 0.0).toFloat().coerceIn(0f, 100f),
+                    confidencePct = obj.optDouble("confidencePct", 0.0).toFloat().coerceIn(0f, 100f),
+                    firstHalfBpm = obj.optDouble("firstHalfBpm", 0.0).toFloat() * legacyFactor,
+                    secondHalfBpm = obj.optDouble("secondHalfBpm", 0.0).toFloat() * legacyFactor,
+                    regularityScore = obj.optDouble("regularityScore", 0.0).toFloat().coerceIn(0f, 1f),
+                    rhythmicConfidenceHigh = obj.optBoolean("rhythmicConfidenceHigh", false),
+                    isUserVerified = verified,
+                    hasMeterChanges = obj.optBoolean("hasMeterChanges", false),
+                    tempoChangeCount = obj.optInt("tempoChangeCount", 0),
+                    meterChangeCount = obj.optInt("meterChangeCount", 0),
+                    candidates = candidates,
+                    autoBpm = auto?.optDouble("bpm", (bpm / legacyFactor).toDouble())?.toFloat()?.times(legacyFactor) ?: bpm,
+                    autoDownbeatSample = auto?.optLong("downbeatSample", firstBeat) ?: firstBeat,
+                    manualLastAction = manual?.optString("lastAction", "") ?: "",
+                    beatCount = beatCount,
+                    rawJson = raw,
+                    compoundSixEightFeel = feel,
+                    tempoDriftMs = obj.optDouble("tempoDriftMs", 0.0).toFloat().takeIf { it.isFinite() } ?: 0f,
+                    autoFollowsDrift = obj.optBoolean("autoFollowsDrift", false),
+                    phaseLockRatio = obj.optDouble("phaseLockRatio", 0.0).toFloat().takeIf { it.isFinite() } ?: 0f
+                )
+            }.getOrNull()
+        }
+    }
+}
+
+data class VsTrackItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val filePath: String,
+    val originalFileName: String = "",
+    val durationSec: Float = 0f,
+    val sampleRate: Int = 48000,
+    val formatInfo: String = "WAV/PCM",
+    val detectedBpm: Float = 0f,
+    val detectedTimeSigNum: Int = 4,
+    val detectedTimeSigDen: Int = 4,
+    val detectedSubdivision: Int = 1,
+    /** Mapa efetivo (compatível com a Etapa 1): manual válido para esta faixa, senão o automático. */
+    val beatMapPayload: String = "",
+    /** Fingerprint do PCM em cache ([VsTrackFingerprint]); vazio até ser calculado. */
+    val audioFingerprint: String = "",
+    /** Última detecção AUTOMÁTICA completa (nunca sobrescreve a edição manual). */
+    val autoBeatMapPayload: String = "",
+    /** Mapa revisado pelo músico (Tempo 1, ×2/÷2, candidato escolhido...). */
+    val manualBeatMapPayload: String = "",
+    /** Fingerprint da faixa no momento em que a edição manual foi salva. */
+    val manualBeatMapFingerprint: String = ""
+) {
+    val autoBeatMap: BeatMapPayload? get() = BeatMapPayload.parse(autoBeatMapPayload)
+    val manualBeatMap: BeatMapPayload? get() = BeatMapPayload.parse(manualBeatMapPayload)
+
+    /**
+     * Existe um .beatmap salvo com tempo confiável (o [detectedBpm] só é gravado a partir de mapa confiável
+     * ou revisado). Leitura barata, sem reparsear o JSON — usada na exibição do Setlist.
+     */
+    val hasLinkedBeatMap: Boolean
+        get() = (beatMapPayload.isNotBlank() || autoBeatMapPayload.isNotBlank() || manualBeatMapPayload.isNotBlank()) &&
+            detectedBpm in 30f..300f
+
+    /**
+     * A edição manual só vale para o MESMO áudio: com fingerprints conhecidos eles precisam bater;
+     * sem fingerprint salvo (mapa legado), confere pelo menos o número de frames da faixa.
+     */
+    fun isManualBeatMapValidFor(currentFingerprint: String = audioFingerprint): Boolean {
+        val manual = manualBeatMap ?: return false
+        if (manualBeatMapFingerprint.isNotBlank() && currentFingerprint.isNotBlank()) {
+            return manualBeatMapFingerprint == currentFingerprint
+        }
+        val frames = VsTrackFingerprint.framesOf(currentFingerprint)
+            ?: (durationSec.toDouble() * BeatMapPayload.SAMPLE_RATE_48K).toLong()
+        return manual.matchesTrackFrames(frames)
+    }
+
+    /** Payload que deve ir para o motor: manual válido > automático > legado. */
+    fun resolveEffectiveBeatMapPayload(currentFingerprint: String = audioFingerprint): String = when {
+        isManualBeatMapValidFor(currentFingerprint) -> manualBeatMapPayload
+        autoBeatMapPayload.isNotBlank() -> autoBeatMapPayload
+        manualBeatMapPayload.isNotBlank() -> ""  // manual de outro áudio: descartado, nunca aplicado
+        else -> beatMapPayload
+    }
+
+    /**
+     * Registra uma nova detecção automática. Preserva a edição manual existente; o mapa efetivo só muda
+     * se não houver edição manual válida para esta faixa.
+     */
+    fun withAutoBeatMap(payloadJson: String, fingerprint: String = audioFingerprint): VsTrackItem {
+        val parsed = BeatMapPayload.parse(payloadJson) ?: return this
+        val next = copy(
+            audioFingerprint = fingerprint.ifBlank { audioFingerprint },
+            autoBeatMapPayload = payloadJson
+        )
+        val effective = next.resolveEffectiveBeatMapPayload()
+        val effectiveParsed = BeatMapPayload.parse(effective)
+        return next.copy(
+            beatMapPayload = effective,
+            detectedBpm = (effectiveParsed ?: parsed).bpm.takeIf { (effectiveParsed ?: parsed).isTrusted } ?: detectedBpm,
+            detectedTimeSigNum = (effectiveParsed ?: parsed).timeSigNumerator,
+            detectedTimeSigDen = (effectiveParsed ?: parsed).timeSigDenominator,
+            detectedSubdivision = (effectiveParsed ?: parsed).subdivision
+        )
+    }
+
+    /** Salva a revisão manual vinculada ao fingerprint atual; ela passa a ser o mapa efetivo. */
+    fun withManualBeatMap(payloadJson: String, fingerprint: String = audioFingerprint): VsTrackItem {
+        val parsed = BeatMapPayload.parse(payloadJson) ?: return this
+        val fp = fingerprint.ifBlank { audioFingerprint }
+        return copy(
+            audioFingerprint = fp,
+            manualBeatMapPayload = payloadJson,
+            manualBeatMapFingerprint = fp,
+            beatMapPayload = payloadJson,
+            detectedBpm = parsed.bpm,
+            detectedTimeSigNum = parsed.timeSigNumerator,
+            detectedTimeSigDen = parsed.timeSigDenominator,
+            detectedSubdivision = parsed.subdivision
+        )
+    }
+
+    /** Descarta a revisão manual e volta para a detecção automática. */
+    fun clearManualBeatMap(): VsTrackItem {
+        val auto = autoBeatMap
+        return copy(
+            manualBeatMapPayload = "",
+            manualBeatMapFingerprint = "",
+            beatMapPayload = autoBeatMapPayload,
+            detectedBpm = auto?.bpm?.takeIf { auto.isTrusted } ?: detectedBpm,
+            detectedTimeSigNum = auto?.timeSigNumerator ?: detectedTimeSigNum,
+            detectedTimeSigDen = auto?.timeSigDenominator ?: detectedTimeSigDen,
+            detectedSubdivision = auto?.subdivision ?: detectedSubdivision
+        )
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("title", title)
+        put("filePath", filePath)
+        put("originalFileName", originalFileName.ifBlank { File(filePath).name })
+        put("durationSec", durationSec.toDouble())
+        put("sampleRate", sampleRate)
+        put("formatInfo", formatInfo)
+        put("detectedBpm", detectedBpm.toDouble())
+        put("detectedTimeSigNum", detectedTimeSigNum)
+        put("detectedTimeSigDen", detectedTimeSigDen)
+        put("detectedSubdivision", detectedSubdivision)
+        if (beatMapPayload.isNotEmpty()) put("beatMapPayload", beatMapPayload)
+        put("beatMapModelVersion", BeatMapPayload.CURRENT_VERSION)
+        if (audioFingerprint.isNotEmpty()) put("audioFingerprint", audioFingerprint)
+        if (autoBeatMapPayload.isNotEmpty()) put("autoBeatMapPayload", autoBeatMapPayload)
+        if (manualBeatMapPayload.isNotEmpty()) put("manualBeatMapPayload", manualBeatMapPayload)
+        if (manualBeatMapFingerprint.isNotEmpty()) put("manualBeatMapFingerprint", manualBeatMapFingerprint)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): VsTrackItem {
+            val rawPath = obj.optString("filePath", "")
+            val rawOrigName = obj.optString("originalFileName", "").ifBlank {
+                rawPath.substringAfterLast('/').substringBefore('?')
+            }
+            val legacyPayload = obj.optString("beatMapPayload", "")
+            var autoPayload = obj.optString("autoBeatMapPayload", "")
+            var manualPayload = obj.optString("manualBeatMapPayload", "")
+            // Migração de workspaces antigos (um único payload): separa automático x manual pelo próprio JSON
+            if (autoPayload.isBlank() && manualPayload.isBlank() && legacyPayload.isNotBlank()) {
+                val legacy = BeatMapPayload.parse(legacyPayload)
+                if (legacy?.isManual == true) manualPayload = legacyPayload else autoPayload = legacyPayload
+            }
+            return VsTrackItem(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", ""),
+                filePath = rawPath,
+                originalFileName = rawOrigName,
+                durationSec = obj.optDouble("durationSec", 0.0).toFloat(),
+                sampleRate = obj.optInt("sampleRate", 48000),
+                formatInfo = obj.optString("formatInfo", "WAV/PCM"),
+                detectedBpm = obj.optDouble("detectedBpm", 0.0).toFloat().coerceIn(0f, 320f),
+                detectedTimeSigNum = obj.optInt("detectedTimeSigNum", 4).coerceIn(2, 12),
+                detectedTimeSigDen = obj.optInt("detectedTimeSigDen", 4).let { if (it == 8) 8 else 4 },
+                detectedSubdivision = obj.optInt("detectedSubdivision", 1).coerceIn(1, 4),
+                beatMapPayload = legacyPayload,
+                audioFingerprint = obj.optString("audioFingerprint", ""),
+                autoBeatMapPayload = autoPayload,
+                manualBeatMapPayload = manualPayload,
+                manualBeatMapFingerprint = obj.optString("manualBeatMapFingerprint", "")
+            )
+        }
+    }
+}
+
+data class RecordingMetadata(
+    val fileName: String,
+    val customTitle: String = "",
+    val linkedSongId: String? = null,
+    val linkedSongTitle: String = "",
+    val qualityLabel: String = "Estéreo 48 kHz"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("fileName", fileName)
+        put("customTitle", customTitle)
+        if (linkedSongId != null) put("linkedSongId", linkedSongId)
+        put("linkedSongTitle", linkedSongTitle)
+        put("qualityLabel", qualityLabel)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): RecordingMetadata {
+            return RecordingMetadata(
+                fileName = obj.optString("fileName", ""),
+                customTitle = obj.optString("customTitle", ""),
+                linkedSongId = obj.optString("linkedSongId", "").ifBlank { null },
+                linkedSongTitle = obj.optString("linkedSongTitle", ""),
+                qualityLabel = obj.optString("qualityLabel", "Estéreo 48 kHz")
+            )
+        }
+    }
+}
+
+/**
+ * Música do setlist.
+ * Regras de domínio:
+ * - [vsTrackId] é estritamente manual (só o botão "Vincular VS" do modal de edição preenche).
+ * - Metadados começam VAZIOS: [bpm] = null, [timeSignature] = "" e [musicalKey] = "". Nada de 120 BPM,
+ *   4/4 ou "Em" de fábrica. Só aparecem quando o músico preenche ou quando o VS vinculado tem .beatmap.
+ */
+data class SetlistSong(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val artist: String = "",
-    val musicalKey: String = "Em",
-    val bpm: Float = 120f,
-    val beatsPerBar: Int = 4,
-    val subdivision: Int = 1,
-    val lyricsAndChords: String = "",
-    val drumCues: String = "",
-    val vsUri: String = "",
+    /** BPM digitado/ajustado pelo músico; null = não informado (exibe "-- BPM"). */
+    val bpm: Float? = null,
+    /** Compasso no formato "N/D" (ex.: "6/8"); vazio = não informado. */
+    val timeSignature: String = "",
+    /** Tom digitado pelo músico (ex.: "G", "Am"); vazio = não informado. */
+    val musicalKey: String = "",
     val spotifyUrl: String = "",
-    val autoBpm: Boolean = true,
-    val autoVs: Boolean = true,
-    val autoScroll: Boolean = false,
-    val scrollSpeed: Float = 1.0f,
-    val preRollSec: Int = 4,
-    val loopStartSec: Float = 0f,
-    val loopEndSec: Float = 0f
+    val lyricsAndChords: String = "",
+    val vsTrackId: String? = null,
+    val linkedRecordingFileName: String? = null,
+    val syncedLines: List<SyncedLyricLine> = emptyList(),
+    val lyricOffsetSec: Float = 0f,
+    val subdivision: Int = 1
 ) {
+    val hasManualVsLink: Boolean
+        get() = !vsTrackId.isNullOrBlank()
+
+    /** BPM manual válido (30–300) ou null. */
+    val manualBpm: Float?
+        get() = bpm?.takeIf { it in BPM_RANGE }
+
+    /** Numerador do compasso manual, ou null quando não informado. */
+    val manualTimeSigNum: Int?
+        get() = parseTimeSignature(timeSignature)?.first
+
+    /** Denominador do compasso manual, ou null quando não informado. */
+    val manualTimeSigDen: Int?
+        get() = parseTimeSignature(timeSignature)?.second
+
+    fun withManualVsLink(trackId: String?): SetlistSong {
+        return copy(vsTrackId = trackId?.takeIf { it.isNotBlank() })
+    }
+
+    /** VS que alimenta a exibição: só o vinculado manualmente a ESTA música e com .beatmap confiável. */
+    private fun linkedBeatMapSource(linkedVs: VsTrackItem?): VsTrackItem? =
+        linkedVs?.takeIf { it.id == vsTrackId && it.hasLinkedBeatMap }
+
+    /** BPM para exibir: manual > .beatmap do VS vinculado > null ("-- BPM"). */
+    fun displayBpm(linkedVs: VsTrackItem?): Float? =
+        manualBpm ?: linkedBeatMapSource(linkedVs)?.detectedBpm
+
+    fun displayBpmLabel(linkedVs: VsTrackItem?): String =
+        displayBpm(linkedVs)?.let { String.format(Locale.US, "%d BPM", Math.round(it)) } ?: "-- BPM"
+
+    /** Compasso para exibir: manual > .beatmap do VS vinculado > null (não exibe). */
+    fun displayTimeSignature(linkedVs: VsTrackItem?): String? =
+        normalizeTimeSignature(timeSignature).ifBlank {
+            linkedBeatMapSource(linkedVs)?.let { normalizeTimeSignature("${it.detectedTimeSigNum}/${it.detectedTimeSigDen}") }.orEmpty()
+        }.ifBlank { null }
+
+    /** Tom: só quando digitado pelo músico (o .beatmap não carrega tom). */
+    fun displayMusicalKey(): String? = musicalKey.trim().ifBlank { null }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("title", title)
         put("artist", artist)
-        put("musicalKey", musicalKey)
-        put("bpm", bpm.toDouble())
-        put("beatsPerBar", beatsPerBar)
-        put("subdivision", subdivision)
-        put("lyricsAndChords", lyricsAndChords)
-        put("drumCues", drumCues)
-        put("vsUri", vsUri)
+        put("metaSchema", META_SCHEMA_VERSION)
+        manualBpm?.let { put("bpm", it.toDouble()) }
+        put("timeSignature", normalizeTimeSignature(timeSignature))
+        put("musicalKey", musicalKey.trim())
         put("spotifyUrl", spotifyUrl)
-        put("autoBpm", autoBpm)
-        put("autoVs", autoVs)
-        put("autoScroll", autoScroll)
-        put("scrollSpeed", scrollSpeed.toDouble())
-        put("preRollSec", preRollSec)
-        put("loopStartSec", loopStartSec.toDouble())
-        put("loopEndSec", loopEndSec.toDouble())
+        put("lyricsAndChords", lyricsAndChords)
+        if (!vsTrackId.isNullOrBlank()) put("vsTrackId", vsTrackId)
+        if (!linkedRecordingFileName.isNullOrBlank()) put("linkedRecordingFileName", linkedRecordingFileName)
+        val arr = JSONArray()
+        syncedLines.forEach { arr.put(it.toJson()) }
+        put("syncedLines", arr)
+        put("lyricOffsetSec", lyricOffsetSec.toDouble())
+        put("subdivision", subdivision)
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): SongItem = SongItem(
-            id = obj.optString("id", UUID.randomUUID().toString()),
-            title = obj.optString("title", "Sem Título"),
-            artist = obj.optString("artist", ""),
-            musicalKey = obj.optString("musicalKey", "Em"),
-            bpm = obj.optDouble("bpm", 120.0).toFloat(),
-            beatsPerBar = obj.optInt("beatsPerBar", 4),
-            subdivision = obj.optInt("subdivision", 1),
-            lyricsAndChords = obj.optString("lyricsAndChords", ""),
-            drumCues = obj.optString("drumCues", ""),
-            vsUri = obj.optString("vsUri", ""),
-            spotifyUrl = obj.optString("spotifyUrl", ""),
-            autoBpm = obj.optBoolean("autoBpm", true),
-            autoVs = obj.optBoolean("autoVs", true),
-            autoScroll = obj.optBoolean("autoScroll", false),
-            scrollSpeed = obj.optDouble("scrollSpeed", 1.0).toFloat(),
-            preRollSec = obj.optInt("preRollSec", 4),
-            loopStartSec = obj.optDouble("loopStartSec", 0.0).toFloat(),
-            loopEndSec = obj.optDouble("loopEndSec", 0.0).toFloat()
-        )
+        /** v2 = metadados zerados por padrão (bpm null, compasso e tom vazios). */
+        const val META_SCHEMA_VERSION = 2
+        val BPM_RANGE = 30f..300f
+        /** Valores que o app antigo gravava sozinho em toda música nova. */
+        const val LEGACY_DEFAULT_BPM = 120f
+        private const val LEGACY_DEFAULT_KEY = "Em"
+
+        /** "6/8", " 3 / 4 " → (6, 8) / (3, 4). Numerador 2–12, denominador 4 ou 8; resto = inválido. */
+        fun parseTimeSignature(raw: String?): Pair<Int, Int>? {
+            val parts = raw?.split('/')?.map { it.trim() } ?: return null
+            if (parts.size != 2) return null
+            val num = parts[0].toIntOrNull() ?: return null
+            val den = parts[1].toIntOrNull() ?: return null
+            if (num !in 2..12 || (den != 4 && den != 8)) return null
+            return num to den
+        }
+
+        /** Forma canônica "N/D" ou "" quando vazio/inválido. */
+        fun normalizeTimeSignature(raw: String?): String =
+            parseTimeSignature(raw)?.let { (n, d) -> "$n/$d" }.orEmpty()
+
+        /**
+         * @param legacyGenericBpms BPMs que, num registro antigo (sem [META_SCHEMA_VERSION]), indicam valor
+         * preenchido automaticamente (120 de fábrica, BPM padrão da banda, BPM copiado do VS) → viram null.
+         */
+        fun fromJson(obj: JSONObject, legacyGenericBpms: Collection<Float> = listOf(LEGACY_DEFAULT_BPM)): SetlistSong {
+            val sArr = obj.optJSONArray("syncedLines")
+            val synced = mutableListOf<SyncedLyricLine>()
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { synced.add(SyncedLyricLine.fromJson(it)) }
+                }
+            }
+            val isCurrentSchema = obj.optInt("metaSchema", 1) >= META_SCHEMA_VERSION
+            val rawBpm = if (obj.has("bpm")) obj.optDouble("bpm", Double.NaN).toFloat() else Float.NaN
+            val storedBpm = rawBpm.takeIf { !it.isNaN() && it in BPM_RANGE }
+            val bpm: Float?
+            val timeSignature: String
+            val musicalKey: String
+            if (isCurrentSchema) {
+                bpm = storedBpm
+                timeSignature = normalizeTimeSignature(obj.optString("timeSignature", ""))
+                musicalKey = obj.optString("musicalKey", "").trim()
+            } else {
+                // Migração única dos defaults antigos (120 BPM / 4/4 / Em gravados em toda música).
+                bpm = storedBpm?.takeIf { b -> legacyGenericBpms.none { kotlin.math.abs(it - b) < 0.05f } }
+                val legacyNum = obj.optInt("timeSigNum", 4)
+                val legacyDen = obj.optInt("timeSigDen", 4)
+                timeSignature = if (legacyNum == 4 && legacyDen == 4) "" else normalizeTimeSignature("$legacyNum/$legacyDen")
+                musicalKey = obj.optString("keySignature", "").trim().takeIf { it != LEGACY_DEFAULT_KEY }.orEmpty()
+            }
+            return SetlistSong(
+                id = obj.optString("id", UUID.randomUUID().toString()),
+                title = obj.optString("title", ""),
+                artist = obj.optString("artist", ""),
+                bpm = bpm,
+                timeSignature = timeSignature,
+                musicalKey = musicalKey,
+                spotifyUrl = obj.optString("spotifyUrl", ""),
+                lyricsAndChords = obj.optString("lyricsAndChords", ""),
+                vsTrackId = obj.optString("vsTrackId", "").ifBlank { null },
+                linkedRecordingFileName = obj.optString("linkedRecordingFileName", "").ifBlank { null },
+                syncedLines = synced,
+                lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f),
+                subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4)
+            )
+        }
     }
 }
+
+typealias SongItem = SetlistSong
 
 data class BandProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val styleTag: String = "Rock / Metal",
-    val logoBase64: String = "",
-    val inputTrimDb: Float = 0f,
-    val gateEnabled: Boolean = false,
-    val gateThresholdDb: Float = -48f,
-    val hpfEnabled: Boolean = true,
-    val hpfFreqHz: Float = 40f,
-    val eqEnabled: Boolean = false,
-    val eqGains: List<Float> = listOf(0f, 0f, 0f, 0f, 0f),
-    val compEnabled: Boolean = false,
-    val compThresholdDb: Float = -14f,
-    val compRatio: Float = 3.0f,
-    val compMakeupDb: Float = 0f,
-    val songs: List<SongItem> = emptyList()
+    val logoBase64: String? = null,
+    val spotifyPlaylistUrl: String = "",
+    val accentFirstBeat: Boolean = false,
+    val defaultBpm: Float = 120f,
+    val defaultTimeSigNum: Int = 4,
+    val defaultTimeSigDen: Int = 4,
+    val clickVolume: Float = 0.85f,
+    val clickRouting: Int = 2,
+    val vsVolume: Float = 0.85f,
+    val vsRouting: Int = 2,
+    val syncLinkEnabled: Boolean = true,
+    val countInEnabled: Boolean = false,
+    val songs: List<SetlistSong> = emptyList(),
+    val vsLibrary: List<VsTrackItem> = emptyList()
 ) {
+    /**
+     * Vincula ou desvincula manualmente um VS a uma música do setlist.
+     * Nunca realiza vínculo automático por nome; aceita apenas IDs presentes na [vsLibrary] da banda.
+     */
+    fun linkVsTrackManually(songId: String, vsTrackId: String?): BandProfile {
+        val validTrackId = vsTrackId
+            ?.takeIf { candidateId -> candidateId.isNotBlank() && vsLibrary.any { it.id == candidateId } }
+        return copy(
+            songs = songs.map { song ->
+                if (song.id == songId) song.withManualVsLink(validTrackId) else song
+            }
+        )
+    }
+
+    fun unlinkVsTrack(songId: String): BandProfile = linkVsTrackManually(songId, null)
+
+    /**
+     * Remove referências órfãs caso um VS tenha sido excluído da biblioteca,
+     * sem nunca criar vínculos novos automaticamente.
+     */
+    fun sanitizeManualVsLinks(): BandProfile {
+        val validIds = vsLibrary.map { it.id }.toSet()
+        return copy(
+            songs = songs.map { song ->
+                val currentId = song.vsTrackId
+                if (currentId != null && currentId !in validIds) {
+                    song.copy(vsTrackId = null)
+                } else {
+                    song
+                }
+            }
+        )
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
-        put("styleTag", styleTag)
-        put("logoBase64", logoBase64)
-        put("inputTrimDb", inputTrimDb.toDouble())
-        put("gateEnabled", gateEnabled)
-        put("gateThresholdDb", gateThresholdDb.toDouble())
-        put("hpfEnabled", hpfEnabled)
-        put("hpfFreqHz", hpfFreqHz.toDouble())
-        put("eqEnabled", eqEnabled)
-        put("eqGains", JSONArray().apply { eqGains.forEach { put(it.toDouble()) } })
-        put("compEnabled", compEnabled)
-        put("compThresholdDb", compThresholdDb.toDouble())
-        put("compRatio", compRatio.toDouble())
-        put("compMakeupDb", compMakeupDb.toDouble())
-        put("songs", JSONArray().apply { songs.forEach { put(it.toJson()) } })
+        if (logoBase64 != null) put("logoBase64", logoBase64)
+        put("spotifyPlaylistUrl", spotifyPlaylistUrl)
+
+        put("accentFirstBeat", accentFirstBeat)
+        put("defaultBpm", defaultBpm.toDouble())
+        put("defaultTimeSigNum", defaultTimeSigNum)
+        put("defaultTimeSigDen", defaultTimeSigDen)
+        put("clickVolume", clickVolume.toDouble())
+        put("clickRouting", clickRouting)
+        put("vsVolume", vsVolume.toDouble())
+        put("vsRouting", vsRouting)
+        put("syncLinkEnabled", syncLinkEnabled)
+        put("countInEnabled", countInEnabled)
+
+        val sArr = JSONArray()
+        songs.forEach { sArr.put(it.toJson()) }
+        put("songs", sArr)
+
+        val vArr = JSONArray()
+        vsLibrary.forEach { vArr.put(it.toJson()) }
+        put("vsLibrary", vArr)
     }
 
     companion object {
         fun fromJson(obj: JSONObject): BandProfile {
-            val eqArr = obj.optJSONArray("eqGains")
-            val gains = if (eqArr != null && eqArr.length() == 5) {
-                List(5) { idx -> eqArr.optDouble(idx, 0.0).toFloat() }
-            } else {
-                listOf(0f, 0f, 0f, 0f, 0f)
-            }
-            val songsArr = obj.optJSONArray("songs")
-            val parsedSongs = mutableListOf<SongItem>()
-            if (songsArr != null) {
-                for (i in 0 until songsArr.length()) {
-                    songsArr.optJSONObject(i)?.let { parsedSongs.add(SongItem.fromJson(it)) }
+            val vsList = mutableListOf<VsTrackItem>()
+            val vArr = obj.optJSONArray("vsLibrary")
+            if (vArr != null) {
+                for (i in 0 until vArr.length()) {
+                    vArr.optJSONObject(i)?.let { vsList.add(VsTrackItem.fromJson(it)) }
                 }
             }
+
+            val bandDefaultBpm = obj.optDouble("defaultBpm", 120.0).toFloat().coerceIn(30f, 300f)
+            val vsBpmById = vsList.associate { it.id to it.detectedBpm }
+            val songsList = mutableListOf<SetlistSong>()
+            val sArr = obj.optJSONArray("songs")
+            if (sArr != null) {
+                for (i in 0 until sArr.length()) {
+                    sArr.optJSONObject(i)?.let { songObj ->
+                        // Migração: BPM antigo igual ao de fábrica, ao padrão da banda ou ao copiado do VS = automático.
+                        val linkedVsBpm = vsBpmById[songObj.optString("vsTrackId", "")]
+                        val generic = listOfNotNull(SetlistSong.LEGACY_DEFAULT_BPM, bandDefaultBpm, linkedVsBpm?.takeIf { it > 0f })
+                        songsList.add(SetlistSong.fromJson(songObj, generic))
+                    }
+                }
+            }
+
+            val validVsIds = vsList.map { it.id }.toSet()
+            val sanitizedSongs = songsList.map { song ->
+                if (song.vsTrackId != null && song.vsTrackId !in validVsIds) {
+                    song.copy(vsTrackId = null)
+                } else {
+                    song
+                }
+            }
+
             return BandProfile(
                 id = obj.optString("id", UUID.randomUUID().toString()),
-                name = obj.optString("name", "Banda"),
-                styleTag = obj.optString("styleTag", "Rock"),
-                logoBase64 = obj.optString("logoBase64", ""),
-                inputTrimDb = obj.optDouble("inputTrimDb", 0.0).toFloat(),
-                gateEnabled = obj.optBoolean("gateEnabled", false),
-                gateThresholdDb = obj.optDouble("gateThresholdDb", -48.0).toFloat(),
-                hpfEnabled = obj.optBoolean("hpfEnabled", true),
-                hpfFreqHz = obj.optDouble("hpfFreqHz", 40.0).toFloat(),
-                eqEnabled = obj.optBoolean("eqEnabled", false),
-                eqGains = gains,
-                compEnabled = obj.optBoolean("compEnabled", false),
-                compThresholdDb = obj.optDouble("compThresholdDb", -14.0).toFloat(),
-                compRatio = obj.optDouble("compRatio", 3.0).toFloat(),
-                compMakeupDb = obj.optDouble("compMakeupDb", 0.0).toFloat(),
-                songs = parsedSongs
+                name = obj.optString("name", ""),
+                logoBase64 = obj.optString("logoBase64", "").ifBlank { null },
+                spotifyPlaylistUrl = obj.optString("spotifyPlaylistUrl", ""),
+                accentFirstBeat = obj.optBoolean("accentFirstBeat", false),
+                defaultBpm = bandDefaultBpm,
+                defaultTimeSigNum = obj.optInt("defaultTimeSigNum", 4).coerceIn(2, 12),
+                defaultTimeSigDen = obj.optInt("defaultTimeSigDen", 4).let { if (it == 8) 8 else 4 },
+                clickVolume = obj.optDouble("clickVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
+                clickRouting = obj.optInt("clickRouting", 2),
+                vsVolume = obj.optDouble("vsVolume", 0.85).toFloat().coerceIn(0f, 1.3f),
+                vsRouting = obj.optInt("vsRouting", 2),
+                syncLinkEnabled = obj.optBoolean("syncLinkEnabled", true),
+                countInEnabled = obj.optBoolean("countInEnabled", false),
+                songs = sanitizedSongs,
+                vsLibrary = vsList
             )
         }
     }
 }
 
-object StageRepository {
-    private const val PREFS_NAME = "stagereaper_console_v2"
-    private const val KEY_BANDS = "bands_json"
-    private const val KEY_SELECTED_BAND = "selected_band_id"
-    private const val KEY_PRO_MODE = "is_pro_mode"
-    private const val KEY_REC_FORMAT = "rec_format_mode"
-
-    fun defaultBands(): List<BandProfile> = listOf(
-        BandProfile(
-            id = "band_pieta_noir",
-            name = "Pietà Noir",
-            styleTag = "Heavy Metal / Autoral",
-            songs = listOf(
-                SongItem(
-                    title = "Torre de Paineira",
-                    artist = "Pietà Noir",
-                    musicalKey = "Dm",
-                    bpm = 112f,
-                    beatsPerBar = 4,
-                    drumCues = "Intro atmosférica • Entra virada caixa/surdo no 0:32 • Bumbo dobrado no refrão",
-                    lyricsAndChords = "[00:00 Intro]\nDm        Bb        Gm        A7\n(Teclado + Violão aço — preparar baquetas)\n\n[00:32 Verso 1]\nDm                 Bb\nSob a sombra antiga onde o vento cala\nGm                 A7\nAs raízes guardam o que o tempo fala\n\n[01:10 Refrão]\nDm        Bb        F         C\nErguida no vale, firme contra o céu\nGm        Dm        A7        Dm\nA torre de paineira rasga o próprio véu"
-                ),
-                SongItem(
-                    title = "Ecos do Vale",
-                    artist = "Pietà Noir",
-                    musicalKey = "Em",
-                    bpm = 136f,
-                    beatsPerBar = 4,
-                    drumCues = "Intro Hammond + Coral • Virada seca para riff rápido • Convenção no fim do solo",
-                    lyricsAndChords = "[00:00 Intro]\nEm        C        D        Em\n(Órgão Hammond + Coral etéreo)\n\n[00:28 Verso 1]\nEm                  C\nDas montanhas descem vozes sem nome\nD                   Bm\nO aço ressoa quando a noite some\n\n[01:05 Refrão]\nEm        C         G         D\nSão os ecos do vale chamando outra vez\nC         Am        B7        Em\nNa batida do ferro ninguém volta atrás"
-                )
-            )
-        ),
-        BandProfile(
-            id = "band_lunna_rock",
-            name = "Lunna Rock",
-            styleTag = "Classic & Hard Rock",
-            songs = listOf(
-                SongItem(
-                    title = "Highway Star",
-                    artist = "Deep Purple",
-                    musicalKey = "Gm",
-                    bpm = 172f,
-                    beatsPerBar = 4,
-                    drumCues = "Condução rápida no chimbal/condução • Atenção na entrada do solo de teclado e guitarra"
-                )
-            )
-        ),
-        BandProfile(
-            id = "band_blackburn",
-            name = "Blackburn",
-            styleTag = "Hard Rock / Heavy",
-            songs = listOf(
-                SongItem(
-                    title = "Holy Diver",
-                    artist = "Dio",
-                    musicalKey = "Cm",
-                    bpm = 104f,
-                    beatsPerBar = 4,
-                    drumCues = "Intro longa de sintetizador • Virada pesada de entrada na caixa"
-                )
-            )
-        ),
-        BandProfile(
-            id = "band_trinca_rock",
-            name = "Trinca do Rock",
-            styleTag = "Rock Nacional & Internacional",
-            songs = listOf(
-                SongItem(
-                    title = "Tempo Perdido",
-                    artist = "Legião Urbana",
-                    musicalKey = "Em",
-                    bpm = 126f,
-                    beatsPerBar = 4,
-                    drumCues = "Entrada na condução • Crescendo antes do último refrão"
-                )
-            )
+data class StageWorkspace(
+    val profile: MusicianProfile = MusicianProfile(),
+    val bands: List<BandProfile> = emptyList(),
+    val activeBandId: String = "",
+    val activeSongId: String? = null,
+    val recordingsMeta: List<RecordingMetadata> = emptyList(),
+    val mixerState: MixerState = MixerState()
+) {
+    fun linkVsTrackManually(bandId: String, songId: String, vsTrackId: String?): StageWorkspace {
+        return copy(
+            bands = bands.map { band ->
+                if (band.id == bandId) band.linkVsTrackManually(songId, vsTrackId) else band
+            }
         )
-    )
+    }
 
-    fun loadBands(context: Context): List<BandProfile> {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_BANDS, null) ?: return defaultBands()
-        return try {
-            val arr = JSONArray(raw)
-            val list = mutableListOf<BandProfile>()
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { list.add(BandProfile.fromJson(it)) }
+    fun toJsonString(): String = JSONObject().apply {
+        put("version", 12)
+        put("profile", profile.toJson())
+        put("mixerState", mixerState.toJson())
+        val bArr = JSONArray()
+        bands.forEach { bArr.put(it.toJson()) }
+        put("bands", bArr)
+        put("activeBandId", activeBandId)
+        if (activeSongId != null) put("activeSongId", activeSongId)
+
+        val rArr = JSONArray()
+        recordingsMeta.forEach { rArr.put(it.toJson()) }
+        put("recordingsMeta", rArr)
+    }.toString(2)
+
+    /**
+     * Re-vincula automaticamente apenas os caminhos físicos de arquivos VS que mudaram
+     * após reinstalação/backup, preservando os vínculos manuais existentes sem criar novos.
+     */
+    fun relinkMissingFiles(context: Context): StageWorkspace {
+        val candidateDirs = buildList {
+            add(File(context.filesDir, "vs_cache"))
+            context.getExternalFilesDir(null)?.let { add(it) }
+            add(context.filesDir)
+            @Suppress("DEPRECATION")
+            val pubRoot = Environment.getExternalStorageDirectory()
+            if (pubRoot != null && pubRoot.exists()) {
+                add(File(pubRoot, "Music"))
+                add(File(pubRoot, "Download"))
+                add(File(pubRoot, "Documents"))
+                add(File(pubRoot, "StageReaper"))
             }
-            if (list.isEmpty()) defaultBands() else list
-        } catch (_: Exception) {
-            defaultBands()
-        }
-    }
+        }.filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
 
-    fun saveBands(context: Context, bands: List<BandProfile>) {
-        val arr = JSONArray().apply { bands.forEach { put(it.toJson()) } }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_BANDS, arr.toString())
-            .apply()
-    }
-
-    fun getSelectedBandId(context: Context): String =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_SELECTED_BAND, "band_pieta_noir") ?: "band_pieta_noir"
-
-    fun setSelectedBandId(context: Context, id: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SELECTED_BAND, id)
-            .apply()
-    }
-
-    fun isProMode(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PRO_MODE, false)
-
-    fun setProMode(context: Context, pro: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_PRO_MODE, pro)
-            .apply()
-    }
-
-    fun getRecFormatMode(context: Context): Int =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt(KEY_REC_FORMAT, RecFormatMode.STANDARD_16_STEREO.code)
-
-    fun setRecFormatMode(context: Context, mode: Int) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putInt(KEY_REC_FORMAT, mode)
-            .apply()
-    }
-
-    fun exportFullBackupJson(bands: List<BandProfile>, selectedBandId: String): String {
-        return JSONObject().apply {
-            put("app", "StageReaper")
-            put("version", 2)
-            put("selectedBandId", selectedBandId)
-            put("bands", JSONArray().apply { bands.forEach { put(it.toJson()) } })
-        }.toString(2)
-    }
-
-    fun importFullBackupJson(rawJson: String): Pair<List<BandProfile>, String?>? {
-        return try {
-            val root = JSONObject(rawJson)
-            val arr = root.optJSONArray("bands") ?: return null
-            val list = mutableListOf<BandProfile>()
-            for (i in 0 until arr.length()) {
-                arr.optJSONObject(i)?.let { list.add(BandProfile.fromJson(it)) }
+        val supportedExts = setOf("pcm", "wav", "mp3", "m4a", "ogg", "flac")
+        val indexedFiles = mutableListOf<File>()
+        candidateDirs.forEach { dir ->
+            runCatching {
+                dir.walkTopDown().maxDepth(3).forEach { f ->
+                    if (f.isFile && f.extension.lowercase() in supportedExts) {
+                        indexedFiles.add(f)
+                    }
+                }
             }
-            if (list.isEmpty()) null
-            else Pair(list, root.optString("selectedBandId").takeIf { it.isNotBlank() })
-        } catch (_: Exception) {
-            null
         }
+
+        val updatedBands = bands.map { band ->
+            val updatedVs = band.vsLibrary.map { vs ->
+                val currentFile = File(vs.filePath)
+                if (vs.filePath.isNotBlank() && currentFile.exists() && currentFile.canRead()) {
+                    vs
+                } else {
+                    val targetName = vs.originalFileName.ifBlank { currentFile.name }
+                    val cleanTitle = vs.title.trim().lowercase()
+                    val matched = indexedFiles.firstOrNull { f ->
+                        (targetName.isNotBlank() && f.name.equals(targetName, ignoreCase = true)) ||
+                            (cleanTitle.isNotBlank() && f.nameWithoutExtension.equals(cleanTitle, ignoreCase = true)) ||
+                            f.name.equals("${vs.id}.pcm", ignoreCase = true)
+                    } ?: StageStudioExtensions.findBestStrictMatch(
+                        queryTitle = vs.title,
+                        candidates = indexedFiles,
+                        titleSelector = { it.nameWithoutExtension },
+                        minSimilarity = 0.85f
+                    )
+
+                    if (matched != null) {
+                        vs.copy(filePath = matched.absolutePath, originalFileName = matched.name)
+                    } else {
+                        vs
+                    }
+                }
+            }
+            band.copy(vsLibrary = updatedVs).sanitizeManualVsLinks()
+        }
+
+        return copy(bands = updatedBands)
+    }
+
+    companion object {
+        fun fromJsonString(raw: String?): StageWorkspace {
+            if (raw.isNullOrBlank()) return createEmpty()
+            return try {
+                val obj = JSONObject(raw)
+                val profile = MusicianProfile.fromJson(obj.optJSONObject("profile"))
+                val mixerState = MixerState.fromJson(obj.optJSONObject("mixerState"))
+                val bandsList = mutableListOf<BandProfile>()
+                val bArr = obj.optJSONArray("bands")
+                if (bArr != null) {
+                    for (i in 0 until bArr.length()) {
+                        bArr.optJSONObject(i)?.let { bandsList.add(BandProfile.fromJson(it)) }
+                    }
+                }
+
+                val validActiveId = if (bandsList.isEmpty()) {
+                    ""
+                } else {
+                    obj.optString("activeBandId", bandsList.first().id)
+                        .takeIf { id -> bandsList.any { it.id == id } } ?: bandsList.first().id
+                }
+
+                val rArr = obj.optJSONArray("recordingsMeta")
+                val rList = mutableListOf<RecordingMetadata>()
+                if (rArr != null) {
+                    for (i in 0 until rArr.length()) {
+                        rArr.optJSONObject(i)?.let { rList.add(RecordingMetadata.fromJson(it)) }
+                    }
+                }
+
+                StageWorkspace(
+                    profile = profile,
+                    bands = bandsList,
+                    activeBandId = validActiveId,
+                    activeSongId = obj.optString("activeSongId", "").ifBlank { null },
+                    recordingsMeta = rList,
+                    mixerState = mixerState
+                )
+            } catch (_: Exception) {
+                createEmpty()
+            }
+        }
+
+        fun createEmpty(): StageWorkspace = StageWorkspace()
     }
 }

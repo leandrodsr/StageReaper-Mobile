@@ -1,244 +1,461 @@
-#ifndef STAGEREAPER_AUDIO_ENGINE_H
-#define STAGEREAPER_AUDIO_ENGINE_H
+#pragma once
 
-#include <oboe/Oboe.h>
 #include <atomic>
-#include <vector>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <condition_variable>
 #include <string>
 #include <thread>
-#include <mutex>
-#include <cmath>
-#include <cstdint>
-#include <cstdio>
+#include <vector>
+#include <oboe/Oboe.h>
+#include "SmartBeatFlywheel.hpp"
 
-struct BiquadFilter {
-    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
-    float z1 = 0.0f, z2 = 0.0f;
-
-    void reset() { z1 = 0.0f; z2 = 0.0f; }
-
-    inline float process(float in) {
-        float out = in * b0 + z1;
-        z1 = in * b1 + z2 - a1 * out;
-        z2 = in * b2 - a2 * out;
-        return out;
-    }
-
-    void setHighPass(float sampleRate, float freq, float q = 0.707f) {
-        if (freq <= 20.0f || sampleRate <= 0.0f) {
-            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f; a1 = 0.0f; a2 = 0.0f;
-            return;
-        }
-        float w0 = 2.0f * static_cast<float>(M_PI) * freq / sampleRate;
-        float cosW0 = std::cos(w0);
-        float alpha = std::sin(w0) / (2.0f * q);
-        float a0 = 1.0f + alpha;
-        b0 = ((1.0f + cosW0) * 0.5f) / a0;
-        b1 = -(1.0f + cosW0) / a0;
-        b2 = ((1.0f + cosW0) * 0.5f) / a0;
-        a1 = (-2.0f * cosW0) / a0;
-        a2 = (1.0f - alpha) / a0;
-    }
-
-    void setPeakingEQ(float sampleRate, float freq, float q, float gainDb) {
-        if (std::abs(gainDb) < 0.05f || sampleRate <= 0.0f) {
-            b0 = 1.0f; b1 = 0.0f; b2 = 0.0f; a1 = 0.0f; a2 = 0.0f;
-            return;
-        }
-        float A = std::pow(10.0f, gainDb / 40.0f);
-        float w0 = 2.0f * static_cast<float>(M_PI) * freq / sampleRate;
-        float cosW0 = std::cos(w0);
-        float alpha = std::sin(w0) / (2.0f * q);
-        float a0 = 1.0f + alpha / A;
-        b0 = (1.0f + alpha * A) / a0;
-        b1 = (-2.0f * cosW0) / a0;
-        b2 = (1.0f - alpha * A) / a0;
-        a1 = (-2.0f * cosW0) / a0;
-        a2 = (1.0f - alpha / A) / a0;
-    }
-};
-
-class AudioEngine : public oboe::AudioStreamDataCallback, public oboe::AudioStreamErrorCallback {
+class AudioEngine : public oboe::AudioStreamDataCallback,
+                    public oboe::AudioStreamErrorCallback {
 public:
+    static constexpr int ROUTE_MUTE = 0;
+    static constexpr int ROUTE_L = 1;
+    static constexpr int ROUTE_R = 2;
+    static constexpr int ROUTE_LR = 3;
+
+    // Fontes do Auto-Sync do Metrônomo. AUTO nunca escolhe o microfone automaticamente.
+    static constexpr int SYNC_SRC_AUTO = 0;   // Fonte automática restrita ao VS importado
+    static constexpr int SYNC_SRC_VS = 1;     // Exclusivamente o VS importado
+    static constexpr int SYNC_SRC_INPUT = 2;  // Entrada ao vivo, somente por escolha explícita
+
+    // Foco de frequência do detector
+    static constexpr int SYNC_BAND_FULL = 0;  // Full Mix (Graves + Médios + Agudos)
+    static constexpr int SYNC_BAND_LOW = 1;   // Graves (40-150 Hz - Bumbo / Baixo)
+    static constexpr int SYNC_BAND_MID = 2;   // Médios (250 Hz - 1.5 kHz - Caixa / Base)
+    static constexpr int SYNC_BAND_HIGH = 3;  // Agudos (3-8 kHz - Pratos / Ataque)
+
+    // Modo de trava do mapa do VS
+    static constexpr int MAP_MODE_LOCKED_GRID = 0;   // Padrão: pulso estável sample-accurate
+    static constexpr int MAP_MODE_VARIABLE_MAP = 1;  // Mapa variável ancorado (rubato / mudanças)
+
+    // Sensação de pulso para compasso composto 6/8
+    static constexpr int SIX_EIGHT_TWO_DOTTED = 1;   // 2 pulsos de semínima pontuada (1 - 2)
+    static constexpr int SIX_EIGHT_SIX_EIGHTHS = 2;  // 6 colcheias (1 - 2 - 3 - 4 - 5 - 6)
+
     AudioEngine();
     ~AudioEngine() override;
 
-    bool startEngine(int inDeviceId, bool inEnabled, int outDeviceId, bool outEnabled, bool isOutputUsb);
+    bool startEngine(bool enableInput, bool enableOutput);
     void stopEngine();
-    bool isRunning() const { return mEngineRunning.load(); }
+    void restartOnDeviceChange();
 
-    // Channel Strip Modular (Tudo com Bypass independente)
-    void setInputTrimDb(float db); // <= -59.5f entra em Mudo absoluto (-inf)
-    void setPhaseInvert(bool invert);
-    void setMonitorInputMute(bool mute);
-    void setNoiseGate(bool enabled, float thresholdDb, float releaseMs);
-    void setHpf(bool enabled, float freqHz);
-    void setEqEnabled(bool enabled);
-    void setEqBand(int bandIndex, float freq, float q, float gainDb);
-    void setCompressor(bool enabled, float thresholdDb, float ratio, float makeupDb);
-    void setOutputLimiter(bool enabled, float ceilingDb);
+    void setInputEnabled(bool enabled);
+    void setOutputEnabled(bool enabled);
+    bool isInputEnabled() const { return mInputEnabled.load(); }
+    bool isOutputEnabled() const { return mOutputEnabled.load(); }
+    bool isOutputStreamActive() const;
+    bool isInputStreamActive() const;
 
-    // Roteamento, Metrônomo & Relógio Mestre
-    void setClickRoute(int route); // 0=Mudo, 1=Só L, 2=Só R, 3=L+R
-    void setVsRoute(int route);    // 0=Mudo, 1=Só L, 2=Só R, 3=L+R
-    void setMetronome(bool active, float bpm, int beatsPerBar, int subdivision, bool accentFirst, float volume);
-    void resetClickPhase();
-    void nudgeClickPhaseMs(float deltaMs);
-    void setTestTone(int mode); // 0=Off, 1=Test L, 2=Test R
+    // Metrônomo e Auto-Sync Multi-Banda Estabilizado
+    void setMetronomePlaying(bool playing);
+    void setBpm(float bpm);
+    void setManualBpm(float bpm);
+    void setAutoSyncBpmEnabled(bool enabled);
+    bool isAutoSyncBpmEnabled() const { return mAutoSyncBpmEnabled.load(); }
+    void setAutoSyncSource(int sourceMode);
+    int getAutoSyncSource() const { return mAutoSyncSource.load(); }
+    void setAutoSyncBandMode(int bandMode);
+    int getAutoSyncBandMode() const { return mAutoSyncBandMode.load(); }
+    void setAutoSyncSensitivity(float sensitivity);
+    float getAutoSyncSensitivity() const { return mAutoSyncSensitivity.load(); }
+    float getAutoSyncConfidence() const { return mAutoSyncConfidence.load(); }
+    float getBpm() const { return mBpm.load(); }
+    float getDetectedBpm() const { return mDetectedBpm.load(); }
+    int getDetectedSubdivision() const { return mDetectedSubdivision.load(); }
+    int getDetectedTimeSigNumerator() const { return mDetectedTimeSigNumerator.load(); }
+    int getDetectedTimeSigDenominator() const { return mDetectedTimeSigDenominator.load(); }
+    int getCurrentBarNumber() const { return mCurrentBarNumber.load(); }
+    bool hasBeatMapMeterChanges() const { return mMapHasMeterChanges.load(); }
+    bool hasBeatMapSubdivisionChanges() const { return mMapHasSubdivisionChanges.load(); }
+    bool isBeatMapConfidenceHigh() const { return mMapRhythmicConfidenceHigh.load(); }
+    float getBeatMapRegularityScore() const { return mMapRegularityScore.load(); }
+    int getBeatMapLockMode() const { return mMapLockMode.load(); }
+    int getSixEightFeelMode() const { return mSixEightFeelMode.load(); }
+    bool isDetectedTernaryGroup() const { return mDetectedTernaryGroup.load(); }
+    int getDetectedBeatCounter() const { return mDetectedBeatCounter.load(); }
+    void resetBeatDetector();
 
-    // Player de VS Nativo C++ (Com reamostragem exata e Count-In por amostra)
-    void loadVsTrack(const int16_t* interleavedStereo, int numFrames, int sourceSampleRate);
+    // Edição cirúrgica estilo REAPER simplificado (Tempo 1, ÷2 / ×2, Modo Travado/Variável, 6/8)
+    void setBeatMapLockMode(int lockMode);
+    void setSixEightFeelMode(int feelMode);
+    void setBeatMapDownbeatAtCurrentPos();
+    void shiftBeatMapPhaseMs(float deltaMs);
+    void scaleBeatMapTempo(float factor);
+    void reanalyzeCurrentVs(bool forceVariableMap);
+
+    void startCountIn(int bars, bool startVsAfter, bool keepClickAfter);
+    bool isCountingIn() const { return mCountInBeatsRemaining.load() > 0; }
+    int getCountInBeatsRemaining() const { return mCountInBeatsRemaining.load(); }
+
+    void setTimeSignature(int numerator, int denominator);
+    void setManualTimeSignature(int numerator, int denominator);
+    int getTimeSigNumerator() const { return mTimeSigNumerator.load(); }
+    int getTimeSigDenominator() const { return mTimeSigDenominator.load(); }
+    void setSubdivision(int subdivision);
+    void setManualSubdivision(int subdivision);
+    // Semínima padrão (1x): carga/troca de VS e reset do metrônomo voltam para 1x sem escolha manual
+    void resetSubdivisionToQuarter();
+    int getSubdivision() const { return mSubdivision.load(); }
+    void clearManualRhythmOverrides();
+    void setAccentFirstBeat(bool enabled);
+    void setClickVolume(float volume);
+    void setClickRouting(int mode);
+    int getCurrentBeat() const { return mCurrentBeat.load(); }
+    bool isMetronomePlaying() const { return mMetronomePlaying.load(); }
+    bool isAccentFirstBeat() const { return mAccentFirstBeat.load(); }
+
+    // Backing Track / VS (PCM 16-bit interleaved) e Cache .beatmap.json
+    void loadVsTrack(const int16_t* interleavedData, int numFrames, int channels);
     void unloadVsTrack();
-    void setVsPlayback(bool playing);
-    void startVsWithCountIn(); // 1 compasso fechado no Click e dispara VS na amostra 0
-    void seekVsSeconds(float seconds);
+    void setVsPlaying(bool playing);
+    void seekVs(float positionSec);
     void setVsVolume(float volume);
-    void setVsSpeed(float speed);
+    void setVsRouting(int mode);
+    void setVsPlaybackRate(float rate);
     void setVsLoop(bool enabled, float startSec, float endSec);
-    void setVsBeatSync(bool enabled);
     float getVsPositionSec() const;
     float getVsDurationSec() const;
-    bool isVsPlaying() const;
-    bool isCountInActive() const { return mCountInBeatsRemaining.load() > 0; }
+    bool isVsPlaying() const { return mVsPlaying.load(); }
+    // Há PCM de VS carregado no motor (independe de o beatmap já estar pronto).
+    bool hasVsTrack() const { return mVsTotalFrames.load(std::memory_order_acquire) > 0; }
+    // Mapa publicado e utilizável (mesmo critério de exportVsBeatMapJson: pelo menos 4 batidas).
+    bool isVsBeatMapReady() const {
+        const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire);
+        return map != nullptr && map->beatFrames.size() >= 4;
+    }
+    bool isVsBeatMapAnalysisBusy() const;
+    // Ponto Zero (Tempo 1) do mapa publicado em samples a 48 kHz; -1 quando o mapa não está pronto.
+    int64_t getVsBeatMapFirstBeatSample() const {
+        const BeatMap* map = mActiveBeatMap.load(std::memory_order_acquire);
+        if (map == nullptr || map->beatFrames.size() < 4) return -1;
+        return map->firstBeatSample < 0 ? 0 : map->firstBeatSample;
+    }
+    std::string exportVsBeatMapJson() const;
+    bool importVsBeatMapJson(const std::string& jsonStr);
 
-    // Afinador Cromático (0=Off, 1=Cordas, 2=Bateria Hz)
-    void setTunerMode(int mode);
-    float getDetectedPitchHz() const;
+    // Master, Monitoração Direta e DSP da Entrada
+    void setMasterVolume(float volume);
+    void setInputMonitorEnabled(bool enabled);
+    bool isInputMonitorEnabled() const { return mInputMonitorEnabled.load(); }
+    void setInputMonitorVolume(float volume);
+    float getInputMonitorVolume() const { return mInputMonitorVolume.load(); }
+    void setInputGainDb(float gainDb);
+    void setEqBandsDb(float lowDb, float midDb, float highDb);
+    void setDynamics(bool hpfEnabled, bool gateEnabled, bool compEnabled, bool limiterEnabled);
+    void setGateThresholdDb(float thresholdDb);
+    float getGateThresholdDb() const { return mGateThresholdDb.load(); }
 
-    // Gravador WAV Blindado (formatMode: 0=24bit Estéreo, 1=16bit Estéreo, 2=16bit Mono)
-    bool startRecording(const std::string& directory, const std::string& baseName, int chapterMinutes, int formatMode);
-    void setRecordMatrix(bool recInput, float inVol, bool recVs, float vsVol, bool recClick, float clickVol);
-    void splitNewChapter();
+    // Telemetria e Afinador
+    float getInputLevelDb() const { return mInputLevelDb.load(); }
+    float getCompressorGrDb() const { return mCompressorGrDb.load(); }
+    float getDetectedPitchHz() const { return mDetectedPitchHz.load(); }
+    int getOutputSampleRate() const { return mOutputSampleRate.load(); }
+    int getInputSampleRate() const { return mInputSampleRate.load(); }
+    int getInputChannelCount() const { return mInputChannelCount.load(); }
+
+    // Tom de Referência e Vinheta Rock de Abertura
+    void playReferenceTone(float freqHz, float durationSec);
+    void playStartupRockRiff();
+
+    // Gravação WAV Lock-Free (Matriz 3 Fontes Independentes: Entrada / VS / Click)
+    void startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo);
     void stopRecording();
+    bool isRecording() const { return mIsRecording.load(); }
+    int drainRecordingBuffer(int16_t* outBuffer, int maxSamples);
 
-    // Telemetria em tempo real para a UI
-    float getInputPeakDb() const { return mInputPeakDb.load(); }
-    float getGainReductionDb() const { return mGainReductionDb.load(); }
-    int getCurrentChapter() const { return mChapterIndex.load(); }
-    int getCurrentBeat() const { return mCurrentBeat.load(); }
-    int getDetectedInputChannels() const { return mDetectedInChannels.load(); }
-    int getActiveSampleRate() const { return static_cast<int>(mSampleRate); }
+    // Etapa 4 — Relogio da gravacao (CLOCK_MONOTONIC, mesma base do System.nanoTime() do Kotlin).
+    // Instante em que a amostra 0 da gravacao soou (saida: tocou no DAC) ou foi captada (entrada: chegou
+    // no ADC). -1 enquanto a 1a amostra nao saiu ou o Oboe ainda nao tem timestamp confiavel.
+    int64_t getRecordingStartTimeNanos() const;
+    // Latencias medidas (ms) e a compensacao ida-e-volta aplicada ao VS/Click na gravacao com entrada.
+    float getOutputLatencyMs() const { return mOutLatencyMs.load(std::memory_order_relaxed); }
+    float getInputLatencyMs() const { return mInLatencyMs.load(std::memory_order_relaxed); }
+    float getRecordingRoundTripMs() const { return mRoundTripMs.load(std::memory_order_relaxed); }
+    bool isStreamClockSyncValid() const { return mInToOutValid.load(std::memory_order_relaxed); }
+    // Ajuste fino manual da latencia de interface USB (ms, +-250). Positivo = a entrada chega mais tarde
+    // do que o Android informa (o VS/Click da gravacao e pareado com quadros mais antigos).
+    void setRecordingLatencyTrimMs(float trimMs);
+    float getRecordingLatencyTrimMs() const { return mRecLatencyTrimMs.load(std::memory_order_relaxed); }
+    // Servico (fora do callback): le os timestamps do Oboe e atualiza o pareamento entrada <-> saida.
+    void serviceStreamClocks();
 
-    oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream, void* audioData, int32_t numFrames) override;
-    void onErrorAfterClose(oboe::AudioStream* stream, oboe::Result error) override;
+    // Callbacks Oboe
+    oboe::DataCallbackResult onAudioReady(
+            oboe::AudioStream* audioStream,
+            void* audioData,
+            int32_t numFrames) override;
+
+    void onErrorAfterClose(
+            oboe::AudioStream* audioStream,
+            oboe::Result error) override;
 
 private:
-    std::shared_ptr<oboe::AudioStream> mInputStream;
+    // Mapa imutável depois de publicado. Os frames estão na linha do tempo original do VS (48 kHz).
+    struct BeatMap {
+        float bpm = 0.0f;
+        int64_t firstBeatSample = 0;
+        int suggestedSubdivision = 1;
+        int primaryTimeSigNumerator = 4;
+        int primaryTimeSigDenominator = 4;
+        int lockMode = MAP_MODE_LOCKED_GRID;
+        int compoundSixEightFeel = SIX_EIGHT_SIX_EIGHTHS;
+        float regularityScore = 1.0f;
+        float intervalOutlierRatio = 0.0f;
+        bool isUserVerified = false;
+        bool hasMeterChanges = false;
+        bool hasSubdivisionChanges = false;
+        bool rhythmicConfidenceHigh = true;
+        bool ternaryGroup = false;
+
+        std::vector<double> beatFrames;
+        std::vector<float> localBpms;
+        std::vector<int> barNumbers;
+        std::vector<int> beatInBars;
+        std::vector<int> timeSigNumerators;
+        std::vector<int> timeSigDenominators;
+        std::vector<int> localSubdivisions;
+    };
+
+    struct BiquadState {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1 = 0.0f, z2 = 0.0f;
+        float process(float in) {
+            float out = b0 * in + z1;
+            z1 = b1 * in - a1 * out + z2;
+            z2 = b2 * in - a2 * out;
+            return out;
+        }
+        void reset() { z1 = z2 = 0.0f; }
+    };
+
+    bool openOutputStream();
+    bool openInputStream();
+    void closeOutputStream();
+    void closeInputStream();
+
+    void alignClickToVsPosition(double vsFrame48k);
+    void renderOutputFrames(float* outStereo, int32_t numFrames);
+    void processInputFrames(const int16_t* inData, int32_t numFrames, int32_t channelCount);
+    void updateBiquadCoefficients();
+    void updateDetectorFilters(float sampleRate);
+    void feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource);
+    void beatAnalysisLoop();
+    void analyzeVsBeatMap(const std::vector<int16_t>& pcm, int channels, uint64_t generation, bool forceVariableMap);
+    std::unique_ptr<BeatMap> buildBeatMapFromVsMap(const stagereaper::VsBeatMap& vsMap) const;
+    std::unique_ptr<BeatMap> cloneBeatMap(const BeatMap& src) const;
+    void publishBeatMap(std::unique_ptr<BeatMap> map, bool applyImmediately);
+    void pushRecordSamples(const int16_t* samples, int count);
+    // Barramento VS/Click da gravacao indexado pelo NUMERO DO QUADRO DE SAIDA (nao e mais FIFO):
+    // a entrada le exatamente o quadro que estava soando no fone quando o musico tocou.
+    void writeOutBusFrame(int64_t outFrameIndex, float left, float right);
+    bool readOutBusFrame(double outFramePos, float& outLeft, float& outRight) const;
+    void pushMonitorFrame(float left, float right);
+    bool popMonitorFrame(float& outLeft, float& outRight);
+
+    std::mutex mStreamLock;
     std::shared_ptr<oboe::AudioStream> mOutputStream;
+    std::shared_ptr<oboe::AudioStream> mInputStream;
 
-    std::atomic<bool> mEngineRunning{false};
-    float mSampleRate = 48000.0f;
-    bool mInputEnabled = true;
-    bool mOutputEnabled = true;
-    std::atomic<int> mDetectedInChannels{1};
+    std::atomic<bool> mOutputRunning{false};   // stream de saida iniciado (lido pelo callback/UI)
+    std::atomic<bool> mInputRunning{false};    // stream de entrada iniciado
+    std::atomic<bool> mInputEnabled{false};
+    std::atomic<bool> mOutputEnabled{true};
+    std::atomic<int> mOutputSampleRate{48000};
+    std::atomic<int> mInputSampleRate{48000};
+    std::atomic<int> mInputChannelCount{2};
 
-    // Ring Buffer Lock-Free Estéreo (Dual-Mono automático se entrada for Mono)
-    static constexpr int kRingSize = 16384;
-    float mInputRingL[kRingSize] = {0.0f};
-    float mInputRingR[kRingSize] = {0.0f};
-    std::atomic<int> mRingWrite{0};
-    std::atomic<int> mRingRead{0};
+    // Metrônomo e Telemetria Rítmica Dinâmica
+    std::atomic<bool> mMetronomePlaying{false};
+    std::atomic<bool> mAutoSyncBpmEnabled{false};
+    std::atomic<int> mAutoSyncSource{SYNC_SRC_VS};
+    std::atomic<int> mAutoSyncBandMode{SYNC_BAND_FULL};
+    std::atomic<float> mAutoSyncSensitivity{0.55f};
+    std::atomic<float> mAutoSyncConfidence{0.0f};
+    std::atomic<float> mBpm{120.0f};
+    std::atomic<float> mDetectedBpm{0.0f};
+    std::atomic<int> mDetectedSubdivision{1};
+    std::atomic<int> mDetectedTimeSigNumerator{4};
+    std::atomic<int> mDetectedTimeSigDenominator{4};
+    std::atomic<int> mCurrentBarNumber{1};
+    std::atomic<bool> mMapHasMeterChanges{false};
+    std::atomic<bool> mMapHasSubdivisionChanges{false};
+    std::atomic<bool> mMapRhythmicConfidenceHigh{true};
+    std::atomic<float> mMapRegularityScore{1.0f};
+    std::atomic<int> mMapLockMode{MAP_MODE_LOCKED_GRID};
+    std::atomic<int> mSixEightFeelMode{SIX_EIGHT_SIX_EIGHTHS};  // 6/8 contado em colcheias (padrao do app)
+    std::atomic<bool> mDetectedTernaryGroup{false};
+    std::atomic<int> mDetectedBeatCounter{0};
+    std::atomic<int> mTimeSigNumerator{4};
+    std::atomic<int> mTimeSigDenominator{4};
+    // Valor inicial absoluto do clique: semínima (1x). Só a UI troca (setSubdivision / setManualSubdivision).
+    static constexpr int kDefaultSubdivision = 1;
+    std::atomic<int> mSubdivision{kDefaultSubdivision}; // 1=Semínima, 2=Colcheia, 3=Tercina, 4=Semicolcheia
+    std::atomic<bool> mUserTimeSigOverride{false};
+    std::atomic<bool> mUserSubdivOverride{false};
+    std::atomic<bool> mAccentFirstBeat{true};
+    std::atomic<float> mClickVolume{0.85f};
+    std::atomic<int> mClickRouting{ROUTE_LR};
+    std::atomic<int> mCurrentBeat{0};
+    std::atomic<int> mCountInBeatsRemaining{0};
+    std::atomic<bool> mStartVsAfterCountIn{false};
+    std::atomic<bool> mKeepClickAfterCountIn{true};
+    std::atomic<double> mCountInPrerollTargetFrame{0.0};
+    std::atomic<bool> mCountInPrerollActive{false};
 
-    // Parâmetros DSP Atômicos
-    std::atomic<float> mInputTrimGain{1.0f}; // 0.0f = Mudo (-inf)
-    std::atomic<bool> mPhaseInvert{false};
-    std::atomic<bool> mMonitorInputMute{true};
+    // Acumulador contínuo em amostras de saída para manter pulso estável sem engasgos/lags
+    double mClickSampleCounter = 0.0;
+    int mClickSubCounter = 0;
+    int mClickBeepRemaining = 0;
+    int mClickBeepTotal = 1;
+    float mClickPhase = 0.0f;
+    float mClickFreq = 1000.0f;
 
+    // Motor Híbrido SmartBeatFlywheel (Volante de Inércia + Viterbi + Janela Gaussiana)
+    stagereaper::SmartBeatFlywheel mFlywheel;
+    std::atomic<int64_t> mPendingPhaseNudgeSamples{0};
+
+    // Detector Multi-Banda de Transientes + Motor Melódico Paralelo
+    BiquadState mDetLowBpf;
+    BiquadState mDetMidBpf;
+    BiquadState mDetHighBpf;
+    BiquadState mDetMelodicBpf;
+    float mDetFilterSampleRate = 0.0f;
+    double mDetClockSec = 0.0;
+    int mDetHopCounter = 0;
+    float mDetLowSqAccum = 0.0f;
+    float mDetMidSqAccum = 0.0f;
+    float mDetHighSqAccum = 0.0f;
+    float mDetMelodicSqAccum = 0.0f;
+    float mDetLowPrevLog = 0.0f;
+    float mDetMidPrevLog = 0.0f;
+    float mDetHighPrevLog = 0.0f;
+    float mDetLowMean = 0.0f;
+    float mDetMidMean = 0.0f;
+    float mDetHighMean = 0.0f;
+    float mDetMelodicPrevLog = 0.0f;
+    float mDetMelodicMean = 0.0f;
+    float mDetPrevFlux = 0.0f;
+    float mDetFluxThreshold = 0.02f;
+    double mDetLastOnsetSec = -10.0;
+
+    // Análise offline do VS: o worker nunca executa dentro do callback de áudio.
+    mutable std::mutex mBeatAnalysisMutex;
+    std::condition_variable mBeatAnalysisCv;
+    std::thread mBeatAnalysisThread;
+    bool mStopBeatAnalysis = false;
+    bool mBeatAnalysisPending = false;
+    bool mBeatAnalysisInProgress = false;
+    bool mBeatAnalysisForceVariable = false;
+    std::shared_ptr<const std::vector<int16_t>> mBeatAnalysisPcm;
+    int mBeatAnalysisChannels = 2;
+    uint64_t mBeatAnalysisGeneration = 0;
+    std::vector<std::unique_ptr<BeatMap>> mBeatMapVersions;
+    std::atomic<const BeatMap*> mActiveBeatMap{nullptr};
+    std::atomic<int> mNextBeatMapIndex{0};
+
+    // Backing Track / VS
+    std::mutex mVsLock;
+    std::shared_ptr<const std::vector<int16_t>> mVsBuffer;
+    int mVsChannels = 2;
+    std::atomic<int> mVsTotalFrames{0};
+    std::atomic<bool> mVsPlaying{false};
+    std::atomic<double> mVsPlayheadFrame{0.0};
+    std::atomic<float> mVsVolume{0.85f};
+    std::atomic<int> mVsRouting{ROUTE_LR};
+    std::atomic<float> mVsPlaybackRate{1.0f};
+    std::atomic<bool> mVsLoopEnabled{false};
+    std::atomic<float> mVsLoopStartSec{0.0f};
+    std::atomic<float> mVsLoopEndSec{0.0f};
+
+    // Tom de Referência do Afinador & Vinheta Rock
+    std::atomic<int> mRefToneSamplesRemaining{0};
+    std::atomic<float> mRefToneFreq{440.0f};
+    float mRefTonePhase = 0.0f;
+
+    std::atomic<int> mStartupRiffSamplesRemaining{0};
+    int mStartupRiffTotalSamples = 1;
+    float mRiffPhase1 = 0.0f;
+    float mRiffPhase2 = 0.0f;
+    float mRiffPhase3 = 0.0f;
+    float mRiffKickPhase = 0.0f;
+
+    // Master, Monitoração Direta & DSP Entrada
+    std::atomic<float> mMasterVolume{1.0f};
+    std::atomic<bool> mInputMonitorEnabled{false};
+    std::atomic<float> mInputMonitorVolume{0.80f};
+    std::atomic<float> mInputGainLinear{1.0f};
+    std::atomic<float> mEqLowDb{0.0f};
+    std::atomic<float> mEqMidDb{0.0f};
+    std::atomic<float> mEqHighDb{0.0f};
+    std::atomic<bool> mEqDirty{true};
+    std::atomic<bool> mHpfEnabled{false};
     std::atomic<bool> mGateEnabled{false};
-    std::atomic<float> mGateThreshold{0.001f};
-    std::atomic<float> mGateReleaseCoeff{0.9995f};
-    float mGateEnv = 0.0f;
-
-    std::atomic<bool> mHpfEnabled{true};
-    BiquadFilter mHpfFilterL;
-    BiquadFilter mHpfFilterR;
-
-    std::atomic<bool> mEqEnabled{false};
-    BiquadFilter mEqBandsL[5];
-    BiquadFilter mEqBandsR[5];
-
+    std::atomic<float> mGateThresholdDb{-50.0f};
     std::atomic<bool> mCompEnabled{false};
-    std::atomic<float> mCompThresholdDb{-12.0f};
-    std::atomic<float> mCompRatio{3.0f};
-    std::atomic<float> mCompMakeupGain{1.0f};
+    std::atomic<bool> mLimiterEnabled{true};
+
+    BiquadState mHpfFilter[2];
+    BiquadState mLowShelf[2];
+    BiquadState mMidPeak[2];
+    BiquadState mHighShelf[2];
     float mCompEnv = 0.0f;
 
-    std::atomic<bool> mLimiterEnabled{true};
-    std::atomic<float> mLimiterCeiling{0.89125f}; // -1.0 dBFS
-
-    // Relógio Mestre, Roteamento & Metrônomo
-    std::atomic<int> mClickRoute{1};
-    std::atomic<int> mVsRoute{2};
-    std::atomic<bool> mMetroActive{false};
-    std::atomic<float> mMetroBpm{120.0f};
-    std::atomic<int> mMetroBeats{4};
-    std::atomic<int> mMetroSubdiv{1};
-    std::atomic<bool> mMetroAccent{true};
-    std::atomic<float> mMetroVolume{0.8f};
-    std::atomic<int> mTestToneMode{0};
-    std::atomic<int> mCurrentBeat{0};
-    std::atomic<bool> mResetClickRequested{false};
-    std::atomic<int> mNudgeSamples{0};
-    std::atomic<int> mCountInBeatsRemaining{0};
-
-    double mSampleCounter = 0.0;
-    int mClickBeepRemaining = 0;
-    float mClickBeepFreq = 1000.0f;
-    float mClickPhase = 0.0f;
-    float mTestTonePhase = 0.0f;
-
-    // VS Track Engine
-    mutable std::mutex mVsMutex;
-    std::vector<float> mVsBufferL;
-    std::vector<float> mVsBufferR;
-    double mVsSourceRateRatio = 1.0; // Compensa 44.1kHz -> 48kHz automaticamente
-    double mVsPlayhead = 0.0;
-    std::atomic<bool> mVsPlaying{false};
-    std::atomic<float> mVsVolume{0.85f};
-    std::atomic<float> mVsSpeed{1.0f};
-    std::atomic<bool> mVsLoopEnabled{false};
-    std::atomic<double> mVsLoopStartFrame{0.0};
-    std::atomic<double> mVsLoopEndFrame{0.0};
-    std::atomic<bool> mVsBeatSync{false};
-
-    // Afinador
-    std::atomic<int> mTunerMode{0};
+    // Telemetria e Afinador
+    std::atomic<float> mInputLevelDb{-96.0f};
+    std::atomic<float> mCompressorGrDb{0.0f};
     std::atomic<float> mDetectedPitchHz{0.0f};
-    static constexpr int kTunerBufferSize = 2048;
-    float mTunerRing[kTunerBufferSize] = {0.0f};
-    int mTunerWriteIdx = 0;
-    int mTunerDecimateCounter = 0;
-    void analyzePitch();
+    std::vector<float> mPitchWindow;
+    size_t mPitchWritePos = 0;
 
-    // Gravador WAV Blindado + Matriz com Volumes Individuais
+    // Gravação Lock-Free RingBuffer (1M samples)
+    static constexpr size_t kRecordRingSize = 1048576;
+    std::vector<int16_t> mRecordRing;
+    std::atomic<size_t> mRecWriteIdx{0};
+    std::atomic<size_t> mRecReadIdx{0};
     std::atomic<bool> mIsRecording{false};
-    std::atomic<bool> mSplitRequested{false};
-    std::atomic<int> mChapterIndex{1};
-    std::atomic<int> mRecFormatMode{1}; // 0=24bit Estéreo, 1=16bit Estéreo, 2=16bit Mono
+    std::atomic<bool> mRecIncludeInput{true};
+    std::atomic<bool> mRecIncludeVs{true};
+    std::atomic<bool> mRecIncludeClick{false};
+    std::atomic<bool> mRecStereo{true};
 
-    std::atomic<bool> mRecordInput{true};
-    std::atomic<float> mRecInputVol{1.0f};
-    std::atomic<bool> mRecordVs{false};
-    std::atomic<float> mRecVsVol{0.70f};
-    std::atomic<bool> mRecordClick{false};
-    std::atomic<float> mRecClickVol{0.35f};
+    // Barramento Lock-Free para mixagem limpa de VS/Click na gravação (65536 frames estéreo ~1.36 s)
+    static constexpr size_t kOutBusRingFrames = 65536;
+    std::vector<float> mOutBusRing;
+    std::atomic<int64_t> mOutBusWrittenEnd{0};   // 1 + ultimo quadro de saida escrito no barramento
 
-    std::string mRecDir;
-    std::string mRecBaseName;
-    uint64_t mMaxFramesPerChapter = 0;
-    uint64_t mFramesInCurrentChapter = 0;
+    // Etapa 4 — contadores de quadros (mesma base de framesWritten/framesRead do Oboe) e relogios
+    std::atomic<int64_t> mOutFrameCounter{0};
+    std::atomic<int64_t> mInFrameCounter{0};
+    std::atomic<int64_t> mRecStartFrame{-1};       // quadro (saida ou entrada) da amostra 0 da gravacao
+    std::atomic<bool> mRecDriverInput{false};      // congelado no startRecording: quem conduz a gravacao
+    std::atomic<double> mInToOutA{0.0};            // quadroSaida = A + B * quadroEntrada (tempo real comum)
+    std::atomic<double> mInToOutB{1.0};
+    std::atomic<bool> mInToOutValid{false};
+    std::atomic<float> mRecLatencyTrimMs{0.0f};
+    std::atomic<float> mOutLatencyMs{-1.0f};
+    std::atomic<float> mInLatencyMs{-1.0f};
+    std::atomic<float> mRoundTripMs{-1.0f};
+    std::atomic<int32_t> mOutLatencyFramesEst{0};  // estimativa sem timestamp (buffer + 1 burst)
+    std::atomic<int32_t> mInLatencyFramesEst{0};
+    double mPairOffsetCur = 0.0;                   // so o callback de entrada: offset atual (com slew)
+    bool mPairOffsetInit = false;
+    struct StreamClockSnapshot {
+        bool outOk = false, inOk = false;
+        int64_t outPos = 0, outNs = 0, inPos = 0, inNs = 0;
+        int outSr = 48000, inSr = 48000;
+    };
+    mutable std::mutex mClockMutex;
+    StreamClockSnapshot mClockSnap;
 
-    static constexpr int kRecBufferFrames = 65536;
-    float mRecRingL[kRecBufferFrames] = {0.0f};
-    float mRecRingR[kRecBufferFrames] = {0.0f};
-    std::atomic<int> mRecWrite{0};
-    std::atomic<int> mRecRead{0};
-    std::thread mWriterThread;
-    void writerLoop();
-    void writeWavHeader(FILE* f, uint32_t dataBytes, int channels, int bitsPerSample);
-
-    std::atomic<float> mInputPeakDb{-96.0f};
-    std::atomic<float> mGainReductionDb{0.0f};
+    // Barramento Lock-Free de Monitoração Direta da Entrada (16384 frames estéreo)
+    static constexpr size_t kMonitorRingFrames = 16384;
+    std::vector<float> mMonitorRing;
+    std::atomic<size_t> mMonWriteIdx{0};
+    std::atomic<size_t> mMonReadIdx{0};
 };
-
-#endif // STAGEREAPER_AUDIO_ENGINE_H

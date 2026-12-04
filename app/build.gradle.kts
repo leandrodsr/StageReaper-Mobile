@@ -11,8 +11,8 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.2"
 
         externalNativeBuild {
             cmake {
@@ -22,9 +22,31 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
-        release {
+        getByName("debug") {
+            val releaseSign = signingConfigs.findByName("release")
+            if (releaseSign?.storeFile != null) {
+                signingConfig = releaseSign
+            }
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            val releaseSign = signingConfigs.findByName("release")
+            if (releaseSign?.storeFile != null) {
+                signingConfig = releaseSign
+            }
         }
     }
 
@@ -40,6 +62,7 @@ android {
     buildFeatures {
         compose = true
         prefab = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -62,6 +85,15 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.media:media:1.7.0")
     implementation("com.google.oboe:oboe:1.8.1")
-}
 
+    // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
+    val cameraxVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-video:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+}
