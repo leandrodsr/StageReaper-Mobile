@@ -34,6 +34,11 @@ int tx_onsets(const float* x, int n, float k, float* out, int maxOut) {
     for (float v : o) { if (c >= maxOut) break; out[c++] = v; }
     return static_cast<int>(o.size());
 }
+int tx_btmel(const float* x, int n, float* out, int maxOut) {
+    int frames = 0; auto m = beatThisMel(std::vector<float>(x, x + n), &frames);
+    std::memcpy(out, m.data(), sizeof(float) * std::min<size_t>(m.size(), static_cast<size_t>(maxOut)));
+    return frames;
+}
 double tx_align(const float* a, int na, const float* b, int nb, double maxLag, double* conf) {
     return alignOffsetSec(std::vector<float>(a, a + na), std::vector<float>(b, b + nb), maxLag, conf);
 }

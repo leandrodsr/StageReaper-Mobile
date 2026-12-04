@@ -1598,18 +1598,27 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
 
-                // Só aplica o ponto zero quando foi confirmado; caso contrário respeita o BPM atual/manual.
-                if (NativeAudioBridge.getVsPositionSec() <= 0.05f && trustedMap != null) {
-                    val seekResult = NativeAudioBridge.seekVsToZeroPoint()
-                    if (!seekResult.isSuccess && keepClickRunning) {
-                        statusToastBanner = "Metrônomo não iniciado: não foi possível posicionar no primeiro tempo do VS (" +
-                            zeroPointSeekFailureMessage(seekResult) + ")."
-                        return@launch
+                // v7.4: o VS SEMPRE toca desde 0 ms (a introdução nunca é cortada). O relógio do mapa já conta as
+                // batidas antes do Tempo 1 (anacruse/intro), então o clique continua alinhado sem pular para o Tempo 1.
+                // O Count-In só é usado quando não come áudio: se houver som antes de onde a contagem faria o VS
+                // começar, toca-se desde 0 ms e o próprio clique da intro faz a contagem.
+                val atStart = NativeAudioBridge.getVsPositionSec() <= 0.05f
+                var useCountIn = countInEnabled
+                if (useCountIn && atStart && trustedMap != null) {
+                    val payload = BeatMapPayload.parse(runCatching { NativeAudioBridge.exportVsBeatMapJson() }.getOrDefault(""))
+                    if (payload != null) {
+                        val barSec = trustedMap.timeSigNumerator * (4.0 / trustedMap.timeSigDenominator) * 60.0 /
+                            trustedMap.bpm.coerceIn(30f, 300f)
+                        val beat0Sec = payload.gridAnchorSample / BeatMapPayload.SAMPLE_RATE_48K.toDouble()
+                        val audibleSec = payload.firstAudibleSec.toDouble().coerceAtLeast(0.0)
+                        if (beat0Sec - barSec - audibleSec > 0.3) {
+                            useCountIn = false
+                            statusToastBanner = "Introdução preservada: o VS toca desde 0:00 e o clique conta a intro até o Tempo 1."
+                        }
                     }
-                    vsPosSec = NativeAudioBridge.getVsPositionSec()
                 }
 
-                if (countInEnabled) {
+                if (useCountIn) {
                     NativeAudioBridge.startCountIn(
                         bars = 1,
                         startVsAfter = true,
@@ -1937,13 +1946,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setBpm(resolvedBpm)
             NativeAudioBridge.setTimeSignature(resolvedNum, resolvedDen)
             NativeAudioBridge.setManualSubdivision(resolvedSub)
-            if (loaded && trustedThreePass != null) {
-                val seekResult = NativeAudioBridge.seekVsToZeroPoint()
-                if (!seekResult.isSuccess) {
-                    statusToastBanner = "Aviso: não foi possível posicionar no primeiro tempo do VS (" +
-                        zeroPointSeekFailureMessage(seekResult) + ")."
-                }
-            }
+            // v7.4: o VS carregado fica em 0 ms (antes ia para o Tempo 1 e a introdução era pulada no Play)
+            if (loaded) NativeAudioBridge.seekVs(0f)
         }
 
         isVsPlaying = false

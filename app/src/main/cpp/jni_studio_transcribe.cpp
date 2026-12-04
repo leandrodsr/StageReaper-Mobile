@@ -96,6 +96,22 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxOnsets(JNIEnv* env, 
     return toJava(env, onsetTimes(x, k));
 }
 
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBeatThisMel(JNIEnv* env, jobject /*thiz*/, jstring path22k) {
+    std::vector<float> x;
+    if (!readF32(toString(env, path22k), x)) return env->NewFloatArray(0);
+    int frames = 0;
+    return toJava(env, beatThisMel(x, &frames));
+}
+
+JNIEXPORT jdoubleArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBeatThisPeaks(JNIEnv* env, jobject /*thiz*/, jfloatArray logits) {
+    const std::vector<double> p = beatThisPeaks(toVector(env, logits));
+    jdoubleArray arr = env->NewDoubleArray(static_cast<jsize>(p.size()));
+    if (arr != nullptr && !p.empty()) env->SetDoubleArrayRegion(arr, 0, static_cast<jsize>(p.size()), p.data());
+    return arr;
+}
+
 JNIEXPORT jintArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxChords(JNIEnv* env, jobject /*thiz*/, jfloatArray note,
                                                                   jint nFrames, jdoubleArray beatSec) {

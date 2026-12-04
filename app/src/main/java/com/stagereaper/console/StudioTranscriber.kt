@@ -81,10 +81,13 @@ object StudioTranscriber {
         val parts: Set<Part>,
         val stems: List<StemInput>,
         val accel: StudioAccel,
-        val reuseSeparatedStems: Boolean
+        val reuseSeparatedStems: Boolean,
+        /** v7.4: usar a grade neural (Beat This!) quando ela encaixar melhor nos ataques do que o .beatmap. */
+        val neuralGrid: Boolean = true
     )
 
-    class Outcome(val score: Score, val barOffset: Int, val cifra: List<String>?, val report: List<String>)
+    /** [gridJson]: grade neural escolhida (salva em `grid.json` do projeto para a sincronia do cursor). */
+    class Outcome(val score: Score, val barOffset: Int, val cifra: List<String>?, val report: List<String>, val gridJson: String?)
 
     /** Notas em segundos da linha do tempo do VS. */
     class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int)
@@ -297,9 +300,8 @@ object StudioTranscriber {
         val started = SystemClock.elapsedRealtime()
         val report = mutableListOf<String>()
         val work = workDir(context, req.songId).apply { mkdirs() }
-        val grid = TxGrid.from(req.beatMapJson)
-        if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
-        val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
+        var grid = TxGrid.from(req.beatMapJson)
+        var gridJson: String? = null
         val vsPcm = req.vsPcmPath?.takeIf { File(it).isFile }
         if (req.source.needsVs) checkNotNull(vsPcm) { "Esta música não tem VS vinculado no Setlist." }
 
@@ -403,6 +405,38 @@ object StudioTranscriber {
             chordPaths = chordPaths.filter { (rms[it] ?: rmsOf(it)) >= 0.12 * loudest }
         }
 
+        // 1c) Grade rítmica: .beatmap do Setlist × grade neural (Beat This!), escolhida pelos ataques reais
+        if (req.neuralGrid && vsPcm != null && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS)) {
+            progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
+            val mid = File(work, "mid.f32")
+            if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
+            val neural = runCatching {
+                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
+                    StudioBeatGrid.detect(s.session, mid.absolutePath)
+                }
+            }.getOrNull()
+            if (neural != null) {
+                val drumsTrack = tracks.firstOrNull { it.part == Part.DRUMS }
+                val onsetPath = drumsTrack?.path ?: mid.absolutePath
+                val raw = StudioTranscribeNative.drums(onsetPath, drumsTrack != null, 1f)
+                val shift = drumsTrack?.shiftSec ?: 0.0
+                val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
+                val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
+                val errNeural = StudioBeatGrid.fitError(onsets, neural.beatSec)
+                val useNeural = neural.stable && (grid.fallback || errNeural < 0.75 * errMap)
+                report.add(String.format(Locale.US,
+                    "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório) → %s",
+                    errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não",
+                    if (useNeural) "grade neural" else ".beatmap"))
+                if (useNeural) {
+                    grid = TxGrid.from(neural.json)
+                    gridJson = neural.json
+                }
+            }
+        }
+        if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
+        val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
+
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
         val needBp = tracks.filter { it.part != Part.DRUMS }.map { it.path }.toMutableSet()
         if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
@@ -473,7 +507,7 @@ object StudioTranscriber {
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
             grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (deslocamento ${built.barOffset})" else "",
             (SystemClock.elapsedRealtime() - started) / 1000.0))
-        Outcome(built.score, built.barOffset, built.cifra, report)
+        Outcome(built.score, built.barOffset, built.cifra, report, gridJson)
     }
 
     private fun stemLabel(name: String): String = when (name) {

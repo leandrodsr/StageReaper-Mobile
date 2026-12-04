@@ -30,7 +30,8 @@ object StudioModelStore {
         val sha256: String,
         /** Ordem das fontes na saída da rede. */
         val sources: List<String>,
-        val description: String
+        val description: String,
+        val tag: String = RELEASE_TAG
     ) {
         FAST(
             label = "Pacote Rápido (4 stems)",
@@ -47,6 +48,17 @@ object StudioModelStore {
             sha256 = "0a21453025d5d748191c6a488c906e6da7369c4bb7ab6126d61b6b82c5d65294",
             sources = listOf("drums", "bass", "other", "vocals", "guitar", "piano"),
             description = "Bateria, Baixo, Voz, Guitarra, Piano/Teclado e Outros — guitarra e teclado isolados (HTDemucs 6s, FP16)."
+        ),
+        /** v7.4: Beat This! final0 (CPJKU/JKU Linz, MIT), pesos INT8 — batidas e Tempo 1 por rede neural. */
+        BEAT_THIS(
+            label = "Grade neural (Beat This!)",
+            fileName = "beat_this_final0_int8.onnx",
+            bytes = 22_065_540L,
+            sha256 = "9405febccb54a6ce75d4b044138bece0d26a3426ddfb9bc8d5906960ad9b038d",
+            sources = emptyList(),
+            description = "Batidas e Tempo 1 por rede neural: recalibra a grade da transcrição quando o .beatmap não " +
+                "acompanha a gravação (banda ao vivo, Suno). Escolha automática pela que encaixa melhor nos ataques.",
+            tag = "models-v2"
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"
@@ -79,9 +91,9 @@ object StudioModelStore {
      * (mesmo do atualizador do app). [onProgress] recebe (baixados, total).
      */
     suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> {
-        if (!pack.published) return Result.failure(IllegalStateException("Este pacote ainda não foi publicado no Release $RELEASE_TAG."))
+        if (!pack.published) return Result.failure(IllegalStateException("Este pacote ainda não foi publicado no Release ${pack.tag}."))
         return downloadReleaseAsset(
-            context, RELEASE_TAG, pack.fileName, pack.bytes, pack.sha256,
+            context, pack.tag, pack.fileName, pack.bytes, pack.sha256,
             file(context, pack), partial(context, pack), marker(context, pack), pack.sizeLabel, onProgress
         )
     }

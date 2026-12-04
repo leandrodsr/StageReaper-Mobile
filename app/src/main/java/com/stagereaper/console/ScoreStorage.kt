@@ -24,6 +24,8 @@ object ScoreStorage {
     private const val SOURCE_BASENAME = "source"
     const val EDITED_FILE = "score.gp"
     const val CIFRA_FILE = "cifra.txt"
+    /** v7.4: grade neural (Beat This!) usada pela transcrição — mesmo formato do .beatmap v5, só para o cursor. */
+    const val GRID_FILE = "grid.json"
     private val CIFRA_EXTENSIONS = setOf("cho", "chordpro", "chopro", "crd", "pro", "txt")
     private const val MAX_IMPORT_BYTES = 20L * 1024L * 1024L
     private val SAFE_SEGMENT = Regex("^[A-Za-z0-9._-]{1,128}$")
@@ -141,13 +143,15 @@ object ScoreStorage {
      * substitui a da música quando [cifra] não é null.
      */
     fun saveTranscription(
-        context: Context, songId: String, built: Score, displayName: String, barOffset: Int, cifra: List<String>?
+        context: Context, songId: String, built: Score, displayName: String, barOffset: Int, cifra: List<String>?,
+        gridJson: String? = null
     ): ImportKind.ScoreImported {
         val dir = songDir(context, songId) ?: error("Música inválida para o Estúdio")
         val gp = StudioEditor.exportGp(built)
         val score = parseScore(gp)
         replaceSources(dir, "$SOURCE_BASENAME.gp", gp)
         writeAtomic(File(dir, EDITED_FILE), gp)
+        if (gridJson != null) writeAtomic(File(dir, GRID_FILE), gridJson.toByteArray(Charsets.UTF_8))
         val meta = saveNewMeta(context, songId, EDITED_FILE, displayName, StudioScoreFormat.TRANSCRIPTION, score).copy(
             barOffset = barOffset.coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT),
             audioMode = StudioAudioMode.MIXED
@@ -166,6 +170,13 @@ object ScoreStorage {
             if (!saveMeta(context, next)) error("meta")
             next
         }.getOrNull()
+    }
+
+    /** Grade própria da partitura (transcrição com grade neural) ou null = usa o .beatmap do VS. */
+    fun loadGridOverride(context: Context, songId: String): String? {
+        val dir = songDir(context, songId) ?: return null
+        val f = File(dir, GRID_FILE)
+        return if (f.isFile) runCatching { f.readText(Charsets.UTF_8) }.getOrNull() else null
     }
 
     // ---------------- Cifra ----------------
@@ -213,7 +224,7 @@ object ScoreStorage {
         val tmp = File(dir, "$sourceName.tmp")
         FileOutputStream(tmp).use { it.write(bytes) }
         dir.listFiles()?.forEach { f ->
-            if ((f.name.startsWith("$SOURCE_BASENAME.") || f.name == EDITED_FILE) && f.name != tmp.name) f.delete()
+            if ((f.name.startsWith("$SOURCE_BASENAME.") || f.name == EDITED_FILE || f.name == GRID_FILE) && f.name != tmp.name) f.delete()
         }
         val target = File(dir, sourceName)
         if (!tmp.renameTo(target)) {

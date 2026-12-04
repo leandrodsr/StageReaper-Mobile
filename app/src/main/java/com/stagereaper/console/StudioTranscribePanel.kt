@@ -74,7 +74,8 @@ class StudioTranscribeChoice(
     val parts: Set<StudioTranscriber.Part>,
     val stems: List<StudioTranscriber.StemInput>,
     val accel: StudioAccel,
-    val reuseStems: Boolean
+    val reuseStems: Boolean,
+    val neuralGrid: Boolean = true
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -110,6 +111,7 @@ internal fun StudioTranscribeDialog(
     val stems = remember { mutableStateListOf<StemRow>() }
     var accel by remember { mutableStateOf(StudioAccel.AUTO) }
     var reuse by remember { mutableStateOf(true) }
+    var neuralGrid by remember { mutableStateOf(true) }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -194,7 +196,7 @@ internal fun StudioTranscribeDialog(
                             Text(
                                 when {
                                     installed -> "Instalado (${pack.sizeLabel}) — roda 100% offline."
-                                    !pack.published -> "Pacote ainda não publicado no Release ${StudioModelStore.RELEASE_TAG}."
+                                    !pack.published -> "Pacote ainda não publicado no Release ${pack.tag}."
                                     else -> "Download único de ${pack.sizeLabel} do Release do GitHub, conferido por SHA-256."
                                 },
                                 color = TextSecondary, fontSize = 12.sp
@@ -256,6 +258,42 @@ internal fun StudioTranscribeDialog(
                     )
                 }
 
+                // ---------- Grade rítmica neural ----------
+                SectionTitle("Grade rítmica")
+                run {
+                    val beat = StudioModelStore.Pack.BEAT_THIS
+                    val installed = packVersion >= 0 && StudioModelStore.isInstalled(context, beat)
+                    val dl = downloadProgress[beat]
+                    Text(beat.label + " · " + beat.sizeLabel + (if (installed) " · baixado ✓" else ""), color = TextPrimary,
+                        fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(beat.description, color = TextSecondary, fontSize = 11.sp)
+                    if (dl != null) LinearProgressIndicator(progress = { dl }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (installed) {
+                            Chip(if (neuralGrid) "Recalibrar com IA: automático ✓" else "Usar só o .beatmap", active = neuralGrid, color = AccentGreen) {
+                                neuralGrid = !neuralGrid
+                            }
+                            Chip("Apagar", active = false, color = LedRed) {
+                                StudioModelStore.delete(context, beat)
+                                packVersion++
+                            }
+                        } else if (dl == null) {
+                            Chip("Baixar ${beat.sizeLabel}", active = true, color = AccentCyan) {
+                                downloadMessage = null
+                                downloadProgress[beat] = StudioModelStore.partialBytes(context, beat).toFloat() / beat.bytes
+                                scope.launch {
+                                    val r = StudioModelStore.download(context, beat) { done, total ->
+                                        downloadProgress[beat] = (done.toDouble() / total).toFloat()
+                                    }
+                                    downloadProgress.remove(beat)
+                                    downloadMessage = r.exceptionOrNull()?.message
+                                    packVersion++
+                                }
+                            }
+                        }
+                    }
+                }
+
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudioAccel.entries.forEach { a -> Chip(a.label, active = accel == a, color = AccentCyan) { accel = a } }
@@ -286,7 +324,7 @@ internal fun StudioTranscribeDialog(
                     Button(
                         enabled = ready,
                         onClick = {
-                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse))
+                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)

@@ -368,8 +368,13 @@ fun StudioTab(
 
     // Grade do VS (somente leitura): o .beatmap efetivo da faixa que está carregada no motor
     val beatPayload = remember(activeVsTrack?.beatMapPayload) { BeatMapPayload.parse(activeVsTrack?.beatMapPayload) }
-    val beatGrid = remember(activeVsTrack?.beatMapPayload) {
-        if (beatPayload?.isTrusted == true) ScoreSync.BeatGrid.fromBeatMapJson(activeVsTrack?.beatMapPayload) else null
+    // v7.4: a transcrição com grade neural (Beat This!) guarda a própria grade — o cursor segue a mesma grade das notas
+    val gridOverride = remember(songId, meta?.sourceFileName, meta?.importedAtMs) {
+        if (meta != null) ScoreStorage.loadGridOverride(context, songId) else null
+    }
+    val beatGrid = remember(activeVsTrack?.beatMapPayload, gridOverride) {
+        gridOverride?.let { ScoreSync.BeatGrid.fromBeatMapJson(it) }
+            ?: if (beatPayload?.isTrusted == true) ScoreSync.BeatGrid.fromBeatMapJson(activeVsTrack?.beatMapPayload) else null
     }
 
     val browserDialog: @Composable () -> Unit = {
@@ -441,7 +446,8 @@ fun StudioTab(
             parts = choice.parts,
             stems = choice.stems,
             accel = choice.accel,
-            reuseSeparatedStems = choice.reuseStems
+            reuseSeparatedStems = choice.reuseStems,
+            neuralGrid = choice.neuralGrid
         )
         txState.reset()
         txState.running = true
@@ -455,7 +461,8 @@ fun StudioTab(
                 }
                 val saved = withContext(Dispatchers.IO) {
                     ScoreStorage.saveTranscription(
-                        context, songId, outcome.score, "Transcrição · ${choice.source.label}", outcome.barOffset, outcome.cifra
+                        context, songId, outcome.score, "Transcrição · ${choice.source.label}", outcome.barOffset, outcome.cifra,
+                        outcome.gridJson
                     )
                 }
                 handleImport(Result.success(saved))

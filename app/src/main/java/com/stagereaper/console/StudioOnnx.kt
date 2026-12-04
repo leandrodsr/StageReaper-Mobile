@@ -27,6 +27,13 @@ object StudioTranscribeNative {
         nativeTxBasicPitchNotes(note, onset, frames, onsetThreshold, frameThreshold, minNoteFrames, minMidi, maxMidi, monoMode)
     }.getOrDefault(FloatArray(0))
 
+    /** Entrada do Beat This!: log-mel 128 bandas a 50 quadros/s ([quadros × 128]). */
+    fun beatThisMel(path22k: String): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxBeatThisMel(path22k) }.getOrDefault(FloatArray(0))
+
+    fun beatThisPeaks(logits: FloatArray): DoubleArray =
+        if (!ready) DoubleArray(0) else runCatching { nativeTxBeatThisPeaks(logits) }.getOrDefault(DoubleArray(0))
+
     /** Ataques (s) de um stem isolado — re-articulação de notas repetidas. */
     fun onsets(path22k: String, k: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxOnsets(path22k, k) }.getOrDefault(FloatArray(0))
@@ -64,6 +71,8 @@ object StudioTranscribeNative {
         note: FloatArray, onset: FloatArray, nFrames: Int, onsetThreshold: Float, frameThreshold: Float,
         minNoteFrames: Int, minMidi: Int, maxMidi: Int, monoMode: Int
     ): FloatArray
+    private external fun nativeTxBeatThisMel(path22k: String): FloatArray
+    private external fun nativeTxBeatThisPeaks(logits: FloatArray): DoubleArray
     private external fun nativeTxOnsets(path22k: String, k: Float): FloatArray
     private external fun nativeTxChords(note: FloatArray, nFrames: Int, beatSec: DoubleArray): IntArray
     private external fun nativeTxDrums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray

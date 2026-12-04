@@ -120,6 +120,15 @@ std::vector<NoteEvent> suppressHarmonics(const std::vector<NoteEvent>& notes, fl
 std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool preferLowest);
 
 // --------------------------------------------------------------------------------------------
+// Beat This! (CPJKU, MIT) — entrada da rede: log(1 + 1000·mel), torchaudio MelSpectrogram(n_fft 1024, hop 441,
+// 128 mels "slaney" de 30 Hz a 11 kHz, magnitude, centrado com reflexão, normalized="frame_length"), 50 quadros/s.
+// --------------------------------------------------------------------------------------------
+std::vector<float> beatThisMel(const std::vector<float>& mono22k, int* frames);
+
+/** Pós-processamento "minimal" do Beat This!: máximo local em ±3 quadros com logit > 0 (tempos em s). */
+std::vector<double> beatThisPeaks(const std::vector<float>& logits, double fps = 50.0);
+
+// --------------------------------------------------------------------------------------------
 // Cifras por batida
 // --------------------------------------------------------------------------------------------
 struct ChordBeat {

@@ -473,6 +473,78 @@ std::vector<NoteEvent> monophonic(const std::vector<NoteEvent>& notes, bool pref
 }
 
 // ============================================================================================
+// Beat This!
+// ============================================================================================
+namespace {
+double hzToMelSlaney(double f) {
+    const double fSp = 200.0 / 3.0, minLogHz = 1000.0, minLogMel = minLogHz / fSp, logStep = std::log(6.4) / 27.0;
+    return f >= minLogHz ? minLogMel + std::log(f / minLogHz) / logStep : f / fSp;
+}
+double melToHzSlaney(double m) {
+    const double fSp = 200.0 / 3.0, minLogHz = 1000.0, minLogMel = minLogHz / fSp, logStep = std::log(6.4) / 27.0;
+    return m >= minLogMel ? minLogHz * std::exp(logStep * (m - minLogMel)) : fSp * m;
+}
+}  // namespace
+
+std::vector<float> beatThisMel(const std::vector<float>& y, int* framesOut) {
+    constexpr int kN = 1024, kHop = 441, kMels = 128, kBins = kN / 2 + 1;
+    const int n = static_cast<int>(y.size());
+    if (framesOut) *framesOut = 0;
+    if (n < kN) return {};
+    // Banco de filtros triangular "slaney" sem normalização (torchaudio.functional.melscale_fbanks, norm=None)
+    std::vector<float> fb(static_cast<size_t>(kBins) * kMels, 0.f);
+    const double mMin = hzToMelSlaney(30.0), mMax = hzToMelSlaney(11000.0);
+    std::vector<double> fPts(kMels + 2);
+    for (int i = 0; i < kMels + 2; ++i) fPts[static_cast<size_t>(i)] = melToHzSlaney(mMin + (mMax - mMin) * i / (kMels + 1));
+    for (int k = 0; k < kBins; ++k) {
+        const double f = 11025.0 * k / (kBins - 1);
+        for (int m = 0; m < kMels; ++m) {
+            const double lo = fPts[static_cast<size_t>(m)], c = fPts[static_cast<size_t>(m) + 1], hi = fPts[static_cast<size_t>(m) + 2];
+            const double v = std::max(0.0, std::min((f - lo) / (c - lo), (hi - f) / (hi - c)));
+            fb[static_cast<size_t>(k) * kMels + static_cast<size_t>(m)] = static_cast<float>(v);
+        }
+    }
+    const int frames = 1 + n / kHop;
+    const Fft fft(kN);
+    const std::vector<float> win = hann(kN);
+    std::vector<std::complex<float>> buf(kN);
+    std::vector<float> mag(kBins), out(static_cast<size_t>(frames) * kMels);
+    const float norm = 1.0f / std::sqrt(static_cast<float>(kN));
+    for (int t = 0; t < frames; ++t) {
+        const int s0 = t * kHop - kN / 2;
+        for (int i = 0; i < kN; ++i) buf[static_cast<size_t>(i)] = {y[static_cast<size_t>(reflectIndex(s0 + i, n))] * win[static_cast<size_t>(i)], 0.f};
+        fft.transform(buf.data(), false);
+        for (int k = 0; k < kBins; ++k) mag[static_cast<size_t>(k)] = std::abs(buf[static_cast<size_t>(k)]) * norm;
+        for (int m = 0; m < kMels; ++m) {
+            double acc = 0.0;
+            for (int k = 0; k < kBins; ++k) acc += mag[static_cast<size_t>(k)] * fb[static_cast<size_t>(k) * kMels + static_cast<size_t>(m)];
+            out[static_cast<size_t>(t) * kMels + static_cast<size_t>(m)] = static_cast<float>(std::log1p(1000.0 * acc));
+        }
+    }
+    if (framesOut) *framesOut = frames;
+    return out;
+}
+
+std::vector<double> beatThisPeaks(const std::vector<float>& logits, double fps) {
+    std::vector<double> out;
+    const int n = static_cast<int>(logits.size());
+    int last = -10;
+    for (int t = 0; t < n; ++t) {
+        const float v = logits[static_cast<size_t>(t)];
+        if (v <= 0.f) continue;
+        bool isMax = true;
+        for (int d = -3; d <= 3 && isMax; ++d) {
+            const int u = t + d;
+            if (u >= 0 && u < n && logits[static_cast<size_t>(u)] > v) isMax = false;
+        }
+        if (!isMax || t - last <= 1) continue;
+        out.push_back(t / fps);
+        last = t;
+    }
+    return out;
+}
+
+// ============================================================================================
 // Cifras
 // ============================================================================================
 std::vector<ChordBeat> chordsPerBeat(const std::vector<float>& note, int nFrames, const std::vector<double>& beatSec,
