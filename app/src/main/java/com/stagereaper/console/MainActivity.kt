@@ -65,6 +65,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -100,6 +102,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -906,6 +909,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    // v6.0: true quando a API do GitHub não deu acesso (repo privado/sem Token) — o Perfil oferece abrir as Releases
+    var updateNeedsBrowser by remember { mutableStateOf(false) }
+    var githubToken by remember { mutableStateOf(StageAutoUpdater.loadGithubToken(context)) }
 
     val activeBand = workspace.bands.firstOrNull { it.id == workspace.activeBandId }
         ?: workspace.bands.firstOrNull()
@@ -1408,10 +1414,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         when (val res = StageAutoUpdater.checkForUpdates(context)) {
             is UpdateCheckResult.UpdateAvailable -> {
                 availableUpdate = res.release
+                updateNeedsBrowser = false
                 updateStatusMessage = "Nova versão disponível: v${res.release.versionName}"
             }
             is UpdateCheckResult.UpToDate -> {
-                updateStatusMessage = "App atualizado (v${res.currentVersion})"
+                updateNeedsBrowser = false
+                updateStatusMessage = "App atualizado (v${res.currentVersion} • Release ${res.latestTag})"
+            }
+            is UpdateCheckResult.NoApiAccess -> {
+                // Abertura do app: sem popup; o aviso fica no card de versão do Perfil
+                updateNeedsBrowser = true
+                updateStatusMessage = res.message
+            }
+            is UpdateCheckResult.NoReleases -> {
+                updateNeedsBrowser = false
+                updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
             }
             is UpdateCheckResult.Error -> {
                 updateStatusMessage = null
@@ -3055,6 +3072,12 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     availableUpdate = null
                 }
             },
+            onOpenReleasePage = {
+                if (!StageAutoUpdater.openReleasesInBrowser(context)) {
+                    statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
+                }
+                availableUpdate = null
+            },
             onStartDownload = {
                 val targetRelease = availableUpdate ?: return@UpdateAvailableDialog
                 isDownloadingUpdate = true
@@ -3115,17 +3138,45 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     when (val res = StageAutoUpdater.checkForUpdates(context)) {
                         is UpdateCheckResult.UpdateAvailable -> {
                             availableUpdate = res.release
+                            updateNeedsBrowser = false
                             updateStatusMessage = "Nova versão encontrada: v${res.release.versionName}"
                             showProfileDialog = false
                         }
                         is UpdateCheckResult.UpToDate -> {
-                            updateStatusMessage = "Você já está na última versão (v${res.currentVersion})"
+                            updateNeedsBrowser = false
+                            updateStatusMessage =
+                                "Você já está na última versão (v${res.currentVersion} • Release ${res.latestTag})"
+                        }
+                        is UpdateCheckResult.NoApiAccess -> {
+                            updateNeedsBrowser = true
+                            updateStatusMessage = res.message
+                        }
+                        is UpdateCheckResult.NoReleases -> {
+                            updateNeedsBrowser = false
+                            updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
                         }
                         is UpdateCheckResult.Error -> {
+                            updateNeedsBrowser = true
                             updateStatusMessage = res.message
                         }
                     }
                     isCheckingUpdate = false
+                }
+            },
+            updateNeedsBrowser = updateNeedsBrowser,
+            onOpenReleases = {
+                if (!StageAutoUpdater.openReleasesInBrowser(context)) {
+                    statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
+                }
+            },
+            githubToken = githubToken,
+            onSaveGithubToken = { newToken ->
+                githubToken = newToken.trim()
+                StageAutoUpdater.saveGithubToken(context, newToken)
+                updateStatusMessage = if (newToken.isBlank()) {
+                    "Token removido — consulta anônima às Releases"
+                } else {
+                    "Token salvo neste aparelho — toque em Verificar"
                 }
             },
             onToggleSplash = { enabled ->
@@ -3877,6 +3928,7 @@ private fun UpdateAvailableDialog(
     isDownloading: Boolean,
     downloadProgress: Int,
     onDismiss: () -> Unit,
+    onOpenReleasePage: () -> Unit,
     onStartDownload: () -> Unit
 ) {
     Dialog(
@@ -3950,13 +4002,17 @@ private fun UpdateAvailableDialog(
                         Spacer(modifier = Modifier.width(8.dp))
                     }
                     Button(
-                        onClick = onStartDownload,
+                        onClick = if (release.hasApk) onStartDownload else onOpenReleasePage,
                         enabled = !isDownloading,
                         colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = if (isDownloading) "Baixando..." else "Atualizar Agora",
+                            text = when {
+                                isDownloading -> "Baixando..."
+                                release.hasApk -> "Atualizar Agora"
+                                else -> "Abrir Release no navegador"
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -3974,6 +4030,10 @@ private fun ProfileAndBackupDialog(
     isCheckingUpdate: Boolean,
     updateStatusMessage: String?,
     onCheckForUpdates: () -> Unit,
+    updateNeedsBrowser: Boolean,
+    onOpenReleases: () -> Unit,
+    githubToken: String,
+    onSaveGithubToken: (String) -> Unit,
     onToggleSplash: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onSave: (MusicianProfile) -> Unit,
@@ -3989,6 +4049,8 @@ private fun ProfileAndBackupDialog(
     var instrument by remember { mutableStateOf(profile.instrument) }
     var tuningNotes by remember { mutableStateOf(profile.tuningNotes) }
     var photoBase64 by remember { mutableStateOf(profile.photoBase64) }
+    var tokenInput by remember(githubToken) { mutableStateOf(githubToken) }
+    var showTokenEditor by remember { mutableStateOf(false) }
 
     val previewBitmap = remember(photoBase64) {
         StageStudioExtensions.decodeBase64ToImageBitmap(photoBase64)
@@ -4147,8 +4209,13 @@ private fun ProfileAndBackupDialog(
                                 )
                                 Text(
                                     text = updateStatusMessage ?: "Atualizações diretas via GitHub Releases",
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
+                                    color = if (updateNeedsBrowser) AccentAmber else TextSecondary,
+                                    fontSize = 11.sp,
+                                    modifier = if (updateNeedsBrowser) {
+                                        Modifier.clickable { onOpenReleases() }
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                             }
                             OutlinedButton(
@@ -4164,6 +4231,81 @@ private fun ProfileAndBackupDialog(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 )
+                            }
+                        }
+
+                        // Repositório privado / sem acesso à API: atalho para as Releases no navegador
+                        if (updateNeedsBrowser) {
+                            OutlinedButton(
+                                onClick = onOpenReleases,
+                                border = BorderStroke(1.dp, AccentAmber),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Abrir Releases no navegador",
+                                    color = AccentAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+
+                        // Token opcional (somente leitura) para baixar direto no app com repositório privado
+                        Text(
+                            text = when {
+                                showTokenEditor -> "Ocultar Token do GitHub"
+                                githubToken.isNotBlank() -> "Token do GitHub configurado • alterar"
+                                else -> "Configurar Token do GitHub (opcional, repositório privado)"
+                            },
+                            color = AccentCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showTokenEditor = !showTokenEditor }
+                        )
+                        if (showTokenEditor) {
+                            OutlinedTextField(
+                                value = tokenInput,
+                                onValueChange = { tokenInput = it.trim() },
+                                label = { Text("Token pessoal (ghp_… / github_pat_…)", fontSize = 12.sp) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = AccentGreen,
+                                    unfocusedBorderColor = BorderSubtle,
+                                    focusedLabelColor = AccentGreen,
+                                    unfocusedLabelColor = TextSecondary,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Use um token só de leitura (Contents: Read-only) deste repositório. " +
+                                    "Fica salvo apenas neste aparelho e não entra nos backups.",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                if (githubToken.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        tokenInput = ""
+                                        onSaveGithubToken("")
+                                        showTokenEditor = false
+                                    }) {
+                                        Text("Remover", color = AccentRed, fontSize = 12.sp)
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    onSaveGithubToken(tokenInput)
+                                    showTokenEditor = false
+                                }) {
+                                    Text("Salvar Token", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }

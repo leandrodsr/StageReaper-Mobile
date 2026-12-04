@@ -458,7 +458,7 @@ internal fun ManualEntryCard(onOpen: () -> Unit) {
     }
 }
 
-private val ManualQuickSearches = listOf("XR12", "Momix", "Click", "Auto-Sync", "WAV", "Latência", "In-Ear", "Tempo 1")
+private val ManualQuickSearches = listOf("XR12", "Momix", "Click", "Auto-Sync", "WAV", "Latência", "In-Ear", "Tempo 1", "Gaveta de Palco", "Token")
 
 /** Leitor do manual em tela cheia: busca rápida, capítulos recolhíveis e cores da skin ativa. */
 @Composable

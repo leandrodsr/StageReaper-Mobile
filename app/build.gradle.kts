@@ -11,8 +11,8 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 6
+        versionName = "6.0"
 
         externalNativeBuild {
             cmake {

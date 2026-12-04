@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -18,105 +19,200 @@ data class AppReleaseInfo(
     val tagName: String,
     val versionName: String,
     val releaseNotes: String,
+    /** Vazio quando a Release não tem .apk anexado: aí o app oferece abrir a página da Release. */
     val apkDownloadUrl: String,
+    /** URL do asset na API (api.github.com/.../assets/ID): usada com Token para repositório privado. */
+    val apkApiUrl: String,
     val apkSizeBytes: Long,
     val htmlUrl: String
-)
+) {
+    val hasApk: Boolean get() = apkDownloadUrl.isNotBlank() || apkApiUrl.isNotBlank()
+}
 
 sealed class UpdateCheckResult {
     data class UpdateAvailable(val release: AppReleaseInfo) : UpdateCheckResult()
-    data class UpToDate(val currentVersion: String) : UpdateCheckResult()
+    data class UpToDate(val currentVersion: String, val latestTag: String) : UpdateCheckResult()
+
+    /**
+     * A API não respondeu com as Releases (repositório privado sem Token, Token inválido ou limite
+     * de requisições anônimas). NUNCA é tratado como "já está na última versão".
+     */
+    data class NoApiAccess(val httpCode: Int, val message: String) : UpdateCheckResult()
+
+    /** O repositório respondeu, mas ainda não há nenhuma Release publicada. */
+    data class NoReleases(val currentVersion: String) : UpdateCheckResult()
+
     data class Error(val message: String) : UpdateCheckResult()
 }
 
+/**
+ * v6.0 — Verificador de atualizações via GitHub Releases.
+ *
+ *  • Lê TODAS as Releases (não só /latest, que ignora pré-releases) e escolhe a de maior versão numérica.
+ *  • Tags normalizadas sem diferenciar maiúsculas/minúsculas: "V6.0", "v6.0.0", "V6.0.Final",
+ *    "V5.0.video.on" → 6.0 / 6.0.0 / 6.0 / 5.0, comparadas numericamente com o versionName instalado.
+ *  • 401/403/404 viram [UpdateCheckResult.NoApiAccess] (repositório privado/sem acesso): o Perfil mostra
+ *    o aviso e o botão para abrir as Releases no navegador, ou o músico configura um Token opcional.
+ *  • Com acesso, prefere o asset "app-debug.apk" (o que o GitHub Actions gera), senão o primeiro .apk.
+ */
 object StageAutoUpdater {
 
     const val GITHUB_OWNER = "leandrodsr"
     const val GITHUB_REPO = "StageReaper-Mobile"
     const val REPO_WEB_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
-    private const val LATEST_RELEASE_API =
-        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val RELEASES_WEB_URL = "$REPO_WEB_URL/releases"
+    private const val RELEASES_API =
+        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases?per_page=30"
+    private const val PREFERRED_APK_NAME = "app-debug.apk"
+
+    private const val PREFS = "stagereaper_updater"
+    private const val KEY_TOKEN = "github_token"
+
+    // ---------------------------------------------------------------- Token opcional (repo privado)
+
+    /** Token pessoal do GitHub (somente leitura) guardado só neste aparelho; fora dos backups .ZIP/.JSON. */
+    fun loadGithubToken(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_TOKEN, "").orEmpty().trim()
+
+    fun saveGithubToken(context: Context, token: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TOKEN, token.trim())
+            .apply()
+    }
+
+    fun openReleasesInBrowser(context: Context): Boolean {
+        return try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_WEB_URL)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun getInstalledVersionName(context: Context): String {
         return try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: "1.0"
+            pInfo.versionName ?: BuildConfig.VERSION_NAME
         } catch (_: Exception) {
-            "1.0"
+            BuildConfig.VERSION_NAME
         }
     }
+
+    // ---------------------------------------------------------------- Consulta
 
     suspend fun checkForUpdates(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = getInstalledVersionName(context)
+        val token = loadGithubToken(context)
+        var conn: HttpURLConnection? = null
         try {
-            val url = URL(LATEST_RELEASE_API)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
-                readTimeout = 8000
+                readTimeout = 10000
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
                 setRequestProperty("User-Agent", "StageReaper-Android")
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
             }
 
             val code = conn.responseCode
-            if (code == 404) {
-                return@withContext UpdateCheckResult.UpToDate(currentVersion)
-            }
-            if (code !in 200..299) {
-                return@withContext UpdateCheckResult.Error("Falha ao consultar GitHub (HTTP $code)")
+            when {
+                code == 401 -> return@withContext UpdateCheckResult.NoApiAccess(
+                    code,
+                    "Token do GitHub inválido ou expirado — revise o Token no Perfil ou toque para abrir Releases no navegador"
+                )
+                code == 403 || code == 429 -> return@withContext UpdateCheckResult.NoApiAccess(
+                    code,
+                    if (token.isBlank()) {
+                        "Limite da API anônima do GitHub atingido — toque para abrir Releases no navegador"
+                    } else {
+                        "Token sem permissão de leitura neste repositório — toque para abrir Releases no navegador"
+                    }
+                )
+                code == 404 -> return@withContext UpdateCheckResult.NoApiAccess(
+                    code,
+                    if (token.isBlank()) {
+                        "Repositório privado ou sem acesso direto à API — toque para abrir Releases no navegador"
+                    } else {
+                        "Repositório não encontrado com este Token — toque para abrir Releases no navegador"
+                    }
+                )
+                code !in 200..299 -> return@withContext UpdateCheckResult.Error(
+                    "Falha ao consultar GitHub (HTTP $code)"
+                )
             }
 
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
+            val best = pickNewestRelease(JSONArray(body))
+                ?: return@withContext UpdateCheckResult.NoReleases(currentVersion)
 
-            val json = JSONObject(body)
-            if (json.optBoolean("draft", false)) {
-                return@withContext UpdateCheckResult.UpToDate(currentVersion)
-            }
-
-            val rawTag = json.optString("tag_name", "").trim()
-            val remoteVersion = normalizeVersion(rawTag)
-            val notes = json.optString("body", "").trim()
-                .ifBlank { "Melhorias de desempenho, estabilidade e novos recursos de palco." }
-            val htmlUrl = json.optString("html_url", REPO_WEB_URL)
-
-            val assets = json.optJSONArray("assets")
-            var apkUrl = ""
-            var apkSize = 0L
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(i) ?: continue
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        apkSize = asset.optLong("size", 0L)
-                        break
-                    }
-                }
-            }
-
-            if (apkUrl.isBlank()) {
-                return@withContext UpdateCheckResult.UpToDate(currentVersion)
-            }
-
-            if (isRemoteVersionNewer(remoteVersion, normalizeVersion(currentVersion))) {
-                UpdateCheckResult.UpdateAvailable(
-                    AppReleaseInfo(
-                        tagName = rawTag,
-                        versionName = remoteVersion,
-                        releaseNotes = notes,
-                        apkDownloadUrl = apkUrl,
-                        apkSizeBytes = apkSize,
-                        htmlUrl = htmlUrl
-                    )
-                )
+            if (compareVersions(best.versionName, normalizeVersion(currentVersion)) > 0) {
+                UpdateCheckResult.UpdateAvailable(best)
             } else {
-                UpdateCheckResult.UpToDate(currentVersion)
+                UpdateCheckResult.UpToDate(currentVersion, best.tagName)
             }
         } catch (e: Exception) {
             UpdateCheckResult.Error("Sem conexão para verificar atualização: ${e.message ?: "erro de rede"}")
+        } finally {
+            conn?.disconnect()
         }
     }
+
+    private fun pickNewestRelease(releases: JSONArray): AppReleaseInfo? {
+        var best: AppReleaseInfo? = null
+        for (i in 0 until releases.length()) {
+            val json = releases.optJSONObject(i) ?: continue
+            if (json.optBoolean("draft", false)) continue
+            val info = parseRelease(json) ?: continue
+            val current = best
+            // Maior versão vence; empate (ex.: V6.0 e V6.0.Final) fica com a que tem APK.
+            if (current == null ||
+                compareVersions(info.versionName, current.versionName) > 0 ||
+                (compareVersions(info.versionName, current.versionName) == 0 && info.hasApk && !current.hasApk)
+            ) {
+                best = info
+            }
+        }
+        return best
+    }
+
+    private fun parseRelease(json: JSONObject): AppReleaseInfo? {
+        val rawTag = json.optString("tag_name", "").trim()
+        val version = extractNumericVersion(rawTag)
+            ?: extractNumericVersion(json.optString("name", ""))
+            ?: return null
+
+        val assets = json.optJSONArray("assets")
+        var chosen: JSONObject? = null
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "")
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                if (name.equals(PREFERRED_APK_NAME, ignoreCase = true)) {
+                    chosen = asset
+                    break
+                }
+                if (chosen == null) chosen = asset
+            }
+        }
+
+        return AppReleaseInfo(
+            tagName = rawTag.ifBlank { "v$version" },
+            versionName = version,
+            releaseNotes = json.optString("body", "").trim()
+                .ifBlank { "Melhorias de desempenho, estabilidade e novos recursos de palco." },
+            apkDownloadUrl = chosen?.optString("browser_download_url", "").orEmpty(),
+            apkApiUrl = chosen?.optString("url", "").orEmpty(),
+            apkSizeBytes = chosen?.optLong("size", 0L) ?: 0L,
+            htmlUrl = json.optString("html_url", RELEASES_WEB_URL)
+        )
+    }
+
+    // ---------------------------------------------------------------- Download + instalação
 
     suspend fun downloadApk(
         context: Context,
@@ -137,16 +233,21 @@ object StageAutoUpdater {
             val safeTag = release.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
             val targetApk = File(updatesDir, "StageReaper_v$safeTag.apk")
 
-            val conn = (URL(release.apkDownloadUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                connectTimeout = 15000
-                readTimeout = 30000
-                setRequestProperty("User-Agent", "StageReaper-Android")
+            // Com Token, baixa pelo endpoint da API (funciona em repositório privado);
+            // sem Token, pelo link público da Release.
+            val token = loadGithubToken(context)
+            val useApi = token.isNotBlank() && release.apkApiUrl.isNotBlank()
+            val startUrl = if (useApi) release.apkApiUrl else release.apkDownloadUrl
+            if (startUrl.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("Esta Release não tem APK anexado"))
             }
 
-            if (conn.responseCode !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Erro no download (HTTP ${conn.responseCode})"))
+            val conn = openFollowingRedirects(startUrl, if (useApi) token else "")
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                val hint = if (code == 401 || code == 403 || code == 404) " — repositório privado? configure o Token no Perfil" else ""
+                return@withContext Result.failure(IllegalStateException("Erro no download (HTTP $code)$hint"))
             }
 
             val totalBytes = if (conn.contentLengthLong > 0L) conn.contentLengthLong else release.apkSizeBytes
@@ -155,7 +256,7 @@ object StageAutoUpdater {
 
             conn.inputStream.use { input ->
                 FileOutputStream(targetApk).use { output ->
-                    val buffer = ByteArray(8192)
+                    val buffer = ByteArray(16 * 1024)
                     while (true) {
                         val read = input.read(buffer)
                         if (read <= 0) break
@@ -176,6 +277,11 @@ object StageAutoUpdater {
             }
             conn.disconnect()
 
+            if (totalBytes > 0L && downloaded < totalBytes) {
+                targetApk.delete()
+                return@withContext Result.failure(IllegalStateException("Download incompleto — tente novamente"))
+            }
+
             withContext(Dispatchers.Main) {
                 onProgress(100)
             }
@@ -185,6 +291,40 @@ object StageAutoUpdater {
         }
     }
 
+    /**
+     * Segue os redirecionamentos manualmente: o GitHub manda o APK para um link assinado de outro host
+     * (objects.githubusercontent.com / S3), que recusa o cabeçalho Authorization. O Token só vai no
+     * primeiro salto (api.github.com).
+     */
+    private fun openFollowingRedirects(startUrl: String, token: String): HttpURLConnection {
+        var url = URL(startUrl)
+        var sendAuth = token.isNotBlank()
+        repeat(6) {
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", "StageReaper-Android")
+                setRequestProperty("Accept", "application/octet-stream")
+                if (sendAuth) setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) throw IllegalStateException("Redirecionamento sem destino (HTTP $code)")
+                val next = URL(url, location)
+                if (!next.host.equals("api.github.com", ignoreCase = true)) sendAuth = false
+                url = next
+            } else {
+                return conn
+            }
+        }
+        throw IllegalStateException("Redirecionamentos demais ao baixar o APK")
+    }
+
+    /** Dispara o instalador nativo (FileProvider + ACTION_INSTALL_PACKAGE). */
     fun installDownloadedApk(context: Context, apkFile: File): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -205,37 +345,54 @@ object StageAutoUpdater {
                 "${context.packageName}.fileprovider",
                 apkFile
             )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            @Suppress("DEPRECATION")
+            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                 setDataAndType(contentUri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(installIntent)
+            try {
+                context.startActivity(installIntent)
+            } catch (_: Exception) {
+                // Fallback: alguns aparelhos só aceitam ACTION_VIEW para o pacote
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
             true
         } catch (_: Exception) {
             false
         }
     }
 
-    private fun normalizeVersion(raw: String): String {
-        return raw.trim()
-            .removePrefix("v")
-            .removePrefix("V")
-            .substringBefore("-")
-            .trim()
-            .ifBlank { "1.0" }
+    // ---------------------------------------------------------------- Versões
+
+    /**
+     * Extrai a versão numérica de uma tag, sem diferenciar maiúsculas/minúsculas:
+     * "V6.0" → "6.0", "v6.0.0" → "6.0.0", "V6.0.Final" → "6.0", "V5.0.video.on" → "5.0",
+     * "release-6.1-beta" → "6.1". Retorna null se não houver número.
+     */
+    internal fun extractNumericVersion(raw: String): String? {
+        val match = Regex("""(\d+(?:\.\d+)*)""").find(raw.trim().lowercase()) ?: return null
+        return match.groupValues[1]
     }
 
-    private fun isRemoteVersionNewer(remote: String, local: String): Boolean {
-        val rParts = remote.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-        val lParts = local.split(".").map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-        val maxLen = maxOf(rParts.size, lParts.size)
+    internal fun normalizeVersion(raw: String): String = extractNumericVersion(raw) ?: "0"
+
+    /** Comparação numérica parte a parte; "6.0" == "6.0.0". */
+    internal fun compareVersions(a: String, b: String): Int {
+        val aParts = a.split(".").map { it.toIntOrNull() ?: 0 }
+        val bParts = b.split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(aParts.size, bParts.size)
         for (i in 0 until maxLen) {
-            val r = rParts.getOrElse(i) { 0 }
-            val l = lParts.getOrElse(i) { 0 }
-            if (r > l) return true
-            if (r < l) return false
+            val x = aParts.getOrElse(i) { 0 }
+            val y = bParts.getOrElse(i) { 0 }
+            if (x != y) return x.compareTo(y)
         }
-        return false
+        return 0
     }
 }

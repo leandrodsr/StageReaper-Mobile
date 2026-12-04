@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV e câmera de palco num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 1.0 (Auditoria Geral — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
+Versão do manual: 6.0 (app v6.0 — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
 
 ---
 
@@ -256,30 +256,50 @@ Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de 
 ### Visão geral
 Grava ensaios e shows em vídeo com o áudio direto da mesa/interface, já sincronizado com VS e Click.
 
+### Visor limpo (layout v6.0)
+O visor fica 100% livre, em pé e deitado. Só três faixas de controle aparecem:
+1. **Topo:** formato, cronômetro, temperatura, **Travar Tela**, **Limpar HUD** e o **VU** fino.
+2. **Gaveta de Palco:** uma linha discreta de 3 ícones logo abaixo do VU.
+3. **Base:** só a pílula de **zoom** e a linha **Galeria • REC • Trocar Câmera**.
+
 ### Topo e monitoramento
 - **1080p • 60p**, cronômetro, **temperatura** do aparelho, **Travar Tela** e **Limpar HUD**.
 - Barra fina de **VU** com aviso de clip e de pouco espaço.
 - Quando o aparelho esquenta demais, aparece o aviso "Temperatura alta" sugerindo ativar a **Tela Palco** ou usar 30 fps.
 
-### Faixa IN • VS • CLK ▶ SYNC
-Mostra quais fontes entram no áudio do vídeo. `▶ SYNC` indica que VS e Click disparam junto do REC, no primeiro quadro. Toque para abrir o submenu **Áudio**:
+### Gaveta de Palco (ícones compactos)
+Três botões-ícone pequenos, lado a lado. O ponto luminoso no canto acende quando o recurso está ativo:
+
+| Ícone | O que mostra | Ponto aceso quando |
+|---|---|---|
+| **Áudio/Sync** (3 pontos + onda) | Pontos coloridos: verde = IN, ciano = VS, âmbar = CLK (apagado = fora do vídeo) | VS/Click disparam junto do REC (`▶ SYNC`) |
+| **Palco & Visual** (ícone de palco) | Abre os controles visuais da câmera | Há guia, horizonte, lanterna, trava de luz ou borda REC diferente do padrão |
+| **Timers** (cronômetro) | Mostra o resumo (ex.: `5s/30m`) quando ligado | Contagem de início ou Auto-Stop ligados |
+
+- Cada ícone abre um **popover** que desce logo abaixo da gaveta. Ele nunca cobre o zoom nem o REC (se o conteúdo for grande, rola dentro dele).
+- **Para fechar:** toque de novo no mesmo ícone **ou** toque uma vez na imagem (fora do popover). Esse toque só fecha — não muda o foco.
+- Durante a gravação aparece um 4º ícone, **Marcar Corte** (bandeira). **Timers** fica travado enquanto grava.
+
+### Áudio/Sync (popover)
+Mostra quais fontes entram no áudio do vídeo e se VS e Click disparam junto do REC, no primeiro quadro:
 - **✓ Entrada / ✓ VS / ✓ Click** e **✓ Tocar VS/Click ao gravar**.
 - **Ganho** do áudio do vídeo, **Estéreo/Mono**, **+WAV** (salva também um WAV separado) ou **Só MP4**.
 - **Latência USB:** mostra a ida-e-volta medida e permite o ajuste fino manual.
 
 ### Vídeo (formato)
+Toque no selo de formato do topo (ex.: **1080p•60p**):
 - **Modo Reels:** 1080p • 60 fps • guia 9:16.
 - **Modo Show (2h):** 1080p • 30 fps • HEVC • **Blocos 15m** (arquivos de 15 minutos para shows longos).
 - Codec **H.264** ou **HEVC**.
 
-### Palco & Visual
+### Palco & Visual (popover)
 **Borda REC / Cantos REC / Sem Borda** (aviso visual de gravação), **Guias** (grade 3x3, guia 9:16), **Horizonte**, **Travar Luz/Foco**, **Lanterna**, **Nome Música** na tela e **Tela Palco** (escurece a tela para economizar bateria e temperatura sem parar a gravação).
 
-### Timers
+### Timers (popover)
 **Início (Flash):** contagem regressiva antes do REC. **Auto-Stop (Flash):** para sozinho após o tempo escolhido (**Livre** = sem limite).
 
 ### Zoom, foco e exposição
-- Pílula de zoom com os passos das lentes do aparelho (até `10x`) e gesto de pinça.
+- Pílula compacta de zoom (`0.6x`, `1.0x`, `2x`, `3x`, `5x`, `10x`, conforme as lentes do aparelho), sozinha logo acima do REC — deitado, ela flutua sobre a base da imagem. Gesto de pinça também funciona.
 - **Foco por toque:** toque na imagem; o retículo encaixa e some. **Brilho EV** com **Reset**.
 - **Alternar Frontal/Traseira** pelo botão da direita.
 
@@ -287,7 +307,7 @@ Mostra quais fontes entram no áudio do vídeo. `▶ SYNC` indica que VS e Click
 - **REC** grande no centro; **Galeria** à esquerda (**Vídeos Gravados**, renomear, tela cheia, excluir).
 - **Rotação contínua:** girar o celular durante a gravação só reorganiza os controles — a gravação não é interrompida.
 - **Travar Tela:** bloqueia toques acidentais durante a gravação (toque para cancelar).
-- **Marcar Corte:** registra o instante para edição (salvo num `.txt` ao lado do vídeo).
+- **Marcar Corte** (ícone de bandeira na Gaveta de Palco, só durante a gravação): registra o instante para edição (salvo num `.txt` ao lado do vídeo).
 - Os vídeos ficam em **Movies/StageReaper**.
 
 > Não é possível gravar vídeo e áudio-só ao mesmo tempo: pare a gravação da aba Gravar antes do REC de vídeo (e vice-versa).
@@ -313,7 +333,12 @@ Em Perfil → **Backup Completo**:
 > Faça um backup .ZIP antes de cada turnê e guarde fora do celular.
 
 ### Atualizações
-Perfil → **Verificar** consulta as versões publicadas no GitHub e instala o APK novo.
+O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v6.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
+- As tags são lidas sem diferenciar maiúsculas/minúsculas e comparadas pelos números: `V6.0`, `v6.0.0` e `V6.0.Final` valem **6.0**; `V5.0.video.on` vale **5.0**.
+- **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso e abre o instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper).
+- **Release mais nova sem APK anexado:** o botão abre a página da Release no navegador.
+- **Repositório privado ou sem acesso à API:** o card mostra em âmbar *"Repositório privado ou sem acesso direto à API — toque para abrir Releases no navegador"* e o botão **Abrir Releases no navegador**. O app nunca diz "última versão" sem ter conseguido ler as Releases.
+- **Token opcional (repositório privado):** em **Configurar Token do GitHub**, cole um token pessoal só de leitura (permissão *Contents: Read-only* neste repositório) e toque em **Salvar Token**. Com ele, a verificação e o download do APK funcionam direto no app. O token fica só neste aparelho e não entra nos backups; **Remover** apaga.
 
 ---
 
@@ -366,4 +391,4 @@ Perfil → **Verificar** consulta as versões publicadas no GitHub e instala o A
 ### O app fechou ou travou
 - Reabra: bandas, setlist, mapas e gravações já salvas continuam no aparelho.
 - Uma gravação WAV interrompida mantém o áudio gravado até ali.
-- Mantenha o app atualizado (Perfil → **Verificar**).
+- Mantenha o app atualizado (Perfil → **Verificar**). Se aparecer o aviso de repositório privado, use **Abrir Releases no navegador** ou configure o Token.

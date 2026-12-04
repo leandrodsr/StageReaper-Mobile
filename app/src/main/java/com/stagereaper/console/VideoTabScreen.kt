@@ -65,6 +65,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -88,6 +89,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -96,6 +98,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Theaters
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -193,15 +196,16 @@ private enum class FramingGuideMode(val label: String) {
     REELS_9_16("Guia 9:16")
 }
 
-// Etapa 5.2: menus flutuantes sobem/descem com mola + fade (abrir/fechar suave).
+// v6.0: os popovers da Gaveta de Palco descem a partir do topo (logo abaixo do VU), com mola + fade,
+// e nunca chegam na pílula de zoom nem no REC.
 private val videoSubmenuEnter =
     fadeIn(tween(180)) +
-        expandVertically(spring(dampingRatio = 0.8f, stiffness = 420f), expandFrom = Alignment.Bottom) +
-        slideInVertically(spring(dampingRatio = 0.8f, stiffness = 420f)) { it / 4 }
+        expandVertically(spring(dampingRatio = 0.8f, stiffness = 420f), expandFrom = Alignment.Top) +
+        slideInVertically(spring(dampingRatio = 0.8f, stiffness = 420f)) { -it / 4 }
 private val videoSubmenuExit =
     fadeOut(tween(140)) +
-        shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) +
-        slideOutVertically(tween(180)) { it / 4 }
+        shrinkVertically(tween(180), shrinkTowards = Alignment.Top) +
+        slideOutVertically(tween(180)) { -it / 4 }
 
 private enum class ActiveVideoSubmenu {
     NONE,
@@ -945,28 +949,85 @@ fun VideoTabScreen(
         }
     }
 
-    val submenuToggles: @Composable () -> Unit = {
-        SyncAudioStrip(
-            includeInput = includeInput,
-            includeVs = includeVs,
-            includeClick = includeClick,
-            autoStartPlayback = autoStartPlaybackOnRec,
-            open = openSubmenu == ActiveVideoSubmenu.AUDIO,
-            onClick = { toggleSubmenu(ActiveVideoSubmenu.AUDIO) }
-        )
-        SubmenuTogglePill(
-            label = "Palco & Visual",
-            closeLabel = "Fechar Palco",
-            open = openSubmenu == ActiveVideoSubmenu.STAGE,
-            onClick = { toggleSubmenu(ActiveVideoSubmenu.STAGE) }
-        )
-        SubmenuTogglePill(
-            label = timerBadgeSummary,
-            closeLabel = "Fechar Timers",
-            open = openSubmenu == ActiveVideoSubmenu.TIMERS,
-            enabled = !isRecording,
-            onClick = { toggleSubmenu(ActiveVideoSubmenu.TIMERS) }
-        )
+    // v6.0: Gaveta Compacta de Ferramentas de Palco — 3 botões-ícone de 34 dp com badge luminoso,
+    // numa linha discreta logo abaixo do VU (retrato e paisagem). Substitui os 3 balões grandes
+    // (IN/VS/CLK SYNC, Palco & Visual, Timers) que ficavam empilhados em cima do zoom e do REC.
+    val syncArmed = autoStartPlaybackOnRec && (includeVs || includeClick)
+    val stageVisualActive = framingGuide != FramingGuideMode.NONE || horizonLevelEnabled ||
+        torchEnabled || aeAfLocked || tallyStyleMode != 0
+    val timersActive = countdownSeconds > 0 || autoStopMinutes > 0
+    val stageToolsDrawer: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StageToolIconButton(
+                open = openSubmenu == ActiveVideoSubmenu.AUDIO,
+                badgeColor = if (syncArmed) VidGreen else null,
+                description = "Áudio e Sincronia (IN • VS • CLK)",
+                onClick = { toggleSubmenu(ActiveVideoSubmenu.AUDIO) }
+            ) {
+                SyncDotsBadge(includeInput, includeVs, includeClick)
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = VidTextPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            StageToolIconButton(
+                open = openSubmenu == ActiveVideoSubmenu.STAGE,
+                badgeColor = if (stageVisualActive) VidCyan else null,
+                description = "Palco & Visual",
+                onClick = { toggleSubmenu(ActiveVideoSubmenu.STAGE) }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Theaters,
+                    contentDescription = null,
+                    tint = VidTextPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            StageToolIconButton(
+                open = openSubmenu == ActiveVideoSubmenu.TIMERS,
+                badgeColor = if (timersActive) VidAmber else null,
+                description = "Timers ($timerBadgeSummary)",
+                enabled = !isRecording,
+                onClick = { toggleSubmenu(ActiveVideoSubmenu.TIMERS) }
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Timer,
+                    contentDescription = null,
+                    tint = if (isRecording) VidTextSecondary.copy(alpha = 0.5f) else VidTextPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                if (timersActive) {
+                    Text(
+                        text = timerBadgeSummary,
+                        color = VidAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            if (isRecording) {
+                StageToolIconButton(
+                    open = false,
+                    badgeColor = null,
+                    description = "Marcar Corte",
+                    onClick = { videoController.addHighlightMarker(elapsedSec) }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Flag,
+                        contentDescription = null,
+                        tint = VidCyan,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 
     val submenuPanels: @Composable () -> Unit = {
@@ -1106,14 +1167,6 @@ fun VideoTabScreen(
         }
     }
 
-    val markerAction: @Composable () -> Unit = {
-        if (isRecording) {
-            RecordingQuickActionsRow(
-                onMarkHighlight = { videoController.addHighlightMarker(elapsedSec) }
-            )
-        }
-    }
-
     // Travar Tela fica no topo; só trava durante a gravação (fora dela apenas avisa).
     val lockScreenButton: @Composable () -> Unit = {
         HudIconPill(
@@ -1206,6 +1259,11 @@ fun VideoTabScreen(
                         .pointerInput(currentLensObj.cameraId, showLibraryDrawer) {
                             if (showLibraryDrawer) return@pointerInput
                             detectTapGestures { tapOffset ->
+                                // 1 toque fora de um popover aberto só fecha o popover (não foca)
+                                if (openSubmenu != ActiveVideoSubmenu.NONE) {
+                                    openSubmenu = ActiveVideoSubmenu.NONE
+                                    return@detectTapGestures
+                                }
                                 if (viewfinderBoxSize.width > 0 && viewfinderBoxSize.height > 0) {
                                     val nx = tapOffset.x / viewfinderBoxSize.width.toFloat()
                                     val ny = tapOffset.y / viewfinderBoxSize.height.toFloat()
@@ -1454,7 +1512,8 @@ fun VideoTabScreen(
         }
 
         // 5. HUD ESTILO CÂMERA NATIVA
-        //    Em pé: topo em 1 linha + VU fino; base em 3 linhas (sincronia/submenus • zoom • Galeria/REC/Câmera).
+        //    Em pé: topo em 1 linha + VU fino + gaveta compacta de Palco (popovers descem dali);
+        //    base limpa em 2 linhas (zoom • Galeria/REC/Câmera).
         //    Deitado: 2 colunas completas — imagem à esquerda; painel rolável + trilho fixo do REC à direita.
         if (hudVisible) {
             if (geo.sideBySide) {
@@ -1509,16 +1568,10 @@ fun VideoTabScreen(
                         noteIsWarning = lowStorageWarning
                     )
 
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        submenuToggles()
-                        markerAction()
-                    }
+                    // Gaveta compacta de Palco (1 linha) logo abaixo do VU; popovers descem abaixo dela.
+                    stageToolsDrawer()
 
-                    submenuPanels()
+                    StagePopoverHost(scrollable = false) { submenuPanels() }
                 }
 
                 // Trilho fixo: Galeria • REC • Trocar Câmera sempre visíveis
@@ -1579,9 +1632,19 @@ fun VideoTabScreen(
                         note = bezelNote,
                         noteIsWarning = lowStorageWarning
                     )
+
+                    // Gaveta compacta de Palco: 1 linha discreta de ícones de 34 dp
+                    stageToolsDrawer()
+
+                    // Popovers descem daqui com altura limitada: nunca alcançam o zoom nem o REC
+                    StagePopoverHost(
+                        modifier = Modifier.heightIn(max = (maxHeight - PORTRAIT_BOTTOM_RESERVED).coerceAtLeast(120.dp))
+                    ) {
+                        submenuPanels()
+                    }
                 }
 
-                // Base: submenus abrem acima das 3 linhas fixas
+                // Base limpa: só a pílula de zoom e a linha Galeria • REC • Câmera
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1595,23 +1658,10 @@ fun VideoTabScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    submenuPanels()
-
-                    // Linha 1: sincronia + Palco & Visual + Timers (+ Marcar Corte gravando) —
-                    // todos com 36 dp de altura (centro vertical igual) e espaçamento uniforme de 8 dp.
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        submenuToggles()
-                        markerAction()
-                    }
-
-                    // Linha 2: zoom (sempre em linha única)
+                    // Linha 1: zoom compacto (sempre em linha única, sozinho acima do REC)
                     zoomPill()
 
-                    // Linha 3: Galeria • REC • Trocar Câmera
+                    // Linha 2: Galeria • REC • Trocar Câmera
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1838,28 +1888,6 @@ private fun TimerStatusPill(
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
-private fun RecordingQuickActionsRow(
-    onMarkHighlight: () -> Unit
-) {
-    GlassStripChip(solid = false, accent = VidCyan, onClick = onMarkHighlight) {
-        Icon(
-            imageVector = Icons.Default.Flag,
-            contentDescription = "Marcar Corte",
-            tint = VidCyan,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = "Marcar Corte",
-            color = VidTextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false
         )
@@ -3510,65 +3538,113 @@ private fun SubmenuTogglePill(
 }
 
 /**
- * Faixa de sincronia da gravação: o que entra no vídeo (IN / VS / CLK) e se VS + Click disparam
- * junto com o REC (alinhados no primeiro quadro). Toque abre o submenu de Áudio.
+ * v6.0: botão-ícone da Gaveta Compacta de Palco — 34 dp de altura, vidro escuro; aberto vira sólido
+ * ciano. O badge luminoso (ponto com halo) acende quando o recurso está ativo/armado.
+ * Tocar de novo no próprio ícone fecha o popover.
  */
 @Composable
-private fun SyncAudioStrip(
-    includeInput: Boolean,
-    includeVs: Boolean,
-    includeClick: Boolean,
-    autoStartPlayback: Boolean,
+private fun StageToolIconButton(
     open: Boolean,
-    onClick: () -> Unit
+    badgeColor: Color?,
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    content: @Composable RowScope.() -> Unit
 ) {
-    if (open) {
-        SubmenuTogglePill(
-            label = "",
-            closeLabel = "Fechar Áudio",
-            open = true,
-            onClick = onClick
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(
+        targetValue = if (open) VidCyan.copy(alpha = 0.30f) else Color(0x8C0B1218),
+        animationSpec = tween(180),
+        label = "stage_tool_fill"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (open) VidCyan else Color.White.copy(alpha = 0.18f),
+        animationSpec = tween(180),
+        label = "stage_tool_stroke"
+    )
+    val shape = stageShape(10.dp)
+    Box {
+        Row(
+            modifier = Modifier
+                .height(34.dp)
+                .widthIn(min = 40.dp)
+                .pressScale(interaction, 0.92f)
+                .clip(shape)
+                .background(fill)
+                .border(1.dp, stroke, shape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled || open,
+                    onClickLabel = description
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            content = content
         )
-        return
-    }
-    GlassStripChip(solid = false, accent = VidCyan, onClick = onClick) {
-        SyncSourceTag("IN", includeInput, VidGreen)
-        SyncSourceTag("VS", includeVs, VidCyan)
-        SyncSourceTag("CLK", includeClick, VidAmber)
-        val syncArmed = autoStartPlayback && (includeVs || includeClick)
-        Text(
-            text = if (syncArmed) "▶ SYNC" else "Manual",
-            color = if (syncArmed) VidGreen else VidTextSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false
-        )
+        if (badgeColor != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(9.dp)
+                    .drawBehind {
+                        drawCircle(color = badgeColor.copy(alpha = 0.35f), radius = size.minDimension)
+                        drawCircle(color = badgeColor, radius = size.minDimension / 2f)
+                    }
+            )
+        }
     }
 }
 
+/** Os 3 pontos coloridos de IN / VS / CLK (acesos = entram no vídeo), sem texto. */
 @Composable
-private fun SyncSourceTag(label: String, on: Boolean, color: Color) {
+private fun SyncDotsBadge(includeInput: Boolean, includeVs: Boolean, includeClick: Boolean) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (on) color else VidBorder)
-        )
-        Text(
-            text = label,
-            color = if (on) VidTextPrimary else VidTextSecondary.copy(alpha = 0.6f),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false
-        )
+        listOf(includeInput to VidGreen, includeVs to VidCyan, includeClick to VidAmber).forEach { (on, color) ->
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (on) color else VidBorder)
+            )
+        }
     }
 }
+
+/**
+ * Hospeda os popovers (Vídeo, Áudio, Palco, Timers, EV e avisos): rola quando passa da altura
+ * permitida e consome toques no próprio painel (só um toque FORA dele fecha).
+ */
+@Composable
+private fun StagePopoverHost(
+    modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    // Deitado o painel lateral já rola: aqui não pode haver um segundo scroll vertical aninhado.
+    val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures { } }
+            .then(scrollModifier),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        content()
+    }
+}
+
+/** Retrato: altura reservada para a base (pílula de zoom + REC 88 dp + margens) que nenhum popover cobre. */
+private val PORTRAIT_BOTTOM_RESERVED = 330.dp
 
 @Composable
 private fun HudTextPill(
