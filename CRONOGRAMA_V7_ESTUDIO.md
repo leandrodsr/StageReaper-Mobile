@@ -90,7 +90,7 @@
 - [x] **7.3.3 Entradas Touch:** braço interativo (corda × casa 0–24, corda aguda em cima como na TAB), grade de bateria GM (9 peças) e seletor rápido de acordes (+ acorde livre).
 - [x] **7.3.4 Histórico & Exportação:** cada edição é aplicada numa cópia, exportada em `score.gp` (canônico) e recarregada — base do `Undo`/`Redo` (40 passos); exportação `.gp` e `.mid` pelo seletor do Android; `score.gp` entra no Backup `.ZIP`.
 - [x] **7.3.5 Importações:** `.mid` → partitura (quantização em semicolcheia, guitarra/baixo com resolvedor de braço por programação dinâmica, bateria no canal 10), ChordPro/TXT → aba "Cifra" com transposição; navegador interno com busca automática (música + banda do Setlist), interceptação de downloads `.gp/.mid/.musicxml` e captura do texto selecionado como cifra.
-- [ ] **7.3.6 Build CI & Checkpoint.**
+- [x] **7.3.6 Build CI & Checkpoint:** Build verde na `main` (run 47384775734, sem avisos Kotlin/C++).
 
 ### Etapa 7.4 — Conversor Offline MP3/WAV → MIDI, Partitura & Cifras (revisada após bancada de 04/12/2026)
 > Bancada com o VS real "Creatures of the Night" (Kiss) e o `.gp3` da mesma música:
