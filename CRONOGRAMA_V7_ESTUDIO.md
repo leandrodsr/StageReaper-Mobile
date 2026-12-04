@@ -71,7 +71,7 @@
 - [x] **7.1.2 Importação:** `.gp3/.gp4/.gp5/.gpx/.gp` e `.musicxml/.mxl/.xml` via alphaTab, com validação e mensagem de erro amigável.
 - [x] **7.1.3 Sincronia:** `ScoreSync.kt` — sync points por compasso gerados do `.beatmap` v5, deslocamento de compassos ajustável e cursor alimentado pelo `playhead` do motor (descontada a latência de saída) a cada quadro de tela.
 - [x] **7.1.4 UI Visor (`StageScoreScreen.kt`):** 7ª aba `Estúdio` (índice 6, barra inferior com 7 itens em retrato e paisagem), visor alphaTab com cores do tema escuro, seletor de faixa estilo Songsterr, transporte do VS (Play/Pause, seek por toque na partitura) e chave `SYNTH | VS | MISTO` (VS ativo; SYNTH/MISTO liberados na 7.2).
-- [ ] **7.1.5 Build CI & Checkpoint:** Build verde na `main` e checkboxes marcados.
+- [x] **7.1.5 Build CI & Checkpoint:** Build verde na `main` (run 47338375628, sem avisos de compilação) e checkboxes marcados.
 
 > **Portão alphaTab (04/12/2026):** aprovado no CI — alphaTab 1.6.3 compila com o toolchain novo; APK só com `arm64-v8a`; artefato comprimido de 19,9 MB → 22,4 MB (+ alphaTab e alphaSkia, compensados pela remoção de 3 ABIs e do PNG). Validação visual no S25 pendente com o APK desta etapa.
 
