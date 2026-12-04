@@ -1,15 +1,33 @@
 package com.stagereaper.console
 
+import android.content.res.Configuration
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,8 +35,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -42,6 +63,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -51,8 +74,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -328,7 +353,7 @@ internal fun MixerTab(
 }
 
 // ============================================================================
-// ETAPA 5: AFINADOR ANALÓGICO ESTILO MANÔMETRO
+// ETAPA 5 / 5.1: AFINADOR ANALÓGICO ESTILO MANÔMETRO
 // (visual apenas — a leitura de pitch continua vindo do motor nativo sem alteração)
 // ============================================================================
 
@@ -343,9 +368,21 @@ private const val TUNER_LOCK_DELAY_MS = 350L
 /** Meia abertura do arco do mostrador: −50 cents = 270° − 75°, +50 cents = 270° + 75°. */
 private const val TUNER_GAUGE_HALF_SWEEP_DEG = 75f
 
+/** Verde esmeralda da afinação cravada. */
+private val TunerEmerald = Color(0xFF2EE59D)
+
 private fun tunerAngleDeg(cents: Float): Float = 270f + (cents / 50f) * TUNER_GAUGE_HALF_SWEEP_DEG
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Cor da trilha luminosa: vermelho longe → âmbar → verde esmeralda perto de 0 cents. */
+private fun tunerTrailColor(cents: Float): Color {
+    val a = abs(cents)
+    return when {
+        a <= 5f -> TunerEmerald
+        a <= 15f -> lerp(TunerEmerald, AccentAmber, (a - 5f) / 10f)
+        else -> lerp(AccentAmber, AccentRed, ((a - 15f) / 35f).coerceIn(0f, 1f))
+    }
+}
+
 @Composable
 internal fun AfinadorTab(
     detectedPitchHz: Float,
@@ -399,141 +436,26 @@ internal fun AfinadorTab(
             )
         },
         right = {
-            ConsoleCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val modes = listOf("Cromático / Cordas", "Bateria (Hz)")
-                    modes.forEachIndexed { idx, label ->
-                        val selected = tunerMode == idx
-                        Surface(
-                            onClick = {
-                                tunerMode = idx
-                                selectedTarget = if (idx == 0) {
-                                    StageStudioExtensions.GUITAR_TARGETS.first()
-                                } else {
-                                    StageStudioExtensions.DRUM_TARGETS.last()
-                                }
-                                customDrumHz = selectedTarget.freqHz
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) AccentCyan else CardElevated,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) Color.Black else TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                modifier = Modifier.padding(vertical = 10.dp)
-                            )
-                        }
+            TunerTargetsCard(
+                tunerMode = tunerMode,
+                selectedTarget = selectedTarget,
+                customDrumHz = customDrumHz,
+                tuningNotes = tuningNotes,
+                onSelectMode = { idx ->
+                    tunerMode = idx
+                    selectedTarget = if (idx == 0) {
+                        StageStudioExtensions.GUITAR_TARGETS.first()
+                    } else {
+                        StageStudioExtensions.DRUM_TARGETS.last()
                     }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                val targets = if (tunerMode == 0) {
-                    StageStudioExtensions.GUITAR_TARGETS
-                } else {
-                    StageStudioExtensions.DRUM_TARGETS
-                }
-
-                // FlowRow: as cordas/peças quebram de linha em vez de sumir pela borda direita.
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    targets.forEach { preset ->
-                        val selected = selectedTarget.label == preset.label
-                        Surface(
-                            onClick = {
-                                selectedTarget = preset
-                                customDrumHz = preset.freqHz
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    text = preset.label,
-                                    color = if (selected) AccentGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                                Text(
-                                    text = preset.noteLabel,
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (tunerMode == 1) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Alvo de Frequência:", color = TextSecondary, fontSize = 12.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SmallSquareButton("-1") { customDrumHz = (customDrumHz - 1f).coerceIn(40f, 500f) }
-                            Text(
-                                text = String.format(Locale.US, " %.0f Hz ", customDrumHz),
-                                color = AccentCyan,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp)
-                            )
-                            SmallSquareButton("+1") { customDrumHz = (customDrumHz + 1f).coerceIn(40f, 500f) }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                val toneFreq = if (tunerMode == 0) selectedTarget.freqHz else customDrumHz
-                Button(
-                    onClick = {
-                        if (NativeAudioBridge.isLoaded) {
-                            NativeAudioBridge.playReferenceTone(toneFreq, 1.8f)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = String.format(Locale.US, "Ouvir Tom Alvo (%.1f Hz)", toneFreq),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-
-                if (tuningNotes.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Minhas notas de afinação: $tuningNotes",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                }
-            }
+                    customDrumHz = selectedTarget.freqHz
+                },
+                onSelectTarget = { preset ->
+                    selectedTarget = preset
+                    customDrumHz = preset.freqHz
+                },
+                onChangeDrumHz = { customDrumHz = it.coerceIn(40f, 500f) }
+            )
         }
     )
 }
@@ -546,10 +468,11 @@ private fun TunerGaugeCard(
     inputEnabled: Boolean,
     onEnableInput: () -> Unit
 ) {
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val cents = readout?.cents
     val stateColorTarget = when {
         cents == null -> TextSecondary
-        locked || abs(cents) <= 5f -> AccentGreen
+        locked || abs(cents) <= 5f -> TunerEmerald
         abs(cents) <= 15f -> AccentAmber
         else -> AccentRed
     }
@@ -558,26 +481,14 @@ private fun TunerGaugeCard(
         animationSpec = tween(160),
         label = "tuner_state_color"
     )
+    val lockGlow by animateFloatAsState(
+        targetValue = if (locked) 1f else 0f,
+        animationSpec = tween(280),
+        label = "tuner_lock_glow"
+    )
 
     ConsoleCard {
-        if (!inputEnabled) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Entrada de áudio desligada", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                SubmenuPill(
-                    text = "Ligar Entrada",
-                    active = true,
-                    activeColor = AccentCyan,
-                    onClick = onEnableInput
-                )
-            }
-        }
-
+        // Cabeçalho compacto (o aviso de entrada desligada divide a mesma linha)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -590,60 +501,112 @@ private fun TunerGaugeCard(
                 fontSize = 12.sp,
                 letterSpacing = 2.sp
             )
-            Text(
-                text = "±50 cents • A4 = 440 Hz",
-                color = TextSecondary,
-                fontSize = 10.sp,
-                maxLines = 1
-            )
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        TunerGaugeDial(
-            cents = cents,
-            locked = locked,
-            needleColor = stateColor,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .fillMaxWidth()
-                .widthIn(max = 520.dp)
-                .aspectRatio(1.75f)
-        )
-
-        // Leitura: nota grande + oitava, desvio em cents e frequência
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Text(
-                text = readout?.noteName ?: "--",
-                color = stateColor,
-                fontSize = 52.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
-            if (readout != null) {
+            if (!inputEnabled) {
+                SubmenuPill(
+                    text = "Ligar Entrada",
+                    active = true,
+                    activeColor = AccentAmber,
+                    onClick = onEnableInput
+                )
+            } else {
                 Text(
-                    text = "${readout.octave}",
-                    color = stateColor.copy(alpha = 0.8f),
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 9.dp)
+                    text = "±50 cents • A4 = 440 Hz",
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1
                 )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Spacer(modifier = Modifier.height(4.dp))
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TunerGaugeDial(
+                    cents = cents,
+                    lockGlow = lockGlow,
+                    needleColor = stateColor,
+                    modifier = Modifier
+                        .weight(1.45f)
+                        .aspectRatio(1.85f)
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TunerNoteReadout(readout, pitchHz, stateColor, lockGlow, stacked = true)
+                    TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
+                }
+            }
+        } else {
+            TunerGaugeDial(
+                cents = cents,
+                lockGlow = lockGlow,
+                needleColor = stateColor,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .aspectRatio(1.85f)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            TunerNoteReadout(readout, pitchHz, stateColor, lockGlow, stacked = false)
+            Spacer(modifier = Modifier.height(4.dp))
+            TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
+        }
+    }
+}
+
+/** Nota grande + oitava, com halo pulsante quando a afinação trava; ao lado, cents e Hz. */
+@Composable
+private fun TunerNoteReadout(
+    readout: PitchReadout?,
+    pitchHz: Float,
+    stateColor: Color,
+    lockGlow: Float,
+    stacked: Boolean
+) {
+    val cents = readout?.cents
+    val noteBlock: @Composable () -> Unit = {
+        Box(contentAlignment = Alignment.Center) {
+            if (lockGlow > 0.01f) {
+                TunerLockHalo(glow = lockGlow, pill = false, modifier = Modifier.matchParentSize())
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier = Modifier.padding(horizontal = 14.dp)
+            ) {
+                Text(
+                    text = readout?.noteName ?: "--",
+                    color = stateColor,
+                    fontSize = 46.sp,
+                    lineHeight = 48.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+                if (readout != null) {
+                    Text(
+                        text = "${readout.octave}",
+                        color = stateColor.copy(alpha = 0.8f),
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+    val numbersBlock: @Composable () -> Unit = {
+        Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
             Text(
                 text = if (cents != null) String.format(Locale.US, "%+.1f cents", cents) else "--- cents",
                 color = stateColor,
-                fontSize = 15.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
@@ -651,40 +614,63 @@ private fun TunerGaugeCard(
             Text(
                 text = if (readout != null) String.format(Locale.US, "%.1f Hz", pitchHz) else "--- Hz",
                 color = TextSecondary,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1
             )
         }
-
-        // Selo AFINADO (altura fixa: o layout não pula quando ele acende/apaga)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp),
-            contentAlignment = Alignment.Center
+    }
+    if (stacked) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            noteBlock()
+            numbersBlock()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Fade + "estalo" de escala (mola) ao travar; some suave ao perder a nota.
-            val badgeAlpha by animateFloatAsState(
-                targetValue = if (locked) 1f else 0f,
-                animationSpec = tween(160),
-                label = "tuner_badge_alpha"
-            )
-            val badgeScale by animateFloatAsState(
-                targetValue = if (locked) 1f else 0.7f,
-                animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
-                label = "tuner_badge_scale"
-            )
-            if (badgeAlpha > 0.01f) {
+            noteBlock()
+            numbersBlock()
+        }
+    }
+}
+
+/** Selo ✓ AFINADO (com pulso) ou a instrução — mesma altura, o layout não pula. */
+@Composable
+private fun TunerStatusSlot(
+    cents: Float?,
+    locked: Boolean,
+    lockGlow: Float,
+    inputEnabled: Boolean,
+    stateColor: Color
+) {
+    val badgeScale by animateFloatAsState(
+        targetValue = if (locked) 1f else 0.7f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
+        label = "tuner_badge_scale"
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (lockGlow > 0.01f) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.graphicsLayer {
+                    alpha = lockGlow
+                    scaleX = badgeScale
+                    scaleY = badgeScale
+                }
+            ) {
+                TunerLockHalo(glow = lockGlow, pill = true, modifier = Modifier.matchParentSize())
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = AccentGreen,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                    modifier = Modifier.graphicsLayer {
-                        alpha = badgeAlpha
-                        scaleX = badgeScale
-                        scaleY = badgeScale
-                    }
+                    color = TunerEmerald,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f))
                 ) {
                     Text(
                         text = "✓ AFINADO",
@@ -692,40 +678,88 @@ private fun TunerGaugeCard(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                         letterSpacing = 2.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)
                     )
                 }
             }
         }
-
-        // Instrução sempre abaixo do mostrador
-        val instruction = when {
-            cents == null && !inputEnabled -> "Ligue a entrada de áudio para afinar"
-            cents == null -> "Toque uma nota ou peça da bateria"
-            locked -> "Afinado — pode tocar"
-            abs(cents) <= 5f -> "Quase lá — segure a nota"
-            cents < 0f -> "Nota baixa (♭): aperte a corda / suba a afinação"
-            else -> "Nota alta (♯): afrouxe a corda / desça a afinação"
+        if (lockGlow < 0.99f) {
+            val instruction = when {
+                cents == null && !inputEnabled -> "Ligue a entrada de áudio para afinar"
+                cents == null -> "Toque uma nota ou peça da bateria"
+                abs(cents) <= 5f -> "Quase lá — segure a nota"
+                cents < 0f -> "Nota baixa (♭): aperte a corda / suba a afinação"
+                else -> "Nota alta (♯): afrouxe a corda / desça a afinação"
+            }
+            Text(
+                text = instruction,
+                color = if (cents == null) TextSecondary else stateColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = 1f - lockGlow }
+            )
         }
-        Text(
-            text = instruction,
-            color = if (cents == null) TextSecondary else stateColor,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
+    }
+}
+
+/** Halo verde que pulsa e se expande ao redor da nota / do selo enquanto a afinação está travada. */
+@Composable
+private fun TunerLockHalo(glow: Float, pill: Boolean, modifier: Modifier) {
+    val transition = rememberInfiniteTransition(label = "tuner_halo")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1300, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "tuner_halo_phase"
+    )
+    Canvas(modifier = modifier) {
+        val spread = 10.dp.toPx() * phase
+        val ringAlpha = 0.55f * (1f - phase) * glow
+        if (pill) {
+            val radius = size.height / 2f + spread
+            drawRoundRect(
+                color = TunerEmerald.copy(alpha = ringAlpha),
+                topLeft = Offset(-spread, -spread),
+                size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                cornerRadius = CornerRadius(radius, radius),
+                style = Stroke(width = 2.dp.toPx())
+            )
+        } else {
+            val base = size.minDimension / 2f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(TunerEmerald.copy(alpha = 0.32f * glow), Color.Transparent),
+                    center = center,
+                    radius = base * 1.25f
+                ),
+                radius = base * 1.25f,
+                center = center
+            )
+            drawCircle(
+                color = TunerEmerald.copy(alpha = ringAlpha),
+                radius = base * 0.95f + spread,
+                center = center,
+                style = Stroke(width = 2.dp.toPx())
+            )
+        }
     }
 }
 
 /**
  * Mostrador semicircular graduado de −50 a +50 cents com ponteiro balístico amortecido (mola),
- * faixas vermelho/âmbar/verde e brilho verde na zona central quando a nota trava.
+ * trilha luminosa que acompanha o ponteiro (vermelho → âmbar → esmeralda) e brilho central ao travar.
  */
 @Composable
 private fun TunerGaugeDial(
     cents: Float?,
-    locked: Boolean,
+    lockGlow: Float,
     needleColor: Color,
     modifier: Modifier
 ) {
@@ -735,10 +769,10 @@ private fun TunerGaugeDial(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 140f),
         label = "tuner_needle"
     )
-    val lockGlow by animateFloatAsState(
-        targetValue = if (locked) 1f else 0f,
-        animationSpec = tween(260),
-        label = "tuner_lock_glow"
+    val signal by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(300),
+        label = "tuner_signal"
     )
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -748,11 +782,12 @@ private fun TunerGaugeDial(
     }
 
     Canvas(modifier = modifier) {
-        val pad = 8.dp.toPx()
-        val radius = minOf(size.width / 2f - pad, size.height - pad - 22.dp.toPx())
+        val sidePad = 4.dp.toPx()
+        val pivotSpace = 14.dp.toPx()
+        val radius = minOf(size.width / 2f - sidePad, size.height - pivotSpace - sidePad)
         if (radius <= 0f) return@Canvas
         val cx = size.width / 2f
-        val cy = pad + radius
+        val cy = size.height - pivotSpace
         val center = Offset(cx, cy)
 
         // 1. Face do mostrador (meio disco com gradiente radial) + aro metálico
@@ -791,30 +826,53 @@ private fun TunerGaugeDial(
         // 2. Faixas coloridas (vermelho / âmbar / verde central)
         val trackRadius = radius - 13.dp.toPx()
         val trackWidth = 7.dp.toPx()
-        fun zone(from: Float, to: Float, color: Color, width: Float = trackWidth) {
+        val trackTopLeft = Offset(cx - trackRadius, cy - trackRadius)
+        val trackSize = Size(trackRadius * 2f, trackRadius * 2f)
+        fun zone(from: Float, to: Float, color: Color, width: Float = trackWidth, cap: StrokeCap = StrokeCap.Butt) {
             val start = tunerAngleDeg(from)
             drawArc(
                 color = color,
                 startAngle = start,
                 sweepAngle = tunerAngleDeg(to) - start,
                 useCenter = false,
-                topLeft = Offset(cx - trackRadius, cy - trackRadius),
-                size = Size(trackRadius * 2f, trackRadius * 2f),
-                style = Stroke(width = width, cap = StrokeCap.Butt)
+                topLeft = trackTopLeft,
+                size = trackSize,
+                style = Stroke(width = width, cap = cap)
             )
         }
-        zone(-50f, -15f, AccentRed.copy(alpha = 0.55f))
-        zone(15f, 50f, AccentRed.copy(alpha = 0.55f))
-        zone(-15f, -5f, AccentAmber.copy(alpha = 0.6f))
-        zone(5f, 15f, AccentAmber.copy(alpha = 0.6f))
-        if (lockGlow > 0f) {
-            zone(-6f, 6f, AccentGreen.copy(alpha = 0.28f * lockGlow), width = trackWidth * 2.6f)
+        val proximity = if (active) (1f - abs(needleCents) / 15f).coerceIn(0f, 1f) else 0f
+        zone(-50f, -15f, AccentRed.copy(alpha = 0.35f))
+        zone(15f, 50f, AccentRed.copy(alpha = 0.35f))
+        zone(-15f, -5f, AccentAmber.copy(alpha = 0.4f))
+        zone(5f, 15f, AccentAmber.copy(alpha = 0.4f))
+        val centerGlow = maxOf(lockGlow, proximity * 0.6f)
+        if (centerGlow > 0f) {
+            zone(-6f, 6f, TunerEmerald.copy(alpha = 0.25f * centerGlow), width = trackWidth * 2.8f)
         }
-        zone(-5f, 5f, AccentGreen.copy(alpha = 0.6f + 0.4f * lockGlow))
+        zone(-5f, 5f, TunerEmerald.copy(alpha = 0.45f + 0.55f * centerGlow))
 
-        // 3. Graduação: traço a cada 2 cents, médio a cada 5, maior + número a cada 10
+        // 3. Trilha luminosa: do 0 até o ponteiro, cor e brilho conforme a distância do centro
+        if (signal > 0.01f) {
+            val trail = tunerTrailColor(needleCents)
+            val intensity = (0.35f + 0.65f * (1f - abs(needleCents) / 50f)) * signal
+            val from = minOf(0f, needleCents)
+            val to = maxOf(0f, needleCents)
+            if (to - from > 0.2f) {
+                zone(from, to, trail.copy(alpha = 0.22f * intensity), width = trackWidth * 2.8f, cap = StrokeCap.Round)
+                zone(from, to, trail.copy(alpha = 0.55f + 0.45f * intensity), width = trackWidth * 0.8f, cap = StrokeCap.Round)
+            }
+            val tipRad = Math.toRadians(tunerAngleDeg(needleCents).toDouble())
+            val tipPoint = Offset(
+                cx + trackRadius * cos(tipRad).toFloat(),
+                cy + trackRadius * sin(tipRad).toFloat()
+            )
+            drawCircle(color = trail.copy(alpha = 0.30f * intensity), radius = 9.dp.toPx(), center = tipPoint)
+            drawCircle(color = trail.copy(alpha = intensity), radius = 3.5.dp.toPx(), center = tipPoint)
+        }
+
+        // 4. Graduação: traço a cada 2 cents, médio a cada 5, maior + número a cada 10
         val tickOuter = trackRadius - trackWidth / 2f - 3.dp.toPx()
-        labelPaint.textSize = 10.sp.toPx()
+        labelPaint.textSize = 11.sp.toPx()
         for (c in -50..50) {
             val major = c % 10 == 0
             val mid = c % 5 == 0
@@ -826,7 +884,7 @@ private fun TunerGaugeDial(
             }
             val inCenter = abs(c) <= 5
             val tickColor = when {
-                inCenter -> AccentGreen.copy(alpha = if (major || mid) 0.95f else 0.6f)
+                inCenter -> TunerEmerald.copy(alpha = if (major || mid) 0.95f else 0.6f)
                 major -> TextPrimary
                 mid -> TextSecondary
                 else -> TextSecondary.copy(alpha = 0.5f)
@@ -842,12 +900,9 @@ private fun TunerGaugeDial(
                 cap = StrokeCap.Round
             )
             if (major) {
-                val labelR = tickOuter - len - 10.dp.toPx()
-                labelPaint.color = (if (c == 0) AccentGreen else TextSecondary).toArgb()
-                val text = when {
-                    c > 0 -> "+$c"
-                    else -> "$c"
-                }
+                val labelR = tickOuter - len - 11.dp.toPx()
+                labelPaint.color = (if (c == 0) TunerEmerald else TextSecondary).toArgb()
+                val text = if (c > 0) "+$c" else "$c"
                 drawContext.canvas.nativeCanvas.drawText(
                     text,
                     cx + dirX * labelR,
@@ -857,24 +912,24 @@ private fun TunerGaugeDial(
             }
         }
 
-        // 4. Indicadores ♭ / ♯ e legenda "cents"
-        labelPaint.textSize = 16.sp.toPx()
+        // 5. Indicadores ♭ / ♯ e legenda "cents"
+        labelPaint.textSize = 18.sp.toPx()
         val flatLit = active && needleCents < -5f
         val sharpLit = active && needleCents > 5f
-        labelPaint.color = (if (flatLit) AccentAmber else TextSecondary.copy(alpha = 0.35f)).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("♭", cx - radius * 0.52f, cy - 8.dp.toPx(), labelPaint)
-        labelPaint.color = (if (sharpLit) AccentAmber else TextSecondary.copy(alpha = 0.35f)).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("♯", cx + radius * 0.52f, cy - 8.dp.toPx(), labelPaint)
+        labelPaint.color = (if (flatLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
+        drawContext.canvas.nativeCanvas.drawText("♭", cx - radius * 0.55f, cy - 8.dp.toPx(), labelPaint)
+        labelPaint.color = (if (sharpLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
+        drawContext.canvas.nativeCanvas.drawText("♯", cx + radius * 0.55f, cy - 8.dp.toPx(), labelPaint)
         labelPaint.textSize = 9.sp.toPx()
         labelPaint.color = TextSecondary.copy(alpha = 0.7f).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("CENTS", cx, cy - radius * 0.40f, labelPaint)
+        drawContext.canvas.nativeCanvas.drawText("CENTS", cx, cy - radius * 0.36f, labelPaint)
 
-        // 5. Ponteiro afinado (cônico) com contrapeso e sombra
+        // 6. Ponteiro cônico com contrapeso curto e sombra
         val needleRad = Math.toRadians(tunerAngleDeg(needleCents).toDouble())
         val dx = cos(needleRad).toFloat()
         val dy = sin(needleRad).toFloat()
         val tipR = trackRadius + 4.dp.toPx()
-        val tailR = 16.dp.toPx()
+        val tailR = 9.dp.toPx()
         val halfW = 3.5.dp.toPx()
         val needlePath = Path().apply {
             moveTo(cx + dx * tipR, cy + dy * tipR)
@@ -888,7 +943,7 @@ private fun TunerGaugeDial(
         }
         drawPath(needlePath, color = if (active) needleColor else TextSecondary.copy(alpha = 0.55f))
 
-        // 6. Eixo central
+        // 7. Eixo central
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFFB4C4CE), Color(0xFF26343E)),
@@ -905,3 +960,211 @@ private fun TunerGaugeDial(
         )
     }
 }
+
+/** Modos (seletor deslizante com mola), cordas/peças (troca animada) e tom de referência. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TunerTargetsCard(
+    tunerMode: Int,
+    selectedTarget: TunerPreset,
+    customDrumHz: Float,
+    tuningNotes: String,
+    onSelectMode: (Int) -> Unit,
+    onSelectTarget: (TunerPreset) -> Unit,
+    onChangeDrumHz: (Float) -> Unit
+) {
+    ConsoleCard {
+        // Seletor segmentado: o destaque desliza com física de mola entre os modos
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CardElevated)
+        ) {
+            val segmentWidth = maxWidth / 2
+            val indicatorX by animateDpAsState(
+                targetValue = segmentWidth * tunerMode,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+                label = "tuner_mode_indicator"
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = indicatorX)
+                    .width(segmentWidth)
+                    .fillMaxHeight()
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AccentCyan)
+            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                listOf("Cromático / Cordas", "Bateria (Hz)").forEachIndexed { idx, label ->
+                    val selected = tunerMode == idx
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) Color.Black else TextPrimary,
+                        animationSpec = tween(200),
+                        label = "tuner_mode_text"
+                    )
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .pressScale(interaction, 0.96f)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                if (!selected) onSelectMode(idx)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = textColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Troca Cordas ↔ Bateria: desliza na direção do modo escolhido, com mola
+        AnimatedContent(
+            targetState = tunerMode,
+            transitionSpec = {
+                val forward = targetState > initialState
+                (fadeIn(tween(220)) + slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = 380f)) { w ->
+                    if (forward) w / 3 else -w / 3
+                }) togetherWith (fadeOut(tween(140)) + slideOutHorizontally(tween(180)) { w ->
+                    if (forward) -w / 3 else w / 3
+                }) using SizeTransform(clip = false)
+            },
+            label = "tuner_targets"
+        ) { mode ->
+            val targets = if (mode == 0) {
+                StageStudioExtensions.GUITAR_TARGETS
+            } else {
+                StageStudioExtensions.DRUM_TARGETS
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                targets.forEach { preset ->
+                    TunerTargetChip(
+                        preset = preset,
+                        selected = selectedTarget.label == preset.label,
+                        onClick = { onSelectTarget(preset) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val toneFreq = if (tunerMode == 0) selectedTarget.freqHz else customDrumHz
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (tunerMode == 1) {
+                SmallSquareButton("-1") { onChangeDrumHz(customDrumHz - 1f) }
+            }
+            Button(
+                onClick = {
+                    if (NativeAudioBridge.isLoaded) {
+                        NativeAudioBridge.playReferenceTone(toneFreq, 1.8f)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = String.format(Locale.US, "Ouvir Tom Alvo (%.1f Hz)", toneFreq),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+            if (tunerMode == 1) {
+                SmallSquareButton("+1") { onChangeDrumHz(customDrumHz + 1f) }
+            }
+        }
+
+        if (tuningNotes.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Minhas notas de afinação: $tuningNotes",
+                color = TextSecondary,
+                fontSize = 12.sp
+            )
+        }
+    }
+}
+
+/** Corda/peça selecionável: cor e escala animadas com mola ao escolher. */
+@Composable
+private fun TunerTargetChip(
+    preset: TunerPreset,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.06f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
+        label = "tuner_chip_scale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (selected) AccentGreen.copy(alpha = 0.22f) else CardElevated,
+        animationSpec = tween(200),
+        label = "tuner_chip_bg"
+    )
+    val stroke by animateColorAsState(
+        targetValue = if (selected) AccentGreen else BorderSubtle,
+        animationSpec = tween(200),
+        label = "tuner_chip_border"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        border = BorderStroke(1.dp, stroke),
+        interactionSource = interaction,
+        modifier = Modifier
+            .pressScale(interaction, 0.93f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = preset.label,
+                color = if (selected) AccentGreen else TextPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+            Text(
+                text = preset.noteLabel,
+                color = TextSecondary,
+                fontSize = 10.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
