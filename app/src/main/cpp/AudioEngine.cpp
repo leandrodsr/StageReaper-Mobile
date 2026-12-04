@@ -256,6 +256,12 @@ uint32_t gCountInArmSeen = 0;
 std::atomic<double> gCountInPendingSeek{-1.0};
 std::atomic<int> gCountInPendingVsPlay{-1};  // -1 = nao mexe, 0 = para, 1 = toca
 
+// Auditoria Geral: pedidos da UI para o tom de referencia e a vinheta. A UI so posta o pedido (amostras);
+// o callback e o UNICO dono do contador e das fases (antes a UI zerava a fase e o callback sobrescrevia o
+// contador com o valor antigo - um toque durante o tom podia ser perdido; corrida de dados no float).
+std::atomic<int> gRefToneRequest{0};
+std::atomic<int> gRiffRequest{0};
+
 // Worker de servico do Flywheel ao vivo (autocorrelacao fora do callback)
 std::atomic<bool> gLiveEvalStop{false};
 std::atomic<bool> gLiveEvalRunning{false};
@@ -2191,18 +2197,13 @@ void AudioEngine::setGateThresholdDb(float thresholdDb) {
 void AudioEngine::playReferenceTone(float freqHz, float durationSec) {
     float sr = static_cast<float>(std::max(8000, mOutputSampleRate.load()));
     mRefToneFreq.store(clampf(freqHz, 30.0f, 2000.0f));
-    mRefTonePhase = 0.0f;
-    mRefToneSamplesRemaining.store(static_cast<int>(sr * clampf(durationSec, 0.1f, 5.0f)));
+    gRefToneRequest.store(std::max(1, static_cast<int>(sr * clampf(durationSec, 0.1f, 5.0f))),
+                          std::memory_order_release);
 }
 
 void AudioEngine::playStartupRockRiff() {
     float sr = static_cast<float>(std::max(8000, mOutputSampleRate.load()));
-    mRiffPhase1 = 0.0f;
-    mRiffPhase2 = 0.0f;
-    mRiffPhase3 = 0.0f;
-    mRiffKickPhase = 0.0f;
-    mStartupRiffTotalSamples = std::max(1, static_cast<int>(sr * 1.15f));
-    mStartupRiffSamplesRemaining.store(mStartupRiffTotalSamples);
+    gRiffRequest.store(std::max(1, static_cast<int>(sr * 1.15f)), std::memory_order_release);
 }
 
 void AudioEngine::startRecording(bool includeInput, bool includeVs, bool includeClick, bool stereo) {
@@ -2471,6 +2472,20 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         }
     }
     const uint32_t blockArmSeq = gCountInArmSeen;
+
+    // Tom de referencia / vinheta pedidos pela UI: aplicados aqui, no inicio do bloco (sem corrida)
+    if (const int toneReq = gRefToneRequest.exchange(0, std::memory_order_acq_rel); toneReq > 0) {
+        mRefTonePhase = 0.0f;
+        mRefToneSamplesRemaining.store(toneReq, std::memory_order_relaxed);
+    }
+    if (const int riffReq = gRiffRequest.exchange(0, std::memory_order_acq_rel); riffReq > 0) {
+        mRiffPhase1 = 0.0f;
+        mRiffPhase2 = 0.0f;
+        mRiffPhase3 = 0.0f;
+        mRiffKickPhase = 0.0f;
+        mStartupRiffTotalSamples = riffReq;
+        mStartupRiffSamplesRemaining.store(riffReq, std::memory_order_relaxed);
+    }
 
     const float sr = static_cast<float>(std::max(8000, mOutputSampleRate.load()));
     const bool outEnabled = mOutputEnabled.load();

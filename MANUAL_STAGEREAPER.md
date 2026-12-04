@@ -1,0 +1,369 @@
+# Manual Oficial do StageReaper Console
+
+> Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV e câmera de palco num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
+
+Versão do manual: 1.0 (Auditoria Geral — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
+
+---
+
+## 1. Apresentação e Arquitetura
+
+### O que é o StageReaper
+O StageReaper Console é uma central de palco para o músico que toca com **VS** (backing track) e **click**. Ele toca o VS e o metrônomo em perfeita sincronia, manda cada um para um lado do cabo (L/R), grava a sua entrada em WAV e filma o ensaio ou o show já com o áudio da mesa. Tudo roda no celular, sem computador.
+
+### Filosofia de operação ao vivo
+- **Pulso estável por padrão:** o click sai sempre em **semínima (1x)**. Colcheia, tercina e semicolcheia só entram quando você escolhe.
+- **Nada é inventado:** músicas novas do Setlist entram com `-- BPM`, sem compasso e sem tom. Só aparece o que você digitou ou o que veio de um `.beatmap` confiável.
+- **Vínculo sempre manual:** tocar um VS no Palco nunca altera a música do Setlist. O vínculo é feito apenas pelo botão **Vincular VS** no editor da música.
+- **Segurança em primeiro lugar:** se o cabo USB ou o fone for desconectado, o VS e o click param sozinhos para não estourar no PA.
+- **Correção manual estilo REAPER simplificado:** a detecção automática sugere BPM, compasso e Tempo 1; você confirma, ajusta em milissegundos e salva o mapa junto da música.
+
+### Especificações do motor de áudio nativo
+| Item | Especificação |
+| :--- | :--- |
+| Motor | C++ com Google Oboe (AAudio), modo Low Latency |
+| Saída | 48 kHz, estéreo, ponto flutuante de 32 bits (float), buffer de 2 bursts |
+| Entrada | 48 kHz, 16 bits, preset *Unprocessed* (sem processamento do Android); se o aparelho não suportar, usa *Generic* |
+| Relógios | 4 relógios isolados no callback: click, VS, mapa de batidas e gravação |
+| Click | BPM de 30 a 300, sempre medido em semínimas; acento no tempo 1 |
+| Mapa do VS | arquivo `.beatmap` versão 5 (BPM em semínimas, Tempo 1, compassos, batidas a 48 kHz); faixa de análise de 45 a 240 BPM |
+| Gravação | WAV PCM 16 bits, 48 kHz, estéreo (L/R) ou mono, com anel sem trava de ~1 milhão de amostras |
+| Latência USB | ida-e-volta medida pelos timestamps do Oboe + ajuste fino manual de ±250 ms |
+| Vídeo | 1080p a 60 fps (Reels) ou 30 fps (Show 2h), H.264 ou HEVC, áudio AAC alinhado ao primeiro quadro |
+
+### Como o sincronismo funciona
+1. Ao importar um VS, o analisador offline (SmartBeatFlywheel) faz 3 passadas: varredura de ataques em 3 bandas (graves 40–150 Hz, médios 250 Hz–1,5 kHz, agudos 3–8 kHz), prova real do BPM (evita tocar no dobro ou na metade) e detecção de compasso (4/4, 3/4, 6/8) com o Tempo 1.
+2. O resultado vira o mapa `.beatmap`, guardado ao lado do áudio. Na próxima vez, o mapa é carregado na hora.
+3. No Play, o click é ancorado no Tempo 1 do VS. Com mapa variável (banda ao vivo), o click acompanha as pequenas variações de andamento.
+
+---
+
+## 2. Guia Rápido de Palco e Roteamento de Hardware
+
+### Ligando só no celular
+1. Abra o app e toque em **OUT** no cabeçalho até aparecer `OUT:ON`.
+2. Importe um VS na aba **Palco** (**+ Importar**).
+3. Toque em **TOCAR VS**. Com **Link Click: ON**, o click entra junto no Tempo 1.
+4. Para ouvir no fone, use um fone com fio ou um adaptador USB-C → P2. Bluetooth tem atraso alto e não é recomendado para tocar com click.
+
+### Interface USB plug-and-play (ex.: Joyo Momix)
+1. Ligue a interface na porta USB-C do celular (cabo OTG ou USB-C direto).
+2. O Android reconhece sozinho (*class compliant*): o cabeçalho troca `S25` por **USB** e aparece o aviso "Interface USB conectada".
+3. Toque em **IN** para ligar a entrada. O rótulo mostra `IN:<nome da interface>` e o medidor **SINAL** começa a se mexer.
+4. No Mixer, escolha o preset **Direto Momix** (sinal limpo, só o limiter de proteção).
+5. Toque no botão **USB/S25** do cabeçalho para ver o status do hardware e reescanear, se precisar.
+
+> Dica: se a interface tiver chave de *loopback*, desligue-a ao gravar com VS + Click, para não gravar o retorno do próprio celular duas vezes.
+
+### Mesa digital (ex.: Behringer XR12)
+A XR12 não funciona como interface de áudio USB para o celular (a porta USB dela grava em pendrive). A ligação é por cabo:
+1. Saída do celular (USB-C → P2) para um cabo **Y P2 estéreo → 2 × P10** (ou 2 × XLR com DI).
+2. Ponta **L** em um canal de linha da mesa; ponta **R** em outro canal.
+3. Na mesa, mande o canal do VS para o **Main/PA** e o canal do Click **somente para o auxiliar do in-ear** (nunca para o PA).
+4. Para gravar o som da mesa no app, ligue uma saída Aux/Bus da mesa a uma interface USB (ex.: Momix) conectada ao celular e ative **IN**.
+
+### Roteamento clássico de palco / In-Ear
+| Lado do cabo | O que sai | Para onde vai |
+| :--- | :--- | :--- |
+| **L** (esquerdo) | VS (backing track) | Mesa → PA / retorno da banda |
+| **R** (direito) | Click (metrônomo) | Fone do baterista / in-ear |
+
+Como configurar:
+1. Aba **Mixer** → **Canal VS:** escolha `L`.
+2. Aba **Mixer** → **Canal Click:** escolha `R`.
+3. O mesmo seletor aparece no Palco (**Saída VS:** e **Saída Click:** em **Ajustes do Click**).
+4. Use `L+R` para ouvir tudo nos dois lados (ensaio no fone) e `Mudo` para cortar um deles.
+
+---
+
+## 3. Cabeçalho Global e Monitoramento
+
+O cabeçalho fica no topo de todas as abas, em retrato e em paisagem.
+
+### Seleção de banda e Perfil
+- **Nome da banda:** toque para abrir **Minhas Bandas** — criar banda, trocar de banda, logo e playlist do Spotify da banda. Cada banda tem seu setlist, seus VS e suas configurações de click/mixer.
+- **Avatar / nome:** abre **Perfil & Backup Completo** (foto, nome, instrumento, notas de afinação, abertura animada, atualizações, backup e este manual).
+- **Ícone de paleta:** abre **Personalização Visual** (skins e estilo de canto).
+
+### Barra de monitoramento
+| Botão / indicador | Função |
+| :--- | :--- |
+| **IN** | Liga/desliga a entrada de áudio. `IN:OFF` = desligada; `IN:Erro` = o Android não abriu a entrada (toque em **REESCANEAR**); `IN:<interface>` = entrada ativa. |
+| **SINAL** (medidor) | Nível da entrada em dB em tempo real. Verde = bom; âmbar = forte; vermelho = perto de clipar. Toque para abrir o status do hardware. |
+| **OUT** | Liga/desliga a saída. `OUT:ON` = tocando; `MUDO` = saída silenciada; `OUT:OFF` = stream fechado. |
+| **Tela** | `Tela:ON` mantém a tela sempre acesa (recomendado no palco). |
+| **USB / S25** | Mostra se há interface USB ligada. Toque para ver entrada, saída, rotas de VS/Click e reescanear. |
+| **Sair** | Para o áudio, encerra o serviço em segundo plano e fecha o app. |
+
+### Barra inferior
+Seis abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar** e **Vídeo**. Em paisagem, as telas se dividem em 2 painéis lado a lado.
+
+---
+
+## 4. Aba Palco
+
+### Metrônomo
+- **METRÔNOMO ● tocando:** mostra se o click está ativo.
+- **BPM:** `÷2`, `−1`, `+1`, `×2` ajustam o andamento. Ajuste manual desliga o Auto-Sync e trava o BPM.
+- **TAP:** toque no tempo da música (4 toques ou mais) para definir o BPM.
+- **CLICK / PARAR:** liga e desliga o metrônomo.
+- **Pads 1 2 3 4…:** acendem no tempo atual; o 1 é o tempo forte.
+- **Vol. Click:** volume do metrônomo.
+- **Compasso:** escolha entre **Compassos Simples** (2/4, 3/4, 4/4…) e **Compassos Compostos & Ímpares** (6/8, 7/8, 12/8…). No 6/8 o click conta 6 colcheias.
+
+### Ajustes do Click (submenu recolhível)
+- **Sub:** **Subdivisão do Click** — `1x (Semínima)` é o padrão; `2x (Colcheia)`, `3x (Tercina)`, `4x (Semicolcheia)` só mudam quando você toca. Carregar um VS volta sempre para 1x.
+- **Acento 1: ON/OFF:** som mais agudo no tempo 1.
+- **Saída Click:** `L`, `R`, `L+R` ou `Mudo`.
+
+### Auto-Sync
+- **Auto-Sync / Auto-Sync: ON:** o click segue o BPM e o mapa do VS. Nunca liga o microfone sozinho.
+- **Banda:** **Filtro de Frequência do Auto-Sync** — `Full (Espectro Total)`, `Graves (40–150 Hz)` (bumbo/baixo), `Médios (250 Hz–1.5 kHz)` (caixa/base) ou `Agudos (3–8 kHz)` (pratos/ataque).
+- **Det:** BPM detectado no momento.
+
+### Player de VS (Backing Track)
+- **+ Importar:** importa MP3 ou WAV. A análise do mapa começa na hora (**Mapa: analisando**).
+- **Lista de VS:** toque para tocar no Palco (VS de palco temporário — não altera o Setlist). Renomeie ou exclua pelo menu do item.
+- **TOCAR VS / PAUSAR VS:** transporte do backing track.
+- **Link Click: ON/OFF:** com ON, o click inicia e para junto com o VS, ancorado no Tempo 1.
+- **Count-In:** conta 1 compasso antes do VS. Se a introdução for curta, o VS entra no ponto exato durante a contagem.
+- **Loop A-B:** repete um trecho para ensaio.
+- **Velocidade:** `0.85x`, `0.90x`, `0.95x` ou `1.0x` para estudar trechos difíceis (o click acompanha).
+- **Saída VS:** `L`, `R`, `L+R` ou `Mudo`. **Vol. VS:** volume do backing track.
+- **Selo do mapa:** `Mapa: auto` (detecção automática), `Mapa: revisado` (você confirmou), `Mapa ⚠` (confiança baixa — confira antes do show).
+
+### Mapa do VS (Linha do Tempo) e ajuste fino de sincronia
+Abra o painel **MAPA DO VS** para revisar a detecção:
+- Resumo: `BPM • compasso • Tempo 1 em mm:ss.ms` e as notas de **Aderência**, **Estabilidade** e **Confiança**.
+- **Candidatos de BPM (toque para usar):** troque para a metade/dobro se a análise errou o pulso.
+- **Tempo 1 (downbeat):** marca onde cai o "1" sem mudar o BPM. Use **◀ 1 tempo** / **1 tempo ▶** para pular uma batida.
+- **Ajuste fino (ms):** `−20 ms`, `−5 ms`, `+5 ms`, `+20 ms` para colar o click no ataque do VS.
+- **Ouvir do Tempo 1:** toca a partir do ponto marcado para conferir.
+- **Salvar Tempo 1** grava no `.beatmap`; **Descartar** desfaz; **Voltar ao automático** apaga a revisão manual.
+- Avisos como "BPM muda de X (1ª metade) para Y (2ª metade)" indicam mapa variável: confira as transições.
+
+### Letra & Deixas no Palco
+Mostra a letra/cifra da música do Setlist. Com **Karaokê ON** e um VS ou gravação vinculada, toque num verso para pular o áudio e o click até ele. **Texto Livre** mostra a letra sem sincronia.
+
+### Spotify Referência
+Cole um link de música, álbum ou playlist (**+ Link**) para ouvir a versão original como referência. **Prévia** toca dentro do app; **Abrir Completo** abre o Spotify.
+
+---
+
+## 5. Aba Mixer
+
+### Saída do App (Cabo Y / Fone)
+- **Master Saída:** volume geral.
+- **Backing Track (VS)** com **Canal VS:** `L`, `R`, `L+R`, `Mudo`.
+- **Metrônomo (Click)** com **Canal Click:** `L`, `R`, `L+R`, `Mudo`.
+
+### Entrada (Gravação & Afinador)
+A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor → Limiter. O medidor **GR** mostra quanto o compressor está reduzindo. As abas **Presets**, **Ganho & EQ** e **Dinâmica n/4** trocam a seção (n = efeitos ligados).
+
+### Presets
+| Preset | Ganho | Grave / Médio / Agudo | HPF | Gate | Comp. | Limiter | Uso |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Direto Momix** | 0 dB | 0 / 0 / 0 dB | — | — | — | ✓ | Sinal limpo de interface ou mesa |
+| **Show In-Ear** | 0 dB | −1,5 / +1,5 / +1,0 dB | ✓ | ✓ | ✓ | ✓ | Mix do in-ear ao vivo |
+| **Mic S25** | +3 dB | −3,0 / +1,0 / +2,0 dB | ✓ | ✓ | ✓ | ✓ | Microfone interno do celular |
+| **Bateria Kit** | −2 dB | +2,5 / −2,0 / +3,0 dB | ✓ | ✓ | ✓ | ✓ | Kit de bateria acústica |
+
+### Ganho & EQ
+- **Ganho (Trim):** −24 a +24 dB. Ajuste até o medidor ficar no verde/âmbar nos trechos mais fortes.
+- **Grave (100 Hz)**, **Médio (1 kHz)**, **Agudo (8 kHz):** ±15 dB cada. **Zerar EQ** volta tudo a 0.
+
+### Dinâmica & Proteção da Gravação
+- **Corte de Grave (HPF 60 Hz):** remove ronco de palco e vibração de pedestal.
+- **Noise Gate (-50 dB):** silencia chiado de fundo nas pausas.
+- **Compressor (3.0:1):** equilibra picos de caixa e ataque.
+- **Limiter de Proteção (-1.5 dB):** evita distorção digital (clipping) no WAV. Deixe sempre ligado.
+
+---
+
+## 6. Aba Setlist
+
+### Criação manual
+1. Toque em **+ Música**.
+2. Preencha o nome. **BPM**, **Compasso** (ex.: `6/8`) e **Tom** (ex.: `G`, `Am`) são opcionais — vazio = não informado. O compasso aceita `N/4` ou `N/8` com N de 2 a 12.
+3. Cole a **Letra / Cifra / Deixas** e, se quiser, o link do Spotify.
+4. Toque em **Salvar**.
+
+### Importação limpa de repertório
+- **Playlist:** importa as faixas de uma playlist/álbum do Spotify da banda. Entram só os nomes — **sem BPM, compasso ou tom inventados** (aparece `-- BPM`).
+- **Online:** busca a música no catálogo online e adiciona com letra (**+ Letra**) ou letra sincronizada (**+ Karaokê**).
+- **Filtrar músicas:** campo de busca do setlist.
+
+### Vínculo manual com VS
+1. Toque no botão de edição ao lado da música → **Editar Música & Vínculo VS**.
+2. Em **VS Vinculado a esta Música (manual)**, escolha o VS da lista ou **+ Novo Áudio**. O vínculo vale ao **Salvar**.
+3. Com `.beatmap` confiável, o editor mostra `.beatmap: BPM • compasso`. Sem mapa confiável, revise o mapa no Palco.
+4. Também é possível vincular uma **Gravação Salva** para usar no Palco/Karaokê.
+
+Prioridade do click ao abrir a música: valor manual da música → `.beatmap` confiável do VS vinculado → padrão da banda.
+
+### Letras, cifras e deixas
+O editor aceita texto livre com marcações como `[Intro]`, `[Refrão]` e acordes. **Buscar Letra Online (+ Karaokê)** importa letras com tempo para o modo Karaokê do Palco.
+
+---
+
+## 7. Aba Afinador
+
+### Leitura do manômetro
+- Mostrador de **−50 a +50 cents** (A4 = 440 Hz). Faixa verde = ±5 cents; âmbar = ±5 a 15; vermelho = acima de 15.
+- Mostra a nota com a oitava (ex.: `A₄`), o desvio em **cents** e a frequência em **Hz**.
+- Indicadores **♭** (nota baixa) e **♯** (nota alta) acendem fora da zona verde.
+- **Detecção de estabilidade:** com |cents| ≤ 3 por 350 ms na mesma nota, o ponteiro trava no verde e aparece **✓ AFINADO**. A trava só sai acima de 5 cents. A última nota fica na tela por 650 ms quando o som some.
+- Instruções abaixo do mostrador: "Nota baixa (♭): aperte a corda / suba a afinação", "Nota alta (♯): afrouxe a corda / desça a afinação", "Quase lá — segure a nota".
+
+### Cromático / Cordas
+Toque a corda solta e afine até travar no verde. Os chips de corda mostram as notas-alvo; toque num chip para escolher a referência.
+
+### Bateria (Hz)
+Afina peças da bateria pela **frequência fundamental**: escolha a peça (caixa, tons, surdo, bumbo), bata suavemente perto da borda e ajuste as tarraxas até a leitura em Hz bater com o alvo. Use **−1 / +1 Hz** para ajustar o alvo e anote os seus valores em Perfil → **Notas de Afinação** (ex.: `Caixa 196 Hz • Bumbo 60 Hz`).
+
+### Tom de referência
+**Ouvir Tom Alvo (Hz)** toca uma senoide de referência na saída para afinar de ouvido.
+
+> O afinador usa a entrada de áudio: se aparecer "Ligue a entrada de áudio para afinar", toque em **Ligar Entrada**.
+
+---
+
+## 8. Aba Gravar
+
+### Cabine NO AR
+- Em espera, o letreiro mostra **ESTÚDIO PRONTO** apagado. Gravando, acende **NO AR • GRAVANDO** com as luzes piloto.
+- O visor digital mostra o tempo `00:00:00` e o **NÍVEL DE ENTRADA** num VU de 32 LEDs com pico retido.
+
+### Estéreo L/R ou Mono
+- **Estéreo (L/R):** mantém os lados separados (ex.: VS no L, Click no R, entrada nos dois). Ideal para mixar depois.
+- **Rascunho Mono:** arquivo menor, tudo somado num canal. Ideal para ideias rápidas.
+
+### Mistura de fontes
+Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de **Entrada**, **VS** e **Click**. Pelo menos uma precisa estar ativa. Com VS ou Click marcados, eles começam a tocar junto com o REC. O áudio da entrada é alinhado ao que soou no fone (compensação de latência ida-e-volta).
+
+### Gravar e exportar WAV
+1. Toque em **GRAVAR AGORA (REC)**.
+2. Para encerrar, toque em **PARAR E SALVAR WAV**. VS e Click param juntos.
+3. O arquivo aparece em **Gravações Salvas** (`StageRec_AAAAMMDD_HHMMSS.wav`, 48 kHz, 16 bits).
+4. Em cada gravação: **Ouvir**, **−10s / +10s**, **Editar Detalhes & Vínculos** (nome, anotações, vínculo com música do Setlist), **Compartilhar**, **+ Usar como VS** e **Excluir**.
+
+> Fontes e modo Estéreo/Mono ficam travados durante a gravação. Se o armazenamento encher, a gravação é encerrada com aviso e o WAV gravado até ali é preservado.
+
+---
+
+## 9. Aba Vídeo
+
+### Visão geral
+Grava ensaios e shows em vídeo com o áudio direto da mesa/interface, já sincronizado com VS e Click.
+
+### Topo e monitoramento
+- **1080p • 60p**, cronômetro, **temperatura** do aparelho, **Travar Tela** e **Limpar HUD**.
+- Barra fina de **VU** com aviso de clip e de pouco espaço.
+- Quando o aparelho esquenta demais, aparece o aviso "Temperatura alta" sugerindo ativar a **Tela Palco** ou usar 30 fps.
+
+### Faixa IN • VS • CLK ▶ SYNC
+Mostra quais fontes entram no áudio do vídeo. `▶ SYNC` indica que VS e Click disparam junto do REC, no primeiro quadro. Toque para abrir o submenu **Áudio**:
+- **✓ Entrada / ✓ VS / ✓ Click** e **✓ Tocar VS/Click ao gravar**.
+- **Ganho** do áudio do vídeo, **Estéreo/Mono**, **+WAV** (salva também um WAV separado) ou **Só MP4**.
+- **Latência USB:** mostra a ida-e-volta medida e permite o ajuste fino manual.
+
+### Vídeo (formato)
+- **Modo Reels:** 1080p • 60 fps • guia 9:16.
+- **Modo Show (2h):** 1080p • 30 fps • HEVC • **Blocos 15m** (arquivos de 15 minutos para shows longos).
+- Codec **H.264** ou **HEVC**.
+
+### Palco & Visual
+**Borda REC / Cantos REC / Sem Borda** (aviso visual de gravação), **Guias** (grade 3x3, guia 9:16), **Horizonte**, **Travar Luz/Foco**, **Lanterna**, **Nome Música** na tela e **Tela Palco** (escurece a tela para economizar bateria e temperatura sem parar a gravação).
+
+### Timers
+**Início (Flash):** contagem regressiva antes do REC. **Auto-Stop (Flash):** para sozinho após o tempo escolhido (**Livre** = sem limite).
+
+### Zoom, foco e exposição
+- Pílula de zoom com os passos das lentes do aparelho (até `10x`) e gesto de pinça.
+- **Foco por toque:** toque na imagem; o retículo encaixa e some. **Brilho EV** com **Reset**.
+- **Alternar Frontal/Traseira** pelo botão da direita.
+
+### Gravação, rotação e trava
+- **REC** grande no centro; **Galeria** à esquerda (**Vídeos Gravados**, renomear, tela cheia, excluir).
+- **Rotação contínua:** girar o celular durante a gravação só reorganiza os controles — a gravação não é interrompida.
+- **Travar Tela:** bloqueia toques acidentais durante a gravação (toque para cancelar).
+- **Marcar Corte:** registra o instante para edição (salvo num `.txt` ao lado do vídeo).
+- Os vídeos ficam em **Movies/StageReaper**.
+
+> Não é possível gravar vídeo e áudio-só ao mesmo tempo: pare a gravação da aba Gravar antes do REC de vídeo (e vice-versa).
+
+---
+
+## 10. Personalização Visual (Skins) e Backup
+
+### Skins
+Toque no ícone de paleta do cabeçalho:
+- **Studio Padrão:** escuro moderno, ciano + verde.
+- **Heavy Metal:** obsidiana, carmesim e bordas de aço.
+- **Hard Rock Vintage:** carvão quente com dourado e âmbar.
+
+Estilo de canto: **Arredondado Moderno** ou **Console Angular**. A escolha fica salva e vale para todas as abas (e para este manual). Só cores e cantos mudam — nenhum botão muda de lugar.
+
+### Backup e restauração
+Em Perfil → **Backup Completo**:
+- **Exportar .ZIP:** configurações, bandas, setlists, VS, mapas `.beatmap`, gravações WAV e vídeos.
+- **Restaurar .ZIP:** recupera tudo num aparelho novo.
+- **Exportar / Restaurar .JSON:** só as configurações (bandas, setlist, perfil), sem áudios.
+
+> Faça um backup .ZIP antes de cada turnê e guarde fora do celular.
+
+### Atualizações
+Perfil → **Verificar** consulta as versões publicadas no GitHub e instala o APK novo.
+
+---
+
+## 11. Checklist Pré-Show
+
+1. **Bateria** acima de 80% e carregador à mão; **Tela:ON** ligado.
+2. **Modo avião** ou "Não perturbe" ativo (notificações não entram no PA).
+3. Interface/cabos ligados **antes** de abrir o app; cabeçalho mostra **USB** e `IN:<interface>`.
+4. **OUT:ON** e volumes: Master, Vol. VS e Vol. Click conferidos.
+5. Rotas: **VS = L** (PA), **Click = R** (in-ear); na mesa, o click **não** vai para o Main.
+6. Para cada música do setlist: VS vinculado, selo `Mapa: revisado` ou `Mapa: auto` sem ⚠, **Ouvir do Tempo 1** conferido.
+7. Click em **1x (Semínima)**, Acento 1 ligado, Count-In conforme a banda combinou.
+8. Mixer: preset certo e **Limiter de Proteção** ligado; medidor longe do vermelho.
+9. Espaço livre no celular (mínimo 100 MB para vídeo; WAV estéreo usa ~11 MB por minuto).
+10. Teste completo de uma música: Play → click no 1 → parar → sem estalos.
+
+---
+
+## 12. Solução de Problemas
+
+### Latência (atraso no fone)
+- Use fone com fio ou interface USB; **Bluetooth adiciona atraso** que nenhum ajuste corrige.
+- Feche outros apps de áudio (Spotify, vídeos) antes do show.
+- Na gravação com entrada, o app compensa a ida-e-volta medida. Se a sua batida ficar adiantada/atrasada no WAV, ajuste **Latência USB** na aba Vídeo → Áudio (positivo = a entrada chega mais tarde).
+
+### Microfonia ou clipping
+- **Clipping (vermelho / CLIP!):** baixe o **Ganho (Trim)** ou o ganho da interface; mantenha o **Limiter** ligado.
+- **Microfonia:** desligue a monitoração direta, baixe o volume do retorno, ligue o **HPF 60 Hz** e o **Noise Gate**; afaste o microfone do celular/caixas.
+- **Ronco/zumbido:** cabo sem aterramento ou fonte ruidosa — teste outro cabo/tomada.
+
+### Sincronia do VS e do click
+- **Click no dobro ou na metade:** no **MAPA DO VS**, toque no candidato certo (½x / 2x).
+- **"1" no lugar errado:** use **◀ 1 tempo / 1 tempo ▶** e **Salvar Tempo 1**.
+- **Click levemente adiantado/atrasado:** **Ajuste fino (ms)** de ±5 ou ±20 ms até colar no ataque.
+- **Música com andamento variável (ao vivo):** confira se o mapa está variável; revise as transições indicadas no aviso.
+- **`Mapa ⚠`:** confiança baixa — ajuste o BPM manualmente ou revise o mapa antes do show.
+- **Metrônomo não inicia com o VS:** aguarde **Mapa: analisando** terminar ou desligue o **Link Click**.
+
+### Permissões Android
+- **Microfone:** necessário para IN, afinador e gravação. Se negado: Configurações → Apps → StageReaper → Permissões → Microfone → Permitir.
+- **Câmera:** necessária para a aba Vídeo (**Autorizar Câmera**).
+- **Notificações:** mantém os controles na tela bloqueada e o áudio rodando em segundo plano.
+- **Instalar apps desconhecidos:** só para atualizar pelo próprio app.
+
+### Interface USB não aparece
+- Confira o cabo OTG/USB-C e a alimentação da interface.
+- Toque em **USB/S25** → reescanear, ou desligue e ligue **IN**.
+- Ao desconectar o USB, VS e Click param por segurança: reconecte e dê Play de novo.
+
+### O app fechou ou travou
+- Reabra: bandas, setlist, mapas e gravações já salvas continuam no aparelho.
+- Uma gravação WAV interrompida mantém o áudio gravado até ali.
+- Mantenha o app atualizado (Perfil → **Verificar**).

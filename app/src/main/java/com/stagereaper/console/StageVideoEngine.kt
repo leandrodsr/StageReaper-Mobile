@@ -596,12 +596,15 @@ class StageVideoController(private val context: Context) {
 
         cameraHandler?.post {
             try {
-                val activelyRecording = encoderInputSurface != null && encoderInputSurface!!.isValid && isRecordingFlag.get()
+                // Auditoria Geral: captura local da superficie do encoder (a thread de parada pode zera-la
+                // entre a checagem e o uso; antes o foco por toque no fim da gravacao caia em NPE silencioso).
+                val recSurface = encoderInputSurface
+                val activelyRecording = recSurface != null && recSurface.isValid && isRecordingFlag.get()
                 val triggerBuilder = device.createCaptureRequest(
                     if (activelyRecording) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
                 ).apply {
                     addTarget(pSurface)
-                    if (activelyRecording) addTarget(encoderInputSurface!!)
+                    if (activelyRecording && recSurface != null) addTarget(recSurface)
                     applyCommonRequestParams(this, activelyRecording)
                     if (maxAfRegions > 0) {
                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
@@ -609,7 +612,7 @@ class StageVideoController(private val context: Context) {
                     }
                 }
                 session.capture(triggerBuilder.build(), null, cameraHandler)
-                updateRepeatingRequest(if (activelyRecording) encoderInputSurface else null)
+                updateRepeatingRequest(if (activelyRecording) recSurface else null)
             } catch (_: Exception) {
             }
         }

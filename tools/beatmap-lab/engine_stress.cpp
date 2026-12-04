@@ -46,7 +46,7 @@ int main() {
     const auto t0 = std::chrono::steady_clock::now();
     int ops = 0;
     while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(8)) {
-        switch (rng() % 24) {
+        switch (rng() % 31) {
             case 0: eng.loadVsTrack(pcm.data(), static_cast<int>(pcm.size() / 2) - static_cast<int>(rng() % 1000), 2); break;
             case 1: eng.setVsPlaying(rng() % 2); break;
             case 2: eng.seekVs(static_cast<float>(rng() % 10)); break;
@@ -71,6 +71,15 @@ int main() {
             case 21: eng.setInputEnabled(rng() % 2); break;
             case 22: eng.setRecordingLatencyTrimMs(static_cast<float>(static_cast<int>(rng() % 100) - 50)); break;
             case 23: eng.setSubdivision(1 + rng() % 4); break;
+            // Auditoria Geral: afinador, vinheta, DSP da entrada, monitor e descarga do VS
+            case 24: eng.playReferenceTone(82.41f + static_cast<float>(rng() % 400), 0.5f + (rng() % 3)); break;
+            case 25: eng.playStartupRockRiff(); break;
+            case 26: eng.setEqBandsDb(static_cast<float>(static_cast<int>(rng() % 30) - 15), 0.0f, 3.0f);
+                     eng.setInputGainDb(static_cast<float>(static_cast<int>(rng() % 48) - 24)); break;
+            case 27: eng.setDynamics(rng() % 2, rng() % 2, rng() % 2, rng() % 2); eng.setGateThresholdDb(-60.0f); break;
+            case 28: eng.setInputMonitorEnabled(rng() % 2); eng.setInputMonitorVolume(0.8f); break;
+            case 29: eng.unloadVsTrack(); break;
+            case 30: eng.setClickRouting(static_cast<int>(rng() % 4)); eng.setVsRouting(static_cast<int>(rng() % 4)); break;
         }
         ops++;
         std::this_thread::sleep_for(std::chrono::microseconds(300 + rng() % 2000));
