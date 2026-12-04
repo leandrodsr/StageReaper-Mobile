@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -118,10 +120,10 @@ val fetchBasicPitchModel = tasks.register("fetchBasicPitchModel") {
     doLast {
         val target = basicPitchOut.get().asFile
         fun sha256(bytes: ByteArray): String =
-            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         if (target.isFile && sha256(target.readBytes()) == basicPitchSha256) return@doLast
         val url = "https://raw.githubusercontent.com/spotify/basic-pitch/$basicPitchCommit/basic_pitch/saved_models/icassp_2022/nmp.onnx"
-        val bytes = java.net.URI(url).toURL().openStream().use { it.readBytes() }
+        val bytes = URI(url).toURL().openStream().use { it.readBytes() }
         check(sha256(bytes) == basicPitchSha256) { "Basic Pitch: SHA-256 não confere ($url)" }
         target.parentFile.mkdirs()
         target.writeBytes(bytes)
