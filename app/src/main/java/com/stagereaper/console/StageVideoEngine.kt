@@ -604,7 +604,7 @@ class StageVideoController(private val context: Context) {
                     if (activelyRecording) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
                 ).apply {
                     addTarget(pSurface)
-                    if (activelyRecording && recSurface != null) addTarget(recSurface)
+                    if (activelyRecording) recSurface?.let { addTarget(it) }
                     applyCommonRequestParams(this, activelyRecording)
                     if (maxAfRegions > 0) {
                         set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)

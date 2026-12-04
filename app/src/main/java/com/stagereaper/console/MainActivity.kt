@@ -344,6 +344,11 @@ private suspend fun exportCompleteWorkspaceZip(
                 addFileToZip("recordings/${wav.name}", wav)
             }
 
+            // v7.0 Estúdio: projetos de partitura (fonte importada + score.meta.json)
+            ScoreStorage.backupEntries(context).forEach { (entryPath, file) ->
+                addFileToZip(entryPath, file)
+            }
+
             val videoDirs = listOfNotNull(
                 File(context.filesDir, "videos"),
                 context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
@@ -412,6 +417,9 @@ private suspend fun importCompleteWorkspaceZip(
                                 zis.copyTo(fos, bufferSize = 16 * 1024)
                             }
                             restoredMedia++
+                        }
+                        entry.name.startsWith("${ScoreStorage.ROOT_DIR}/") && safeName.isNotBlank() -> {
+                            if (ScoreStorage.restoreBackupEntry(context, entry.name, zis)) restoredMedia++
                         }
                         entry.name.startsWith("videos/") && safeName.isNotBlank() -> {
                             val target = File(moviesDir, safeName)
@@ -1899,19 +1907,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         val songManualBpm = songMeta?.manualBpm
         val songManualNum = songMeta?.manualTimeSigNum
         val songManualDen = songMeta?.manualTimeSigDen
-        val resolvedBpm = when {
-            songManualBpm != null -> songManualBpm
-            trustedThreePass != null && trustedThreePass.bpm in 30f..300f -> trustedThreePass.bpm
-            savedTrackBpm != null -> savedTrackBpm
-            else -> bandDefaultBpm
-        }
+        val resolvedBpm = songManualBpm
+            ?: trustedThreePass?.bpm?.takeIf { it in 30f..300f }
+            ?: savedTrackBpm
+            ?: bandDefaultBpm
 
-        val resolvedNum = when {
-            songManualNum != null -> songManualNum
-            trustedThreePass != null && trustedThreePass.timeSigNumerator in 1..16 -> trustedThreePass.timeSigNumerator
-            savedTrackTempoTrusted && vsTrack != null && vsTrack.detectedTimeSigNum in 1..16 -> vsTrack.detectedTimeSigNum
-            else -> activeBand?.defaultTimeSigNum ?: 4
-        }
+        val resolvedNum = songManualNum
+            ?: trustedThreePass?.timeSigNumerator?.takeIf { it in 1..16 }
+            ?: vsTrack?.detectedTimeSigNum?.takeIf { savedTrackTempoTrusted && it in 1..16 }
+            ?: activeBand?.defaultTimeSigNum
+            ?: 4
 
         val resolvedDen = when {
             songManualDen != null -> songManualDen
@@ -3047,6 +3052,18 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onVideoRecordingStateChanged = { recording ->
                                 isVideoRecordingActive = recording
                             }
+                        )
+                        6 -> StudioTab(
+                            isLandscape = isLandscape,
+                            activeSong = activeSong,
+                            activeVsTrack = activeVsTrack,
+                            hasStageAudio = hasStageAudio,
+                            isVsPlaying = isVsPlaying,
+                            vsPosSec = vsPosSec,
+                            vsDurSec = vsDurSec,
+                            onToggleVsPlay = { handleToggleVsPlay() },
+                            onGoToSetlist = { currentTab = 2 },
+                            onStatusMessage = { statusToastBanner = it }
                         )
                     }
                 }
@@ -4564,7 +4581,7 @@ private fun StageBottomNavBar(
     compact: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
-    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo")
+    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo", "Estúdio")
     Surface(
         color = CardDark,
         border = BorderStroke(1.dp, BorderSubtle)
@@ -4583,16 +4600,20 @@ private fun StageBottomNavBar(
                 if (compact) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
                             .clickable { onSelectTab(idx) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 2.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = label,
                             color = tint,
                             fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                         )
                     }
@@ -4600,15 +4621,16 @@ private fun StageBottomNavBar(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectTab(idx) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 1.dp, vertical = 4.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Canvas(modifier = Modifier.size(18.dp)) {
@@ -4674,6 +4696,20 @@ private fun StageBottomNavBar(
                                         }
                                         drawPath(camPath, color = tint)
                                     }
+                                    6 -> {
+                                        // Estúdio: pauta de 3 linhas com uma nota
+                                        listOf(0.30f, 0.50f, 0.70f).forEach { yFrac ->
+                                            val y = size.height * yFrac
+                                            drawLine(tint, Offset(size.width * 0.08f, y), Offset(size.width * 0.92f, y), strokeWidth = 1.4.dp.toPx())
+                                        }
+                                        drawCircle(tint, radius = size.minDimension * 0.15f, center = Offset(size.width * 0.42f, size.height * 0.62f))
+                                        drawLine(
+                                            tint,
+                                            Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.62f),
+                                            Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.10f),
+                                            strokeWidth = 2.dp.toPx()
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -4683,6 +4719,7 @@ private fun StageBottomNavBar(
                             color = tint,
                             fontSize = 10.sp,
                             maxLines = 1,
+                            softWrap = false,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                         )
                     }

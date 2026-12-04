@@ -3062,8 +3062,9 @@ private fun DownbeatTimelineEditor(
         fun xOf(t: Float): Float = (t - windowStart) / spanSec * w
 
         // Grade prevista a partir do rascunho (mesmo BPM): compassos em destaque.
-        if (drawMapBeats && mapBeats != null) {
-            val (secs, inBars) = mapBeats
+        val beatsToDraw = mapBeats?.takeIf { drawMapBeats }
+        if (beatsToDraw != null) {
+            val (secs, inBars) = beatsToDraw
             val shift = draftSec - savedSec
             // Índice da batida do Tempo 1 salvo: numeração de reserva quando o mapa não traz beatInBars
             var anchorIdx = 0
