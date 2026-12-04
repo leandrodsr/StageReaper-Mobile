@@ -75,6 +75,22 @@ android {
             version = "3.22.1"
         }
     }
+
+    // Manual Oficial offline: o MANUAL_STAGEREAPER.md da raiz do repositório entra nos assets do APK
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(layout.buildDirectory.dir("generated/manual-assets"))
+        }
+    }
+}
+
+// Fonte única do manual: copia a cópia da raiz para os assets a cada build (sem duplicar o arquivo no repo)
+val copyManualAsset = tasks.register<Copy>("copyManualAsset") {
+    from(rootProject.file("MANUAL_STAGEREAPER.md"))
+    into(layout.buildDirectory.dir("generated/manual-assets"))
+}
+tasks.named("preBuild") {
+    dependsOn(copyManualAsset)
 }
 
 dependencies {

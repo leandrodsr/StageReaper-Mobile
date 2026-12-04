@@ -960,6 +960,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
 
     var currentTab by remember { mutableIntStateOf(0) }
     var showProfileDialog by remember { mutableStateOf(false) }
+    var showManualDialog by remember { mutableStateOf(false) }
     var showSkinDialog by remember { mutableStateOf(false) }
     var showBandsDialog by remember { mutableStateOf(false) }
     var showHardwareDialog by remember { mutableStateOf(false) }
@@ -2906,12 +2907,23 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                             )
                                         }
                                         recordingJob = scope.launch {
-                                            StageStudioExtensions.recordAudioLoop(
-                                                context = context,
-                                                stereo = recStereo,
-                                                sampleRate = safeRate,
-                                                onElapsedSec = { sec -> recElapsedSec = sec }
-                                            )
+                                            try {
+                                                StageStudioExtensions.recordAudioLoop(
+                                                    context = context,
+                                                    stereo = recStereo,
+                                                    sampleRate = safeRate,
+                                                    onElapsedSec = { sec -> recElapsedSec = sec }
+                                                )
+                                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                // Auditoria Geral: disco cheio / erro de E/S no WAV nao derruba o app
+                                                // nem deixa o motor gravando no vazio (o cabecalho ja foi fechado).
+                                                android.util.Log.e("StageReaper", "Falha ao gravar WAV", e)
+                                                if (NativeAudioBridge.isLoaded) NativeAudioBridge.stopRecording()
+                                                isRecording = false
+                                                statusToastBanner = "Gravação interrompida: falha ao salvar o WAV (armazenamento cheio?)"
+                                            }
                                             recordingsList = StageStudioExtensions.listRecordings(context)
                                         }
                                     }
@@ -3128,8 +3140,14 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             onExportZip = { exportZipLauncher.launch("StageReaper_Backup_Completo.zip") },
             onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
             onExportJson = { exportJsonLauncher.launch("StageReaper_Backup.json") },
-            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
+            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+            onOpenManual = { showManualDialog = true }
         )
+    }
+
+    // Auditoria Geral (Fase 4): Manual Oficial offline, aberto por cima do Perfil (fechar volta ao Perfil)
+    if (showManualDialog) {
+        StageManualDialog(onDismiss = { showManualDialog = false })
     }
 
     if (showBandsDialog) {
@@ -3962,7 +3980,8 @@ private fun ProfileAndBackupDialog(
     onExportZip: () -> Unit,
     onImportZip: () -> Unit,
     onExportJson: () -> Unit,
-    onImportJson: () -> Unit
+    onImportJson: () -> Unit,
+    onOpenManual: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -4013,6 +4032,8 @@ private fun ProfileAndBackupDialog(
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp
                 )
+
+                ManualEntryCard(onOpen = onOpenManual)
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
