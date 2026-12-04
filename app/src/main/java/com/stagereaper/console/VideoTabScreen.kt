@@ -1230,6 +1230,8 @@ fun VideoTabScreen(
     ) {
         val sideBySide = isLandscape && maxWidth >= STUDIO_SIDE_BY_SIDE_MIN_WIDTH
         val geo = computePreviewGeometry(maxWidth, maxHeight, sideBySide, previewRatio)
+        // Altura total capturada aqui: dentro das Columns o receptor implícito do BoxWithConstraints não é acessível
+        val popoverMaxHeight = (maxHeight - PORTRAIT_BOTTOM_RESERVED).coerceAtLeast(120.dp)
 
         // 1. PREVIEW EDGE-TO-EDGE (estilo câmera nativa): ocupa toda a largura em pé e toda a altura
         // útil deitado, em modo "preencher" (corte central só na visualização; o arquivo grava o quadro
@@ -1638,7 +1640,7 @@ fun VideoTabScreen(
 
                     // Popovers descem daqui com altura limitada: nunca alcançam o zoom nem o REC
                     StagePopoverHost(
-                        modifier = Modifier.heightIn(max = (maxHeight - PORTRAIT_BOTTOM_RESERVED).coerceAtLeast(120.dp))
+                        modifier = Modifier.heightIn(max = popoverMaxHeight)
                     ) {
                         submenuPanels()
                     }
