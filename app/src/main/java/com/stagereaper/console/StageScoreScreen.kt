@@ -259,11 +259,12 @@ fun StudioTab(
     }
 
     val selectedTrack = trackOf(readyScore, readyMeta.displayedTrackIndex)
+    val trackLabel = selectedTrack?.name?.ifBlank { "Faixa ${readyMeta.displayedTrackIndex + 1}" } ?: "-"
     val header: @Composable () -> Unit = {
         StudioHeader(
             songTitle = activeSong.title,
             scoreTitle = listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
-            trackName = selectedTrack?.name?.ifBlank { "Faixa ${readyMeta.displayedTrackIndex + 1}" } ?: "-",
+            trackName = trackLabel,
             onOpenTracks = { showTrackSheet = true },
             onImport = launchImport,
             onDelete = { showDeleteConfirm = true }
@@ -271,6 +272,7 @@ fun StudioTab(
     }
     val syncPanel: @Composable () -> Unit = {
         StudioSyncPanel(
+            stacked = isLandscape,
             hasVs = hasStageAudio && activeVsTrack != null,
             gridOk = beatGrid != null,
             needsReview = beatPayload?.needsReview == true,
@@ -313,20 +315,25 @@ fun StudioTab(
     }
 
     if (isLandscape) {
+        // Paisagem: a partitura ocupa toda a altura; título, faixa, transporte e sincronia ficam no painel
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                header()
-                scoreView(Modifier.weight(1f).fillMaxWidth())
-            }
+            scoreView(Modifier.weight(1f).fillMaxHeight())
             Column(
                 modifier = Modifier
-                    .width(176.dp)
+                    .width(236.dp)
                     .fillMaxHeight()
                     .background(CardDark)
                     .verticalScroll(rememberScrollState())
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                StudioSidePanelHeader(
+                    songTitle = activeSong.title,
+                    trackName = trackLabel,
+                    onOpenTracks = { showTrackSheet = true },
+                    onImport = launchImport,
+                    onDelete = { showDeleteConfirm = true }
+                )
                 transport()
                 syncPanel()
                 AlphaTabCredit()
@@ -476,8 +483,16 @@ private fun AlphaTabScoreView(
         var lastSentMs = Double.NaN
         var outLatencyMs = 0.0
         var lastLatencyQueryNs = 0L
+        var prevFrameNs = 0L
+        var frameIntervalMs = 16.7
         while (isActive) {
             val frameNs = withFrameNanos { it }
+            if (prevFrameNs != 0L) {
+                val dt = (frameNs - prevFrameNs) / 1_000_000.0
+                // Média móvel do intervalo de quadro (120 Hz no S25 ≈ 8,3 ms); ignora pausas da tela
+                if (dt in 4.0..34.0) frameIntervalMs += (dt - frameIntervalMs) * 0.1
+            }
+            prevFrameNs = frameNs
             val output = runCatching { view.api.player?.output as? IExternalMediaSynthOutput }.getOrNull()
                 ?: continue
             if (output.handler !== handler) output.handler = handler
@@ -488,8 +503,9 @@ private fun AlphaTabScoreView(
             }
             val rawMs = NativeAudioBridge.getVsPositionSec().toDouble() * 1000.0
             val playing = NativeAudioBridge.isVsPlaying()
-            // O que o músico OUVE agora: o playhead já renderizado menos a latência até o fone
-            val audibleMs = if (playing) max(0.0, rawMs - outLatencyMs) else rawMs
+            // O que o músico OUVE quando ESTE quadro chegar à tela: playhead renderizado, menos a latência até o
+            // fone, mais ~2 quadros do pipeline de exibição (o quadro calculado agora aparece depois)
+            val audibleMs = if (playing) max(0.0, rawMs - outLatencyMs + 2.0 * frameIntervalMs) else rawMs
             if (lastSentMs.isNaN() || abs(audibleMs - lastSentMs) >= 0.5) {
                 runCatching { output.updatePosition(audibleMs) }
                 lastSentMs = audibleMs
@@ -546,7 +562,46 @@ private fun StudioHeader(
 }
 
 @Composable
+private fun StudioSidePanelHeader(
+    songTitle: String,
+    trackName: String,
+    onOpenTracks: () -> Unit,
+    onImport: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(stageShape(10.dp))
+                    .background(AccentCyan.copy(alpha = 0.14f))
+                    .clickable(onClick = onOpenTracks)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            ) {
+                Icon(Icons.Default.LibraryMusic, contentDescription = "Faixas", tint = AccentCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(trackName, color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(
+                Icons.Default.FolderOpen, contentDescription = "Importar outra partitura", tint = TextSecondary,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onImport).padding(6.dp).size(20.dp)
+            )
+            Icon(
+                Icons.Default.Delete, contentDescription = "Remover partitura", tint = TextSecondary,
+                modifier = Modifier.clip(CircleShape).clickable(onClick = onDelete).padding(6.dp).size(20.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun StudioSyncPanel(
+    stacked: Boolean,
     hasVs: Boolean,
     gridOk: Boolean,
     needsReview: Boolean,
@@ -569,28 +624,47 @@ private fun StudioSyncPanel(
             Spacer(Modifier.width(6.dp))
             Text(statusText, color = TextSecondary, fontSize = 11.sp, maxLines = 2)
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            StepperChip(label = "Compasso", value = if (barOffset > 0) "+$barOffset" else "$barOffset",
-                onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
-            StepperChip(label = "Ajuste", value = "${fineOffsetMs} ms",
-                onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
+        val barValue = if (barOffset > 0) "+$barOffset" else "$barOffset"
+        val reset: @Composable () -> Unit = {
             if (barOffset != 0 || fineOffsetMs != 0) {
                 Text("Zerar", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.clip(stageShape(8.dp)).clickable(onClick = onResetOffsets)
                         .padding(horizontal = 6.dp, vertical = 4.dp))
             }
         }
+        if (stacked) {
+            StepperChip(label = "Compasso", value = barValue, modifier = Modifier.fillMaxWidth(),
+                onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
+            StepperChip(label = "Ajuste", value = "${fineOffsetMs} ms", modifier = Modifier.fillMaxWidth(),
+                onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
+            reset()
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StepperChip(label = "Compasso", value = barValue,
+                    onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
+                StepperChip(label = "Ajuste", value = "${fineOffsetMs} ms",
+                    onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
+                reset()
+            }
+        }
     }
 }
 
 @Composable
-private fun StepperChip(label: String, value: String, onMinus: () -> Unit, onPlus: () -> Unit) {
+private fun StepperChip(
+    label: String,
+    value: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
             .clip(stageShape(8.dp))
             .border(1.dp, BorderSubtle, stageShape(8.dp))
             .padding(horizontal = 2.dp)
@@ -598,8 +672,8 @@ private fun StepperChip(label: String, value: String, onMinus: () -> Unit, onPlu
         Text("−", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clip(CircleShape).clickable(onClick = onMinus).padding(horizontal = 8.dp, vertical = 2.dp))
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label, color = TextSecondary, fontSize = 9.sp)
-            Text(value, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = TextSecondary, fontSize = 9.sp, maxLines = 1, softWrap = false)
+            Text(value, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         }
         Text("+", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.clip(CircleShape).clickable(onClick = onPlus).padding(horizontal = 8.dp, vertical = 2.dp))

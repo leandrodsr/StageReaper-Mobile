@@ -125,6 +125,34 @@ object ScoreSync {
         }
     }
 
+    /**
+     * Compasso 1 "de pickup" não marcado como anacruse no arquivo: tem notas, mas todas as vozes de todas as
+     * faixas começam com pausa cobrindo pelo menos metade do compasso (ex.: Kiss — Creatures of the Night, GP3).
+     * Nesses arquivos o Tempo 1 do VS cai no compasso 2, então a importação já sugere deslocamento -1.
+     */
+    fun looksLikePickupBar(score: Score): Boolean {
+        val masterBars = score.masterBars
+        if (masterBars.length < 2.0) return false
+        val first = masterBars[0]
+        if (first.isAnacrusis) return false
+        val half = first.calculateDuration(true) / 2.0
+        var anyNote = false
+        for (track in score.tracks) {
+            for (staff in track.staves) {
+                if (staff.bars.length <= 0.0) continue
+                for (voice in staff.bars[0].voices) {
+                    for (beat in voice.beats) {
+                        if (beat.isRest) continue
+                        anyNote = true
+                        if (beat.playbackStart < half) return false
+                        break
+                    }
+                }
+            }
+        }
+        return anyNote
+    }
+
     /** Um compasso tocado na ordem real (com repetições): índice do MasterBar e ocorrência (0, 1...). */
     data class PlayedBar(val masterBarIndex: Int, val occurrence: Int, val startQuarter: Double)
 

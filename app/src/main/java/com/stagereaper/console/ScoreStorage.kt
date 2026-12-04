@@ -125,7 +125,8 @@ object ScoreStorage {
                 format = format,
                 title = score.title,
                 artist = score.artist,
-                displayedTrackIndex = 0
+                displayedTrackIndex = 0,
+                barOffset = if (ScoreSync.looksLikePickupBar(score)) -1 else 0
             )
             if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
             ImportResult.Success(meta, score)
