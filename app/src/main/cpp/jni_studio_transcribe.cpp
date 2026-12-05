@@ -87,6 +87,22 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxHpss(JNIEnv* env, jo
     return writeF32(toString(env, outPath), h) ? JNI_TRUE : JNI_FALSE;
 }
 
+// v6.1: portão de vazamento (stem × VS completo) → máscara 1/0 por nota
+JNIEXPORT jbooleanArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxLeakGate(JNIEnv* env, jobject /*thiz*/, jstring stemPath, jstring mixPath,
+                                                                    jint sampleRate, jfloatArray startEnd, jfloat ratio) {
+    std::vector<float> stem, mix;
+    const std::vector<float> se = toVector(env, startEnd);
+    std::vector<uint8_t> keep(se.size() / 2, 1);
+    if (readF32(toString(env, stemPath), stem) && readF32(toString(env, mixPath), mix)) keep = leakGate(stem, mix, sampleRate, se, ratio);
+    jbooleanArray out = env->NewBooleanArray(static_cast<jsize>(keep.size()));
+    if (out != nullptr && !keep.empty()) {
+        std::vector<jboolean> tmp(keep.begin(), keep.end());
+        env->SetBooleanArrayRegion(out, 0, static_cast<jsize>(tmp.size()), tmp.data());
+    }
+    return out;
+}
+
 // v6.1: reamostragem genérica (PESTO pede 16 kHz)
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxResample(JNIEnv* env, jobject /*thiz*/, jfloatArray audio, jint inRate,

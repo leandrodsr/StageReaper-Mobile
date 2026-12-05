@@ -102,5 +102,9 @@ int tx_f0notes(const float* hz, const float* conf, int T, float thr, int lo, int
     for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
     return k;
 }
+int tx_leakgate(const float* stem, const float* mix, int n, int sr, const float* se, int nNotes, float ratio, unsigned char* keep) {
+    auto k = leakGate(std::vector<float>(stem, stem + n), std::vector<float>(mix, mix + n), sr, std::vector<float>(se, se + 2 * nNotes), ratio);
+    std::memcpy(keep, k.data(), k.size()); return static_cast<int>(k.size());
+}
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }

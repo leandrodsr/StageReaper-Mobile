@@ -192,6 +192,11 @@ struct F0NoteParams {
 std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<float>& conf, const F0NoteParams& p,
                                double frameSec = 0.01, double offsetSec = 0.005);
 
+/** v6.1: portão de vazamento — 1 para cada nota [início, fim) cujo stem soa ≥ ratio × o VS completo nos primeiros
+ *  `winSec` da nota; 0 quando o trecho é só vazamento do separador (pista sem o instrumento). Mesma taxa de amostragem. */
+std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<float>& mix, int sampleRate,
+                              const std::vector<float>& startEnd, float ratio = 0.1f, float winSec = 0.5f);
+
 constexpr int kAdtofBins = 84;
 constexpr int kAdtofClasses = 5;  // bumbo, caixa, tons, chimbal, pratos
 std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);

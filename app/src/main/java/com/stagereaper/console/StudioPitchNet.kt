@@ -28,7 +28,8 @@ object StudioPitchNet {
         val frames = x.size / HOP + 1
         val hz = FloatArray(frames)
         val conf = FloatArray(frames)
-        val step = DevicePerformanceProfile.active.windowSec * 100
+        // Janela do perfil, com teto de 12 s: o CQT do PESTO cresce rápido (26 s → ~625 MB na bancada; 12 s → ~135 MB)
+        val step = minOf(DevicePerformanceProfile.active.windowSec, 12) * 100
         val input = session.inputNames.first()
         var f = 0
         while (f < frames) {

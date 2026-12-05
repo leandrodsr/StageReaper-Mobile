@@ -572,6 +572,18 @@ object StudioTranscriber {
             if (t.isolated && t.part in setOf(Part.GUITAR, Part.KEYS)) {
                 notes = splitAtOnsets(notes, StudioTranscribeNative.onsets(t.path, 2.0f), t.shiftSec)
             }
+            // v6.1: portão de vazamento na guitarra separada pela IA — trecho em que o stem soa < 10% do VS completo
+            // é resto do separador (Spring Yard Zone, sem guitarra: 271 → 110 notas; Kiss: F1 0,266 → 0,264)
+            if (t.part == Part.GUITAR && t.isolated && t.shiftSec == 0.0 && vsPcm != null && notes.isNotEmpty()) {
+                val vs22 = File(work, "vs22.f32")
+                if (vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) {
+                    val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
+                    val keep = StudioTranscribeNative.leakGate(t.path, vs22.absolutePath, 22050, se, 0.1f)
+                    val before = notes.size
+                    notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
+                    if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas de vazamento removidas.")
+                }
+            }
             parts.add(t.part to notes)
             report.add("${t.part.label}: ${notes.size} notas")
         }

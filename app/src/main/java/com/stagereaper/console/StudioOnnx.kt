@@ -58,6 +58,11 @@ object StudioTranscribeNative {
     fun hpss(inPath: String, outPath: String): Boolean =
         ready && runCatching { nativeTxHpss(inPath, outPath) }.getOrDefault(false)
 
+    /** v6.1: true = manter a nota (o stem soa de verdade no trecho); false = vazamento do separador. */
+    fun leakGate(stemPath: String, mixPath: String, sampleRate: Int, startEnd: FloatArray, ratio: Float): BooleanArray =
+        if (!ready) BooleanArray(startEnd.size / 2) { true }
+        else runCatching { nativeTxLeakGate(stemPath, mixPath, sampleRate, startEnd, ratio) }.getOrDefault(BooleanArray(startEnd.size / 2) { true })
+
     fun resample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxResample(audio, inRate, outRate) }.getOrDefault(FloatArray(0))
 
@@ -114,6 +119,7 @@ object StudioTranscribeNative {
     private external fun nativeTxPcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean
     private external fun nativeTxAdtofSpec(path44k: String): FloatArray
     private external fun nativeTxHpss(inPath: String, outPath: String): Boolean
+    private external fun nativeTxLeakGate(stemPath: String, mixPath: String, sampleRate: Int, startEnd: FloatArray, ratio: Float): BooleanArray
     private external fun nativeTxResample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray
     private external fun nativeTxF0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int,
                                          minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray

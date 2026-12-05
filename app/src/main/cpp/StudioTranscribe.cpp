@@ -730,6 +730,34 @@ std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<f
     return notes;
 }
 
+std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<float>& mix, int sampleRate,
+                              const std::vector<float>& startEnd, float ratio, float winSec) {
+    // Energia em blocos de 10 ms (somas prefixadas): memória ~ duração/10 ms, não por amostra
+    const int block = std::max(1, sampleRate / 100);
+    const size_t n = std::min(stem.size(), mix.size());
+    const size_t nb = n / static_cast<size_t>(block) + 1;
+    std::vector<double> es(nb + 1, 0.0), em(nb + 1, 0.0);
+    for (size_t b = 0; b < nb; ++b) {
+        double a = 0.0, c = 0.0;
+        for (size_t i = b * static_cast<size_t>(block); i < std::min(n, (b + 1) * static_cast<size_t>(block)); ++i) {
+            a += static_cast<double>(stem[i]) * stem[i];
+            c += static_cast<double>(mix[i]) * mix[i];
+        }
+        es[b + 1] = es[b] + a;
+        em[b + 1] = em[b] + c;
+    }
+    std::vector<uint8_t> keep(startEnd.size() / 2, 1);
+    for (size_t k = 0; k + 1 < startEnd.size(); k += 2) {
+        const double s0 = std::max(0.0f, startEnd[k]);
+        const double s1 = std::max(s0 + 0.01, std::min(static_cast<double>(startEnd[k + 1]), s0 + winSec));
+        const size_t a = std::min(nb, static_cast<size_t>(s0 * 100.0));
+        const size_t b = std::min(nb, std::max(a + 1, static_cast<size_t>(s1 * 100.0)));
+        const double rs = std::sqrt(es[b] - es[a] + 1e-12), rm = std::sqrt(em[b] - em[a] + 1e-12);
+        if (rs < ratio * rm) keep[k / 2] = 0;
+    }
+    return keep;
+}
+
 std::vector<float> adtofSpec(const std::vector<float>& x, int* framesOut) {
     constexpr int kN = 2048, kHop = 441, kBins = kN / 2;
     if (framesOut) *framesOut = 0;
