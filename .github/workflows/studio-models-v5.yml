@@ -44,6 +44,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          set -o pipefail
           pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" safetensors huggingface_hub onnx==1.17.0 onnxruntime==1.22.0 einops mido packaging
           git clone -q https://github.com/muscriptor/muscriptor /tmp/muscriptor && git -C /tmp/muscriptor checkout -q 2d8f328

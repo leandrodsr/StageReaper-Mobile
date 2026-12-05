@@ -18,11 +18,16 @@ D, NH_, L, CARD = cfg['dim'], cfg['num_heads'], cfg['num_layers'], cfg['card']
 DH = D // NH_
 os.makedirs(out, exist_ok=True)
 f = safe_open(src, framework='np')
-keys = list(f.keys())
-print('tensores', len(keys)); [print(' ', k, f.get_slice(k).get_shape()) for k in keys if '.layers.' not in k or '.layers.0.' in k]
-def T(name): return f.get_tensor(name).astype(np.float32)
+raw_keys = list(f.keys())
+def canon(k):   # mesmo remapeamento do muscriptor (_remap_single_codebook_keys): emb.0.* → emb.*, linears.0.* → linear.*
+    for a, b in (('emb.0.', 'emb.'), ('linears.0.', 'linear.')):
+        if k.startswith(a): return b + k[len(a):]
+    return k
+alias = {canon(k): k for k in raw_keys}; keys = list(alias)
+print('tensores', len(keys)); [print(' ', k, '<-', alias[k], f.get_slice(alias[k]).get_shape()) for k in keys if '.layers.' not in k]
+def T(name): return f.get_tensor(alias[name]).astype(np.float32)
 def find(suffix):
-    c = [k for k in keys if k.endswith(suffix)]
+    c = [k for k in keys if k == suffix or k.endswith('.' + suffix)]
     assert len(c) == 1, (suffix, c); return c[0]
 
 inits, nodes = [], []
