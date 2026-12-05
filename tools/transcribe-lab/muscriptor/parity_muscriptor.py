@@ -48,15 +48,16 @@ pre = om.cond.run(None, {'mel': mel_o})[0]
 inp = np.concatenate([pre, om.emb[[cfg['card']]]], 0)
 lo, cache = om.lm.run(None, {'inp': inp, 'start': np.array([0], np.int64), 'kv': np.zeros((om.L, 2, om.H, 1, om.Dh), np.float16)})
 print('prefill logits max|Δ| %.4f (escala %.2f) argmax igual %s' % (np.abs(ref - lo[0]).max(), np.abs(ref).max(), ref[:1393].argmax() == lo[0][:1393].argmax()))
-# decodificação gulosa: PyTorch × ORT
+# decodificação gulosa: PyTorch × ORT (no large o PyTorch roda em fp16 na CPU, que é lento: 40 tokens bastam)
+GEN = 40 if big else 400
 t0 = time.time()
 gen_t = []
-for step in model.generate(prompt=None, conditions=cond, max_gen_len=400, use_sampling=False, cfg_coef=1.0, early_stop_on_token=1):
+for step in model.generate(prompt=None, conditions=cond, max_gen_len=GEN, use_sampling=False, cfg_coef=1.0, early_stop_on_token=1):
     v = int(step[0]);
     if v == 1: break
     gen_t.append(v)
 tt = time.time() - t0; t0 = time.time()
-gen_o = om.chunk(x, max_len=400); to = time.time() - t0
+gen_o = om.chunk(x, max_len=GEN); to = time.time() - t0
 same = sum(1 for a, b in zip(gen_t, gen_o) if a == b); first_diff = next((i for i, (a, b) in enumerate(zip(gen_t, gen_o)) if a != b), None)
 print(json.dumps(dict(tokens_torch=len(gen_t), tokens_ort=len(gen_o), iguais_mesma_posicao=same, primeira_diferenca=first_diff,
                       ms_por_token_torch=round(1000 * tt / max(1, len(gen_t)), 1), ms_por_token_ort=round(1000 * to / max(1, len(gen_o)), 1))))
