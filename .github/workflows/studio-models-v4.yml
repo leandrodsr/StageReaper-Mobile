@@ -1,4 +1,4 @@
-name: Modelos do Estúdio v4 (altura monofônica: FCPE / PESTO)
+name: "Modelos do Estúdio v4 (altura monofônica - FCPE e PESTO)"
 
 # Baixa as exportações ONNX (front-end dentro do grafo, 16 kHz) do Hugging Face, gera a versão INT8 do FCPE e publica
 # no Release models-v4. Nada entra no Git.
