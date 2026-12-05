@@ -1,0 +1,96 @@
+name: "Modelos do Estúdio v5 (MuScriptor small, medium, large + RMVPE)"
+
+# Baixa os pesos do MuScriptor com HF_TOKEN (licença aceita no Hugging Face), monta cond.onnx + lm.onnx (8 bits só nos
+# pesos, cache KV em fp16) com o exportador manual, confere a paridade com o PyTorch original e publica no Release
+# models-v5. Pesos MuScriptor: CC BY-NC 4.0 (uso não comercial). Nada entra no Git.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release'
+        required: true
+        default: 'models-v5'
+      tamanhos:
+        description: 'Variantes (separadas por vírgula)'
+        required: true
+        default: 'small,medium,large'
+
+permissions:
+  contents: write
+
+jobs:
+  muscriptor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        size: [small, medium, large]
+    steps:
+      - uses: actions/checkout@v4
+        if: contains(github.event.inputs.tamanhos, matrix.size)
+      - uses: actions/setup-python@v5
+        if: contains(github.event.inputs.tamanhos, matrix.size)
+        with:
+          python-version: '3.11'
+      - name: Liberar disco
+        if: contains(github.event.inputs.tamanhos, matrix.size)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / ; free -g
+      - name: Exportar e conferir
+        if: contains(github.event.inputs.tamanhos, matrix.size)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2.3" safetensors huggingface_hub onnx==1.17.0 onnxruntime==1.22.0 einops mido packaging
+          git clone -q https://github.com/muscriptor/muscriptor /tmp/muscriptor && git -C /tmp/muscriptor checkout -q 2d8f328
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download
+          import os
+          for n in ('model.safetensors', 'config.json'):
+              p = hf_hub_download('MuScriptor/muscriptor-${{ matrix.size }}', n, local_dir='/tmp/w')
+              print(p, os.path.getsize(p))
+          PY
+          mkdir -p out
+          P=muscriptor_${{ matrix.size }}_
+          /usr/bin/time -v python tools/transcribe-lab/muscriptor/export_muscriptor.py /tmp/w/model.safetensors out int8 $P 2>&1 | grep -v "^camada" | tail -40
+          cd tools/transcribe-lab/muscriptor && /usr/bin/time -v python parity_muscriptor.py /tmp/w/model.safetensors $GITHUB_WORKSPACE/out /tmp/muscriptor $P 2>&1 | tail -40 | tee $GITHUB_WORKSPACE/out/${P}paridade.txt
+          ls -la $GITHUB_WORKSPACE/out; sha256sum $GITHUB_WORKSPACE/out/*
+      - name: Publicar
+        if: contains(github.event.inputs.tamanhos, matrix.size)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Modelos do Estúdio ($TAG)" --notes "MuScriptor (Kyutai x Mirelo) em ONNX: cond.onnx + lm.onnx (pesos 8 bits, cache KV fp16), small/medium/large. Pesos CC BY-NC 4.0 (uso não comercial). RMVPE (MIT)." --latest=false
+          gh release upload "$TAG" out/* --clobber
+
+  rmvpe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Baixar RMVPE
+        run: |
+          pip install -q huggingface_hub onnxruntime==1.22.0 "numpy<2.3"
+          mkdir -p out
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download
+          import shutil, os, onnxruntime as ort
+          p = hf_hub_download('lj1995/VoiceConversionWebUI', 'rmvpe.onnx'); shutil.copy(p, 'out/rmvpe.onnx')
+          s = ort.InferenceSession('out/rmvpe.onnx')
+          print(os.path.getsize('out/rmvpe.onnx'), [(i.name, i.shape) for i in s.get_inputs()], [(o.name, o.shape) for o in s.get_outputs()])
+          PY
+          sha256sum out/*
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" -R ${{ github.repository }} >/dev/null 2>&1 || gh release create "$TAG" -R ${{ github.repository }} --title "Modelos do Estúdio ($TAG)" --notes "MuScriptor + RMVPE" --latest=false
+          gh release upload "$TAG" out/* --clobber -R ${{ github.repository }}
