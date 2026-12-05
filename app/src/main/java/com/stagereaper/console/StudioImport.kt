@@ -154,7 +154,7 @@ object StudioMidiImport {
      * anterior — a TAB não fica picotada de pausas de 1/16 que o ouvido não percebe (na bateria, até 1 tempo).
      */
     /**
-     * [tuplets] (v7.5): cada semínima escolhe a própria grade pelos ataques de todas as faixas — semicolcheias retas,
+     * [tuplets] (v7.4.11): cada semínima escolhe a própria grade pelos ataques de todas as faixas — semicolcheias retas,
      * tercinas de colcheia ou sextinas (semicolcheia suingada 0, ⅓, ½, ⅚). Sem isso, tudo vai para semicolcheias.
      * Internamente a linha do tempo usa 12 unidades por semínima (semicolcheia = 3, tercina = 4, sextina = 2).
      */

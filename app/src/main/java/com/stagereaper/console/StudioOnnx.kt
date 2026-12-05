@@ -46,7 +46,7 @@ object StudioTranscribeNative {
     fun drums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxDrums(path22k, isolated, sensitivity) }.getOrDefault(FloatArray(0))
 
-    /** v7.5: PCM 48 kHz → mono 44,1 kHz em banda cheia (entrada da bateria neural). */
+    /** v7.4.11: PCM 48 kHz → mono 44,1 kHz em banda cheia (entrada da bateria neural). */
     fun pcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean =
         ready && runCatching { nativeTxPcmToMono44k(pcmPath, channels, outPath) }.getOrDefault(false)
 

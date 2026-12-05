@@ -123,8 +123,8 @@
 | **Beat This! final0** (MIT, 22 MB INT8) | erro dos ataques até a semicolcheia: A Vila 0,232 → **0,081**; Kiss 0,130 → 0,116; Spring instável (CV 0,25) | **Promovido** como grade neural opcional com escolha automática por música (só troca quando o erro cai ≥ 25% e a rede está estável) + `grid.json` para o cursor. |
 | Beat This! small0 (3,8 MB) | A Vila 0,103, Kiss 0,119 | Pior que o final0 nos dois; não usado. |
 | Filtro passa-banda antes do Basic Pitch (80 Hz–5 kHz na guitarra) | F1 0,280 → **0,211** | **Rejeitado:** o modelo usa os harmônicos; o stem separado já faz o papel do filtro. Bandas por peça continuam só no detector de bateria. |
-| Encaixe por tercinas | batidas com cara de tercina: Kiss 2%, A Vila 0%, Spring 8–18% com grade instável | Não promovido (sem ganho comprovado); figuras atuais do editor mantidas. |
-| ADTOF Frame_RNN (bateria) | licença **CC BY-NC-SA** (não comercial), TensorFlow + front-end madmom, sem gabarito de bateria para provar ganho | Não incluído; documentado. |
+| Encaixe por tercinas | batidas com cara de tercina: Kiss 2%, A Vila 0%, Spring 8–18% com grade instável | Não promovido nesta rodada; **promovido na 7.4.11** guiado pela bateria neural. |
+| ADTOF Frame_RNN (bateria) | licença **CC BY-NC-SA** (não comercial), TensorFlow + front-end madmom, sem gabarito de bateria para provar ganho | Não incluído nesta rodada; **promovido na 7.4.11** (porte PyTorch → ONNX, gabarito sintético na grade real). |
 | HPPNet / PerceiverTF (baixo/teclado) | HPPNet só tem pesos de piano (MAESTRO); PerceiverTF sem pesos públicos | Não disponível. |
 
 #### Bancada da Etapa 7.4 (04/12/2026 — VS "Creatures of the Night" + `.gp3`, mesma cadeia C++ do app)
@@ -146,6 +146,37 @@
 > **Tamanhos reais × estimativa:** os dois pacotes ficaram em ~60 MB (e não 83/160 MB): o HTDemucs 6s tem menos parâmetros que o de 4 fontes, e os pesos guardados em FP16/INT8 são dobrados para FP32 ao abrir a sessão — a qualidade medida é a do modelo original. Os dois rodam na mesma velocidade; a diferença entre eles é guitarra e teclado isolados no HD.
 >
 > **Leitura honesta da precisão:** com stem limpo o caminho notas → grade → TAB é praticamente exato; o gargalo é o áudio. Mixagem completa = rascunho (baixo, bateria e cifras primeiro); stems do Suno/DAW ou do Estúdio HD = melhor resultado. O `.gp3` de referência diverge da gravação em intro, ponte e solo, o que rebaixa o F1 global.
+
+- [x] **7.4.11 Transcrição especialista — bateria neural + quiálteras (05/12/2026):**
+  - **Bateria = ADTOF Frame_RNN** (Zehren, Alunno, Bientinesi; porte PyTorch `xavriley/ADTOF-pytorch` @ `85c192e7`), exportado para ONNX no CI (`studio-models-v3.yml`, paridade Keras-GRU × `nn.GRU` × ORT 1e-6) e publicado no Release `models-v3` (**1,8 MB**, SHA-256 `25920f29…`). Download opcional no diálogo de transcrição (seção "Bateria", com interruptor "Rede neural ADTOF ✓ / Detector por energia"); sem o pacote, o detector antigo continua.
+  - Front-end idêntico ao treino em C++ (`adtofSpec`: 44,1 kHz, 100 fps, Hann 2048 simétrica, banco log do madmom 84 bandas, log10(1+x); paridade 7e-7 com o PyTorch) e `NotePeakPicking` do madmom (`adtofPeaks`) → GM canal 10 (36 bumbo, 38 caixa, 47 tons, 42 chimbal, 49 pratos), refratário 50 ms por peça e polifonia ≤ 4 (neutros no gabarito, ficam como proteção). Inferência em blocos de 26 s + 2 s de contexto (memória constante).
+  - A bateria precisa de banda cheia: o stem de bateria da IA agora também é gravado em 44,1 kHz (`drums_44k.f32`, nova JNI `nativeDemucsWriteSource44k`); VS e stems importados idem (`nativeTxPcmToMono44k`). Caches antigos de stems são refeitos uma vez.
+  - **Quiálteras por semínima** na partitura transcrita: cada semínima escolhe semicolcheias retas, tercinas de colcheia ou sextinas (semicolcheia suingada 0, ⅓, ½, ⅚) pelos ataques **da bateria**, com portão por música (≥ 5% das semínimas e ≥ 4). Testes JVM (`StudioTupletTest`) no CI: compassos sempre completos e nada muda sem quiálteras.
+  - **Licença:** os pesos do ADTOF são **CC BY-NC-SA 4.0 (uso não comercial)** — ficam fora do APK e do Git, baixados só por escolha do usuário. Se o StageReaper for vendido, a bateria neural precisa ser desligada ou substituída.
+
+#### Bancada da 7.4.11 (05/12/2026 — mesma cadeia do app; `tools/transcribe-lab/drums/`)
+O `.gp3` do Kiss só tem Guitar I/II e Lead (nenhuma faixa de bateria ou baixo) e não houve gabarito do Spring Yard Zone; por isso o gabarito de bateria é uma levada GM tocada **na grade real** de cada música, em dois kits (GeneralUser GS, TimGM6mb), somada aos stems reais e separada de novo pelo HTDemucs HD. F1 de golpe por peça (±50 ms) e F1 de grade (semicolcheia + peça):
+
+| Música · kit · entrada | Antes (detector por energia) | Depois (ADTOF) |
+|---|---|---|
+| Kiss · GeneralUser · VS completo | 0,488 (bumbo 0,19 · caixa 0,33 · tons 0 · chimbal 0,79 · pratos 0,08) | **0,991** (0,98 · 0,97 · 1,00 · 1,00 · 1,00) |
+| Kiss · GeneralUser · stem HD | 0,595 | **0,989** |
+| Kiss · TimGM6mb · VS completo | 0,450 | **0,968** |
+| Kiss · TimGM6mb · stem HD | 0,518 | **0,946** |
+| Spring Yard Zone · GeneralUser · VS completo | 0,383 | **0,985** |
+| Spring Yard Zone · GeneralUser · stem HD | 0,480 | **0,984** |
+| Spring Yard Zone · TimGM6mb · VS completo | 0,426 | **0,954** |
+| Spring Yard Zone · TimGM6mb · stem HD | 0,498 | **0,963** |
+| Levada suingada/tercinas (Spring, VS) — ritmo exato + peça | 0,488 (só 16ª) · 0,693 (+quiálteras) | 0,715 (só 16ª) · **0,989** (+quiálteras) |
+
+| Gravação real (sem gabarito de bateria) | Antes | Depois (ADTOF) |
+|---|---|---|
+| Kiss — caixas nos tempos 1/2/3/4 | 98 / 113 / 99 / 122 (1.034 "caixas" espalhadas) | **11 / 111 / 12 / 116** (contratempo 2 e 4) |
+| Kiss — golpes a < ¼ de semicolcheia da grade | bumbo 61% · chimbal 69% | **bumbo 99% · chimbal 99% · caixa 98%** |
+| Spring — ataques que a semicolcheia reta representa | 61% (39% com erro > 0,06 semínima) | 100% com sextinas/tercinas (86 + 47 semínimas); Kiss continua 100% reto |
+| Guitarra do Kiss × `.gp3` com quiálteras decididas pela guitarra | F1 exato 0,265 | 0,231 → **rejeitado**: só a bateria decide; Kiss fica idêntico (0 quiálteras) |
+
+> **Guitarra, baixo e cifras nesta rodada:** sem mudança de modelo. Guitab continua pior na guitarra distorcida (0,24–0,31 × 0,36–0,40 do Basic Pitch + resolvedor); HPPNet só tem pesos de piano e PerceiverTF não tem pesos públicos; o passa-banda antes do Basic Pitch piorou (0,280 → 0,211). Os números do Kiss (guitarra 0,40 no stem HD, cifras 68–69%) ficam iguais; no Spring a guitarra e o baixo herdam a grade em sextinas da bateria. Baixo e Spring Yard Zone não têm gabarito — pedidos ao usuário.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.

@@ -84,7 +84,7 @@ object StudioTranscriber {
         val reuseSeparatedStems: Boolean,
         /** v7.4: usar a grade neural (Beat This!) quando ela encaixar melhor nos ataques do que o .beatmap. */
         val neuralGrid: Boolean = true,
-        /** v7.5: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
+        /** v7.4.11: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
         val neuralDrums: Boolean = true
     )
 

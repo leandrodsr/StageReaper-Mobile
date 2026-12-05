@@ -63,7 +63,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono22k(JNIEnv*
     return writeF32(toString(env, outPath), mid) ? JNI_TRUE : JNI_FALSE;
 }
 
-// v7.5: mono 44,1 kHz em banda cheia (entrada da bateria neural ADTOF: chimbal/pratos acima de 11 kHz)
+// v7.4.11: mono 44,1 kHz em banda cheia (entrada da bateria neural ADTOF: chimbal/pratos acima de 11 kHz)
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono44k(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
                                                                         jint channels, jstring outPath) {

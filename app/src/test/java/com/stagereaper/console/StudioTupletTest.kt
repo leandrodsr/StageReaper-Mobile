@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** v7.5: grade por semínima (reta × tercina × sextina) na montagem da partitura transcrita. */
+/** v7.4.11: grade por semínima (reta × tercina × sextina) na montagem da partitura transcrita. */
 class StudioTupletTest {
     private val tpq = 960
 

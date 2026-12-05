@@ -60,7 +60,7 @@ object StudioModelStore {
                 "acompanha a gravação (banda ao vivo, Suno). Escolha automática pela que encaixa melhor nos ataques.",
             tag = "models-v2"
         ),
-        /** v7.5: ADTOF Frame_RNN (Zehren, Alunno, Bientinesi; porte PyTorch xavriley/ADTOF-pytorch) — bateria por rede neural.
+        /** v7.4.11: ADTOF Frame_RNN (Zehren, Alunno, Bientinesi; porte PyTorch xavriley/ADTOF-pytorch) — bateria por rede neural.
          *  Pesos sob CC BY-NC-SA 4.0 (uso não comercial): por isso é um download opcional, nunca embutido no APK. */
         ADTOF(
             label = "Bateria neural (ADTOF)",

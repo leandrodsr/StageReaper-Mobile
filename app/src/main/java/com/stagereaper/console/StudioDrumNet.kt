@@ -9,7 +9,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * v7.5 — Bateria por rede neural: ADTOF Frame_RNN (CNN + 3 BiGRU, 5 peças) sobre mono 44,1 kHz.
+ * v7.4.11 — Bateria por rede neural: ADTOF Frame_RNN (CNN + 3 BiGRU, 5 peças) sobre mono 44,1 kHz.
  *
  * Front-end e picos em C++ ([StudioTranscribeNative.adtofSpec] / [StudioTranscribeNative.adtofPeaks]); aqui só a
  * inferência em blocos de 26 s com 2 s de contexto de cada lado (memória constante em músicas longas; a diferença para
