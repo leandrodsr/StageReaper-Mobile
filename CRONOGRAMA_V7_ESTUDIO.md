@@ -1,5 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
+> **Versão do app:** v6.1 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -177,6 +178,39 @@ O `.gp3` do Kiss só tem Guitar I/II e Lead (nenhuma faixa de bateria ou baixo) 
 | Guitarra do Kiss × `.gp3` com quiálteras decididas pela guitarra | F1 exato 0,265 | 0,231 → **rejeitado**: só a bateria decide; Kiss fica idêntico (0 quiálteras) |
 
 > **Guitarra, baixo e cifras nesta rodada:** sem mudança de modelo. Guitab continua pior na guitarra distorcida (0,24–0,31 × 0,36–0,40 do Basic Pitch + resolvedor); HPPNet só tem pesos de piano e PerceiverTF não tem pesos públicos; o passa-banda antes do Basic Pitch piorou (0,280 → 0,211). Os números do Kiss (guitarra 0,40 no stem HD, cifras 68–69%) ficam iguais; no Spring a guitarra e o baixo herdam a grade em sextinas da bateria. Baixo e Spring Yard Zone não têm gabarito — pedidos ao usuário.
+
+- [x] **v6.1 — Bancada oficial pareada + especialistas por instrumento + perfis de desempenho (05/12/2026):**
+  - **Gabaritos reais** (fora do Git): `Creatures_Of_The_Night_1_Karaoke.mid` (bateria, baixo, guitarras, melodia da voz) e `Sonic1_SpringYardZone.mid` (bateria, baixo, sax como melodia, sintetizadores como teclado; **sem guitarra**). O `.gp5` e o `Spring Yard Zone V1.1.mid` foram conferidos, mas o `.mid` completo é o mais fiel. Alinhamento à grade do VS: Spring com deslocamento fixo pela bateria; Kiss por DTW (croma + bateria) por compasso. Bancada em `tools/transcribe-lab/official/`.
+  - **Bateria:** limiares do ADTOF calibrados por peça nos dois gabaritos — bumbo e chimbal 0,22 → 0,11 (os dois subiram nas duas músicas); caixa, tons e pratos mantidos (nenhum valor melhorou as duas).
+  - **Guitarra e teclado:** HPSS (mediana 17×17, STFT 2048/512) em C++ antes do Basic Pitch; ataques continuam no stem original. Guitarra separada passa por **portão de vazamento** (stem < 10% do VS no trecho → nota removida).
+  - **Voz / melodia:** **PESTO** (8,8 MB, LGPL-3.0, Release `models-v4`) + decodificador em C++ (mediana de 150 ms contra vibrato, Viterbi em semitons contra portamento picotado, notas ≥ 120 ms, respiros < 80 ms fundidos). Música instrumental (stem de voz vazio no Estúdio HD): a "Voz" vira a melodia principal lida do stem Outros.
+  - **Rejeitados na bancada:** FCPE (47,8 MB; o INT8 só cai para 47,3 MB) — melhor no baixo do Spring (0,706 → 0,765) mas pior no do Kiss (0,271 → 0,16–0,19); PESTO no baixo (erra oitava: nota 0,01); trava de oitava no baixo (Spring +0,04, Kiss −0,03); re-articulação do baixo (Kiss +0,07, Spring −0,19); PESTO no áudio completo (Kiss +0,01, Spring −0,16); portão por energia no teclado (Spring 0,26 → 0,17); supressão de vazamento entre stems (custa notas reais). Nenhum EQ antes do CQT; nenhum modelo gigante.
+  - **Perfis de desempenho** (`DevicePerformanceProfile`): RAM total, núcleos e SoC na primeira abertura; Automático (recomendado) ou manual em Perfil e no selo do aparelho (S25/USB → "Fluxo de Áudio & Hardware"); selo com atalho no Transcrever e no Mixer.
+  - **Versão:** `v7.0` → **`v6.1`**. Versão única em `gradle.properties` (`stagereaper.versionName`), `versionCode = maior×100 + menor` (6.1 → 601), Perfil e "Verificar" leem `BuildConfig.VERSION_NAME`. Workflow `release.yml` publica `V<versão>` com o mesmo APK; **X.0 só com `marco_final`**; não sobrescreve Release existente sem `sobrescrever`.
+
+#### Bancada oficial v6.1 (05/12/2026 — VS → HTDemucs HD → transcrição → grade do `.beatmap`)
+F1 **nota** (posição ±⅛ de semínima + altura/peça) · **ritmo** (só posições). "Antes" = app 7.4.11.
+
+| Faixa | Creatures of the Night — antes | depois | Spring Yard Zone — antes | depois |
+|---|---|---|---|---|
+| Bateria (nota) | 0,693 | **0,707** | 0,737 | **0,815** |
+| · bumbo / caixa / chimbal | 0,673 / 0,856 / 0,728 | **0,699** / 0,856 / **0,735** | 0,979 / 0,951 / 0,617 | **0,987** / 0,951 / **0,744** |
+| · tons / pratos | 0,378 / 0,265 | 0,378 / 0,265 | — / 0 (14 pratos no gabarito) | — / 0 |
+| Bateria (ritmo) | 0,864 | **0,870** | 0,773 | **0,812** |
+| Baixo (nota / ritmo) | 0,271 / 0,464 | 0,271 / 0,464 | 0,704 / 0,876 | 0,706 / 0,879 |
+| Guitarra (nota / ritmo) | 0,229 / 0,583 | **0,264 / 0,635** | sem guitarra: 70 notas falsas | 99 notas falsas (piorou) |
+| Teclado (nota / ritmo) | sem teclado: 0 notas (portão global) | 0 notas | 0,234 / 0,534 | **0,261 / 0,544** |
+| Voz / melodia (nota / ritmo) | 0,080 / 0,220 | **0,093 / 0,266** | 0 / 0 (stem de voz vazio) | **0,354 / 0,567** |
+
+| Pico de RAM por etapa (bancada x86, ORT CPU, música de 4 min) | Leve | Equilibrado | Estúdio HD |
+|---|---|---|---|
+| Separação HTDemucs | — (áudio completo) | ~2,4 GB (4 stems) | ~2,4 GB (6 stems) |
+| Basic Pitch (lote 1/2/4) | 24 MB | 41 MB | 90 MB |
+| ADTOF (janela 8/12/26 s) | 71 MB | 66 MB | 153 MB |
+| PESTO (janela 8/12/12 s) | 161 MB | 134 MB | ~135 MB (26 s daria 625 MB) |
+| HPSS (blocos de 512 quadros) | 88 MB | 89 MB | 89 MB |
+
+> No Leve o pico das etapas fica ≤ 161 MB (meta < 450 MB), sem separador. A separação pesa ~2,4 GB em qualquer perfil (o app já exige 1,2 GB livres antes de começar); por isso Leve sugere o áudio completo.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
