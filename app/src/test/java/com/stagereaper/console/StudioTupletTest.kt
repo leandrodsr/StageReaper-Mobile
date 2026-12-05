@@ -43,15 +43,27 @@ class StudioTupletTest {
     }
 
     @Test
+    fun isolatedOddBeatsAreIgnored() {
+        val q = (0 until 160).map { it * 0.25 } + listOf(3.0 + 1.0 / 3, 17.0 + 2.0 / 3)
+        assertTrue(StudioMidiImport.beatModes(q).isEmpty())
+    }
+
+    @Test
     fun scoreBarsStayComplete() {
-        // Compasso 1 reto, compasso 2 em tercinas, compasso 3 suingado, compasso 4 misto
+        // Compasso 1 reto, compasso 2 em tercinas, compasso 3 suingado, compasso 4 misto — bateria + guitarra iguais
         val q = (0 until 4).flatMap { b -> listOf(0.0, 0.25, 0.5, 0.75).map { b + it } } +
             (4 until 8).flatMap { b -> listOf(0.0, 1.0 / 3, 2.0 / 3).map { b + it } } +
             (8 until 12).flatMap { b -> listOf(0.0, 1.0 / 3, 0.5, 5.0 / 6).map { b + it } } +
             listOf(12.0, 12.5, 13.0, 13.0 + 1.0 / 3, 13.0 + 2.0 / 3, 14.0, 15.0)
-        for (ch in listOf(9, 0)) {
-            val score = StudioMidiImport.toScore(parsed(q, ch, if (ch == 9) 42 else 64), "t", "a", legatoSlots = 2, tuplets = true)
-            val bars = score.tracks[0].staves[0].bars
+        val drums = parsed(q, 9, 42)
+        val guitar = parsed(q, 0, 64)
+        val both = StudioMidiImport.Parsed(tpq, drums.notes + guitar.notes.map {
+            StudioMidiImport.MidiNote(it.start, it.end, it.key, it.velocity, 0, 1)
+        }, drums.tempos, drums.timeSigs, mapOf(0 to "Bateria", 1 to "Guitarra"), mapOf((0 to 9) to 0, (1 to 0) to 29))
+        val score = StudioMidiImport.toScore(both, "t", "a", legatoSlots = 2, tuplets = true)
+        assertEquals(2, score.tracks.length.toInt())
+        for (t in 0 until 2) {
+            val bars = score.tracks[t].staves[0].bars
             assertEquals(4, bars.length.toInt())
             for (i in 0 until 4) {
                 val beats = bars[i].voices[0].beats
@@ -65,10 +77,17 @@ class StudioTupletTest {
                     if (bt.tupletNumerator > 1) tuplets++
                     units += base * dotted * tup
                 }
-                assertEquals("compasso ${i + 1} (canal $ch)", 48.0, units, 1e-6)
+                assertEquals("faixa $t compasso ${i + 1}", 48.0, units, 1e-6)
                 if (i == 0) assertEquals(0, tuplets)
-                if (i == 1 || i == 2) assertTrue(tuplets > 0)
+                if (i == 1 || i == 2) assertTrue("faixa $t compasso ${i + 1}", tuplets > 0)
             }
+        }
+        // Só guitarra (sem bateria): nunca vira quiáltera
+        val pitched = StudioMidiImport.toScore(guitar, "t", "a", legatoSlots = 2, tuplets = true)
+        val pb = pitched.tracks[0].staves[0].bars
+        for (i in 0 until pb.length.toInt()) {
+            val beats = pb[i].voices[0].beats
+            for (j in 0 until beats.length.toInt()) assertTrue(beats[j].tupletNumerator <= 1.0)
         }
     }
 

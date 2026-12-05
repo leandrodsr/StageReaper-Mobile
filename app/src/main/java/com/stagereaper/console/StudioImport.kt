@@ -161,7 +161,9 @@ object StudioMidiImport {
     fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0, tuplets: Boolean = false): Score {
         require(parsed.notes.isNotEmpty()) { "O MIDI não tem notas" }
         val div = parsed.division.toDouble()
-        val modes: Map<Int, Int> = if (tuplets) beatModes(parsed.notes.map { it.start / div }) else emptyMap()
+        // A bateria dita a subdivisão: ataques de notas com altura (Basic Pitch) oscilam demais e inventavam
+        // quiálteras numa música reta (Kiss: 119 de 489 semínimas, F1 exato da guitarra 0,265 → 0,231)
+        val modes: Map<Int, Int> = if (tuplets) beatModes(parsed.notes.filter { it.channel == 9 }.map { it.start / div }) else emptyMap()
         fun stepOf(beat: Int): Int = when (modes[beat]) { 3 -> 4; 6 -> 2; else -> 3 }
         fun q(tick: Long): Int {
             val x = tick / div
@@ -364,6 +366,7 @@ object StudioMidiImport {
     /** Ataque adiantado até 6% de semínima ainda pertence à semínima seguinte. */
     private const val BEAT_LOOKAHEAD = 0.06
 
+    private const val MIN_TUPLET_FRACTION = 0.05
     private val GRID_STRAIGHT = doubleArrayOf(0.0, 0.25, 0.5, 0.75, 1.0)
     private val GRID_TRIPLET = doubleArrayOf(0.0, 1.0 / 3, 2.0 / 3, 1.0)
     private val GRID_SEXTUPLET = doubleArrayOf(0.0, 1.0 / 6, 1.0 / 3, 0.5, 2.0 / 3, 5.0 / 6, 1.0)
@@ -373,7 +376,7 @@ object StudioMidiImport {
     /**
      * Grade de cada semínima (3 = tercina, 6 = sextina; ausente = semicolcheias). Só troca com evidência: um ataque
      * numa posição que a semicolcheia não tem (⅙, ⅓, ⅔, ⅚) e erro quadrático menor que metade do reto. No banco de
-     * testes: 0 semínimas trocadas em levadas retas; levada suingada sintética F1 ritmo 0,72 → 0,99.
+     * testes: 0 semínimas trocadas em levadas retas; levada suingada sintética F1 ritmo 0,72 → 0,99. Só com bateria.
      */
     internal fun beatModes(quarters: List<Double>): Map<Int, Int> {
         val byBeat = quarters.groupBy { floor(it + BEAT_LOOKAHEAD).toInt() }
@@ -390,7 +393,8 @@ object StudioMidiImport {
             val cx = gridCost(f, GRID_SEXTUPLET)
             if (ct < 0.5 * cs && ct <= 1.5 * cx) out[beat] = 3 else if (cx < 0.5 * cs) out[beat] = 6
         }
-        return out
+        // Portão da música: semínimas ternárias isoladas numa levada reta são ruído (Kiss: 7 de 473 → nenhuma)
+        return if (out.size >= max(4.0, MIN_TUPLET_FRACTION * byBeat.size)) out else emptyMap()
     }
 
     private fun applyUnits(beat: Beat, units: Int) {
