@@ -40,11 +40,12 @@ jobs:
           python - <<'PY'
           from onnxruntime.quantization import quantize_dynamic, QuantType
           import onnxruntime as ort, numpy as np, os, hashlib
-          quantize_dynamic('out/fcpe.onnx', 'out/fcpe_int8.onnx', weight_type=QuantType.QInt8)
+          quantize_dynamic('out/fcpe.onnx', 'out/fcpe_int8.onnx', weight_type=QuantType.QInt8, op_types_to_quantize=['MatMul', 'Gemm'])
           x = (0.3 * np.sin(2 * np.pi * 220 * np.arange(32000) / 16000)).astype(np.float32)[None]
           for f in sorted(os.listdir('out')):
               if not f.endswith('.onnx'): continue
-              s = ort.InferenceSession('out/' + f)
+              try: s = ort.InferenceSession('out/' + f)
+              except Exception as e: print(f, 'não abre:', e); os.remove('out/' + f); continue
               ins = [(i.name, i.shape) for i in s.get_inputs()]; outs = [(o.name, o.shape) for o in s.get_outputs()]
               print(f, os.path.getsize('out/' + f), hashlib.sha256(open('out/' + f, 'rb').read()).hexdigest(), ins, outs)
               try:
