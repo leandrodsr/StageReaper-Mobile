@@ -67,7 +67,7 @@ jobs:
             (cd tools/transcribe-lab/muscriptor && /usr/bin/time -v python parity_muscriptor.py /tmp/w/model.safetensors $GITHUB_WORKSPACE/out /tmp/muscriptor $P 2>&1 | grep -v "^\[muscriptor\]" | tail -30 | tee $GITHUB_WORKSPACE/out/${P}paridade.txt)
           done
           ls -la $GITHUB_WORKSPACE/out; sha256sum $GITHUB_WORKSPACE/out/*
-          if [ "$(echo $Q | wc -w)" -gt 1 ]; then rm -f out/*; echo "comparação apenas: nada publicado"; fi
+          if [ "$(echo $Q | wc -w)" -gt 1 ] && [[ "${{ github.event.inputs.tag }}" != *-test ]]; then rm -f out/*; echo "comparação apenas: nada publicado"; fi
       - name: Publicar
         if: contains(github.event.inputs.tamanhos, matrix.size) && hashFiles('out/*') != ''
         env:
