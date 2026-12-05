@@ -14,6 +14,10 @@ on:
         description: 'Variantes (separadas por vírgula)'
         required: true
         default: 'small,medium,large'
+      quant:
+        description: 'Quantização a publicar (q4, dq8, fp16; várias separadas por espaço = só compara)'
+        required: true
+        default: 'q4'
 
 permissions:
   contents: write
@@ -44,6 +48,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          set -o pipefail
           pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
           pip install -q "numpy<2.3" safetensors huggingface_hub onnx==1.17.0 onnxruntime==1.22.0 einops mido packaging
           git clone -q https://github.com/muscriptor/muscriptor /tmp/muscriptor && git -C /tmp/muscriptor checkout -q 2d8f328
@@ -55,12 +60,16 @@ jobs:
               print(p, os.path.getsize(p))
           PY
           mkdir -p out
-          P=muscriptor_${{ matrix.size }}_
-          /usr/bin/time -v python tools/transcribe-lab/muscriptor/export_muscriptor.py /tmp/w/model.safetensors out int8 $P 2>&1 | grep -v "^camada" | tail -40
-          cd tools/transcribe-lab/muscriptor && /usr/bin/time -v python parity_muscriptor.py /tmp/w/model.safetensors $GITHUB_WORKSPACE/out /tmp/muscriptor $P 2>&1 | tail -40 | tee $GITHUB_WORKSPACE/out/${P}paridade.txt
+          Q="${{ github.event.inputs.quant }}"
+          for q in $Q; do
+            P=muscriptor_${{ matrix.size }}_; [ "$(echo $Q | wc -w)" -gt 1 ] && P=muscriptor_${{ matrix.size }}_${q}_
+            /usr/bin/time -v python tools/transcribe-lab/muscriptor/export_muscriptor.py /tmp/w/model.safetensors out $q $P 2>&1 | grep -v "^camada" | tail -25
+            (cd tools/transcribe-lab/muscriptor && /usr/bin/time -v python parity_muscriptor.py /tmp/w/model.safetensors $GITHUB_WORKSPACE/out /tmp/muscriptor $P 2>&1 | grep -v "^\[muscriptor\]" | tail -30 | tee $GITHUB_WORKSPACE/out/${P}paridade.txt)
+          done
           ls -la $GITHUB_WORKSPACE/out; sha256sum $GITHUB_WORKSPACE/out/*
+          if [ "$(echo $Q | wc -w)" -gt 1 ]; then rm -f out/*; echo "comparação apenas: nada publicado"; fi
       - name: Publicar
-        if: contains(github.event.inputs.tamanhos, matrix.size)
+        if: contains(github.event.inputs.tamanhos, matrix.size) && hashFiles('out/*') != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
