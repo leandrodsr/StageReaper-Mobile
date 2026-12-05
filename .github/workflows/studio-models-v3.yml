@@ -1,0 +1,43 @@
+name: Modelos do Estúdio v3 (ADTOF bateria)
+
+# Exporta o ADTOF Frame_RNN (porte PyTorch, commit fixo) para ONNX e publica no Release models-v3 (0 MB no Git).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release'
+        required: true
+        default: 'models-v3'
+
+permissions:
+  contents: write
+
+jobs:
+  adtof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exportar ADTOF
+        run: |
+          pip install -q "numpy<2" torch==2.3.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install -q "numpy<2" librosa pretty_midi onnx==1.16.2 onnxruntime==1.22.0
+          git clone https://github.com/xavriley/ADTOF-pytorch /tmp/adtof
+          git -C /tmp/adtof checkout 85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9
+          pip install -q --no-deps -e /tmp/adtof
+          mkdir -p out
+          python tools/transcribe-lab/export_adtof.py out /tmp/adtof/dev/test.wav
+          python -c "import onnxruntime as o; s=o.InferenceSession('out/adtof_frame_rnn.onnx'); print([(i.name,i.shape) for i in s.get_inputs()])"
+          cp /tmp/adtof/dev/test.wav out/adtof_test.wav
+          printf 'ADTOF Frame_RNN (Zehren, Alunno, Bientinesi) via ADTOF-pytorch (xavriley).\nPesos: Creative Commons BY-NC-SA 4.0 (uso nao comercial).\n' > out/ADTOF_LICENSE.txt
+          ls -la out
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Modelos do Estúdio ($TAG)" --notes "ADTOF Frame_RNN em ONNX (bateria). Pesos CC BY-NC-SA 4.0." --latest=false
+          gh release upload "$TAG" out/* --clobber
