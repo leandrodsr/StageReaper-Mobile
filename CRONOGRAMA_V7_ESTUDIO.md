@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.1 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.2 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -211,6 +211,30 @@ F1 **nota** (posição ±⅛ de semínima + altura/peça) · **ritmo** (só posi
 | HPSS (blocos de 512 quadros) | 88 MB | 89 MB | 89 MB |
 
 > No Leve o pico das etapas fica ≤ 161 MB (meta < 450 MB), sem separador. A separação pesa ~2,4 GB em qualquer perfil (o app já exige 1,2 GB livres antes de começar); por isso Leve sugere o áudio completo.
+
+- [x] **v6.2 — MuScriptor (small / medium / large) + motores por pista + Token de Release embutido (05/12/2026):**
+  - **MuScriptor** (Kyutai × Mirelo; código MIT, pesos **CC BY-NC 4.0**, uso não comercial): transformer só-decodificador que lê o VS completo e escreve todas as pistas (tokens MT3). Exportador próprio (`tools/transcribe-lab/muscriptor/export_muscriptor.py`) lê o `model.safetensors` tensor a tensor e monta `cond.onnx` (mel → prefixo) + `lm.onnx` (prefill e passo no mesmo grafo, cache KV fp16 vivo no host). Workflow `studio-models-v5.yml` baixa com `HF_TOKEN`, confere a paridade com o PyTorch original e publica no Release `models-v5`.
+  - **Paridade** (clipe sintético de 5 s): fp16 = 170/170 e 197/197 tokens idênticos ao PyTorch (logits ±2e-4); large dq8 = 40/40 tokens idênticos ao PyTorch fp16. Quantização escolhida na bancada: **dq8** (int8 por coluna + ativação dinâmica, só operadores padrão; 2× mais rápido que fp16 no x86). `MatMulNBits` 8 bits não roda no ORT 1.22 (só 4 bits); o q4 perdeu até 0,03 no baixo.
+  - **App:** log-mel em C++ (`muscriptorMel`), cache KV num buffer direto (zero cópia), **descartado a cada bloco de 5 s**, prólogo de "tie" forçado entre blocos (prelude forcing do original) e porte do `OpenNoteTracker` (testado contra o Python). Duração das notas segurada até o próximo ataque por até 1 tempo (equivalente ao `--fill-gaps 1`).
+  - **Motores por pista** no Transcrever (Bateria: ADTOF / MuScriptor / energia; Voz: PESTO / MuScriptor / Basic Pitch; Guitarra, Baixo, Teclado: MuScriptor / Basic Pitch), pré-selecionados pelo perfil: Leve = Basic Pitch + PESTO + ADTOF; Equilibrado = MuScriptor small + ADTOF; Estúdio HD = MuScriptor medium + ADTOF (large liberado como **Ultra / Experimental**, aviso de 12 GB+). Teclado fica no HPSS + Basic Pitch (ganhou do MuScriptor no Spring); voz volta ao PESTO quando o MuScriptor não ouve voz.
+  - **Corte guitarra × teclado:** trecho em que teclado + outros (stems do Estúdio HD) soam ≥ 1,5 × a guitarra → a nota não é de guitarra (HPSS/Basic Pitch: Spring 271 → 79 notas falsas; MuScriptor medium: 1122 → 234; Kiss inalterado nos dois).
+  - **Rejeitado:** RMVPE (362 MB; baixo Kiss 0,15 × 0,27 do Basic Pitch, melodia Spring 0,21 × 0,35 do PESTO). Ficou só no Release de teste.
+  - **Token:** `secrets.RELEASE_READ_TOKEN` → `BuildConfig.GITHUB_RELEASE_TOKEN`; o Token manual do Perfil continua com prioridade (`StudioReleaseToken`, testado). Versão **6.2**.
+
+#### Bancada oficial v6.2 (VS → transcrição → grade; F1 nota / ritmo)
+| Faixa | Kiss v6.1 | small | medium | large | Spring v6.1 | small | medium | large |
+|---|---|---|---|---|---|---|---|---|
+| Bateria (MuScriptor) | ADTOF **0,707** / 0,870 | 0,560 / 0,741 | 0,647 / 0,858 | LARGE_KISS_DR | ADTOF 0,815 / 0,812 | 0,748 / 0,679 | **0,837** / 0,794 | 0,829 / 0,776 |
+| Baixo | 0,271 / 0,464 | 0,475 / 0,679 | **0,573 / 0,817** | LARGE_KISS_BA | 0,706 / 0,879 | 0,886 / 0,916 | **0,911 / 0,946** | 0,866 / 0,945 |
+| Guitarra | 0,264 / 0,635 | 0,388 / 0,734 | **0,542 / 0,914** | LARGE_KISS_GT | sem guitarra: 99 falsas | 218 falsas | 234 falsas | 217 falsas |
+| Teclado | sem teclado: 0 | 0 | 0 | 0 | **0,261** / 0,544 | 0 (rotulado guitarra) | 0 | 0 |
+| Voz / melodia | 0,093 / 0,266 | **0,237** / 0,314 | não ouviu voz → PESTO | LARGE_KISS_VO | **0,354** / 0,567 (PESTO) | 0 | 0 | 0 |
+
+| Pacote (Release models-v5, dq8) | Download | Pico de RAM (bancada x86, 2 threads) | Velocidade (bancada) |
+|---|---|---|---|
+| MuScriptor small | 108 MB | ~310 MB | 23 ms/token (~1× tempo real) |
+| MuScriptor medium | 314 MB | ~900 MB | 66 ms/token (~4× tempo real) |
+| MuScriptor large · Ultra | 1,38 GB | ~2,9 GB | 221 ms/token (~15× tempo real) |
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
