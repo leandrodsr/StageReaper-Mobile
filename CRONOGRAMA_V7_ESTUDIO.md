@@ -224,11 +224,11 @@ F1 **nota** (posição ±⅛ de semínima + altura/peça) · **ritmo** (só posi
 #### Bancada oficial v6.2 (VS → transcrição → grade; F1 nota / ritmo)
 | Faixa | Kiss v6.1 | small | medium | large | Spring v6.1 | small | medium | large |
 |---|---|---|---|---|---|---|---|---|
-| Bateria (MuScriptor) | ADTOF **0,707** / 0,870 | 0,560 / 0,741 | 0,647 / 0,858 | LARGE_KISS_DR | ADTOF 0,815 / 0,812 | 0,748 / 0,679 | **0,837** / 0,794 | 0,829 / 0,776 |
-| Baixo | 0,271 / 0,464 | 0,475 / 0,679 | **0,573 / 0,817** | LARGE_KISS_BA | 0,706 / 0,879 | 0,886 / 0,916 | **0,911 / 0,946** | 0,866 / 0,945 |
-| Guitarra | 0,264 / 0,635 | 0,388 / 0,734 | **0,542 / 0,914** | LARGE_KISS_GT | sem guitarra: 99 falsas | 218 falsas | 234 falsas | 217 falsas |
+| Bateria (MuScriptor) | ADTOF **0,707** / 0,870 | 0,560 / 0,741 | 0,647 / 0,858 | 0,670 / 0,851 | ADTOF 0,815 / 0,812 | 0,748 / 0,679 | **0,837** / 0,794 | 0,829 / 0,776 |
+| Baixo | 0,271 / 0,464 | 0,475 / 0,679 | **0,573 / 0,817** | 0,551 / 0,795 | 0,706 / 0,879 | 0,886 / 0,916 | **0,911 / 0,946** | 0,866 / 0,945 |
+| Guitarra | 0,264 / 0,635 | 0,388 / 0,734 | **0,542 / 0,914** | **0,556 / 0,917** | sem guitarra: 99 falsas | 218 falsas | 234 falsas | 217 falsas |
 | Teclado | sem teclado: 0 | 0 | 0 | 0 | **0,261** / 0,544 | 0 (rotulado guitarra) | 0 | 0 |
-| Voz / melodia | 0,093 / 0,266 | **0,237** / 0,314 | não ouviu voz → PESTO | LARGE_KISS_VO | **0,354** / 0,567 (PESTO) | 0 | 0 | 0 |
+| Voz / melodia | 0,093 / 0,266 | 0,237 / 0,314 | não ouviu voz → PESTO | **0,491 / 0,568** | **0,354** / 0,567 (PESTO) | 0 | 0 | 0 |
 
 | Pacote (Release models-v5, dq8) | Download | Pico de RAM (bancada x86, 2 threads) | Velocidade (bancada) |
 |---|---|---|---|
