@@ -27,6 +27,10 @@ android {
         // versionCode = maior×100 + menor (6.1 → 601, 6.2 → 602, 7.0 → 700): sempre crescente e acima do antigo 7.
         versionName = appVersionName
         versionCode = appVersionCode
+        // v6.2: Token de leitura dos Releases (segredo RELEASE_READ_TOKEN no CI). Vazio em builds locais; o Token
+        // manual do Perfil sempre tem prioridade (StudioReleaseToken).
+        val releaseToken = (System.getenv("RELEASE_READ_TOKEN") ?: "").trim().replace("\\", "").replace("\"", "")
+        buildConfigField("String", "GITHUB_RELEASE_TOKEN", "\"$releaseToken\"")
 
         // v7.0: todos os aparelhos-alvo (Galaxy S25 e afins) são 64-bit
         ndk {

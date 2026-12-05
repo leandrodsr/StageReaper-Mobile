@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,7 +79,9 @@ class StudioTranscribeChoice(
     val reuseStems: Boolean,
     val neuralGrid: Boolean = true,
     val neuralDrums: Boolean = true,
-    val neuralVoice: Boolean = true
+    val neuralVoice: Boolean = true,
+    val engines: Map<StudioTranscriber.Part, TxEngine> = emptyMap(),
+    val muVariant: StudioMuScriptorStore.Variant? = null
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -118,6 +121,16 @@ internal fun StudioTranscribeDialog(
     var neuralDrums by remember { mutableStateOf(true) }
     var neuralVoice by remember { mutableStateOf(true) }
     var perfStamp by remember { mutableStateOf(0) }
+    // v6.2: motor por pista (pré-seleção do perfil, trocável) e variante do MuScriptor
+    val engines = remember { mutableStateMapOf<StudioTranscriber.Part, TxEngine>() }
+    var muChoice by remember { mutableStateOf<StudioMuScriptorStore.Variant?>(null) }
+    val muProgress = remember { mutableStateMapOf<StudioMuScriptorStore.Variant, Float>() }
+    var muStamp by remember { mutableIntStateOf(0) }
+    fun applyPreset() {
+        for (p in StudioTranscriber.Part.entries) engines[p] = StudioEngines.preset(context, p, DevicePerformanceProfile.active)
+        muChoice = StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
+    }
+    LaunchedEffect(Unit) { applyPreset() }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -161,7 +174,7 @@ internal fun StudioTranscribeDialog(
                 PerfBadge(
                     text = "Perfil: " + DevicePerformanceProfile.badge(context),
                     hint = "Sugestão: " + (tier.suggestedPack?.label ?: "áudio completo (sem separador)") + " · toque para alternar",
-                    onClick = { DevicePerformanceProfile.cycle(context); perfStamp++ }
+                    onClick = { DevicePerformanceProfile.cycle(context); perfStamp++; applyPreset() }
                 )
 
                 SectionTitle("Fonte do áudio")
@@ -313,6 +326,54 @@ internal fun StudioTranscribeDialog(
                         onDownload = { download(StudioModelStore.Pack.PESTO) }
                     )
                 }
+                // ---------- v6.2: MuScriptor (transcrição multi-instrumento) ----------
+                SectionTitle("MuScriptor (Kyutai × Mirelo)")
+                Text("Transformer que lê o VS completo e escreve todas as pistas de uma vez. Pesos CC BY-NC 4.0 (uso não " +
+                    "comercial). Roda em blocos de 5 s e libera a memória a cada bloco.", color = TextSecondary, fontSize = 11.sp)
+                val hwRam = remember { DevicePerformanceProfile.hardware(context).totalRamGb }
+                StudioMuScriptorStore.Variant.entries.forEach { v ->
+                    val installed = muStamp >= 0 && StudioMuScriptorStore.isInstalled(context, v)
+                    val prog = muProgress[v]
+                    Text(v.label + " · " + v.params + " parâmetros · " + (if (v.published) v.sizeLabel else "não publicado") +
+                        (if (installed) " · baixado ✓" else ""), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    if (v.experimental) Text("⚠ Ultra / Experimental: exige 12 GB+ de RAM e leva bem mais tempo." +
+                        if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(java.util.Locale.US, hwRam)} GB." else "",
+                        color = LedRed, fontSize = 11.sp)
+                    if (prog != null) LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (installed) {
+                            Chip(if (muChoice == v) "Em uso ✓" else "Usar", active = muChoice == v, color = AccentGreen) { muChoice = v }
+                            Chip("Apagar", active = false, color = LedRed) {
+                                StudioMuScriptorStore.delete(context, v); if (muChoice == v) muChoice = null; muStamp++; applyPreset()
+                            }
+                        } else if (prog == null && v.published) {
+                            Chip("Baixar ${v.sizeLabel}", active = true, color = AccentCyan) {
+                                muProgress[v] = 0f
+                                scope.launch {
+                                    val r = StudioMuScriptorStore.download(context, v) { d, t -> muProgress[v] = (d.toDouble() / t).toFloat() }
+                                    muProgress.remove(v); downloadMessage = r.exceptionOrNull()?.message; muStamp++
+                                    if (r.isSuccess) { muChoice = muChoice ?: v; applyPreset() }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- v6.2: motor por pista ----------
+                SectionTitle("Motor por pista")
+                StudioTranscriber.Part.entries.filter { parts[it] == true && StudioEngines.options(it).size > 1 }.forEach { p ->
+                    Text(p.label, color = TextPrimary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        StudioEngines.options(p).forEach { e ->
+                            val ok = (packVersion + muStamp) >= 0 && e.available(context)
+                            Chip(e.label + if (engines[p] == e) " ✓" else "", active = engines[p] == e, color = AccentCyan, enabled = ok) {
+                                engines[p] = e
+                            }
+                        }
+                    }
+                }
+                Chip("Restaurar sugestão do perfil", active = false, color = AccentGreen) { applyPreset() }
+
                 SectionTitle("Grade rítmica")
                 OptionalModelPack(
                     pack = StudioModelStore.Pack.BEAT_THIS,
@@ -356,7 +417,10 @@ internal fun StudioTranscribeDialog(
                     Button(
                         enabled = ready,
                         onClick = {
-                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid, neuralDrums, neuralVoice))
+                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid,
+                    engines[StudioTranscriber.Part.DRUMS]?.let { it == TxEngine.ADTOF } ?: neuralDrums,
+                    engines[StudioTranscriber.Part.VOCALS]?.let { it == TxEngine.PESTO } ?: neuralVoice,
+                    engines.toMap(), muChoice))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)

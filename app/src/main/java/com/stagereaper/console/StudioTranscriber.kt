@@ -87,7 +87,11 @@ object StudioTranscriber {
         /** v7.4.11: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
         val neuralDrums: Boolean = true,
         /** v6.1: voz/melodia pelo PESTO (quando o pacote estiver baixado) em vez do Basic Pitch. */
-        val neuralVoice: Boolean = true
+        val neuralVoice: Boolean = true,
+        /** v6.2: motor escolhido por pista (vazio = regras antigas acima). */
+        val engines: Map<Part, TxEngine> = emptyMap(),
+        /** v6.2: variante do MuScriptor escolhida (null = a do perfil). */
+        val muVariant: StudioMuScriptorStore.Variant? = null
     )
 
     /** [gridJson]: grade neural escolhida (salva em `grid.json` do projeto para a sincronia do cursor). */
@@ -320,7 +324,9 @@ object StudioTranscriber {
         // 1) Áudio por instrumento (mono 22,05 kHz) + deslocamento em relação ao VS
         /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). */
         class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
-        val adtofOn = req.neuralDrums && Part.DRUMS in req.parts && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
+        val drumsEngine = req.engines[Part.DRUMS]
+        val adtofOn = (drumsEngine?.let { it == TxEngine.ADTOF } ?: req.neuralDrums) && Part.DRUMS in req.parts &&
+            StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         val tracks = ArrayList<Track>()
         var chordPaths = listOf<String>()
         var chordShift = 0.0
@@ -482,7 +488,9 @@ object StudioTranscriber {
 
         // 2b) v6.1: voz/melodia pelo PESTO
         val voiceNotes = HashMap<Track, FloatArray>()
-        if (req.neuralVoice && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
+        val voiceEngine = req.engines[Part.VOCALS]
+        if ((voiceEngine?.let { it == TxEngine.PESTO || it == TxEngine.MUSCRIPTOR } ?: req.neuralVoice) &&
+            StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
             val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
             if (voices.isNotEmpty()) runCatching {
                 val t0 = SystemClock.elapsedRealtime()
@@ -499,8 +507,67 @@ object StudioTranscriber {
             }
         }
 
+        // 2c) v6.2: MuScriptor no VS completo (multi-instrumento, uma passada para todas as pistas que o usam)
+        val muParts = req.parts.filter { req.engines[it] == TxEngine.MUSCRIPTOR }.toSet()
+        val muNotes = HashMap<Part, MutableList<TxNote>>()
+        var muVoiceFound = false
+        if (muParts.isNotEmpty()) {
+            val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
+            if (variant == null || vsPcm == null) {
+                report.add("MuScriptor indisponível (${if (variant == null) "pacote não baixado" else "VS ausente"}) — motores embutidos.")
+            } else runCatching {
+                val t0 = SystemClock.elapsedRealtime()
+                val vs22 = File(work, "vs22.f32")
+                check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
+                val audio16 = StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
+                StudioMuScriptor(StudioMuScriptorStore.dir(context), variant.prefix, req.accel).use { mu ->
+                    val notes = mu.transcribe(audio16) { i, n -> progress(0.4f + 0.5f * i / n, "${variant.label}: bloco $i de $n") }
+                    val hasVoice = notes.any { it.program in 52..54 }
+                    muVoiceFound = hasVoice
+                    for (n in notes) {
+                        val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
+                        if (part !in muParts) continue
+                        val vel = if (n.isDrum) 100 else 90
+                        muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+                    }
+                    report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", variant.label,
+                        (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
+                        muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                muNotes.clear()
+                report.add("MuScriptor falhou (${e.message ?: e.javaClass.simpleName}) — motores embutidos.")
+            }
+        }
+        // v6.2: notas de "guitarra" do MuScriptor onde teclado + outros (stems do Estúdio HD) soam ≥ 1,5 × a guitarra são
+        // sintetizador rotulado como guitarra (Spring Yard Zone: 1011 → 192 notas falsas; Kiss inalterado) → vão para o
+        // teclado se ele também usa o MuScriptor; senão saem da partitura
+        val gStem = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated && it.shiftSec == 0.0 }?.path?.let { File(it) }
+        val gNotes = muNotes[Part.GUITAR]
+        if (gStem != null && gNotes != null && gNotes.isNotEmpty()) {
+            val piano = File(gStem.parentFile, "piano.f32")
+            val other = File(gStem.parentFile, "other.f32")
+            if (piano.isFile && other.isFile) {
+                val se = FloatArray(gNotes.size * 2) { if (it % 2 == 0) gNotes[it / 2].start.toFloat() else gNotes[it / 2].end.toFloat() }
+                val keep = StudioTranscribeNative.dominanceGate(gStem.absolutePath, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
+                val moved = gNotes.filterIndexed { i, _ -> !keep.getOrElse(i) { true } }
+                if (moved.isNotEmpty()) {
+                    muNotes[Part.GUITAR] = gNotes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }.toMutableList()
+                    if (Part.KEYS in muParts) muNotes.getOrPut(Part.KEYS) { ArrayList() }.addAll(moved)
+                    report.add("MuScriptor: ${moved.size} notas de guitarra onde o teclado domina → ${if (Part.KEYS in muParts) "teclado" else "removidas"}.")
+                }
+            }
+        }
+        // Voz pelo MuScriptor só quando ele ouviu voz; música instrumental volta para o PESTO/Basic Pitch (melodia)
+        val muHeardVoice = muNotes[Part.VOCALS]?.isNotEmpty() == true && muVoiceFound
+        val muDone = (muParts.takeIf { muNotes.isNotEmpty() || it.isEmpty() } ?: emptySet())
+            .filter { it != Part.VOCALS || muHeardVoice }.toSet()
+        if (Part.VOCALS in muParts && Part.VOCALS !in muDone && muNotes.isNotEmpty()) report.add("MuScriptor não ouviu voz: Voz/melodia pelo PESTO/Basic Pitch.")
+
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
-        val needBp = tracks.filter { it.part != Part.DRUMS && it !in voiceNotes }.map { bpPathOf[it] ?: it.path }.toMutableSet()
+        val needBp = tracks.filter { it.part != Part.DRUMS && it !in voiceNotes && it.part !in muDone }
+            .map { bpPathOf[it] ?: it.path }.toMutableSet()
         if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
         val guitarSide = sideForGuitar?.takeIf { req.source == Source.MIX && tracks.any { it.part == Part.GUITAR } }
         if (guitarSide != null) needBp.add(guitarSide)
@@ -522,8 +589,14 @@ object StudioTranscriber {
 
         progress(0.92f, "Montando partitura na grade do .beatmap…")
         val parts = ArrayList<Pair<Part, List<TxNote>>>()
+        for (p in muDone) {
+            val ns = muNotes[p].orEmpty().sortedBy { it.start }
+            parts.add(p to ns)
+            report.add("${p.label} (MuScriptor): ${ns.size} ${if (p == Part.DRUMS) "golpes" else "notas"}")
+        }
         for (t in tracks.sortedBy { Part.INSTRUMENTS.indexOf(it.part) }) {
             coroutineContext.ensureActive()
+            if (t.part in muDone) continue
             if (t.part == Part.DRUMS) {
                 var neural = false
                 val raw = t.path44?.takeIf { adtofOn && File(it).isFile }?.let { p44 ->
@@ -582,6 +655,18 @@ object StudioTranscriber {
                     val before = notes.size
                     notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
                     if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas de vazamento removidas.")
+                }
+                // v6.2: trecho em que teclado + outros soam ≥ 1,5 × a guitarra (sintetizador no stem de guitarra) →
+                // a nota é do teclado (Spring Yard Zone, sem guitarra: 271 → 79 notas falsas; Kiss inalterado)
+                val dir = File(t.path).parentFile
+                val piano = File(dir, "piano.f32")
+                val other = File(dir, "other.f32")
+                if (piano.isFile && other.isFile && notes.isNotEmpty()) {
+                    val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
+                    val keep = StudioTranscribeNative.dominanceGate(t.path, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
+                    val before = notes.size
+                    notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
+                    if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas silenciadas onde o teclado domina.")
                 }
             }
             parts.add(t.part to notes)
@@ -789,7 +874,7 @@ object TxScoreBuilder {
             trackNames = names,
             programs = programs
         )
-        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 2, tuplets = true)
+        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 4, tuplets = true)
         var cifra: List<String>? = null
         if (chordBeats != null) {
             applyChords(score, grid, q0, chordBeats)

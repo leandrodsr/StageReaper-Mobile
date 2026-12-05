@@ -758,6 +758,66 @@ std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<
     return keep;
 }
 
+namespace {
+// torchaudio.functional.melscale_fbanks(n_freqs=1025, f_min=0, f_max=8000, n_mels=512, sr=16000, norm=None, mel_scale="htk")
+std::vector<float> muMelFilterbank() {
+    constexpr int kFreqs = 1025, kMels = kMuMelBins;
+    auto hz2mel = [](double f) { return 2595.0 * std::log10(1.0 + f / 700.0); };
+    auto mel2hz = [](double m) { return 700.0 * (std::pow(10.0, m / 2595.0) - 1.0); };
+    std::vector<double> fpts(kMels + 2);
+    const double mMax = hz2mel(8000.0);
+    for (int i = 0; i < kMels + 2; ++i) fpts[static_cast<size_t>(i)] = mel2hz(mMax * i / (kMels + 1));
+    std::vector<float> fb(static_cast<size_t>(kFreqs) * kMels, 0.f);
+    for (int k = 0; k < kFreqs; ++k) {
+        const double f = 8000.0 * k / (kFreqs - 1);
+        for (int m = 0; m < kMels; ++m) {
+            const double down = (f - fpts[static_cast<size_t>(m)]) / (fpts[static_cast<size_t>(m) + 1] - fpts[static_cast<size_t>(m)]);
+            const double up = (fpts[static_cast<size_t>(m) + 2] - f) / (fpts[static_cast<size_t>(m) + 2] - fpts[static_cast<size_t>(m) + 1]);
+            const double w = std::max(0.0, std::min(down, up));
+            fb[static_cast<size_t>(k) * kMels + static_cast<size_t>(m)] = static_cast<float>(w);
+        }
+    }
+    return fb;
+}
+}  // namespace
+
+std::vector<float> muscriptorMel(const std::vector<float>& x, int* framesOut) {
+    constexpr int kN = 2048, kHop = 160, kFreqs = kN / 2 + 1;
+    if (framesOut) *framesOut = 0;
+    const int n = static_cast<int>(x.size());
+    if (n < kN / 2 + 1) return {};
+    static const std::vector<float> fb = muMelFilterbank();
+    const int frames = 1 + n / kHop;
+    std::vector<float> win(kN);
+    for (int i = 0; i < kN; ++i) win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * kPi * i / kN));
+    // índice com borda espelhada (torch.stft center=True, pad_mode="reflect")
+    auto at = [&](int k) {
+        if (k < 0) k = -k;
+        if (k >= n) k = 2 * (n - 1) - k;
+        return x[static_cast<size_t>(std::min(std::max(k, 0), n - 1))];
+    };
+    const Fft fft(kN);
+    std::vector<std::complex<float>> buf(kN);
+    std::vector<float> mag(kFreqs), out(static_cast<size_t>(frames) * kMuMelBins);
+    for (int t = 0; t < frames; ++t) {
+        const int s0 = t * kHop - kN / 2;
+        for (int i = 0; i < kN; ++i) buf[static_cast<size_t>(i)] = {at(s0 + i) * win[static_cast<size_t>(i)], 0.f};
+        fft.transform(buf.data(), false);
+        for (int k = 0; k < kFreqs; ++k) mag[static_cast<size_t>(k)] = std::abs(buf[static_cast<size_t>(k)]);
+        float* row = out.data() + static_cast<size_t>(t) * kMuMelBins;
+        for (int m = 0; m < kMuMelBins; ++m) row[m] = 0.f;
+        for (int k = 0; k < kFreqs; ++k) {
+            const float a = mag[static_cast<size_t>(k)];
+            if (a == 0.f) continue;
+            const float* f = fb.data() + static_cast<size_t>(k) * kMuMelBins;
+            for (int m = 0; m < kMuMelBins; ++m) row[m] += a * f[m];
+        }
+        for (int m = 0; m < kMuMelBins; ++m) row[m] = std::log(row[m] + 1e-6f);
+    }
+    if (framesOut) *framesOut = frames;
+    return out;
+}
+
 std::vector<float> adtofSpec(const std::vector<float>& x, int* framesOut) {
     constexpr int kN = 2048, kHop = 441, kBins = kN / 2;
     if (framesOut) *framesOut = 0;

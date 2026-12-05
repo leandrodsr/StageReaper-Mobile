@@ -54,6 +54,19 @@ object StudioTranscribeNative {
     fun adtofSpec(path44k: String): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxAdtofSpec(path44k) }.getOrDefault(FloatArray(0))
 
+    /** v6.2: bandas do log-mel do MuScriptor. */
+    const val MU_MEL_BINS = 512
+
+    /** v6.2: log-mel [501 × 512] de um bloco de 5 s a 16 kHz (entrada do cond.onnx do MuScriptor). */
+    fun muMel(chunk16k: FloatArray): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeMuMel(chunk16k) }.getOrDefault(FloatArray(0))
+
+    /** v6.2: true = manter a nota da guitarra (o stem dela não é dominado por teclado + outros no trecho). */
+    fun dominanceGate(stemPath: String, refA: String, refB: String, sampleRate: Int, startEnd: FloatArray, ratio: Float): BooleanArray =
+        if (!ready) BooleanArray(startEnd.size / 2) { true }
+        else runCatching { nativeTxDominanceGate(stemPath, refA, refB, sampleRate, startEnd, ratio) }
+            .getOrDefault(BooleanArray(startEnd.size / 2) { true })
+
     /** v6.1: parte harmônica (HPSS) do stem → arquivo novo. */
     fun hpss(inPath: String, outPath: String): Boolean =
         ready && runCatching { nativeTxHpss(inPath, outPath) }.getOrDefault(false)
@@ -119,6 +132,9 @@ object StudioTranscribeNative {
     private external fun nativeTxPcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean
     private external fun nativeTxAdtofSpec(path44k: String): FloatArray
     private external fun nativeTxHpss(inPath: String, outPath: String): Boolean
+    private external fun nativeMuMel(chunk16k: FloatArray): FloatArray
+    private external fun nativeTxDominanceGate(stemPath: String, refA: String, refB: String, sampleRate: Int, startEnd: FloatArray,
+                                               ratio: Float): BooleanArray
     private external fun nativeTxLeakGate(stemPath: String, mixPath: String, sampleRate: Int, startEnd: FloatArray, ratio: Float): BooleanArray
     private external fun nativeTxResample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray
     private external fun nativeTxF0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int,

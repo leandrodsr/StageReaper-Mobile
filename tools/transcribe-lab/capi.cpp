@@ -106,5 +106,9 @@ int tx_leakgate(const float* stem, const float* mix, int n, int sr, const float*
     auto k = leakGate(std::vector<float>(stem, stem + n), std::vector<float>(mix, mix + n), sr, std::vector<float>(se, se + 2 * nNotes), ratio);
     std::memcpy(keep, k.data(), k.size()); return static_cast<int>(k.size());
 }
+int tx_mumel(const float* x, int n, float* out) {
+    int frames = 0; auto v = muscriptorMel(std::vector<float>(x, x + n), &frames);
+    std::memcpy(out, v.data(), sizeof(float) * v.size()); return frames;
+}
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }

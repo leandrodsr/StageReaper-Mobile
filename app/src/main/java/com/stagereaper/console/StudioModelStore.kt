@@ -136,7 +136,8 @@ object StudioModelStore {
             }
             target.parentFile?.mkdirs()
             if (part.isFile && part.length() > bytes) part.delete()
-            val token = StageAutoUpdater.loadGithubToken(context)
+            // v6.2: Token manual do Perfil; vazio → Token de leitura embutido no build
+            val token = StudioReleaseToken.effective(context)
             val url = resolveAssetUrl(tag, fileName, token)
             var have = if (part.isFile) part.length() else 0L
             if (have < bytes) {
@@ -146,6 +147,7 @@ object StudioModelStore {
                     if (code == 404 || code == 401 || code == 403) {
                         error(
                             if (token.isBlank()) "O Release é privado: configure o Token do GitHub em Perfil → Atualizações."
+                            else if (StudioReleaseToken.source(context) == "embutido") "Token embutido sem acesso ao Release $tag (HTTP $code): configure um Token em Perfil → Atualizações."
                             else "Arquivo não encontrado no Release $tag (HTTP $code)."
                         )
                     }

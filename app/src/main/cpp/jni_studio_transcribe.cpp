@@ -103,6 +103,36 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxLeakGate(JNIEnv* env
     return out;
 }
 
+// v6.2: log-mel do MuScriptor para um bloco de 5 s a 16 kHz → [501 × 512]
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeMuMel(JNIEnv* env, jobject /*thiz*/, jfloatArray chunk16k) {
+    int frames = 0;
+    return toJava(env, muscriptorMel(toVector(env, chunk16k), &frames));
+}
+
+// v6.2: portão guitarra × teclado — mantém a nota da guitarra só se o stem dela soar ≥ ratio × (stem A + stem B)
+JNIEXPORT jbooleanArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxDominanceGate(JNIEnv* env, jobject /*thiz*/, jstring stemPath, jstring refA,
+                                                                         jstring refB, jint sampleRate, jfloatArray startEnd, jfloat ratio) {
+    std::vector<float> stem, a, b;
+    const std::vector<float> se = toVector(env, startEnd);
+    std::vector<uint8_t> keep(se.size() / 2, 1);
+    if (readF32(toString(env, stemPath), stem) && readF32(toString(env, refA), a) && readF32(toString(env, refB), b)) {
+        const size_t n = std::min(a.size(), b.size());
+        a.resize(n);
+        for (size_t i = 0; i < n; ++i) a[i] += b[i];
+        b.clear();
+        b.shrink_to_fit();
+        keep = leakGate(stem, a, sampleRate, se, ratio);
+    }
+    jbooleanArray out = env->NewBooleanArray(static_cast<jsize>(keep.size()));
+    if (out != nullptr && !keep.empty()) {
+        std::vector<jboolean> tmp(keep.begin(), keep.end());
+        env->SetBooleanArrayRegion(out, 0, static_cast<jsize>(tmp.size()), tmp.data());
+    }
+    return out;
+}
+
 // v6.1: reamostragem genérica (PESTO pede 16 kHz)
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxResample(JNIEnv* env, jobject /*thiz*/, jfloatArray audio, jint inRate,

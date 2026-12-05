@@ -197,6 +197,14 @@ std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<f
 std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<float>& mix, int sampleRate,
                               const std::vector<float>& startEnd, float ratio = 0.1f, float winSec = 0.5f);
 
+// --------------------------------------------------------------------------------------------
+// v6.2 — MuScriptor (Kyutai × Mirelo): log-mel de um bloco de 5 s a 16 kHz, idêntico ao condicionador do original
+// (STFT 2048 / salto 160, Hann periódica, borda espelhada, |X|, 512 bandas mel HTK 0–8 kHz sem normalização,
+// ln(x + 1e-6)). Saída [501 × 512]; a última linha é zerada depois, dentro do cond.onnx, como faz a máscara original.
+// --------------------------------------------------------------------------------------------
+constexpr int kMuMelBins = 512;
+std::vector<float> muscriptorMel(const std::vector<float>& chunk16k, int* frames);
+
 constexpr int kAdtofBins = 84;
 constexpr int kAdtofClasses = 5;  // bumbo, caixa, tons, chimbal, pratos
 std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);

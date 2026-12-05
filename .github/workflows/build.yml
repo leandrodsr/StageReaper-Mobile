@@ -27,6 +27,8 @@ jobs:
           gradle wrapper --gradle-version 8.13
           chmod +x gradlew
           ./gradlew assembleDebug testDebugUnitTest --warning-mode=summary
+        env:
+          RELEASE_READ_TOKEN: ${{ secrets.RELEASE_READ_TOKEN }}
 
       - name: Verify offline manual inside APK
         run: |

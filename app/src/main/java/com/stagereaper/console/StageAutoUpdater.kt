@@ -103,7 +103,7 @@ object StageAutoUpdater {
 
     suspend fun checkForUpdates(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentVersion = getInstalledVersionName(context)
-        val token = loadGithubToken(context)
+        val token = StudioReleaseToken.effective(context)
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(RELEASES_API).openConnection() as HttpURLConnection).apply {
@@ -236,7 +236,7 @@ object StageAutoUpdater {
 
             // Com Token, baixa pelo endpoint da API (funciona em repositório privado);
             // sem Token, pelo link público da Release.
-            val token = loadGithubToken(context)
+            val token = StudioReleaseToken.effective(context)
             val useApi = token.isNotBlank() && release.apkApiUrl.isNotBlank()
             val startUrl = if (useApi) release.apkApiUrl else release.apkDownloadUrl
             if (startUrl.isBlank()) {
