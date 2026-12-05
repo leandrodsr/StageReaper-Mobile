@@ -33,15 +33,15 @@ enum class PerfTier(
 ) {
     LEVE(
         "Leve", "Leve", 2, 1, 8, true, null, StudioSoundFontStore.Pack.ROCK_HD,
-        "Janelas de 8 s, 2 threads, buffers liberados a cada bloco. Bateria neural + voz neural sobre o áudio completo."
+        "Janelas de 8 s, 2 threads, buffers liberados a cada bloco. Basic Pitch + PESTO + ADTOF (pico < 200 MB)."
     ),
     EQUILIBRADO(
         "Equilibrado", "Equil.", 4, 2, 12, true, StudioModelStore.Pack.FAST, StudioSoundFontStore.Pack.ROCK_HD,
-        "Janelas de 12 s, 4 threads. Separação em 4 stems + detectores especialistas."
+        "Janelas de 12 s, 4 threads. MuScriptor small + ADTOF (sem o pacote: PESTO/Basic Pitch)."
     ),
     ESTUDIO_HD(
         "Estúdio HD", "HD", 6, 4, 26, false, StudioModelStore.Pack.HD, StudioSoundFontStore.Pack.FLUID_HD,
-        "Janelas amplas (26 s), até 6 threads. HTDemucs 6 stems + todos os modelos especialistas."
+        "Janelas amplas (26 s), até 6 threads. HTDemucs 6 stems + MuScriptor medium + ADTOF; libera o MuScriptor large (Ultra)."
     );
 }
 
