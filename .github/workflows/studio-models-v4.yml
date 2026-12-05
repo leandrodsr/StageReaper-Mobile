@@ -1,0 +1,62 @@
+name: Modelos do Estúdio v4 (altura monofônica: FCPE / PESTO)
+
+# Baixa as exportações ONNX (front-end dentro do grafo, 16 kHz) do Hugging Face, gera a versão INT8 do FCPE e publica
+# no Release models-v4. Nada entra no Git.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag do Release'
+        required: true
+        default: 'models-v4'
+
+permissions:
+  contents: write
+
+jobs:
+  pitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Baixar e quantizar
+        run: |
+          pip install -q "numpy<2" huggingface_hub onnx==1.16.2 onnxruntime==1.22.0
+          mkdir -p out
+          python - <<'PY'
+          from huggingface_hub import hf_hub_download, list_repo_files
+          import shutil, os
+          for repo, tag in (('Scicom-intl/fcpe-onnx', 'fcpe'), ('Scicom-intl/pesto-onnx', 'pesto')):
+              files = list_repo_files(repo); print(repo, files)
+              for f in files:
+                  if f.endswith(('.onnx', '.py', '.md')) or 'LICENSE' in f.upper():
+                      p = hf_hub_download(repo, f)
+                      dst = 'out/' + (f if f.endswith('.onnx') else f'{tag}_{os.path.basename(f)}')
+                      shutil.copy(p, dst); print(dst, os.path.getsize(dst))
+          PY
+          python - <<'PY'
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+          import onnxruntime as ort, numpy as np, os, hashlib
+          quantize_dynamic('out/fcpe.onnx', 'out/fcpe_int8.onnx', weight_type=QuantType.QInt8)
+          x = (0.3 * np.sin(2 * np.pi * 220 * np.arange(32000) / 16000)).astype(np.float32)[None]
+          for f in sorted(os.listdir('out')):
+              if not f.endswith('.onnx'): continue
+              s = ort.InferenceSession('out/' + f)
+              ins = [(i.name, i.shape) for i in s.get_inputs()]; outs = [(o.name, o.shape) for o in s.get_outputs()]
+              print(f, os.path.getsize('out/' + f), hashlib.sha256(open('out/' + f, 'rb').read()).hexdigest(), ins, outs)
+              try:
+                  y = s.run(None, {s.get_inputs()[0].name: x})
+                  print('  saída', [a.shape for a in y])
+              except Exception as e: print('  teste falhou', e)
+          PY
+          ls -la out
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Modelos do Estúdio ($TAG)" --notes "Altura monofônica (FCPE MIT / PESTO LGPL-3.0), exportações ONNX com front-end no grafo." --latest=false
+          gh release upload "$TAG" out/* --clobber

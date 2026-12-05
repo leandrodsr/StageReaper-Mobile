@@ -14,6 +14,18 @@ int tx_bp_notes(const float* note, const float* onset, int n, float onT, float f
     for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
     return static_cast<int>(ev.size());
 }
+int tx_bp_notes_mode(const float* note, const float* onset, int n, float onT, float frT, int minLen, int minMidi, int maxMidi,
+                     int mono, float* out, int maxOut) {
+    BasicPitchParams p; p.onsetThreshold = onT; p.frameThreshold = frT; p.minNoteFrames = minLen; p.minMidi = minMidi; p.maxMidi = maxMidi;
+    std::vector<float> a(note, note + static_cast<size_t>(n) * 88), b(onset, onset + static_cast<size_t>(n) * 88);
+    auto ev = basicPitchNotes(std::move(a), std::move(b), n, p);
+    if (mono == 1) ev = monophonic(ev, true);
+    if (mono == 2) ev = monophonic(ev, false);
+    if (mono == 3) ev = suppressHarmonics(ev);
+    int k = 0;
+    for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
+    return k;
+}
 int tx_chords(const float* note, int n, const double* beats, int nb, int* roots, int* quals) {
     std::vector<float> a(note, note + static_cast<size_t>(n) * 88);
     std::vector<double> b(beats, beats + nb);
