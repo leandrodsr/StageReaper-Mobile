@@ -166,6 +166,32 @@ std::vector<DrumHit> detectDrums(const std::vector<float>& mono22k, const DrumPa
 // Front-end idêntico ao do treino: 44,1 kHz, 100 fps (hop 441), janela Hann simétrica de 2048 com zeros nas bordas,
 // |STFT| (1024 bins) → banco logarítmico do madmom (12 bandas/oitava, 20 Hz–20 kHz, 84 filtros normalizados) → log10(1+x).
 // --------------------------------------------------------------------------------------------
+// --------------------------------------------------------------------------------------------
+// v6.1 — HPSS (Fitzgerald): parte harmônica do stem antes do Basic Pitch (guitarra/teclado). Mediana de 17 quadros
+// no tempo e 17 bins na frequência, máscara suave (potência 2), STFT 2048/512 Hann. Em blocos de 512 quadros
+// (memória constante). Bancada oficial: guitarra do Kiss F1 0,229 → 0,266; teclado do Spring 0,230 → 0,259.
+// --------------------------------------------------------------------------------------------
+std::vector<float> hpssHarmonic(const std::vector<float>& mono, int nfft = 2048, int hop = 512, int kTime = 17, int kFreq = 17);
+
+// --------------------------------------------------------------------------------------------
+// v6.1 — Linha monofônica a partir de f0 neural (PESTO, 10 ms): mediana (vibrato), Viterbi em semitons com custo de
+// troca (portamento não picota), duração mínima e fusão de notas iguais separadas por respiros curtos.
+// --------------------------------------------------------------------------------------------
+struct F0NoteParams {
+    float threshold = 0.4f;     // confiança mínima do quadro
+    int minMidi = 40;
+    int maxMidi = 84;
+    float minDurSec = 0.12f;
+    float mergeGapSec = 0.08f;
+    int median = 15;            // quadros
+    float sigma = 0.5f;         // semitons
+    float change = 6.0f;        // custo de trocar de nota
+    float onOff = 3.0f;         // custo de entrar/sair do silêncio
+    bool octaveLock = false;    // baixo: puxa saltos de ~oitava de volta para a linha
+};
+std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<float>& conf, const F0NoteParams& p,
+                               double frameSec = 0.01, double offsetSec = 0.005);
+
 constexpr int kAdtofBins = 84;
 constexpr int kAdtofClasses = 5;  // bumbo, caixa, tons, chimbal, pratos
 std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);

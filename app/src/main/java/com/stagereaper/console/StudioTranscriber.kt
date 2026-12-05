@@ -85,7 +85,9 @@ object StudioTranscriber {
         /** v7.4: usar a grade neural (Beat This!) quando ela encaixar melhor nos ataques do que o .beatmap. */
         val neuralGrid: Boolean = true,
         /** v7.4.11: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
-        val neuralDrums: Boolean = true
+        val neuralDrums: Boolean = true,
+        /** v6.1: voz/melodia pelo PESTO (quando o pacote estiver baixado) em vez do Basic Pitch. */
+        val neuralVoice: Boolean = true
     )
 
     /** [gridJson]: grade neural escolhida (salva em `grid.json` do projeto para a sincronia do cursor). */
@@ -122,11 +124,12 @@ object StudioTranscriber {
         val note = FloatArray(total * BP_KEYS)
         val onset = FloatArray(total * BP_KEYS)
         val env = StudioOnnx.env
-        val inBuf = ByteBuffer.allocateDirect(BP_BATCH * BP_SAMPLES * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val batchMax = DevicePerformanceProfile.active.bpBatch.coerceIn(1, BP_BATCH)
+        val inBuf = ByteBuffer.allocateDirect(batchMax * BP_SAMPLES * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         var w = 0
         while (w < windows) {
             coroutineContext.ensureActive()
-            val b = minOf(BP_BATCH, windows - w)
+            val b = minOf(batchMax, windows - w)
             inBuf.clear()
             for (i in 0 until b) {
                 val start = (w + i) * BP_HOP
@@ -420,7 +423,17 @@ object StudioTranscriber {
         if (req.source != Source.MIX) {
             val rms = tracks.map { it.path }.distinct().associateWith { rmsOf(it) }
             val loudest = rms.values.maxOrNull() ?: 0.0
-            val silent = tracks.filter { (rms[it.path] ?: 0.0) < 0.12 * loudest }
+            var silent = tracks.filter { (rms[it.path] ?: 0.0) < 0.12 * loudest }
+            // v6.1: música instrumental (stem de voz vazio) — a linha de "Voz" vira a melodia principal, lida do stem
+            // "Outros" do Estúdio HD (Spring Yard Zone: F1 0 → 0,35 contra o sax do gabarito)
+            val voice = silent.firstOrNull { it.part == Part.VOCALS && it.isolated }
+            val otherPath = voice?.let { File(File(it.path).parentFile, "other.f32") }
+            if (voice != null && otherPath != null && otherPath.isFile &&
+                File(File(voice.path).parentFile, "piano.f32").isFile && rmsOf(otherPath.absolutePath) >= 0.12 * loudest) {
+                tracks[tracks.indexOf(voice)] = Track(Part.VOCALS, otherPath.absolutePath, voice.shiftSec, true)
+                silent = silent - voice
+                report.add("Voz: stem vazio (música instrumental) — melodia principal lida do stem Outros.")
+            }
             for (t in silent) report.add("${t.part.label}: stem quase vazio (${String.format(Locale.US, "%.0f", 20 * kotlin.math.log10(max(1e-6, rms[t.path] ?: 0.0)))} dBFS) — ignorado.")
             tracks.removeAll(silent.toSet())
             chordPaths = chordPaths.filter { (rms[it] ?: rmsOf(it)) >= 0.12 * loudest }
@@ -458,8 +471,36 @@ object StudioTranscriber {
         if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
         val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
 
+        // 2a) v6.1: guitarra/teclado isolados → parte harmônica (HPSS) antes do Basic Pitch; ataques seguem no original
+        val bpPathOf = HashMap<Track, String>()
+        for (t in tracks.filter { it.isolated && it.part in setOf(Part.GUITAR, Part.KEYS) }) {
+            coroutineContext.ensureActive()
+            val out = File(work, File(t.path).nameWithoutExtension + "_harm.f32")
+            if (out.isFile || StudioTranscribeNative.hpss(t.path, out.absolutePath)) bpPathOf[t] = out.absolutePath
+        }
+        if (bpPathOf.isNotEmpty()) report.add("HPSS: parte harmônica de ${bpPathOf.keys.joinToString { it.part.label }} antes do Basic Pitch.")
+
+        // 2b) v6.1: voz/melodia pelo PESTO
+        val voiceNotes = HashMap<Track, FloatArray>()
+        if (req.neuralVoice && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
+            val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
+            if (voices.isNotEmpty()) runCatching {
+                val t0 = SystemClock.elapsedRealtime()
+                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, req.accel).use { s ->
+                    for (t in voices) {
+                        StudioPitchNet.transcribeVoice(s.session, t.path) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
+                            ?.let { voiceNotes[t] = it }
+                    }
+                    report.add(String.format(Locale.US, "Voz neural PESTO em %.1f s · %s", (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator))
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Voz neural indisponível (${e.message ?: e.javaClass.simpleName}) — Basic Pitch.")
+            }
+        }
+
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
-        val needBp = tracks.filter { it.part != Part.DRUMS }.map { it.path }.toMutableSet()
+        val needBp = tracks.filter { it.part != Part.DRUMS && it !in voiceNotes }.map { bpPathOf[it] ?: it.path }.toMutableSet()
         if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
         val guitarSide = sideForGuitar?.takeIf { req.source == Source.MIX && tracks.any { it.part == Part.GUITAR } }
         if (guitarSide != null) needBp.add(guitarSide)
@@ -511,7 +552,20 @@ object StudioTranscriber {
                     "prato ${hits.count { it.key == 49 }})")
                 continue
             }
-            var bp = bpOut[t.path] ?: continue
+            val pitched = voiceNotes[t]
+            if (pitched != null) {
+                val notes = ArrayList<TxNote>(pitched.size / 4)
+                var k = 0
+                while (k + 3 < pitched.size) {
+                    notes.add(TxNote(pitched[k] - t.shiftSec, pitched[k + 1] - t.shiftSec, pitched[k + 2].toInt(),
+                        (50 + pitched[k + 3] * 70f).roundToInt().coerceIn(1, 127)))
+                    k += 4
+                }
+                parts.add(t.part to notes)
+                report.add("${t.part.label} (PESTO): ${notes.size} notas")
+                continue
+            }
+            var bp = bpOut[bpPathOf[t] ?: t.path] ?: continue
             if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
             var notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
             // Re-articulação só onde a bancada mostrou ganho (guitarra/teclado); no baixo ela piorou a fidelidade
@@ -583,6 +637,8 @@ object StudioTranscriber {
         for (v in x) sum += v.toDouble() * v
         return kotlin.math.sqrt(sum / x.size)
     }
+
+    internal fun readF32Public(path: String): FloatArray = readF32(path)
 
     private fun readF32(path: String): FloatArray {
         RandomAccessFile(path, "r").use { raf ->

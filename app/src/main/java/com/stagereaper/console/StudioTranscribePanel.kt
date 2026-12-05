@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -76,7 +77,8 @@ class StudioTranscribeChoice(
     val accel: StudioAccel,
     val reuseStems: Boolean,
     val neuralGrid: Boolean = true,
-    val neuralDrums: Boolean = true
+    val neuralDrums: Boolean = true,
+    val neuralVoice: Boolean = true
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -114,6 +116,8 @@ internal fun StudioTranscribeDialog(
     var reuse by remember { mutableStateOf(true) }
     var neuralGrid by remember { mutableStateOf(true) }
     var neuralDrums by remember { mutableStateOf(true) }
+    var neuralVoice by remember { mutableStateOf(true) }
+    var perfStamp by remember { mutableStateOf(0) }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -151,6 +155,14 @@ internal fun StudioTranscribeDialog(
                     RunPanel(state, onCancelJob = onCancelJob, onOpenResult = onOpenResult, onBack = { state.reset() })
                     return@Column
                 }
+
+                // v6.1: selo do perfil de desempenho, com atalho para alternar (Leve → Equilibrado → HD → Auto)
+                val tier = if (perfStamp >= 0) DevicePerformanceProfile.active else PerfTier.ESTUDIO_HD
+                PerfBadge(
+                    text = "Perfil: " + DevicePerformanceProfile.badge(context),
+                    hint = "Sugestão: " + (tier.suggestedPack?.label ?: "áudio completo (sem separador)") + " · toque para alternar",
+                    onClick = { DevicePerformanceProfile.cycle(context); perfStamp++ }
+                )
 
                 SectionTitle("Fonte do áudio")
                 val packStamp = packVersion // recomposição após baixar/apagar
@@ -287,6 +299,20 @@ internal fun StudioTranscribeDialog(
                         onDownload = { download(StudioModelStore.Pack.ADTOF) }
                     )
                 }
+                if (parts[StudioTranscriber.Part.VOCALS] == true) {
+                    SectionTitle("Voz / melodia")
+                    OptionalModelPack(
+                        pack = StudioModelStore.Pack.PESTO,
+                        installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO),
+                        progress = downloadProgress[StudioModelStore.Pack.PESTO],
+                        enabled = neuralVoice,
+                        onLabel = "Rede neural PESTO ✓",
+                        offLabel = "Basic Pitch",
+                        onToggle = { neuralVoice = !neuralVoice },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++ },
+                        onDownload = { download(StudioModelStore.Pack.PESTO) }
+                    )
+                }
                 SectionTitle("Grade rítmica")
                 OptionalModelPack(
                     pack = StudioModelStore.Pack.BEAT_THIS,
@@ -330,7 +356,7 @@ internal fun StudioTranscribeDialog(
                     Button(
                         enabled = ready,
                         onClick = {
-                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid, neuralDrums))
+                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid, neuralDrums, neuralVoice))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)
@@ -443,6 +469,55 @@ private fun OptionalModelPack(
             Chip("Apagar", active = false, color = LedRed, onClick = onDelete)
         } else if (progress == null) {
             Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)
+        }
+    }
+}
+
+/** v6.1: selo discreto do perfil de desempenho (Transcrever e Mixer). */
+@Composable
+fun PerfBadge(text: String, hint: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick, shape = stageShape(8.dp), color = CardElevated,
+        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.5f))
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(text, color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            Text(hint, color = TextSecondary, fontSize = 10.sp)
+        }
+    }
+}
+
+/**
+ * v6.1: hardware detectado + seletor Automático (Recomendado) / Leve / Equilibrado / Estúdio HD.
+ * Usado no Perfil e no diálogo do selo do aparelho (S25/USB) no topo.
+ */
+@Composable
+fun PerformanceProfileCard() {
+    val context = LocalContext.current
+    var stamp by remember { mutableStateOf(0) }
+    val hw = remember { DevicePerformanceProfile.hardware(context) }
+    val recommended = DevicePerformanceProfile.recommended(hw)
+    val choice = if (stamp >= 0) DevicePerformanceProfile.choice(context) else null
+    val active = DevicePerformanceProfile.active
+    Surface(color = CardElevated, shape = stageShape(10.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Desempenho do Estúdio (IA)", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("${hw.model} · ${hw.ramLabel} de RAM · ${hw.cores} núcleos" + (if (hw.soc.isNotBlank()) " · ${hw.soc}" else ""),
+                color = TextPrimary, fontSize = 12.sp)
+            Text("Recomendado para este aparelho: ${recommended.label}", color = TextSecondary, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Chip("Automático (Recomendado)" + if (choice == null) " ✓" else "", active = choice == null, color = AccentGreen) {
+                    DevicePerformanceProfile.set(context, null); stamp++
+                }
+                PerfTier.entries.forEach { t ->
+                    Chip(t.label + if (choice == t) " ✓" else "", active = choice == t, color = AccentCyan) {
+                        DevicePerformanceProfile.set(context, t); stamp++
+                    }
+                }
+            }
+            Text("Ativo: ${active.label} — ${active.summary}", color = TextSecondary, fontSize = 11.sp)
+            Text("Sugestões: separação ${active.suggestedPack?.label ?: "nenhuma (áudio completo)"} · SoundFont " +
+                (active.suggestedSoundFont?.label ?: "Padrão"), color = TextSecondary, fontSize = 11.sp)
         }
     }
 }

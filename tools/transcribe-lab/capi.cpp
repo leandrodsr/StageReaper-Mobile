@@ -89,5 +89,18 @@ int tx_adtof_peaks(const float* act, int frames, float sens, float* out, int max
     for (auto& e : h) { if (k >= maxOut) break; out[k*3]=e.timeSec; out[k*3+1]=static_cast<float>(e.gmKey); out[k*3+2]=e.velocity; ++k; }
     return k;
 }
+int tx_hpss(const float* x, int n, float* out) {
+    auto h = hpssHarmonic(std::vector<float>(x, x + n));
+    std::memcpy(out, h.data(), sizeof(float) * h.size()); return static_cast<int>(h.size());
+}
+int tx_f0notes(const float* hz, const float* conf, int T, float thr, int lo, int hi, float minDur, float gap, int med, float change,
+               int lock, float* out, int maxOut) {
+    F0NoteParams p; p.threshold = thr; p.minMidi = lo; p.maxMidi = hi; p.minDurSec = minDur; p.mergeGapSec = gap; p.median = med;
+    p.change = change; p.octaveLock = lock != 0;
+    auto ev = f0Notes(std::vector<float>(hz, hz + T), std::vector<float>(conf, conf + T), p);
+    int k = 0;
+    for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
+    return k;
+}
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }

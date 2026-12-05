@@ -71,6 +71,18 @@ object StudioModelStore {
             description = "Rede especialista em bateria (bumbo, caixa, tons, chimbal e pratos) treinada em gravações reais. " +
                 "Substitui o detector por energia. Pesos ADTOF sob licença CC BY-NC-SA 4.0 (uso não comercial).",
             tag = "models-v3"
+        ),
+        /** v6.1: PESTO (Riou, Lattner, Hadjeres, Peeters; Sony CSL) — f0 monofônico para voz/melodia. Código/pesos
+         *  LGPL-3.0; exportação ONNX com o front-end CQT dentro do grafo (Scicom-intl/pesto-onnx). */
+        PESTO(
+            label = "Voz neural (PESTO)",
+            fileName = "pesto.onnx",
+            bytes = 8_777_299L,
+            sha256 = "54ea1889797949e02b94b88932df4e2d0d804fcf2b4bdf19bebfc2028f5dbdb0",
+            sources = emptyList(),
+            description = "Detector de altura monofônico para voz e melodia: segue vibrato e portamento sem picotar " +
+                "em semicolcheias falsas. Licença LGPL-3.0.",
+            tag = "models-v4"
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"

@@ -740,16 +740,25 @@ private fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefault
     var busy by remember { mutableStateOf<StudioSoundFontStore.Pack?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     var message by remember { mutableStateOf<String?>(null) }
+    var perfStamp by remember { mutableIntStateOf(0) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // v6.1: selo do perfil de desempenho com o SoundFont sugerido; toque alterna o perfil
+        val tier = if (perfStamp >= 0) DevicePerformanceProfile.active else PerfTier.ESTUDIO_HD
+        PerfBadge(
+            text = "Perfil: " + DevicePerformanceProfile.badge(context),
+            hint = "SoundFont sugerido: " + (tier.suggestedSoundFont?.label ?: "Padrão") + " · toque para alternar",
+            onClick = { DevicePerformanceProfile.cycle(context); perfStamp++ }
+        )
         StudioSoundFontStore.Pack.entries.forEach { pack ->
             val installed = version >= 0 && StudioSoundFontStore.isInstalled(context, pack)
+            val suggested = pack == tier.suggestedSoundFont
             val active = installed && StudioSoundFontStore.selected(context) == pack
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(BgDark).padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(pack.label + if (active) " ✓" else "", color = if (active) AccentGreen else TextPrimary,
+                    Text(pack.label + (if (active) " ✓" else "") + (if (suggested) " · sugerido" else ""), color = if (active) AccentGreen else TextPrimary,
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(pack.sizeLabel + " · " + pack.description, color = TextSecondary, fontSize = 10.sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)

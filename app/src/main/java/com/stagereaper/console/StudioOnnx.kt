@@ -54,6 +54,20 @@ object StudioTranscribeNative {
     fun adtofSpec(path44k: String): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxAdtofSpec(path44k) }.getOrDefault(FloatArray(0))
 
+    /** v6.1: parte harmônica (HPSS) do stem → arquivo novo. */
+    fun hpss(inPath: String, outPath: String): Boolean =
+        ready && runCatching { nativeTxHpss(inPath, outPath) }.getOrDefault(false)
+
+    fun resample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxResample(audio, inRate, outRate) }.getOrDefault(FloatArray(0))
+
+    /** v6.1: f0 (Hz) + confiança a cada 10 ms → quádruplas (início s, fim s, midi, confiança). */
+    fun f0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int, minDurSec: Float,
+                mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray =
+        if (!ready) FloatArray(0) else runCatching {
+            nativeTxF0Notes(hz, conf, threshold, minMidi, maxMidi, minDurSec, mergeGapSec, median, change, octaveLock)
+        }.getOrDefault(FloatArray(0))
+
     /** Triplas (tempo s, tecla GM 36/38/47/42/49, ativação 0–1) a partir das ativações [quadros × 5]. */
     fun adtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxAdtofPeaks(act, frames, sensitivity) }.getOrDefault(FloatArray(0))
@@ -99,6 +113,10 @@ object StudioTranscribeNative {
     private external fun nativeDemucsFree(handle: Long)
     private external fun nativeTxPcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean
     private external fun nativeTxAdtofSpec(path44k: String): FloatArray
+    private external fun nativeTxHpss(inPath: String, outPath: String): Boolean
+    private external fun nativeTxResample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray
+    private external fun nativeTxF0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int,
+                                         minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray
     private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
     private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
 }
@@ -132,7 +150,9 @@ object StudioOnnx {
         }
     }
 
+    /** v6.1: teto do perfil de desempenho (Leve 2, Equilibrado 4, Estúdio HD 6). */
     private fun threads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        .coerceAtMost(DevicePerformanceProfile.active.maxThreads)
 
     private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean): OrtSession.SessionOptions {
         val o = OrtSession.SessionOptions()
@@ -165,7 +185,7 @@ object StudioOnnx {
         }
         var last: Throwable? = null
         for ((mode, xnn) in attempts) {
-            val opts = options(mode, xnn, lowMemory)
+            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory)
             try {
                 val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
                 val label = when {

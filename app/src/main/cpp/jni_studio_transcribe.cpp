@@ -76,6 +76,53 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono44k(JNIEnv*
     return writeF32(toString(env, outPath), rs.process(mono.data(), mono.size())) ? JNI_TRUE : JNI_FALSE;
 }
 
+// v6.1: parte harmônica (HPSS) de um stem mono 22,05 kHz → arquivo .f32 (entrada do Basic Pitch na guitarra/teclado)
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxHpss(JNIEnv* env, jobject /*thiz*/, jstring inPath, jstring outPath) {
+    std::vector<float> x;
+    if (!readF32(toString(env, inPath), x)) return JNI_FALSE;
+    std::vector<float> h = hpssHarmonic(x);
+    x.clear();
+    x.shrink_to_fit();
+    return writeF32(toString(env, outPath), h) ? JNI_TRUE : JNI_FALSE;
+}
+
+// v6.1: reamostragem genérica (PESTO pede 16 kHz)
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxResample(JNIEnv* env, jobject /*thiz*/, jfloatArray audio, jint inRate,
+                                                                    jint outRate) {
+    const std::vector<float> x = toVector(env, audio);
+    if (x.empty() || inRate <= 0 || outRate <= 0) return env->NewFloatArray(0);
+    const Resampler rs(inRate, outRate);
+    return toJava(env, rs.process(x.data(), x.size()));
+}
+
+// v6.1: f0 neural (Hz + confiança, 10 ms) → notas monofônicas (Viterbi em semitons)
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxF0Notes(JNIEnv* env, jobject /*thiz*/, jfloatArray hz, jfloatArray conf,
+                                                                   jfloat threshold, jint minMidi, jint maxMidi, jfloat minDurSec,
+                                                                   jfloat mergeGapSec, jint median, jfloat change, jboolean octaveLock) {
+    F0NoteParams p;
+    p.threshold = threshold;
+    p.minMidi = minMidi;
+    p.maxMidi = maxMidi;
+    p.minDurSec = minDurSec;
+    p.mergeGapSec = mergeGapSec;
+    p.median = std::max(1, static_cast<int>(median));
+    p.change = change;
+    p.octaveLock = octaveLock == JNI_TRUE;
+    const std::vector<NoteEvent> ev = f0Notes(toVector(env, hz), toVector(env, conf), p);
+    std::vector<float> out;
+    out.reserve(ev.size() * 4);
+    for (const auto& e : ev) {
+        out.push_back(e.startSec);
+        out.push_back(e.endSec);
+        out.push_back(static_cast<float>(e.midi));
+        out.push_back(e.amplitude);
+    }
+    return toJava(env, out);
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAdtofSpec(JNIEnv* env, jobject /*thiz*/, jstring path44k) {
     std::vector<float> x;

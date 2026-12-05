@@ -555,6 +555,181 @@ std::vector<float> adtofFilterbank() {
 }
 }  // namespace
 
+namespace {
+float median17(float* v, int n) {
+    std::nth_element(v, v + n / 2, v + n);
+    return v[n / 2];
+}
+}  // namespace
+
+std::vector<float> hpssHarmonic(const std::vector<float>& x, int nfft, int hop, int kTime, int kFreq) {
+    const int n = static_cast<int>(x.size());
+    if (n <= 0 || nfft <= 0 || hop <= 0) return {};
+    const int bins = nfft / 2 + 1;
+    const int frames = 1 + n / hop;
+    const int halfT = kTime / 2, halfF = kFreq / 2;
+    constexpr int kBlock = 512;
+    std::vector<float> win(static_cast<size_t>(nfft));
+    for (int i = 0; i < nfft; ++i) win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * kPi * i / nfft));
+    std::vector<float> out(static_cast<size_t>(n), 0.f), norm(static_cast<size_t>(n), 0.f);
+    const Fft fft(nfft);
+    std::vector<std::complex<float>> buf(static_cast<size_t>(nfft));
+    std::vector<float> tmp(static_cast<size_t>(std::max(kTime, kFreq)));
+    for (int b0 = 0; b0 < frames; b0 += kBlock) {
+        const int b1 = std::min(frames, b0 + kBlock);
+        const int a0 = std::max(0, b0 - halfT), a1 = std::min(frames, b1 + halfT);
+        const int nf = a1 - a0;
+        std::vector<std::complex<float>> Z(static_cast<size_t>(nf) * bins);
+        std::vector<float> S(static_cast<size_t>(nf) * bins);
+        for (int f = 0; f < nf; ++f) {
+            const int s0 = (a0 + f) * hop - nfft / 2;
+            for (int i = 0; i < nfft; ++i) {
+                const int k = s0 + i;
+                buf[static_cast<size_t>(i)] = {(k >= 0 && k < n) ? x[static_cast<size_t>(k)] * win[static_cast<size_t>(i)] : 0.f, 0.f};
+            }
+            fft.transform(buf.data(), false);
+            for (int k = 0; k < bins; ++k) {
+                Z[static_cast<size_t>(f) * bins + static_cast<size_t>(k)] = buf[static_cast<size_t>(k)];
+                S[static_cast<size_t>(f) * bins + static_cast<size_t>(k)] = std::abs(buf[static_cast<size_t>(k)]);
+            }
+        }
+        for (int t = b0; t < b1; ++t) {
+            const int f = t - a0;
+            for (int k = 0; k < bins; ++k) {
+                // Mediana no tempo (borda espelhada) e na frequência (borda espelhada)
+                for (int j = -halfT; j <= halfT; ++j) {
+                    int tt = t + j;
+                    if (tt < 0) tt = -tt - 1;
+                    if (tt >= frames) tt = 2 * frames - tt - 1;
+                    tt = std::min(std::max(tt, a0), a1 - 1);
+                    tmp[static_cast<size_t>(j + halfT)] = S[static_cast<size_t>(tt - a0) * bins + static_cast<size_t>(k)];
+                }
+                const float h = median17(tmp.data(), kTime);
+                for (int j = -halfF; j <= halfF; ++j) {
+                    int kk = k + j;
+                    if (kk < 0) kk = -kk - 1;
+                    if (kk >= bins) kk = 2 * bins - kk - 1;
+                    tmp[static_cast<size_t>(j + halfF)] = S[static_cast<size_t>(f) * bins + static_cast<size_t>(kk)];
+                }
+                const float p = median17(tmp.data(), kFreq);
+                const float m = h * h / (h * h + p * p + 1e-12f);
+                buf[static_cast<size_t>(k)] = Z[static_cast<size_t>(f) * bins + static_cast<size_t>(k)] * m;
+            }
+            for (int k = bins; k < nfft; ++k) buf[static_cast<size_t>(k)] = std::conj(buf[static_cast<size_t>(nfft - k)]);
+            fft.transform(buf.data(), true);
+            const int s0 = t * hop - nfft / 2;
+            for (int i = 0; i < nfft; ++i) {
+                const int k = s0 + i;
+                if (k < 0 || k >= n) continue;
+                const float w = win[static_cast<size_t>(i)];
+                out[static_cast<size_t>(k)] += buf[static_cast<size_t>(i)].real() / static_cast<float>(nfft) * w;
+                norm[static_cast<size_t>(k)] += w * w;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) out[static_cast<size_t>(i)] = norm[static_cast<size_t>(i)] > 1e-6f ? out[static_cast<size_t>(i)] / norm[static_cast<size_t>(i)] : 0.f;
+    return out;
+}
+
+std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<float>& conf, const F0NoteParams& p,
+                               double frameSec, double offsetSec) {
+    const int T = static_cast<int>(std::min(hz.size(), conf.size()));
+    std::vector<NoteEvent> notes;
+    if (T <= 0 || p.maxMidi < p.minMidi) return notes;
+    std::vector<float> m(static_cast<size_t>(T));
+    std::vector<char> v(static_cast<size_t>(T));
+    for (int t = 0; t < T; ++t) {
+        const float f = std::max(hz[static_cast<size_t>(t)], 1e-3f);
+        m[static_cast<size_t>(t)] = 69.f + 12.f * std::log2(f / 440.f);
+        v[static_cast<size_t>(t)] = conf[static_cast<size_t>(t)] > p.threshold && m[static_cast<size_t>(t)] >= p.minMidi - 0.5f &&
+                                    m[static_cast<size_t>(t)] <= p.maxMidi + 0.5f;
+    }
+    if (p.octaveLock) {
+        std::vector<int> idx;
+        for (int t = 0; t < T; ++t) if (v[static_cast<size_t>(t)]) idx.push_back(t);
+        std::vector<float> vm(idx.size()), w;
+        for (size_t i = 0; i < idx.size(); ++i) vm[i] = m[static_cast<size_t>(idx[i])];
+        for (size_t i = 0; i < idx.size(); ++i) {
+            const auto a = std::lower_bound(idx.begin(), idx.end(), idx[i] - 100) - idx.begin();
+            const auto b = std::lower_bound(idx.begin(), idx.end(), idx[i] + 100) - idx.begin();
+            w.assign(vm.begin() + a, vm.begin() + b);
+            std::nth_element(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(w.size() / 2), w.end());
+            const float d = m[static_cast<size_t>(idx[i])] - w[w.size() / 2];
+            if (d > 9.f) m[static_cast<size_t>(idx[i])] -= 12.f;
+            else if (d < -9.f) m[static_cast<size_t>(idx[i])] += 12.f;
+        }
+    }
+    if (p.median > 1) {
+        std::vector<float> f(static_cast<size_t>(T)), win(static_cast<size_t>(p.median));
+        const int h = p.median / 2;
+        for (int t = 0; t < T; ++t) {
+            for (int j = -h; j < p.median - h; ++j) {
+                int tt = t + j;
+                if (tt < 0) tt = -tt - 1;
+                if (tt >= T) tt = 2 * T - tt - 1;
+                tt = std::min(std::max(tt, 0), T - 1);
+                win[static_cast<size_t>(j + h)] = m[static_cast<size_t>(tt)];
+            }
+            std::nth_element(win.begin(), win.begin() + h, win.end());
+            f[static_cast<size_t>(t)] = win[static_cast<size_t>(h)];
+        }
+        for (int t = 0; t < T; ++t) if (v[static_cast<size_t>(t)]) m[static_cast<size_t>(t)] = f[static_cast<size_t>(t)];
+    }
+    // Viterbi: estados = semitons [min..max] + silêncio
+    const int S = p.maxMidi - p.minMidi + 1;
+    std::vector<float> cost(static_cast<size_t>(S) + 1, 0.f), next(static_cast<size_t>(S) + 1);
+    std::vector<int16_t> back(static_cast<size_t>(T) * (static_cast<size_t>(S) + 1));
+    for (int t = 0; t < T; ++t) {
+        // melhor predecessor: mesmo estado (0), qualquer nota (change), silêncio (onOff)
+        int bestNote = 0;
+        for (int s = 1; s < S; ++s) if (cost[static_cast<size_t>(s)] < cost[static_cast<size_t>(bestNote)]) bestNote = s;
+        const float cSil = cost[static_cast<size_t>(S)];
+        for (int s = 0; s <= S; ++s) {
+            float best;
+            int from;
+            if (s < S) {
+                best = cost[static_cast<size_t>(s)]; from = s;
+                const int alt = bestNote;
+                if (alt != s && cost[static_cast<size_t>(alt)] + p.change < best) { best = cost[static_cast<size_t>(alt)] + p.change; from = alt; }
+                if (cSil + p.onOff < best) { best = cSil + p.onOff; from = S; }
+            } else {
+                best = cSil; from = S;
+                if (cost[static_cast<size_t>(bestNote)] + p.onOff < best) { best = cost[static_cast<size_t>(bestNote)] + p.onOff; from = bestNote; }
+            }
+            float e;
+            if (v[static_cast<size_t>(t)]) {
+                if (s < S) { const float d = (m[static_cast<size_t>(t)] - static_cast<float>(p.minMidi + s)) / p.sigma; e = 0.5f * d * d; }
+                else e = 4.f;
+            } else e = s < S ? 4.f : 0.f;
+            next[static_cast<size_t>(s)] = best + std::min(e, 12.f);
+            back[static_cast<size_t>(t) * (static_cast<size_t>(S) + 1) + static_cast<size_t>(s)] = static_cast<int16_t>(from);
+        }
+        // normaliza para não crescer sem limite
+        const float mn = *std::min_element(next.begin(), next.end());
+        for (int s = 0; s <= S; ++s) cost[static_cast<size_t>(s)] = next[static_cast<size_t>(s)] - mn;
+    }
+    std::vector<int> path(static_cast<size_t>(T));
+    int st = static_cast<int>(std::min_element(cost.begin(), cost.end()) - cost.begin());
+    for (int t = T - 1; t >= 0; --t) {
+        path[static_cast<size_t>(t)] = st;
+        st = back[static_cast<size_t>(t) * (static_cast<size_t>(S) + 1) + static_cast<size_t>(st)];
+    }
+    for (int t = 0; t < T;) {
+        if (path[static_cast<size_t>(t)] == S) { ++t; continue; }
+        int u = t;
+        double c = 0.0;
+        while (u < T && path[static_cast<size_t>(u)] == path[static_cast<size_t>(t)]) c += conf[static_cast<size_t>(u++)];
+        const float s0 = static_cast<float>(t * frameSec + offsetSec), s1 = static_cast<float>(u * frameSec + offsetSec);
+        const int midi = p.minMidi + path[static_cast<size_t>(t)];
+        if (!notes.empty() && notes.back().midi == midi && s0 - notes.back().endSec <= p.mergeGapSec) notes.back().endSec = s1;
+        else notes.push_back({s0, s1, midi, static_cast<float>(c / (u - t))});
+        t = u;
+    }
+    notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const NoteEvent& e) { return e.endSec - e.startSec < p.minDurSec; }),
+                notes.end());
+    return notes;
+}
+
 std::vector<float> adtofSpec(const std::vector<float>& x, int* framesOut) {
     constexpr int kN = 2048, kHop = 441, kBins = kN / 2;
     if (framesOut) *framesOut = 0;
@@ -600,7 +775,8 @@ std::vector<float> adtofSpec(const std::vector<float>& x, int* framesOut) {
 std::vector<DrumHit> adtofPeaks(const std::vector<float>& act, int frames, float sensitivity, float refractorySec,
                                 int maxPolyphony) {
     static constexpr int kKeys[kAdtofClasses] = {36, 38, 47, 42, 49};
-    static constexpr float kThr[kAdtofClasses] = {0.22f, 0.24f, 0.32f, 0.22f, 0.30f};
+    // Bumbo e chimbal calibrados nos gabaritos reais (Kiss + Spring Yard Zone): 0,22 → 0,11 subiu os dois
+    static constexpr float kThr[kAdtofClasses] = {0.11f, 0.24f, 0.32f, 0.11f, 0.30f};
     constexpr double kFps = 100.0;
     constexpr int kPreAvg = 10, kPostAvg = 1, kPreMax = 2, kPostMax = 1;
     std::vector<DrumHit> hits;

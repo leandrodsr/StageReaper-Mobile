@@ -8,6 +8,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val appVersionName: String = providers.gradleProperty("stagereaper.versionName").get()
+val appVersionCode: Int = appVersionName.split(".").let { p ->
+    require(p.size == 2 && p.all { it.toIntOrNull() != null }) { "stagereaper.versionName deve ser X.Y (ex.: 6.1)" }
+    p[0].toInt() * 100 + p[1].toInt()
+}
+
 android {
     namespace = "com.stagereaper.console"
     compileSdk = 35
@@ -16,8 +22,11 @@ android {
         applicationId = "com.stagereaper.console"
         minSdk = 29
         targetSdk = 34
-        versionCode = 7
-        versionName = "7.0"
+        // v6.1: versão única em gradle.properties (stagereaper.versionName), lida também pelo workflow de Release.
+        // Regra: X.0 só para marcos finais aprovados; rodadas de correção usam .1, .2, .3…
+        // versionCode = maior×100 + menor (6.1 → 601, 6.2 → 602, 7.0 → 700): sempre crescente e acima do antigo 7.
+        versionName = appVersionName
+        versionCode = appVersionCode
 
         // v7.0: todos os aparelhos-alvo (Galaxy S25 e afins) são 64-bit
         ndk {

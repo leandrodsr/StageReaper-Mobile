@@ -92,14 +92,12 @@ object StageAutoUpdater {
         }
     }
 
-    fun getInstalledVersionName(context: Context): String {
-        return try {
-            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: BuildConfig.VERSION_NAME
-        } catch (_: Exception) {
-            BuildConfig.VERSION_NAME
-        }
-    }
+    /**
+     * v6.1: a versão vem só do BuildConfig, que o Gradle gera de `stagereaper.versionName` (gradle.properties) — o
+     * mesmo valor que o workflow de publicação usa para a tag do Release. App e GitHub ficam sempre iguais.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun getInstalledVersionName(context: Context): String = BuildConfig.VERSION_NAME
 
     // ---------------------------------------------------------------- Consulta
 

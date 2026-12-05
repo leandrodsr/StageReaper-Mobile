@@ -142,6 +142,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v6.1: perfil de desempenho (detecção na primeira abertura; escolha manual fica salva)
+        DevicePerformanceProfile.init(this)
         ensurePermissions()
         // Etapa 5.2: skin e estilo de botão salvos no aparelho, aplicados antes do primeiro quadro.
         StageSkinState.load(this)
@@ -4213,6 +4215,9 @@ private fun ProfileAndBackupDialog(
                     }
                 }
 
+                // v6.1: perfil de desempenho (Leve / Equilibrado / Estúdio HD)
+                PerformanceProfileCard()
+
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = CardElevated,
@@ -4498,6 +4503,9 @@ private fun HardwareStatusDialog(
                     color = if (hwStatus.isUsbConnected) AccentGreen else TextSecondary,
                     fontSize = 12.sp
                 )
+
+                // v6.1: perfil de desempenho do Estúdio (hardware detectado + Automático/Leve/Equilibrado/Estúdio HD)
+                PerformanceProfileCard()
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
