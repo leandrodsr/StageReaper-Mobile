@@ -19,13 +19,22 @@ with safe_open(src, framework='pt') as f:
         with torch.no_grad(): params[k2].copy_(f.get_tensor(k).to(params[k2].dtype))
 model.condition_provider.float(); model.eval()
 tm = TranscriptionModel(model, MT3Tokenizer(instrument_vocabulary='MT3_FULL_PLUS', max_shift_steps=1001), torch.device('cpu'))
-# clipe de teste: arpejo de senoides com envelope + bumbo de ruído
-sr = 16000; t = np.arange(5 * sr) / sr; x = np.zeros_like(t)
-for i, m in enumerate([60, 64, 67, 72, 67, 64, 60, 55]):
-    a = int(i * 0.6 * sr); seg = t[: int(0.55 * sr)]
-    x[a:a + len(seg)] += 0.3 * np.sin(2 * np.pi * 440 * 2 ** ((m - 69) / 12) * seg) * np.exp(-3 * seg)
-for b in np.arange(0, 5, 0.5):
-    a = int(b * sr); x[a:a + 1600] += 0.4 * np.random.default_rng(int(b * 10)).standard_normal(1600) * np.exp(-np.arange(1600) / 300)
+# clipe de teste: baixo serrilhado + acordes com harmônicos + bateria (bumbo com varredura, caixa, chimbal), 120 bpm
+sr = 16000; t = np.arange(5 * sr) / sr; x = np.zeros_like(t); rng = np.random.default_rng(0)
+def tone(m, dur, amp, nh=8, dec=2.0):
+    tt = np.arange(int(dur * sr)) / sr; f0 = 440 * 2 ** ((m - 69) / 12)
+    return amp * sum(np.sin(2 * np.pi * f0 * h * tt) / h for h in range(1, nh + 1)) * np.exp(-dec * tt)
+def put(a, y):
+    a = int(a * sr); y = y[: max(0, len(x) - a)]; x[a:a + len(y)] += y
+for i, (root, ch) in enumerate([(36, (60, 64, 67)), (43, (59, 62, 67)), (45, (60, 64, 69)), (41, (60, 65, 69))]):
+    for b in range(4): put(i * 1.25 + b * 0.3125, tone(root, 0.3, 0.25, 6, 4))
+    for m in ch: put(i * 1.25, tone(m, 1.2, 0.12, 8, 1.5))
+for k in range(10):
+    tt = np.arange(int(0.15 * sr)) / sr
+    if k % 2 == 0: put(k * 0.5, 0.6 * np.sin(2 * np.pi * (50 + 70 * np.exp(-tt * 30)) * tt) * np.exp(-tt * 20))
+    else: put(k * 0.5, 0.35 * (rng.standard_normal(len(tt)) * np.exp(-tt * 25) + np.sin(2 * np.pi * 190 * tt) * np.exp(-tt * 30)))
+for k in range(20):
+    n = rng.standard_normal(800); n = np.diff(n, prepend=0) * np.exp(-np.arange(800) / 120); put(k * 0.25, 0.15 * n)
 x = (x / np.abs(x).max() * 0.8).astype(np.float32)
 om = OrtMuScriptor(onnx_dir, prefix=sys.argv[4] if len(sys.argv) > 4 else '')
 cond = tm._build_conditions(torch.from_numpy(x)[None])

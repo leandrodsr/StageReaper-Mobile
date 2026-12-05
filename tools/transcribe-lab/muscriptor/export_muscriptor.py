@@ -131,6 +131,11 @@ wp, bp = T(find('self_wav.output_proj.weight')), T(find('self_wav.output_proj.bi
 ds = T(find('dataset_name.embed.weight'))[1]; inst = T(find('instrument_group.embed.weight'))[1]   # classe nula (None → 0 → +1)
 mel = H.make_tensor_value_info('mel', TP.FLOAT, ['F', 512])
 y = node('Add', [node('MatMul', ['mel', const('wp', wp.T.copy())]), const('bp', bp)])
+# Como no original: máscara de comprimento = amostras/160 = 500 quadros válidos de 501 → a última linha vira zero
+nF = node('Shape', ['mel']); nF = node('Slice', [nF, const('cz', np.array([0])), const('cu', np.array([1]))])
+rows = node('Range', [const('z0', np.array(0, np.int64)), node('Squeeze', [nF, const('a0', np.array([0]))]), const('o1', np.array(1, np.int64))])
+keepm = node('Cast', [node('Less', [rows, node('Squeeze', [node('Sub', [nF, const('o1b', np.array([1], np.int64))]), 'a0'])])], to=TP.FLOAT)
+y = node('Mul', [y, node('Unsqueeze', [keepm, const('a1', np.array([1]))])])
 nodes.append(H.make_node('Concat', [y, const('rows', np.stack([ds, inst]).astype(np.float32))], ['prefix'], axis=0))
 g_c = H.make_graph(nodes, 'muscriptor_cond', [mel], [H.make_tensor_value_info('prefix', TP.FLOAT, ['P', D])], inits)
 onnx.save_model(H.make_model(g_c, opset_imports=[H.make_opsetid('', 17)], ir_version=8), os.path.join(out, PFX + 'cond.onnx'))
