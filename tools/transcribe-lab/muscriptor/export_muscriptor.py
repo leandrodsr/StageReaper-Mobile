@@ -11,7 +11,7 @@ import json, math, os, sys, numpy as np, onnx
 from onnx import helper as H, TensorProto as TP, numpy_helper as NH
 from safetensors import safe_open
 
-src, out, mode = sys.argv[1], sys.argv[2], sys.argv[3]          # mode: int8 | fp16
+src, out, mode = sys.argv[1], sys.argv[2], sys.argv[3]          # mode: q4 | dq8 | fp16
 PFX = sys.argv[4] if len(sys.argv) > 4 else ''                  # prefixo dos arquivos no Release (ex.: muscriptor_small_)
 cfg = json.load(open(os.path.join(os.path.dirname(src), 'config.json')))
 D, NH_, L, CARD = cfg['dim'], cfg['num_heads'], cfg['num_layers'], cfg['card']
@@ -39,14 +39,23 @@ def node(op, ins, outs=None, domain=None, **kw):
     nodes.append(H.make_node(op, ins, outs, domain=domain, **kw) if domain else H.make_node(op, ins, outs, **kw)); return outs[0] if len(outs) == 1 else outs
 
 def linear(x, w, tag, bias=None):
-    """x [.., K] @ w[N, K]^T."""
+    """x [.., K] @ w[N, K]^T.  q4: MatMulNBits 4 bits/bloco 32 (só pesos, simétrico, ativações fp32);
+    dq8: int8 por coluna + ativação quantizada dinamicamente (DynamicQuantizeLinear + MatMulInteger, ops padrão);
+    fp16: pesos fp16 convertidos na hora."""
     N, K = w.shape
-    if mode == 'int8' and K % 32 == 0:
+    if mode == 'q4' and K % 32 == 0:
         bs = 32; nb = K // bs; blk = w.reshape(N, nb, bs)
-        s = np.abs(blk).max(-1) / 127.0; s[s == 0] = 1e-8
-        q = np.clip(np.round(blk / s[..., None]) + 128, 0, 255).astype(np.uint8)
-        y = node('MatMulNBits', [x, const(tag + '_q', q), const(tag + '_s', s.astype(np.float32).ravel())], domain='com.microsoft',
-                 K=K, N=N, bits=8, block_size=bs)
+        s = np.abs(blk).max(-1) / 7.0; s[s == 0] = 1e-8
+        q = np.clip(np.round(blk / s[..., None]) + 8, 0, 15).astype(np.uint8)
+        packed = (q[:, :, 0::2] | (q[:, :, 1::2] << 4)).astype(np.uint8)
+        y = node('MatMulNBits', [x, const(tag + '_q', packed), const(tag + '_s', s.astype(np.float32).ravel())], domain='com.microsoft',
+                 K=K, N=N, bits=4, block_size=bs, accuracy_level=0)
+    elif mode == 'dq8':
+        s = np.abs(w).max(1) / 127.0; s[s == 0] = 1e-8                       # [N] por coluna de saída
+        q = np.clip(np.round(w / s[:, None]), -127, 127).astype(np.int8).T.copy()   # [K, N]
+        xq, xs, xz = node('DynamicQuantizeLinear', [x], outs=[nm('xq'), nm('xs'), nm('xz')])
+        acc = node('MatMulInteger', [xq, const(tag + '_q', q), xz, const(tag + '_z', np.zeros(N, np.int8))])
+        y = node('Mul', [node('Mul', [node('Cast', [acc], to=TP.FLOAT), xs]), const(tag + '_s', s.astype(np.float32))])
     else:
         wt = const(tag + '_w', w.T.astype(np.float16)); y = node('MatMul', [x, node('Cast', [wt], to=TP.FLOAT)])
     return node('Add', [y, const(tag + '_b', bias.astype(np.float32))]) if bias is not None else y
