@@ -525,6 +525,131 @@ std::vector<float> beatThisMel(const std::vector<float>& y, int* framesOut) {
     return out;
 }
 
+namespace {
+std::vector<float> adtofFilterbank() {
+    constexpr int kN = 2048, kBins = kN / 2;
+    std::vector<int> bins;
+    int last = -1;
+    const double factor = std::pow(2.0, 1.0 / 12.0);
+    for (double f = 20.0; f <= 20000.0 * (1.0 + 1e-12); f *= factor) {
+        // argmin |fft_freq − f| (empate → menor índice, como o numpy)
+        const double lo = std::floor(f * kN / 44100.0);
+        int best = (f - lo * 44100.0 / kN) <= ((lo + 1) * 44100.0 / kN - f) ? static_cast<int>(lo) : static_cast<int>(lo) + 1;
+        best = std::min(best, kBins - 1);
+        if (best > last) { bins.push_back(best); last = best; }
+    }
+    const int nf = static_cast<int>(bins.size()) - 2;
+    std::vector<float> fb(static_cast<size_t>(nf) * kBins, 0.f);
+    for (int i = 0; i < nf; ++i) {
+        const int l = bins[static_cast<size_t>(i)], c = bins[static_cast<size_t>(i) + 1], r = bins[static_cast<size_t>(i) + 2];
+        float* row = fb.data() + static_cast<size_t>(i) * kBins;
+        if (r - l < 2) { row[l] = 1.f; continue; }
+        for (int b = l; b < c; ++b) row[b] = static_cast<float>(b - l) / static_cast<float>(c - l);
+        row[c] = 1.f;
+        for (int b = c + 1; b < std::min(r, kBins); ++b) row[b] = static_cast<float>(r - b) / static_cast<float>(r - c);
+        double sum = 0.0;
+        for (int b = 0; b < kBins; ++b) sum += row[b];
+        if (sum > 0.0) for (int b = 0; b < kBins; ++b) row[b] = static_cast<float>(row[b] / sum);
+    }
+    return fb;
+}
+}  // namespace
+
+std::vector<float> adtofSpec(const std::vector<float>& x, int* framesOut) {
+    constexpr int kN = 2048, kHop = 441, kBins = kN / 2;
+    if (framesOut) *framesOut = 0;
+    const int n = static_cast<int>(x.size());
+    if (n <= 0) return {};
+    static const std::vector<float> fb = adtofFilterbank();
+    const int nf = static_cast<int>(fb.size()) / kBins;
+    if (nf != kAdtofBins) return {};
+    const int frames = 1 + n / kHop;
+    std::vector<float> win(kN);
+    for (int i = 0; i < kN; ++i) win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * kPi * i / (kN - 1)));
+    // Faixa não nula de cada filtro (economiza ~90% das multiplicações)
+    std::vector<int> lo(static_cast<size_t>(nf)), hi(static_cast<size_t>(nf));
+    for (int m = 0; m < nf; ++m) {
+        const float* row = fb.data() + static_cast<size_t>(m) * kBins;
+        int a = 0, b = kBins - 1;
+        while (a < kBins && row[a] == 0.f) ++a;
+        while (b > a && row[b] == 0.f) --b;
+        lo[static_cast<size_t>(m)] = a; hi[static_cast<size_t>(m)] = b;
+    }
+    const Fft fft(kN);
+    std::vector<std::complex<float>> buf(kN);
+    std::vector<float> mag(kBins), out(static_cast<size_t>(frames) * nf);
+    for (int t = 0; t < frames; ++t) {
+        const int s0 = t * kHop - kN / 2;
+        for (int i = 0; i < kN; ++i) {
+            const int k = s0 + i;
+            buf[static_cast<size_t>(i)] = {(k >= 0 && k < n) ? x[static_cast<size_t>(k)] * win[static_cast<size_t>(i)] : 0.f, 0.f};
+        }
+        fft.transform(buf.data(), false);
+        for (int k = 0; k < kBins; ++k) mag[static_cast<size_t>(k)] = std::abs(buf[static_cast<size_t>(k)]);
+        for (int m = 0; m < nf; ++m) {
+            const float* row = fb.data() + static_cast<size_t>(m) * kBins;
+            double acc = 0.0;
+            for (int k = lo[static_cast<size_t>(m)]; k <= hi[static_cast<size_t>(m)]; ++k) acc += static_cast<double>(mag[static_cast<size_t>(k)]) * row[k];
+            out[static_cast<size_t>(t) * nf + static_cast<size_t>(m)] = static_cast<float>(std::log10(1.0 + acc));
+        }
+    }
+    if (framesOut) *framesOut = frames;
+    return out;
+}
+
+std::vector<DrumHit> adtofPeaks(const std::vector<float>& act, int frames, float sensitivity, float refractorySec,
+                                int maxPolyphony) {
+    static constexpr int kKeys[kAdtofClasses] = {36, 38, 47, 42, 49};
+    static constexpr float kThr[kAdtofClasses] = {0.22f, 0.24f, 0.32f, 0.22f, 0.30f};
+    constexpr double kFps = 100.0;
+    constexpr int kPreAvg = 10, kPostAvg = 1, kPreMax = 2, kPostMax = 1;
+    std::vector<DrumHit> hits;
+    if (frames <= 0 || act.size() < static_cast<size_t>(frames) * kAdtofClasses) return hits;
+    const float sens = std::max(0.25f, sensitivity);
+    std::vector<double> a(static_cast<size_t>(frames)), cs(static_cast<size_t>(frames) + 1, 0.0), det(static_cast<size_t>(frames));
+    for (int c = 0; c < kAdtofClasses; ++c) {
+        for (int t = 0; t < frames; ++t) {
+            a[static_cast<size_t>(t)] = act[static_cast<size_t>(t) * kAdtofClasses + static_cast<size_t>(c)];
+            cs[static_cast<size_t>(t) + 1] = cs[static_cast<size_t>(t)] + a[static_cast<size_t>(t)];
+        }
+        const double thr = kThr[c] / sens;
+        for (int t = 0; t < frames; ++t) {
+            const int l = std::max(0, t - kPreAvg), h = std::min(frames, t + kPostAvg + 1);
+            const double avg = (cs[static_cast<size_t>(h)] - cs[static_cast<size_t>(l)]) / (kPreAvg + kPostAvg + 1);
+            det[static_cast<size_t>(t)] = a[static_cast<size_t>(t)] >= avg + thr ? a[static_cast<size_t>(t)] : 0.0;
+        }
+        double last = -1e9;
+        for (int t = 0; t < frames; ++t) {
+            const double v = det[static_cast<size_t>(t)];
+            if (v <= 0.0) continue;
+            bool peak = true;
+            for (int k = std::max(0, t - kPreMax); k <= std::min(frames - 1, t + kPostMax) && peak; ++k) peak = det[static_cast<size_t>(k)] <= v;
+            if (!peak) continue;
+            const double sec = t / kFps;
+            if (sec - last <= refractorySec) continue;
+            last = sec;
+            hits.push_back({static_cast<float>(sec), kKeys[c], static_cast<float>(std::min(1.0, v))});
+        }
+    }
+    std::sort(hits.begin(), hits.end(), [](const DrumHit& p, const DrumHit& q) { return p.timeSec < q.timeSec; });
+    if (maxPolyphony <= 0) return hits;
+    std::vector<DrumHit> out;
+    out.reserve(hits.size());
+    for (size_t i = 0; i < hits.size();) {
+        size_t j = i;
+        while (j < hits.size() && hits[j].timeSec - hits[i].timeSec <= 0.03f) ++j;
+        std::vector<DrumHit> g(hits.begin() + static_cast<std::ptrdiff_t>(i), hits.begin() + static_cast<std::ptrdiff_t>(j));
+        if (static_cast<int>(g.size()) > maxPolyphony) {
+            std::sort(g.begin(), g.end(), [](const DrumHit& p, const DrumHit& q) { return p.velocity > q.velocity; });
+            g.resize(static_cast<size_t>(maxPolyphony));
+            std::sort(g.begin(), g.end(), [](const DrumHit& p, const DrumHit& q) { return p.timeSec < q.timeSec; });
+        }
+        out.insert(out.end(), g.begin(), g.end());
+        i = j;
+    }
+    return out;
+}
+
 std::vector<double> beatThisPeaks(const std::vector<float>& logits, double fps) {
     std::vector<double> out;
     const int n = static_cast<int>(logits.size());
@@ -1116,10 +1241,15 @@ void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
     if (k == segmentCount() - 1) flushUntil(n);
 }
 
-std::vector<float> DemucsJob::sourceMono22k(int s) const {
+std::vector<float> DemucsJob::sourceMono44k(int s) const {
     const std::vector<int16_t>& fin = final_[static_cast<size_t>(s)];
     std::vector<float> f(fin.size());
     for (size_t i = 0; i < fin.size(); ++i) f[i] = fin[i] / 32768.f;
+    return f;
+}
+
+std::vector<float> DemucsJob::sourceMono22k(int s) const {
+    const std::vector<float> f = sourceMono44k(s);
     const Resampler rs(demucs::kSampleRate, 22050);
     return rs.process(f.data(), f.size());
 }

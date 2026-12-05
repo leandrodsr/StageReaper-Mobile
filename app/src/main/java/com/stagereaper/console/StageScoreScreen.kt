@@ -447,7 +447,8 @@ fun StudioTab(
             stems = choice.stems,
             accel = choice.accel,
             reuseSeparatedStems = choice.reuseStems,
-            neuralGrid = choice.neuralGrid
+            neuralGrid = choice.neuralGrid,
+            neuralDrums = choice.neuralDrums
         )
         txState.reset()
         txState.running = true

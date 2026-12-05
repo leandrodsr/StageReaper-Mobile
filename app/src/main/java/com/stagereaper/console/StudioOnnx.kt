@@ -46,6 +46,18 @@ object StudioTranscribeNative {
     fun drums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxDrums(path22k, isolated, sensitivity) }.getOrDefault(FloatArray(0))
 
+    /** v7.5: PCM 48 kHz → mono 44,1 kHz em banda cheia (entrada da bateria neural). */
+    fun pcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean =
+        ready && runCatching { nativeTxPcmToMono44k(pcmPath, channels, outPath) }.getOrDefault(false)
+
+    /** Entrada do ADTOF Frame_RNN: espectrograma log de 84 bandas a 100 quadros/s ([quadros × 84]). */
+    fun adtofSpec(path44k: String): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxAdtofSpec(path44k) }.getOrDefault(FloatArray(0))
+
+    /** Triplas (tempo s, tecla GM 36/38/47/42/49, ativação 0–1) a partir das ativações [quadros × 5]. */
+    fun adtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxAdtofPeaks(act, frames, sensitivity) }.getOrDefault(FloatArray(0))
+
     /** [deslocamento s, confiança 0–1]: positivo = [pathB] atrasado em relação a [pathA]. */
     fun align(pathA: String, pathB: String, maxLagSec: Double): DoubleArray =
         if (!ready) doubleArrayOf(0.0, 0.0) else runCatching { nativeTxAlign(pathA, pathB, maxLagSec) }
@@ -61,6 +73,8 @@ object StudioTranscribeNative {
         handle != 0L && nativeDemucsConsume(handle, k, spec, wave)
     fun demucsWriteSource(handle: Long, source: Int, outPath: String): Boolean =
         handle != 0L && nativeDemucsWriteSource(handle, source, outPath)
+    fun demucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean =
+        handle != 0L && runCatching { nativeDemucsWriteSource44k(handle, source, outPath) }.getOrDefault(false)
     fun demucsFree(handle: Long) {
         if (handle != 0L) nativeDemucsFree(handle)
     }
@@ -83,6 +97,10 @@ object StudioTranscribeNative {
     private external fun nativeDemucsConsume(handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer): Boolean
     private external fun nativeDemucsWriteSource(handle: Long, source: Int, outPath: String): Boolean
     private external fun nativeDemucsFree(handle: Long)
+    private external fun nativeTxPcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean
+    private external fun nativeTxAdtofSpec(path44k: String): FloatArray
+    private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
+    private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
 }
 
 /** Aceleração do ONNX Runtime escolhida pelo músico (o Auto testa e cai para a CPU sozinho). */

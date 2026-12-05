@@ -63,6 +63,41 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono22k(JNIEnv*
     return writeF32(toString(env, outPath), mid) ? JNI_TRUE : JNI_FALSE;
 }
 
+// v7.5: mono 44,1 kHz em banda cheia (entrada da bateria neural ADTOF: chimbal/pratos acima de 11 kHz)
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxPcmToMono44k(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
+                                                                        jint channels, jstring outPath) {
+    StereoPcm pcm;
+    if (!loadPcm48k(toString(env, pcmPath), channels, pcm)) return JNI_FALSE;
+    std::vector<float> mono(pcm.frames());
+    for (size_t i = 0; i < mono.size(); ++i) mono[i] = 0.5f * (pcm.left[i] + pcm.right[i]);
+    pcm.left.clear(); pcm.left.shrink_to_fit(); pcm.right.clear(); pcm.right.shrink_to_fit();
+    const Resampler rs(pcm.sampleRate, 44100);
+    return writeF32(toString(env, outPath), rs.process(mono.data(), mono.size())) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAdtofSpec(JNIEnv* env, jobject /*thiz*/, jstring path44k) {
+    std::vector<float> x;
+    if (!readF32(toString(env, path44k), x)) return env->NewFloatArray(0);
+    int frames = 0;
+    return toJava(env, adtofSpec(x, &frames));
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAdtofPeaks(JNIEnv* env, jobject /*thiz*/, jfloatArray act,
+                                                                      jint frames, jfloat sensitivity) {
+    const std::vector<DrumHit> h = adtofPeaks(toVector(env, act), frames, sensitivity);
+    std::vector<float> out;
+    out.reserve(h.size() * 3);
+    for (const DrumHit& e : h) {
+        out.push_back(e.timeSec);
+        out.push_back(static_cast<float>(e.gmKey));
+        out.push_back(e.velocity);
+    }
+    return toJava(env, out);
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBasicPitchNotes(
     JNIEnv* env, jobject /*thiz*/, jfloatArray note, jfloatArray onset, jint nFrames, jfloat onsetThreshold,
@@ -231,6 +266,14 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsWriteSource(JNIE
     auto* job = reinterpret_cast<DemucsJob*>(handle);
     if (job == nullptr || source < 0 || source >= job->sources()) return JNI_FALSE;
     return writeF32(toString(env, outPath), job->sourceMono22k(source)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsWriteSource44k(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                                              jint source, jstring outPath) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    if (job == nullptr || source < 0 || source >= job->sources()) return JNI_FALSE;
+    return writeF32(toString(env, outPath), job->sourceMono44k(source)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

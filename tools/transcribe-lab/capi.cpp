@@ -61,5 +61,21 @@ int tx_job_source(void* j, int s, float* out, int maxOut) {
     std::memcpy(out, v.data(), sizeof(float) * std::min<size_t>(v.size(), static_cast<size_t>(maxOut)));
     return static_cast<int>(v.size());
 }
+int tx_job_source44(void* j, int s, float* out, int maxOut) {
+    auto v = static_cast<DemucsJob*>(j)->sourceMono44k(s);
+    std::memcpy(out, v.data(), sizeof(float) * std::min<size_t>(v.size(), static_cast<size_t>(maxOut)));
+    return static_cast<int>(v.size());
+}
+int tx_adtof_spec(const float* x, int n, float* out, int maxFrames) {
+    int frames = 0; auto v = adtofSpec(std::vector<float>(x, x + n), &frames);
+    std::memcpy(out, v.data(), sizeof(float) * std::min<size_t>(v.size(), static_cast<size_t>(maxFrames) * kAdtofBins));
+    return frames;
+}
+int tx_adtof_peaks(const float* act, int frames, float sens, float* out, int maxOut) {
+    auto h = adtofPeaks(std::vector<float>(act, act + static_cast<size_t>(frames) * kAdtofClasses), frames, sens);
+    int k = 0;
+    for (auto& e : h) { if (k >= maxOut) break; out[k*3]=e.timeSec; out[k*3+1]=static_cast<float>(e.gmKey); out[k*3+2]=e.velocity; ++k; }
+    return k;
+}
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }

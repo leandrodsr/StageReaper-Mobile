@@ -83,7 +83,9 @@ object StudioTranscriber {
         val accel: StudioAccel,
         val reuseSeparatedStems: Boolean,
         /** v7.4: usar a grade neural (Beat This!) quando ela encaixar melhor nos ataques do que o .beatmap. */
-        val neuralGrid: Boolean = true
+        val neuralGrid: Boolean = true,
+        /** v7.5: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
+        val neuralDrums: Boolean = true
     )
 
     /** [gridJson]: grade neural escolhida (salva em `grid.json` do projeto para a sincronia do cursor). */
@@ -96,6 +98,8 @@ object StudioTranscriber {
     // Basic Pitch
     // ------------------------------------------------------------------------------------------------
 
+    /** Stem de bateria em 44,1 kHz banda cheia (entrada do ADTOF), gravado junto dos stems da IA. */
+    private const val DRUMS_44K = "drums_44k.f32"
     private const val BP_SAMPLES = 43844
     private const val BP_OVERLAP_LEN = 30 * 256
     private const val BP_HOP = BP_SAMPLES - BP_OVERLAP_LEN
@@ -265,6 +269,11 @@ object StudioTranscriber {
                     "Falha ao gravar o stem $name"
                 }
             }
+            // Bateria também em 44,1 kHz banda cheia (ADTOF): chimbal e pratos vivem acima de 11 kHz
+            val drums = pack.sources.indexOf("drums")
+            if (drums >= 0) check(StudioTranscribeNative.demucsWriteSource44k(handle, drums, File(outDir, DRUMS_44K).absolutePath)) {
+                "Falha ao gravar o stem de bateria (44,1 kHz)"
+            }
         } finally {
             StudioTranscribeNative.demucsFree(handle)
         }
@@ -292,7 +301,7 @@ object StudioTranscriber {
         return runCatching {
             val o = JSONObject(stamp.readText())
             o.optString("vs") == vs.name && o.optLong("bytes") == vs.length() && o.optString("sha") == pack.sha256 &&
-                pack.sources.all { File(dir, "$it.f32").isFile }
+                pack.sources.all { File(dir, "$it.f32").isFile } && File(dir, DRUMS_44K).isFile
         }.getOrDefault(false)
     }
 
@@ -306,7 +315,9 @@ object StudioTranscriber {
         if (req.source.needsVs) checkNotNull(vsPcm) { "Esta música não tem VS vinculado no Setlist." }
 
         // 1) Áudio por instrumento (mono 22,05 kHz) + deslocamento em relação ao VS
-        class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean)
+        /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). */
+        class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
+        val adtofOn = req.neuralDrums && Part.DRUMS in req.parts && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         val tracks = ArrayList<Track>()
         var chordPaths = listOf<String>()
         var chordShift = 0.0
@@ -317,7 +328,12 @@ object StudioTranscriber {
                 val mid = File(work, "mid.f32").absolutePath
                 val side = File(work, "side.f32").absolutePath
                 check(StudioTranscribeNative.midSide(vsPcm!!, 2, mid, side)) { "Falha ao ler o VS do cache." }
-                for (p in req.parts) if (p != Part.CHORDS) tracks.add(Track(p, mid, 0.0, false))
+                var mix44: String? = null
+                if (adtofOn) {
+                    val f = File(work, "mix44.f32").absolutePath
+                    if (StudioTranscribeNative.pcmToMono44k(vsPcm, 2, f)) mix44 = f
+                }
+                for (p in req.parts) if (p != Part.CHORDS) tracks.add(Track(p, mid, 0.0, false, if (p == Part.DRUMS) mix44 else null))
                 sideForGuitar = side
                 chordPaths = listOf(mid)
                 report.add("Fonte: VS completo — Centro (voz, baixo, bumbo, caixa) e Lados (guitarras dobradas, pratos).")
@@ -342,6 +358,11 @@ object StudioTranscriber {
                     writePcm(pcmFile, pcm)
                     val out = File(work, "stem_$i.f32").absolutePath
                     val ok = StudioTranscribeNative.pcmToMono22k(pcmFile.absolutePath, 2, out)
+                    var out44: String? = null
+                    if (ok && role == Part.DRUMS && adtofOn) {
+                        val f = File(work, "stem_${i}_44k.f32").absolutePath
+                        if (StudioTranscribeNative.pcmToMono44k(pcmFile.absolutePath, 2, f)) out44 = f
+                    }
                     pcmFile.delete()
                     check(ok) { "Falha ao converter o stem \"${stem.name}\"." }
                     var shift = 0.0
@@ -354,7 +375,7 @@ object StudioTranscriber {
                     } else {
                         report.add("Stem \"${stem.name}\" → ${role.label} (sem VS: tempo do próprio stem)")
                     }
-                    tracks.add(Track(role, out, shift, true))
+                    tracks.add(Track(role, out, shift, true, out44))
                 }
                 val chordTrack = tracks.firstOrNull { it.part == Part.GUITAR } ?: tracks.firstOrNull { it.part == Part.KEYS }
                     ?: tracks.firstOrNull { it.part == Part.OTHER } ?: tracks.firstOrNull { it.part != Part.DRUMS }
@@ -388,7 +409,7 @@ object StudioTranscriber {
                         Part.OTHER -> stem("other")
                         Part.CHORDS -> null
                     } ?: continue
-                    tracks.add(Track(p, path, 0.0, true))
+                    tracks.add(Track(p, path, 0.0, true, if (p == Part.DRUMS) File(dir, DRUMS_44K).absolutePath else null))
                 }
                 chordPaths = if (hd) listOf(stem("guitar"), stem("piano"), stem("bass")) else listOf(stem("other"), stem("bass"))
                 report.add("Fonte: ${pack.label} — " + pack.sources.joinToString(", ") { stemLabel(it) } + ".")
@@ -463,7 +484,20 @@ object StudioTranscriber {
         for (t in tracks.sortedBy { Part.INSTRUMENTS.indexOf(it.part) }) {
             coroutineContext.ensureActive()
             if (t.part == Part.DRUMS) {
-                val raw = StudioTranscribeNative.drums(t.path, t.isolated, 1f)
+                var neural = false
+                val raw = t.path44?.takeIf { adtofOn && File(it).isFile }?.let { p44 ->
+                    val t0 = SystemClock.elapsedRealtime()
+                    runCatching {
+                        StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
+                            StudioDrumNet.transcribe(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
+                                ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
+                                    (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
+                        }
+                    }.onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        report.add("Bateria neural indisponível (${e.message ?: e.javaClass.simpleName}) — detector por energia.")
+                    }.getOrNull()
+                }?.also { neural = true } ?: StudioTranscribeNative.drums(t.path, t.isolated, 1f)
                 val hits = ArrayList<TxNote>(raw.size / 3)
                 var i = 0
                 while (i + 2 < raw.size) {
@@ -472,8 +506,9 @@ object StudioTranscriber {
                     i += 3
                 }
                 parts.add(Part.DRUMS to hits)
-                report.add("Bateria: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, caixa ${hits.count { it.key == 38 }}, " +
-                    "chimbal ${hits.count { it.key == 42 }}, prato ${hits.count { it.key == 49 }})")
+                report.add("Bateria${if (neural) " (ADTOF)" else ""}: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, " +
+                    "caixa ${hits.count { it.key == 38 }}, tons ${hits.count { it.key == 47 }}, chimbal ${hits.count { it.key == 42 }}, " +
+                    "prato ${hits.count { it.key == 49 }})")
                 continue
             }
             var bp = bpOut[t.path] ?: continue

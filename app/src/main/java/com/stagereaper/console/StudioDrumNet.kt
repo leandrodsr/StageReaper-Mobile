@@ -1,0 +1,54 @@
+package com.stagereaper.console
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtSession
+import kotlinx.coroutines.ensureActive
+import java.nio.FloatBuffer
+import kotlin.coroutines.coroutineContext
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * v7.5 — Bateria por rede neural: ADTOF Frame_RNN (CNN + 3 BiGRU, 5 peças) sobre mono 44,1 kHz.
+ *
+ * Front-end e picos em C++ ([StudioTranscribeNative.adtofSpec] / [StudioTranscribeNative.adtofPeaks]); aqui só a
+ * inferência em blocos de 26 s com 2 s de contexto de cada lado (memória constante em músicas longas; a diferença para
+ * a passada única ficou < 0,03 de ativação no banco de testes, sem mudar nenhum golpe detectado).
+ */
+object StudioDrumNet {
+    const val BINS = 84
+    const val CLASSES = 5
+    private const val CORE = 2600
+    private const val CONTEXT = 200
+
+    /** Triplas (tempo s, tecla GM, ativação 0–1) ou null se o áudio não pôde ser lido. */
+    suspend fun transcribe(session: OrtSession, path44k: String, sensitivity: Float = 1f,
+                           progress: (Float) -> Unit = {}): FloatArray? {
+        val spec = StudioTranscribeNative.adtofSpec(path44k)
+        val frames = spec.size / BINS
+        if (frames < 10) return null
+        val act = FloatArray(frames * CLASSES)
+        val input = session.inputNames.first()
+        var c0 = 0
+        while (c0 < frames) {
+            coroutineContext.ensureActive()
+            val a = max(0, c0 - CONTEXT)
+            val b = min(frames, c0 + CORE + CONTEXT + 8)
+            val chunk = spec.copyOfRange(a * BINS, b * BINS)
+            OnnxTensor.createTensor(StudioOnnx.env, FloatBuffer.wrap(chunk), longArrayOf(1, (b - a).toLong(), BINS.toLong(), 1)).use { t ->
+                session.run(mapOf(input to t)).use { r ->
+                    val out = (r.get(0) as OnnxTensor).floatBuffer
+                    val got = out.remaining() / CLASSES
+                    val end = min(min(frames, c0 + CORE), a + got)
+                    for (f in c0 until end) {
+                        val src = (f - a) * CLASSES
+                        for (k in 0 until CLASSES) act[f * CLASSES + k] = out.get(src + k)
+                    }
+                }
+            }
+            c0 += CORE
+            progress(min(1f, c0.toFloat() / frames))
+        }
+        return StudioTranscribeNative.adtofPeaks(act, frames, sensitivity)
+    }
+}

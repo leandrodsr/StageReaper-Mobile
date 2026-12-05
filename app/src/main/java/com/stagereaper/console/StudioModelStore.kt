@@ -59,6 +59,18 @@ object StudioModelStore {
             description = "Batidas e Tempo 1 por rede neural: recalibra a grade da transcrição quando o .beatmap não " +
                 "acompanha a gravação (banda ao vivo, Suno). Escolha automática pela que encaixa melhor nos ataques.",
             tag = "models-v2"
+        ),
+        /** v7.5: ADTOF Frame_RNN (Zehren, Alunno, Bientinesi; porte PyTorch xavriley/ADTOF-pytorch) — bateria por rede neural.
+         *  Pesos sob CC BY-NC-SA 4.0 (uso não comercial): por isso é um download opcional, nunca embutido no APK. */
+        ADTOF(
+            label = "Bateria neural (ADTOF)",
+            fileName = "adtof_frame_rnn.onnx",
+            bytes = 1_822_257L,
+            sha256 = "25920f299f7709341f347fbd46818509529dc62b53995bb9a91c9038424d7e3e",
+            sources = emptyList(),
+            description = "Rede especialista em bateria (bumbo, caixa, tons, chimbal e pratos) treinada em gravações reais. " +
+                "Substitui o detector por energia. Pesos ADTOF sob licença CC BY-NC-SA 4.0 (uso não comercial).",
+            tag = "models-v3"
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"

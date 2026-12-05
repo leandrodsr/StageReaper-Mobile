@@ -162,6 +162,19 @@ struct DrumParams {
 std::vector<DrumHit> detectDrums(const std::vector<float>& mono22k, const DrumParams& params);
 
 // --------------------------------------------------------------------------------------------
+// Bateria neural — ADTOF Frame_RNN (Zehren et al.; porte PyTorch xavriley/ADTOF-pytorch, pesos CC BY-NC-SA 4.0)
+// Front-end idêntico ao do treino: 44,1 kHz, 100 fps (hop 441), janela Hann simétrica de 2048 com zeros nas bordas,
+// |STFT| (1024 bins) → banco logarítmico do madmom (12 bandas/oitava, 20 Hz–20 kHz, 84 filtros normalizados) → log10(1+x).
+// --------------------------------------------------------------------------------------------
+constexpr int kAdtofBins = 84;
+constexpr int kAdtofClasses = 5;  // bumbo, caixa, tons, chimbal, pratos
+std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);
+/** Picos (NotePeakPicking do madmom: média 100/10 ms, máximo 20/10 ms) + GM canal 10 (36, 38, 47, 42, 49),
+ *  período refratário por peça e limite de polifonia (4 membros) em grupos de 30 ms. [act] = frames × 5 sigmoides. */
+std::vector<DrumHit> adtofPeaks(const std::vector<float>& act, int frames, float sensitivity = 1.0f,
+                                float refractorySec = 0.05f, int maxPolyphony = 4);
+
+// --------------------------------------------------------------------------------------------
 // Alinhamento (correlação cruzada de envelopes a 1 kHz). Positivo = [b] atrasado em relação a [a].
 // --------------------------------------------------------------------------------------------
 double alignOffsetSec(const std::vector<float>& a22k, const std::vector<float>& b22k, double maxLagSec,
@@ -202,6 +215,8 @@ public:
     void consume(int k, const float* specIn, const float* waveIn);
     /** Fonte [s] em mono 22,05 kHz (válido depois de consumir todas as janelas). */
     std::vector<float> sourceMono22k(int s) const;
+    /** Fonte [s] em mono 44,1 kHz, banda cheia (bateria neural: pratos/chimbal acima de 11 kHz). */
+    std::vector<float> sourceMono44k(int s) const;
 
 private:
     StereoPcm mix_;

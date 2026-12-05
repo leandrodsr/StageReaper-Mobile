@@ -75,7 +75,8 @@ class StudioTranscribeChoice(
     val stems: List<StudioTranscriber.StemInput>,
     val accel: StudioAccel,
     val reuseStems: Boolean,
-    val neuralGrid: Boolean = true
+    val neuralGrid: Boolean = true,
+    val neuralDrums: Boolean = true
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -112,6 +113,7 @@ internal fun StudioTranscribeDialog(
     var accel by remember { mutableStateOf(StudioAccel.AUTO) }
     var reuse by remember { mutableStateOf(true) }
     var neuralGrid by remember { mutableStateOf(true) }
+    var neuralDrums by remember { mutableStateOf(true) }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -258,41 +260,45 @@ internal fun StudioTranscribeDialog(
                     )
                 }
 
-                // ---------- Grade rítmica neural ----------
-                SectionTitle("Grade rítmica")
-                run {
-                    val beat = StudioModelStore.Pack.BEAT_THIS
-                    val installed = packVersion >= 0 && StudioModelStore.isInstalled(context, beat)
-                    val dl = downloadProgress[beat]
-                    Text(beat.label + " · " + beat.sizeLabel + (if (installed) " · baixado ✓" else ""), color = TextPrimary,
-                        fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text(beat.description, color = TextSecondary, fontSize = 11.sp)
-                    if (dl != null) LinearProgressIndicator(progress = { dl }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (installed) {
-                            Chip(if (neuralGrid) "Recalibrar com IA: automático ✓" else "Usar só o .beatmap", active = neuralGrid, color = AccentGreen) {
-                                neuralGrid = !neuralGrid
-                            }
-                            Chip("Apagar", active = false, color = LedRed) {
-                                StudioModelStore.delete(context, beat)
-                                packVersion++
-                            }
-                        } else if (dl == null) {
-                            Chip("Baixar ${beat.sizeLabel}", active = true, color = AccentCyan) {
-                                downloadMessage = null
-                                downloadProgress[beat] = StudioModelStore.partialBytes(context, beat).toFloat() / beat.bytes
-                                scope.launch {
-                                    val r = StudioModelStore.download(context, beat) { done, total ->
-                                        downloadProgress[beat] = (done.toDouble() / total).toFloat()
-                                    }
-                                    downloadProgress.remove(beat)
-                                    downloadMessage = r.exceptionOrNull()?.message
-                                    packVersion++
-                                }
-                            }
+                // ---------- Modelos opcionais (Releases, baixados uma vez) ----------
+                fun download(pack: StudioModelStore.Pack) {
+                    downloadMessage = null
+                    downloadProgress[pack] = StudioModelStore.partialBytes(context, pack).toFloat() / pack.bytes
+                    scope.launch {
+                        val r = StudioModelStore.download(context, pack) { done, total ->
+                            downloadProgress[pack] = (done.toDouble() / total).toFloat()
                         }
+                        downloadProgress.remove(pack)
+                        downloadMessage = r.exceptionOrNull()?.message
+                        packVersion++
                     }
                 }
+                if (parts[StudioTranscriber.Part.DRUMS] == true) {
+                    SectionTitle("Bateria")
+                    OptionalModelPack(
+                        pack = StudioModelStore.Pack.ADTOF,
+                        installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF),
+                        progress = downloadProgress[StudioModelStore.Pack.ADTOF],
+                        enabled = neuralDrums,
+                        onLabel = "Rede neural ADTOF ✓",
+                        offLabel = "Detector por energia",
+                        onToggle = { neuralDrums = !neuralDrums },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.ADTOF); packVersion++ },
+                        onDownload = { download(StudioModelStore.Pack.ADTOF) }
+                    )
+                }
+                SectionTitle("Grade rítmica")
+                OptionalModelPack(
+                    pack = StudioModelStore.Pack.BEAT_THIS,
+                    installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS),
+                    progress = downloadProgress[StudioModelStore.Pack.BEAT_THIS],
+                    enabled = neuralGrid,
+                    onLabel = "Recalibrar com IA: automático ✓",
+                    offLabel = "Usar só o .beatmap",
+                    onToggle = { neuralGrid = !neuralGrid },
+                    onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.BEAT_THIS); packVersion++ },
+                    onDownload = { download(StudioModelStore.Pack.BEAT_THIS) }
+                )
 
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -324,7 +330,7 @@ internal fun StudioTranscribeDialog(
                     Button(
                         enabled = ready,
                         onClick = {
-                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid))
+                            onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid, neuralDrums))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)
@@ -412,4 +418,31 @@ private fun Chip(label: String, active: Boolean, color: Color, enabled: Boolean 
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 7.dp)
     )
+}
+
+/** Pacote de modelo opcional (download único do Release, com verificação SHA-256) e o interruptor de uso. */
+@Composable
+private fun OptionalModelPack(
+    pack: StudioModelStore.Pack,
+    installed: Boolean,
+    progress: Float?,
+    enabled: Boolean,
+    onLabel: String,
+    offLabel: String,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+    onDownload: () -> Unit
+) {
+    Text(pack.label + " · " + pack.sizeLabel + (if (installed) " · baixado ✓" else ""), color = TextPrimary,
+        fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Text(pack.description, color = TextSecondary, fontSize = 11.sp)
+    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (installed) {
+            Chip(if (enabled) onLabel else offLabel, active = enabled, color = AccentGreen, onClick = onToggle)
+            Chip("Apagar", active = false, color = LedRed, onClick = onDelete)
+        } else if (progress == null) {
+            Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)
+        }
+    }
 }
