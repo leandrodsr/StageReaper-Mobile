@@ -148,6 +148,7 @@ dependencies {
 
     // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
     implementation("net.alphatab:alphaTab:1.6.3")
+    testImplementation("junit:junit:4.13.2")
 
     // v7.4 Estúdio: ONNX Runtime (MIT) — Basic Pitch embutido + separador neural opcional (XNNPACK/NNAPI)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")

@@ -26,7 +26,7 @@ jobs:
         run: |
           gradle wrapper --gradle-version 8.13
           chmod +x gradlew
-          ./gradlew assembleDebug --warning-mode=summary
+          ./gradlew assembleDebug testDebugUnitTest --warning-mode=summary
 
       - name: Verify offline manual inside APK
         run: |

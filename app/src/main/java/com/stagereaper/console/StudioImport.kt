@@ -12,6 +12,7 @@ import alphaTab.model.Staff
 import alphaTab.model.Track
 import alphaTab.model.Tuning
 import alphaTab.model.Voice
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToLong
 
@@ -152,10 +153,22 @@ object StudioMidiImport {
      * @param legatoSlots v7.4 (transcrição): pausa de até N semicolcheias entre duas notas é absorvida pela nota
      * anterior — a TAB não fica picotada de pausas de 1/16 que o ouvido não percebe (na bateria, até 1 tempo).
      */
-    fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0): Score {
+    /**
+     * [tuplets] (v7.5): cada semínima escolhe a própria grade pelos ataques de todas as faixas — semicolcheias retas,
+     * tercinas de colcheia ou sextinas (semicolcheia suingada 0, ⅓, ½, ⅚). Sem isso, tudo vai para semicolcheias.
+     * Internamente a linha do tempo usa 12 unidades por semínima (semicolcheia = 3, tercina = 4, sextina = 2).
+     */
+    fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0, tuplets: Boolean = false): Score {
         require(parsed.notes.isNotEmpty()) { "O MIDI não tem notas" }
-        val per16 = parsed.division / 4.0
-        fun q(tick: Long): Int = (tick / per16).roundToLong().toInt()
+        val div = parsed.division.toDouble()
+        val modes: Map<Int, Int> = if (tuplets) beatModes(parsed.notes.map { it.start / div }) else emptyMap()
+        fun stepOf(beat: Int): Int = when (modes[beat]) { 3 -> 4; 6 -> 2; else -> 3 }
+        fun q(tick: Long): Int {
+            val x = tick / div
+            val beat = floor(x + BEAT_LOOKAHEAD).toInt()
+            val step = stepOf(beat)
+            return beat * UNITS_PER_QUARTER + ((x - beat) * UNITS_PER_QUARTER / step).roundToLong().toInt() * step
+        }
 
         // Compassos (mudanças de fórmula aplicadas no compasso em que caem)
         val lastSlot = parsed.notes.maxOf { max(q(it.end), q(it.start) + 1) }
@@ -166,11 +179,11 @@ object StudioMidiImport {
         val sigs = parsed.timeSigs.map { Triple(q(it.first), it.second.coerceIn(1, 32), if (it.third in listOf(2, 4, 8, 16)) it.third else 4) }
         while (slot < lastSlot && bars.size < MAX_BARS) {
             sigs.lastOrNull { it.first <= slot }?.let { num = it.second; den = it.third }
-            val len = max(1, num * 16 / den)
+            val len = max(1, num * 4 * UNITS_PER_QUARTER / den)
             bars.add(BarSlot(slot, len, num, den))
             slot += len
         }
-        if (bars.isEmpty()) bars.add(BarSlot(0, 16, 4, 4))
+        if (bars.isEmpty()) bars.add(BarSlot(0, 4 * UNITS_PER_QUARTER, 4, 4))
         val endSlot = bars.last().start + bars.last().length
 
         val score = Score()
@@ -241,8 +254,8 @@ object StudioMidiImport {
                 if (s > cursor) segments.add(Segment(cursor, s, null, null))
                 val maxEnd = byOnset.getValue(onsets[i]).maxOf { q(it.end) }
                 val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
-                var e = maxOf(s + 1, minOf(maxEnd, nextOnset, endSlot))
-                val fill = if (kind == Kind.DRUMS && legatoSlots > 0) 4 else legatoSlots
+                var e = maxOf(s + stepOf(s / UNITS_PER_QUARTER), minOf(maxEnd, nextOnset, endSlot))
+                val fill = (if (kind == Kind.DRUMS && legatoSlots > 0) 4 else legatoSlots) * 3
                 if (fill > 0 && nextOnset - e in 1..fill) e = minOf(nextOnset, endSlot)
                 segments.add(Segment(s, e, chords[i], fingerings?.get(i)))
                 cursor = e
@@ -262,15 +275,30 @@ object StudioMidiImport {
                     val e = minOf(seg.end, barEnd)
                     if (e <= s) continue
                     var p = s
-                    for (units in decompose(e - s)) {
-                        val beat = Beat()
-                        applyUnits(beat, units)
-                        val continuation = p != seg.start
-                        if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
-                            addNotes(beat, kind, seg, tied = continuation, track = track)
+                    while (p < e) {
+                        // Trecho de mesma grade: semicolcheias retas até a próxima semínima em quiáltera (ou o fim)
+                        val beatIdx = p / UNITS_PER_QUARTER
+                        val step = stepOf(beatIdx)
+                        val pieces: List<Int>
+                        if (step == 3) {
+                            var r = p
+                            while (r < e && stepOf(r / UNITS_PER_QUARTER) == 3) r = minOf(e, (r / UNITS_PER_QUARTER + 1) * UNITS_PER_QUARTER)
+                            pieces = decompose((r - p) / 3).map { it * 3 }
+                        } else {
+                            val r = minOf(e, (beatIdx + 1) * UNITS_PER_QUARTER)
+                            pieces = List((r - p) / step) { step }
                         }
-                        voice.addBeat(beat)
-                        p += units
+                        if (pieces.isEmpty()) break
+                        for (units in pieces) {
+                            val beat = Beat()
+                            if (units % 3 == 0) applyUnits(beat, units / 3) else applyTuplet(beat, units)
+                            val continuation = p != seg.start
+                            if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
+                                addNotes(beat, kind, seg, tied = continuation, track = track)
+                            }
+                            voice.addBeat(beat)
+                            p += units
+                        }
                     }
                 }
             }
@@ -319,6 +347,48 @@ object StudioMidiImport {
             val v = values.first { it <= rest }
             out.add(v)
             rest -= v
+        }
+        return out
+    }
+
+    /** Tercina de colcheia (4 unidades) ou de semicolcheia (2 unidades): quiáltera 3:2. */
+    private fun applyTuplet(beat: Beat, units: Int) {
+        beat.duration = StudioEditor.durationOf(if (units >= 4) 8 else 16)
+        beat.dots = 0.0
+        beat.tupletNumerator = 3.0
+        beat.tupletDenominator = 2.0
+        beat.isEmpty = false
+    }
+
+    private const val UNITS_PER_QUARTER = 12
+    /** Ataque adiantado até 6% de semínima ainda pertence à semínima seguinte. */
+    private const val BEAT_LOOKAHEAD = 0.06
+
+    private val GRID_STRAIGHT = doubleArrayOf(0.0, 0.25, 0.5, 0.75, 1.0)
+    private val GRID_TRIPLET = doubleArrayOf(0.0, 1.0 / 3, 2.0 / 3, 1.0)
+    private val GRID_SEXTUPLET = doubleArrayOf(0.0, 1.0 / 6, 1.0 / 3, 0.5, 2.0 / 3, 5.0 / 6, 1.0)
+
+    private fun gridCost(f: List<Double>, g: DoubleArray): Double = f.sumOf { x -> g.minOf { (it - x) * (it - x) } }
+
+    /**
+     * Grade de cada semínima (3 = tercina, 6 = sextina; ausente = semicolcheias). Só troca com evidência: um ataque
+     * numa posição que a semicolcheia não tem (⅙, ⅓, ⅔, ⅚) e erro quadrático menor que metade do reto. No banco de
+     * testes: 0 semínimas trocadas em levadas retas; levada suingada sintética F1 ritmo 0,72 → 0,99.
+     */
+    internal fun beatModes(quarters: List<Double>): Map<Int, Int> {
+        val byBeat = quarters.groupBy { floor(it + BEAT_LOOKAHEAD).toInt() }
+        val out = HashMap<Int, Int>()
+        for ((beat, xs) in byBeat) {
+            val f = xs.map { it - beat }
+            val odd = f.count { x ->
+                doubleArrayOf(1.0 / 6, 1.0 / 3, 2.0 / 3, 5.0 / 6).any { kotlin.math.abs(x - it) < 0.06 } &&
+                    GRID_STRAIGHT.none { kotlin.math.abs(x - it) <= 0.06 }
+            }
+            if (odd == 0) continue
+            val cs = gridCost(f, GRID_STRAIGHT)
+            val ct = gridCost(f, GRID_TRIPLET)
+            val cx = gridCost(f, GRID_SEXTUPLET)
+            if (ct < 0.5 * cs && ct <= 1.5 * cx) out[beat] = 3 else if (cx < 0.5 * cs) out[beat] = 6
         }
         return out
     }

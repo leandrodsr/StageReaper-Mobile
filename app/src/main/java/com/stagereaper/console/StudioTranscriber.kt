@@ -721,7 +721,7 @@ object TxScoreBuilder {
             trackNames = names,
             programs = programs
         )
-        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 2)
+        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 2, tuplets = true)
         var cifra: List<String>? = null
         if (chordBeats != null) {
             applyChords(score, grid, q0, chordBeats)
