@@ -1,0 +1,41 @@
+name: Modelos do Estúdio v6 (Transkun V2 — piano)
+
+# v6.5 — Transkun V2 (Yujia Yan; NeurIPS 2021; licença MIT), exportação ONNX de TuesdayCrowd/transkun-onnx.
+# Publica UM arquivo (`transkun_v2.pack`): cabeçalho "TKN2" + tamanho do ONNX (u32 LE) + transkun.onnx +
+# freq2mels [2049×229] f32 + janelas [6×4096] f32 — o app separa na primeira vez. 0 MB no Git.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Baixar do Hugging Face e montar o pacote
+        run: |
+          set -e
+          mkdir -p hf out
+          for f in transkun.onnx freq2mels.f32 windows.f32 symbols.i32 LICENSE README.md; do
+            curl -fL --retry 3 -o "hf/$f" "https://huggingface.co/TuesdayCrowd/transkun-onnx/resolve/main/$f"
+          done
+          python3 - <<'PY'
+          import struct, numpy as np
+          onnx = open('hf/transkun.onnx', 'rb').read()
+          f2m = np.fromfile('hf/freq2mels.f32', '<f4'); win = np.fromfile('hf/windows.f32', '<f4')
+          sym = np.fromfile('hf/symbols.i32', '<i4')
+          assert f2m.size == 2049 * 229 and win.size == 6 * 4096 and list(sym[:3]) == [-64, -67, 21] and sym[-1] == 108
+          with open('out/transkun_v2.pack', 'wb') as f:
+              f.write(b'TKN2'); f.write(struct.pack('<I', len(onnx))); f.write(onnx); f.write(f2m.tobytes()); f.write(win.tobytes())
+          PY
+          cp hf/LICENSE out/TRANSKUN_LICENSE.txt
+          ls -la out; sha256sum out/* | tee -a $GITHUB_STEP_SUMMARY
+      - name: Publicar no Release models-v6
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=models-v6
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest=false --title "Modelos do Estúdio v6 — Transkun V2 (piano)" --notes "Transkun V2 (Yujia Yan, Frank Cwitkowitz, Zhiyao Duan — NeurIPS 2021), licença MIT. Exportação ONNX: TuesdayCrowd/transkun-onnx. Opcional na pista de Teclado (piano acústico/elétrico)."
+          gh release upload "$TAG" out/* --clobber -R "$GITHUB_REPOSITORY"
