@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.2 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.3 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -235,6 +235,38 @@ F1 **nota** (posição ±⅛ de semínima + altura/peça) · **ritmo** (só posi
 | MuScriptor small | 108 MB | ~310 MB | 23 ms/token (~1× tempo real) |
 | MuScriptor medium | 314 MB | ~900 MB | 66 ms/token (~4× tempo real) |
 | MuScriptor large · Ultra | 1,38 GB | ~2,9 GB | 221 ms/token (~15× tempo real) |
+
+- [x] **v6.3 — Calibragem nos recortes reais + monitor de hardware (06/12/2026):**
+  - **Bancada em recortes de 20 s** (para não estourar a CPU do container): Kiss 0:22–0:42 (bateria, riff e voz), Spring Yard Zone 0:08–0:28 (synth, baixo, shuffle) e A Vila 0:13–0:33 (entrada da banda). Mesma cadeia do app: HTDemucs 6s (4 janelas por recorte, ~17 s) → `.beatmap` v5 (`run_real`) × Beat This! → ADTOF / MuScriptor small e medium. Scripts em `tools/transcribe-lab/v63/`; sem gabarito `.mid` nesta rodada, então as decisões usam diagnósticos diretos (grade, stems, reataques) e os gabaritos da v6.1/v6.2.
+  - **Estado do MuScriptor:** roda **uma única vez** no VS completo (não uma por stem) e a decodificação já é gulosa/determinística (`argmax`; duas execuções → 427/427 notas idênticas). Velocidade x86 2 threads: small 22 ms/token, medium 60–64 ms/token; 1 → 2 threads = só 1,53×.
+  - **Entrou:**
+    - **Trava de oitava do BPM** (`BpmOctaveLock`, ±15% do `.beatmap`): meio-tempo ganha as batidas do meio, tempo dobrado fica com uma sim/outra não (fase com mais ativação de Tempo 1), outras razões são rejeitadas. Medido: A Vila — Beat This! **69,8 BPM × 140,1** do `.beatmap` (razão 0,498), estável; sem a trava a grade em meio-tempo ficava a 1,5% de vencer (erro 0,086 × limite 0,085). Spring — 333 BPM instável (razão 3,3) → rejeitada. Kiss — 120,0 × 121,4 → inalterado.
+    - **Velocity real da bateria (ADTOF):** pico RMS (sub-janelas de 5 ms, −10 a +40 ms do golpe) no stem de bateria 44,1 kHz, normalizado por peça (p95 → 127, 30 dB abaixo → 45). Nenhum golpe muda. Ex.: chimbal do Spring 45–127 (mediana 69, abertos × fechados) e bumbo do Kiss 94–127; antes a velocity vinha da confiança da rede (bumbo do Kiss 47–117).
+    - **MuScriptor:** Skip Silence (bloco de 5 s < −45 dBFS RMS, medido só nas amostras reais, não passa pelo transformer; as notas abertas fecham na emenda — 0 blocos nas 3 músicas inteiras, é proteção para count-in/finais), teto de **4 threads** no `cond`/`lm` (Estúdio HD ia a 6), **Cancelar dentro do bloco** (a cada 16 tokens; antes só entre blocos de 5 s), extensão por pista (guitarra 36–91, baixo 23–67, voz 36–88 — 0 notas fora nos recortes, fica como proteção) e pista do MuScriptor vazia → HPSS/Basic Pitch em vez de faixa muda. O contador "bloco X de Y" e o botão Cancelar já existiam.
+    - **Monitor de Hardware (HUD)** — `HardwareTelemetryMonitor.kt`: chave no Perfil; ligado, lê a cada 1,5 s (só em primeiro plano) o RSS de `/proc/self/statm`, `ActivityManager.MemoryInfo`, a CPU do app pelo delta de `/proc/self/stat` ÷ núcleos e `BatteryManager.EXTRA_TEMPERATURE`; cápsula âmbar `#FF9800` monoespaçada (10/11 sp) no topo, vermelha acima de 85%, 1 linha ↔ detalhado ao tocar, só a cápsula recebe toque. Desligado = nenhuma coroutine.
+  - **Descartado com medição:**
+
+| Proposta | Medido nos recortes | Decisão |
+|---|---|---|
+| Limiares absolutos do ADTOF (bumbo/caixa 0,56–0,62; chimbal/pratos 0,38–0,44) | Kiss: bumbo 59 → 19 (os 40 cortados estão 100% a < ¼ de semicolcheia da grade = golpes reais, pedal duplo); A Vila: caixa 11 → 1 (todas na grade); Spring: chimbal 81 → 7 | **Rejeitado.** Os limiares atuais (0,11/0,24/0,32/0,11/0,30, acima da média móvel) vêm dos gabaritos da v6.1. |
+| Trava de *retrigger* de 50 ms no bumbo/caixa | Já existe (refratário de 50 ms por peça); pares da mesma peça a 50–90 ms: **0** no bumbo e na caixa; bumbo+caixa juntos (≤ 30 ms): 0–1 por recorte | Mantido como está. |
+| Fusão de notas repetidas < 35 ms (*legato*) | Toda repetição da mesma nota vem com intervalo **0** (reataque explícito): Kiss 143/187 notas de guitarra, A Vila 425/446; intervalos entre 0 e 35 ms: **0** | **Rejeitado:** apagaria a palhetada do riff. |
+| Limpeza de micro-notas < 45 ms | 1–5 por recorte, quase todas notas de acorde; isoladas ≤ 1 | Sem efeito mensurável; não entrou. |
+| Trava de oitava do baixo (PESTO / passa-baixa) | Baixo do MuScriptor × energia na fundamental e uma oitava abaixo no stem de baixo: **0** suspeitas de +12 (Kiss 101, Spring 60, A Vila 9 notas); saltos isolados de oitava: 0–3 | **Rejeitado** (já tinha perdido na v6.1 com gabarito: Kiss −0,03). |
+| Teclado do Estúdio HD → MuScriptor | Único gabarito de teclado (Spring, v6.2): HPSS + Basic Pitch 0,261 × MuScriptor 0,190; no recorte o MuScriptor rotula o synth como guitarra (143 de 160 notas iriam para o teclado só pelo portão de dominância) | **Mantido Basic Pitch** (regra: só com ganho medido). O MuScriptor continua selecionável na pista. |
+| Afinidade de threads nos núcleos de performance | O Snapdragon 8 Elite do S25 não tem núcleos de eficiência (2 + 6 Oryon); não há API portátil no ONNX Runtime Java | Só o teto de 4 threads. |
+| Transkun V2 (piano) e `soundfonts-v2` (MuseScore General, FatBoy) | Nenhum dos recortes tem piano acústico para provar ganho; URLs, SHA-256 e licenças dos `.sf2` não puderam ser conferidos deste ambiente | **Adiados para a v6.4.** |
+
+#### Bancada v6.3 (recortes de 20 s)
+| Medida | Kiss | Spring Yard Zone | A Vila |
+|---|---|---|---|
+| `.beatmap` (recorte / música inteira) | 121,4 / 121,4 BPM | 100,0 / 100,0 | 140,1 / 139,7 |
+| Beat This! (razão, estável) | 120,0 (0,99, sim) | 333,3 (3,33, não) | **69,8 (0,50, sim)** |
+| Erro da grade (0,25 = aleatório): `.beatmap` × neural | 0,107 × 0,103 | 0,231 × 0,251 | 0,113 × 0,086 (meio-tempo) → 0,121 após a trava |
+| Stems vazios (< 12% do mais forte) | piano, outros | voz | piano, outros |
+| ADTOF: bumbo / caixa / chimbal | 59 / 22 / 84 | 31 / 24 / 81 | 9 / 11 / 22 (+13 tons) |
+| MuScriptor medium: guitarra / baixo / voz / bateria | 187 / 102 / — / 155 | 160 (synth) / 61 / — / 132 | 446 / 10 / 40 / 104 |
+| MuScriptor medium: tempo do recorte (x86, 2 threads) | 102 s | 67 s | 94 s |
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.

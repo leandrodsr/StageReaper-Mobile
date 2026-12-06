@@ -191,6 +191,22 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAdtofPeaks(JNIEnv* e
     return toJava(env, out);
 }
 
+// v6.3: velocity MIDI (45–127) de cada golpe pelo pico RMS do áudio da bateria (mono 44,1 kHz).
+JNIEXPORT jintArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxDrumVelocities(JNIEnv* env, jobject /*thiz*/, jstring path44k,
+                                                                         jfloatArray times, jintArray keys) {
+    static_assert(sizeof(jint) == sizeof(int), "jint precisa ter 32 bits");
+    std::vector<float> x;
+    if (!readF32(toString(env, path44k), x) || times == nullptr || keys == nullptr) return env->NewIntArray(0);
+    const jsize nk = env->GetArrayLength(keys);
+    std::vector<int> k(static_cast<size_t>(nk));
+    if (nk > 0) env->GetIntArrayRegion(keys, 0, nk, reinterpret_cast<jint*>(k.data()));
+    const std::vector<int> v = drumVelocities(x, toVector(env, times), k, 44100);
+    jintArray out = env->NewIntArray(static_cast<jsize>(v.size()));
+    if (out != nullptr && !v.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(v.size()), reinterpret_cast<const jint*>(v.data()));
+    return out;
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxBasicPitchNotes(
     JNIEnv* env, jobject /*thiz*/, jfloatArray note, jfloatArray onset, jint nFrames, jfloat onsetThreshold,

@@ -452,10 +452,15 @@ object StudioTranscriber {
             if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
             val neural = runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
-                    StudioBeatGrid.detect(s.session, mid.absolutePath)
+                    StudioBeatGrid.detect(s.session, mid.absolutePath, grid.bpm.takeIf { !grid.fallback && it > 0.0 })
                 }
             }.getOrNull()
-            if (neural != null) {
+            // v6.3: trava de oitava (±15% do .beatmap): meio-tempo/dobro corrigidos; outra razão = grade rejeitada
+            neural?.octave?.let { o ->
+                if (o.fold != BpmOctaveLock.Fold.SAME) report.add(String.format(Locale.US,
+                    "Trava de oitava do BPM: Beat This! × .beatmap = %.2f → %s.", o.ratio, o.fold.label))
+            }
+            if (neural != null && neural.octave?.fold != BpmOctaveLock.Fold.REJECTED) {
                 val drumsTrack = tracks.firstOrNull { it.part == Part.DRUMS }
                 val onsetPath = drumsTrack?.path ?: mid.absolutePath
                 val raw = StudioTranscribeNative.drums(onsetPath, drumsTrack != null, 1f)
@@ -524,15 +529,20 @@ object StudioTranscriber {
                     val notes = mu.transcribe(audio16) { i, n -> progress(0.4f + 0.5f * i / n, "${variant.label}: bloco $i de $n") }
                     val hasVoice = notes.any { it.program in 52..54 }
                     muVoiceFound = hasVoice
+                    var outOfRange = 0
                     for (n in notes) {
                         val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
                         if (part !in muParts) continue
+                        // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
+                        if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
                         val vel = if (n.isDrum) 100 else 90
                         muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
                     }
                     report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", variant.label,
                         (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
                         muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
+                    if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
+                    if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -561,8 +571,13 @@ object StudioTranscriber {
         }
         // Voz pelo MuScriptor só quando ele ouviu voz; música instrumental volta para o PESTO/Basic Pitch (melodia)
         val muHeardVoice = muNotes[Part.VOCALS]?.isNotEmpty() == true && muVoiceFound
+        // v6.3: pista do MuScriptor que voltou vazia (ex.: sintetizador rotulado como guitarra, teclado sem notas) cai
+        // para o motor embutido em vez de virar uma faixa muda
         val muDone = (muParts.takeIf { muNotes.isNotEmpty() || it.isEmpty() } ?: emptySet())
-            .filter { it != Part.VOCALS || muHeardVoice }.toSet()
+            .filter { it != Part.VOCALS || muHeardVoice }
+            .filter { it == Part.VOCALS || muNotes[it]?.isNotEmpty() == true }.toSet()
+        if (muNotes.isNotEmpty()) for (p in muParts - muDone - Part.VOCALS)
+            report.add("${p.label}: MuScriptor sem notas — motor embutido (HPSS/Basic Pitch).")
         if (Part.VOCALS in muParts && Part.VOCALS !in muDone && muNotes.isNotEmpty()) report.add("MuScriptor não ouviu voz: Voz/melodia pelo PESTO/Basic Pitch.")
 
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
@@ -612,13 +627,18 @@ object StudioTranscriber {
                         report.add("Bateria neural indisponível (${e.message ?: e.javaClass.simpleName}) — detector por energia.")
                     }.getOrNull()
                 }?.also { neural = true } ?: StudioTranscribeNative.drums(t.path, t.isolated, 1f)
-                val hits = ArrayList<TxNote>(raw.size / 3)
-                var i = 0
-                while (i + 2 < raw.size) {
-                    val start = raw[i] - t.shiftSec
-                    hits.add(TxNote(start, start + 0.1, raw[i + 1].toInt(), (30 + raw[i + 2] * 97f).roundToInt().coerceIn(1, 127)))
-                    i += 3
+                // v6.3: velocity real (45–127) pelo pico RMS do áudio da bateria em volta de cada golpe (ADTOF)
+                val n3 = raw.size / 3
+                val realVel = if (neural && n3 > 0) t.path44?.let { p44 ->
+                    StudioTranscribeNative.drumVelocities(p44, FloatArray(n3) { raw[it * 3] }, IntArray(n3) { raw[it * 3 + 1].toInt() })
+                }?.takeIf { it.size == n3 } else null
+                val hits = ArrayList<TxNote>(n3)
+                for (k in 0 until n3) {
+                    val start = raw[k * 3] - t.shiftSec
+                    val vel = realVel?.get(k) ?: (30 + raw[k * 3 + 2] * 97f).roundToInt().coerceIn(1, 127)
+                    hits.add(TxNote(start, start + 0.1, raw[k * 3 + 1].toInt(), vel))
                 }
+                if (realVel != null) report.add("Bateria: velocity pelo pico RMS de cada golpe (${realVel.minOrNull()}–${realVel.maxOrNull()}).")
                 parts.add(Part.DRUMS to hits)
                 report.add("Bateria${if (neural) " (ADTOF)" else ""}: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, " +
                     "caixa ${hits.count { it.key == 38 }}, tons ${hits.count { it.key == 47 }}, chimbal ${hits.count { it.key == 42 }}, " +

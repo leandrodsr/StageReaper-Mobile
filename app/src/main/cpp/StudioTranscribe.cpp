@@ -914,6 +914,43 @@ std::vector<DrumHit> adtofPeaks(const std::vector<float>& act, int frames, float
     return out;
 }
 
+std::vector<int> drumVelocities(const std::vector<float>& mono, const std::vector<float>& timesSec,
+                                const std::vector<int>& keys, int sampleRate) {
+    const size_t n = std::min(timesSec.size(), keys.size());
+    std::vector<int> out(n, 100);
+    if (n == 0 || mono.empty() || sampleRate <= 0) return out;
+    const int sub = std::max(1, sampleRate / 200);  // 5 ms
+    std::vector<double> db(n);
+    for (size_t i = 0; i < n; ++i) {
+        const long long a = std::max(0LL, static_cast<long long>(std::llround((timesSec[i] - 0.010) * sampleRate)));
+        const long long b = std::min(static_cast<long long>(mono.size()),
+                                     static_cast<long long>(std::llround((timesSec[i] + 0.040) * sampleRate)));
+        double peak = 0.0;
+        for (long long s = a; s + sub <= b; s += sub / 2) {
+            double e = 0.0;
+            for (int k = 0; k < sub; ++k) e += static_cast<double>(mono[static_cast<size_t>(s + k)]) * mono[static_cast<size_t>(s + k)];
+            peak = std::max(peak, std::sqrt(e / sub));
+        }
+        db[i] = 20.0 * std::log10(peak + 1e-9);
+    }
+    std::vector<int> uniq(keys.begin(), keys.begin() + static_cast<std::ptrdiff_t>(n));
+    std::sort(uniq.begin(), uniq.end());
+    uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
+    for (int key : uniq) {
+        std::vector<double> v;
+        for (size_t i = 0; i < n; ++i) if (keys[i] == key) v.push_back(db[i]);
+        std::sort(v.begin(), v.end());
+        const double ref = v[static_cast<size_t>(std::floor(0.95 * static_cast<double>(v.size() - 1)))];
+        constexpr double kRange = 30.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (keys[i] != key) continue;
+            const double x = std::clamp((db[i] - (ref - kRange)) / kRange, 0.0, 1.0);
+            out[i] = 45 + static_cast<int>(std::lround(82.0 * x));
+        }
+    }
+    return out;
+}
+
 std::vector<double> beatThisPeaks(const std::vector<float>& logits, double fps) {
     std::vector<double> out;
     const int n = static_cast<int>(logits.size());
