@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -449,14 +450,36 @@ fun StudioTab(
         if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
+    // v6.5: a transcrição roda em segundo plano (TranscriptionJobs + ForegroundService dataSync). Sair da tela não
+    // cancela mais; esta tela só espelha o estado e recebe o resultado (já salvo) quando ele chega.
     DisposableEffect(txState) {
-        onDispose {
-            txState.job?.cancel()
-            keepScreenOn(false)
+        onDispose { keepScreenOn(false) }
+    }
+    val bgJob by TranscriptionJobs.state.collectAsState()
+    var consumedResult by remember(songId) { mutableStateOf(0L) }
+    LaunchedEffect(bgJob, songId) {
+        val j = bgJob ?: return@LaunchedEffect
+        if (j.songId != songId) return@LaunchedEffect
+        txState.running = j.running
+        txState.progress = j.progress
+        txState.phase = j.phase
+        txState.error = j.error
+        txState.report = j.report
+        txState.finished = j.finished
+        keepScreenOn(j.running)
+        val saved = j.saved
+        if (j.finished && saved != null && j.resultId != consumedResult) {
+            consumedResult = j.resultId
+            handleImport(Result.success(saved))
+            if (j.cifra != null) { cifra = j.cifra; cifraSync = j.cifraSync }
         }
     }
     fun startTranscription(choice: StudioTranscribeChoice) {
-        if (txState.running) return
+        if (txState.running || TranscriptionJobs.isRunning) {
+            if (TranscriptionJobs.isRunning && TranscriptionJobs.state.value?.songId != songId)
+                onStatusMessage("Já existe uma transcrição em andamento em outra música.")
+            return
+        }
         val request = StudioTranscriber.Request(
             songId = songId,
             title = activeSong.title,
@@ -478,31 +501,7 @@ fun StudioTab(
         txState.running = true
         txState.phase = "Preparando…"
         keepScreenOn(true)
-        txState.job = scope.launch {
-            try {
-                val outcome = StudioTranscriber.run(context, request) { p, phase ->
-                    txState.progress = p
-                    txState.phase = phase
-                }
-                val saved = withContext(Dispatchers.IO) {
-                    ScoreStorage.saveTranscription(
-                        context, songId, outcome.score, "Transcrição · ${choice.source.label}", outcome.barOffset, outcome.cifra,
-                        outcome.gridJson, outcome.cifraSync
-                    )
-                }
-                handleImport(Result.success(saved))
-                if (outcome.cifra != null) { cifra = outcome.cifra; cifraSync = outcome.cifraSync }
-                txState.report = outcome.report
-                txState.finished = true
-            } catch (_: kotlinx.coroutines.CancellationException) {
-                txState.error = "Transcrição cancelada."
-            } catch (t: Throwable) {
-                txState.error = t.message ?: "Falha na transcrição"
-            } finally {
-                txState.running = false
-                keepScreenOn(false)
-            }
-        }
+        if (!TranscriptionJobs.start(context, request, "Transcrição · ${choice.source.label}")) txState.reset()
     }
     val transcribeDialog: @Composable () -> Unit = {
         if (showTranscribe) {
@@ -514,14 +513,15 @@ fun StudioTab(
                 hasScore = score != null,
                 state = txState,
                 onStart = { startTranscription(it) },
-                onCancelJob = { txState.job?.cancel() },
+                onCancelJob = { TranscriptionJobs.cancel() },
                 onOpenResult = {
                     showTranscribe = false
                     txState.reset()
+                    TranscriptionJobs.clear()
                 },
                 onDismiss = {
                     showTranscribe = false
-                    if (!txState.running) txState.reset()
+                    if (!txState.running) { txState.reset(); TranscriptionJobs.clear() }
                 }
             )
         }

@@ -326,6 +326,28 @@ internal fun StudioTranscribeDialog(
                         onDownload = { download(StudioModelStore.Pack.PESTO) }
                     )
                 }
+                if (parts[StudioTranscriber.Part.KEYS] == true) {
+                    // v6.5: Transkun V2 — opcional, só para piano (o pré-ajuste do Teclado segue no Basic Pitch)
+                    SectionTitle("Teclado / piano")
+                    OptionalModelPack(
+                        pack = StudioModelStore.Pack.TRANSKUN,
+                        installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.TRANSKUN),
+                        progress = downloadProgress[StudioModelStore.Pack.TRANSKUN],
+                        enabled = engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN,
+                        onLabel = "Transkun (piano) ✓",
+                        offLabel = "Motor do pré-ajuste",
+                        onToggle = {
+                            val k = StudioTranscriber.Part.KEYS
+                            engines[k] = if (engines[k] == TxEngine.TRANSKUN) StudioEngines.preset(context, k, DevicePerformanceProfile.active) else TxEngine.TRANSKUN
+                        },
+                        onDelete = {
+                            StudioModelStore.delete(context, StudioModelStore.Pack.TRANSKUN); packVersion++
+                            if (engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN)
+                                engines[StudioTranscriber.Part.KEYS] = StudioEngines.preset(context, StudioTranscriber.Part.KEYS, DevicePerformanceProfile.active)
+                        },
+                        onDownload = { download(StudioModelStore.Pack.TRANSKUN) }
+                    )
+                }
                 // ---------- v6.2: MuScriptor (transcrição multi-instrumento) ----------
                 SectionTitle("MuScriptor (Kyutai × Mirelo)")
                 Text("Transformer que lê o VS completo e escreve todas as pistas de uma vez. Pesos CC BY-NC 4.0 (uso não " +

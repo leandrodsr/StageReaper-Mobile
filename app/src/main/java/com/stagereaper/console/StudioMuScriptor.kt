@@ -135,8 +135,6 @@ class MuTracker(private val frameRate: Int = 100) {
 object MuPost {
     /** Bloco de 5 s abaixo de −45 dBFS RMS: pula o transformer (as notas abertas terminam na emenda). */
     const val SILENCE_DB = -45.0
-    /** v6.4: no stem isolado o fundo é muito mais baixo — −52 dB para não pular notas fracas do solo. */
-    const val STEM_SILENCE_DB = -52.0
     /** Teto de threads do ONNX Runtime no MuScriptor (decodificação token a token). */
     const val MAX_THREADS = 4
 

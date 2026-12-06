@@ -8,7 +8,9 @@ enum class TxEngine(val label: String) {
     PESTO("PESTO"),
     ADTOF("ADTOF"),
     ENERGY("Energia (embutido)"),
-    MUSCRIPTOR("MuScriptor");
+    MUSCRIPTOR("MuScriptor"),
+    /** v6.5: piano (Transkun V2), só na pista de Teclado. */
+    TRANSKUN("Transkun (piano)");
 
     /** Precisa de pacote baixado? (Basic Pitch e o detector por energia vêm no APK.) */
     fun available(context: Context): Boolean = when (this) {
@@ -16,6 +18,8 @@ enum class TxEngine(val label: String) {
         PESTO -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)
         ADTOF -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         MUSCRIPTOR -> StudioMuScriptorStore.installed(context).isNotEmpty()
+        // ~2 GB de pico por segmento de 16 s (segmentos de 8 s derrubam o F1 de 0,91 para 0,50): só no Estúdio HD
+        TRANSKUN -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.TRANSKUN) && DevicePerformanceProfile.active == PerfTier.ESTUDIO_HD
     }
 }
 
@@ -24,24 +28,23 @@ object StudioEngines {
     fun options(part: StudioTranscriber.Part): List<TxEngine> = when (part) {
         StudioTranscriber.Part.DRUMS -> listOf(TxEngine.ADTOF, TxEngine.MUSCRIPTOR, TxEngine.ENERGY)
         StudioTranscriber.Part.VOCALS -> listOf(TxEngine.PESTO, TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH)
-        StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS, StudioTranscriber.Part.KEYS ->
-            listOf(TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH)
+        StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS -> listOf(TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH)
+        StudioTranscriber.Part.KEYS -> listOf(TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH, TxEngine.TRANSKUN)
         else -> listOf(TxEngine.BASIC_PITCH)
     }
 
     /**
      * Pré-seleção do perfil, já com o fallback para o que está baixado:
-     *  Leve → Basic Pitch + PESTO + ADTOF; Equilibrado → MuScriptor small em guitarra, baixo e voz (voz volta ao PESTO se
- *  ele não ouvir voz); Estúdio HD → MuScriptor medium em guitarra (2ª passada no stem de guitarra) e baixo + PESTO na
- *  voz; ADTOF na bateria e HPSS/Basic Pitch no teclado em todos.
+     *  Leve → Basic Pitch + PESTO + ADTOF; Equilibrado/Estúdio HD → MuScriptor (small/medium) em guitarra, baixo e voz
+ *  (voz volta ao PESTO se ele não ouvir voz) + ADTOF na bateria + HPSS/Basic Pitch no teclado (Transkun opcional).
      */
     fun preset(context: Context, part: StudioTranscriber.Part, tier: PerfTier): TxEngine {
         val wantMu = tier != PerfTier.LEVE && StudioMuScriptorStore.resolve(context, null, tier) != null
         val wish = when (part) {
             StudioTranscriber.Part.DRUMS -> TxEngine.ADTOF
-            // v6.4: no Estúdio HD a voz vai para o PESTO no stem de voz — o MuScriptor medium não ouviu voz no Kiss, no
-            // Spring nem na voz a cappella (New Divide) e picou as notas longas (gabarito sintético: 0,375 × 0,815 com fim)
-            StudioTranscriber.Part.VOCALS -> if (wantMu && tier != PerfTier.ESTUDIO_HD) TxEngine.MUSCRIPTOR else TxEngine.PESTO
+            // v6.5: voz de volta ao MuScriptor em todos os perfis com MuScriptor (como na v6.3); o PESTO só entra quando ele
+            // não ouve voz. A troca da v6.4 (PESTO direto no Estúdio HD) tirou a voz do compasso.
+            StudioTranscriber.Part.VOCALS -> if (wantMu) TxEngine.MUSCRIPTOR else TxEngine.PESTO
             StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS -> if (wantMu) TxEngine.MUSCRIPTOR else TxEngine.BASIC_PITCH
             // Teclado: HPSS + Basic Pitch ganhou do MuScriptor na bancada (Spring 0,261 × 0,190)
             else -> TxEngine.BASIC_PITCH

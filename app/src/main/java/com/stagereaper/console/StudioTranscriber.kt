@@ -547,27 +547,9 @@ object StudioTranscriber {
                         muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
                     if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
                     if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
-                    // v6.4: Estúdio HD — 2ª passada do MuScriptor só no stem de guitarra (HTDemucs 6s). No VS completo a
-                    // guitarra some embaixo da mixagem e as notas longas picam: solo sintético com gabarito F1 0,361 → 0,541
-                    // (notas por nota longa 4,2 → 1,7); violão na mistura 0,196 → 0,352; guitarra real na mistura 0,610 → 0,756;
-                    // Spring Yard Zone (sem guitarra): 160 notas falsas do VS → 0 no stem.
-                    val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated && it.shiftSec == 0.0 }
-                    if (Part.GUITAR in muParts && gTrack != null && DevicePerformanceProfile.active == PerfTier.ESTUDIO_HD) {
-                        val t1 = SystemClock.elapsedRealtime()
-                        val stem16 = StudioTranscribeNative.resample(readF32(gTrack.path), 22050, 16000)
-                        val stemNotes = mu.transcribe(stem16, MuPost.STEM_SILENCE_DB) { i, n ->
-                            progress(0.4f + 0.5f * i / n, "${variant.label}: guitarra (stem) bloco $i de $n")
-                        }
-                        val g = ArrayList<TxNote>()
-                        for (n in stemNotes) {
-                            if (n.isDrum || StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
-                            g.add(TxNote(n.start, n.end, n.pitch, 90))
-                        }
-                        report.add(String.format(Locale.US, "MuScriptor no stem de guitarra em %.0f s: %d notas (VS completo: %d)%s.",
-                            (SystemClock.elapsedRealtime() - t1) / 1000.0, g.size, muNotes[Part.GUITAR]?.size ?: 0,
-                            if (mu.skippedBlocks > 0) ", ${mu.skippedBlocks} bloco(s) mudos (< −52 dB) pulados" else ""))
-                        muNotes[Part.GUITAR] = g
-                    }
+                    // v6.5: a 2ª passada da v6.4 (MuScriptor só no stem de guitarra) foi REMOVIDA. Contra o gabarito do Kiss
+                    // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
+                    // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                 }
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
@@ -622,11 +604,14 @@ object StudioTranscriber {
         val muHeardVoice = muNotes[Part.VOCALS]?.isNotEmpty() == true && muVoiceFound
         // v6.3: pista do MuScriptor que voltou vazia (ex.: sintetizador rotulado como guitarra, teclado sem notas) cai
         // para o motor embutido em vez de virar uma faixa muda
+        // v6.5: a volta ao motor embutido vale só para o TECLADO (synth rotulado como guitarra). Baixo/guitarra sem
+        // notas no MuScriptor = instrumento ausente: num violão solo o "baixo" do Basic Pitch era só o polegar do
+        // violão vazado para o stem de baixo (ruído).
         val muDone = (muParts.takeIf { muNotes.isNotEmpty() || it.isEmpty() } ?: emptySet())
             .filter { it != Part.VOCALS || muHeardVoice }
-            .filter { it == Part.VOCALS || muNotes[it]?.isNotEmpty() == true }.toSet()
-        if (muNotes.isNotEmpty()) for (p in muParts - muDone - Part.VOCALS)
-            report.add("${p.label}: MuScriptor sem notas — motor embutido (HPSS/Basic Pitch).")
+            .filter { it != Part.KEYS || muNotes[it]?.isNotEmpty() == true }.toSet()
+        if (muNotes.isNotEmpty() && Part.KEYS in muParts && Part.KEYS !in muDone)
+            report.add("Teclado: MuScriptor sem notas — motor embutido (HPSS/Basic Pitch).")
         if (Part.VOCALS in muParts && Part.VOCALS !in muDone && muNotes.isNotEmpty()) report.add("MuScriptor não ouviu voz: Voz/melodia pelo PESTO/Basic Pitch.")
 
         // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
@@ -693,6 +678,23 @@ object StudioTranscriber {
                     "caixa ${hits.count { it.key == 38 }}, tons ${hits.count { it.key == 47 }}, chimbal ${hits.count { it.key == 42 }}, " +
                     "prato ${hits.count { it.key == 49 }})")
                 continue
+            }
+            // v6.5: Teclado pelo Transkun V2 (piano), quando escolhido na pista e baixado
+            if (t.part == Part.KEYS && req.engines[Part.KEYS] == TxEngine.TRANSKUN && TxEngine.TRANSKUN.available(context)) {
+                val t0 = SystemClock.elapsedRealtime()
+                val tk = runCatching {
+                    StudioTranskun.transcribe(context, req.accel, t.path) { f -> progress(0.9f, "Piano (Transkun V2): ${(100 * f).roundToInt()}%") }
+                }.onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    report.add("Transkun indisponível (${e.message ?: e.javaClass.simpleName}) — Basic Pitch no Teclado.")
+                }.getOrNull()
+                if (tk != null) {
+                    val notes = tk.map { TxNote(it.start - t.shiftSec, it.end - t.shiftSec, it.pitch, 80) }
+                    parts.add(Part.KEYS to notes)
+                    report.add(String.format(Locale.US, "Teclado (Transkun V2): %d notas em %.0f s.", notes.size,
+                        (SystemClock.elapsedRealtime() - t0) / 1000.0))
+                    continue
+                }
             }
             val pitched = voiceNotes[t]
             if (pitched != null) {

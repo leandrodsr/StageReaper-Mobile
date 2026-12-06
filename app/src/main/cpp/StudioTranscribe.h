@@ -205,6 +205,13 @@ std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<
 constexpr int kMuMelBins = 512;
 std::vector<float> muscriptorMel(const std::vector<float>& chunk16k, int* frames);
 
+// v6.5: front-end do Transkun V2 (piano). Áudio mono 44,1 kHz → [quadros × 229 × 6] (log-mel de 6 janelas de 4096,
+// salto 1024, meia janela de preenchimento à esquerda, quadros normalizados por média/desvio; mel = |rfft ortho|² ×
+// freq2mels; saída log10(mel + 1e-5)/5 + 1). Conferido com o fixture ref3b do pacote (|Δ| máx 1e-5).
+// [freq2mels]: [2049 × 229]; [windows]: [6 × 4096].
+std::vector<float> transkunFeatures(const std::vector<float>& x44k, const std::vector<float>& freq2mels,
+                                    const std::vector<float>& windows, int* framesOut);
+
 constexpr int kAdtofBins = 84;
 constexpr int kAdtofClasses = 5;  // bumbo, caixa, tons, chimbal, pratos
 std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);

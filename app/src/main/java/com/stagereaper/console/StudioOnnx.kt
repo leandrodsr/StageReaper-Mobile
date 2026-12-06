@@ -90,6 +90,10 @@ object StudioTranscribeNative {
     fun adtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxAdtofPeaks(act, frames, sensitivity) }.getOrDefault(FloatArray(0))
 
+    /** v6.5: front-end do Transkun V2 ([quadros × 229 × 6]) de um segmento mono 44,1 kHz. */
+    fun transkunFeatures(audio44k: FloatArray, freq2mels: FloatArray, windows: FloatArray): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxTranskunFeatures(audio44k, freq2mels, windows) }.getOrDefault(FloatArray(0))
+
     /** v6.3: velocity MIDI (45–127) de cada golpe pelo pico RMS do áudio da bateria (mono 44,1 kHz). Vazio se falhar. */
     fun drumVelocities(path44k: String, times: FloatArray, keys: IntArray): IntArray =
         if (!ready || times.isEmpty()) IntArray(0)
@@ -146,6 +150,7 @@ object StudioTranscribeNative {
                                          minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray
     private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
     private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
+    private external fun nativeTxTranskunFeatures(audio: FloatArray, freq2mels: FloatArray, windows: FloatArray): FloatArray
     private external fun nativeTxDrumVelocities(path44k: String, times: FloatArray, keys: IntArray): IntArray
 }
 
