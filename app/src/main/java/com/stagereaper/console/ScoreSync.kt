@@ -89,7 +89,9 @@ object ScoreSync {
                         val den = (dens?.get(i) ?: primaryDen).let { if (it == 8) 8 else 4 }
                         val barQ = num * 4.0 / den
                         // Compasso incompleto (início/fim do mapa): usa os pulsos de um compasso cheio
-                        val pulses = if (bars != null && (i == 0 || j == n)) {
+                        // v6.6 (E4): sem barNumbers (grade neural / grade da transcrição) o último grupo também é
+                        // compasso incompleto — antes as 1–3 batidas finais valiam 2–4 semínimas cada
+                        val pulses = if ((bars != null && (i == 0 || j == n)) || (bars == null && j == n)) {
                             max(j - i, pulsesForMeter(num, den, j - i))
                         } else {
                             j - i
@@ -222,8 +224,12 @@ object ScoreSync {
         if (count == 0) return 0
 
         if (grid == null || grid.size < 4) {
-            val startBar = if (masterBars[0].isAnacrusis && count > 1) 1 else 0
-            masterBars[startBar].addSyncPoint(syncPoint(0, max(0.0, fallbackStartMs + fineOffsetMs)))
+            // v6.6 (E1): o deslocamento de compassos também vale sem grade — o compasso que cai no Tempo 1 é o
+            // −barOffset (antes o compasso 0 ia sempre para o Tempo 1 e a partitura tocava 1 compasso atrasada)
+            val barQ = masterBars[0].calculateDuration(true) / TICKS_PER_QUARTER
+            val (bar, ms) = fallbackSyncPoint(playbackOrder(score), barOffset, barQ, score.tempo, fallbackStartMs + fineOffsetMs)
+                ?: return 0
+            masterBars[bar.masterBarIndex].addSyncPoint(syncPoint(bar.occurrence, ms))
             return 1
         }
 
@@ -240,6 +246,19 @@ object ScoreSync {
             written++
         }
         return written
+    }
+
+    /**
+     * Ponto único sem grade: o compasso tocado cujo início (em semínimas, deslocado por [barOffset] compassos de
+     * [barQuarters]) cai no Tempo 1 em [startMs]; o primeiro compasso que começa em ms ≥ 0, pelo andamento [bpm].
+     */
+    fun fallbackSyncPoint(order: List<PlayedBar>, barOffset: Int, barQuarters: Double, bpm: Double, startMs: Double): Pair<PlayedBar, Double>? {
+        val msPerQuarter = 60000.0 / (if (bpm in 1.0..1000.0) bpm else 120.0)
+        for (bar in order) {
+            val ms = startMs + (bar.startQuarter + barOffset * barQuarters) * msPerQuarter
+            if (ms >= -1e-6) return bar to max(0.0, ms)
+        }
+        return null
     }
 
     private fun syncPoint(occurrence: Int, millisecondOffset: Double): Automation =
