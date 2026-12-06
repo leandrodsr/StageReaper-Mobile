@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.5 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.6 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -422,6 +422,47 @@ Por isso: opção na pista de Teclado, **fora do pré-ajuste** (sintetizador/ór
 | Compensação de atraso por motor ("relógio mestre") | atrasos de 16–30 ms entre motores, < ⅛ de semínima | Desnecessária: a grade já é única |
 | Guitarra no stem (v6.4) | Kiss 0,852 → 0,307 | **Removida** |
 | Voz pelo PESTO no Estúdio HD (v6.4) | sem ganho no gabarito; tirava a voz do MuScriptor quando ele ouve | **Revertida** |
+
+- [x] **v6.6 — Sincronia e notas do arquivo final (06/12/2026):**
+
+#### 1. Método: o arquivo que o alphaTab recebe, não a saída do modelo
+A v6.5 media a saída crua dos modelos. Nesta rodada a cadeia inteira foi reproduzida linha a linha — `TxGrid` → `TxScoreBuilder` → `StudioMidiImport.toScore` (12 unidades por semínima, tercinas, segmentos, legato) → `StudioFretResolver` → sync points (`ScoreSync`) → eventos do synth (`StudioMidi`) — com as notas reais do MuScriptor medium, do ADTOF e do PESTO e o `.beatmap` do C++ real (`run_real`: Kiss 121,42 BPM, Spring 99,99 BPM, ambos confiáveis). Depois a mesma conta virou teste JVM com o código Kotlin de verdade (`TranscriptionChainTest`, fixtures em `app/src/test/resources/transcription/`), que mede ataques e durações **dos eventos do synth no tempo do VS** contra os gabaritos `.mid`. O teste do CI deu exatamente os números da bancada.
+
+`git diff v6.2..v6.5`: grade, quantização, sincronia e synth (`TxGrid`, `TxScoreBuilder`, `toScore`, `ScoreSync`, `StageScoreScreen`, `StudioMidi`, `AudioEngine`) são idênticos nas três versões. Os quatro erros abaixo já existiam na v6.2.
+
+#### 2. Erros corrigidos
+| Erro | Onde | Causa | Correção |
+|---|---|---|---|
+| **E1** — partitura fora do tempo com `.beatmap` não confiável ou ausente | `StudioTranscriber.run` (`gridJson` só na grade neural), `StageScoreScreen` (só usa o mapa se `isTrusted`), `ScoreSync.applySyncPoints` (sem grade: 1 ponto, ignorava o `barOffset`) | as notas eram quantizadas no `.beatmap` (ou na grade fixa) e tocadas com um único sync point no BPM inteiro: 1 compasso de atraso (as duas músicas começam com `firstBar −1`) + deriva (Kiss: −0,74 s no fim) | toda transcrição grava em `grid.json` a grade usada (`TxGrid.json`: `.beatmap`, neural ou fixa — a fixa agora é montada pelo mesmo leitor do cursor); sem grade, o ponto único respeita o `barOffset` |
+| **E2** — notas graves apagadas ou uma oitava acima | `StudioImport.toScore` (afinação padrão fixa) + `StudioFretResolver.candidatesFor` | o filtro de extensão aceita guitarra até Dó2 e baixo até Si0, mas a TAB era sempre Mi padrão / baixo de 4 cordas: acorde com nota abaixo da 6ª corda virava só a nota aguda; nota solta subia 1 oitava | afinação pela nota mais grave da pista (`StudioTabTuning`: padrão → Drop D → Drop C; baixo 4 → 5 cordas, presets do alphaTab) e acorde com nota fora do braço mantém as outras notas (a inalcançável vai para a oitava tocável) |
+| **E3** — notas esticadas e pausas engolidas | `TxScoreBuilder.build` (`legatoSlots = 4`) | pausa de até 1 semínima virava duração da nota anterior: a melodia dobrava de duração (mediana 0,40 → 0,75 semínima) | `LEGATO_SLOTS = 1` (1 semicolcheia); a bateria segue com 1 tempo |
+| **E4** — fim da grade neural | `ScoreSync.BeatGrid.fromBeatMapJson` sem `barNumbers` | as 1–3 batidas finais valiam 2–4 semínimas cada | o último grupo também é tratado como compasso incompleto |
+
+#### 3. Tabela v6.2 × v6.3 × v6.5 × v6.6 (arquivo final, F1 nota ±⅛ de semínima; "dur" = duração certa a ±1/16)
+| Medida (eventos do synth × gabarito) | v6.2 | v6.3 | v6.5 | **v6.6** |
+|---|---|---|---|---|
+| Kiss guitarra — F1 · notas entregues (de 1.718) | 0,857 · 1.653 | 0,857 · 1.653 | 0,857 · 1.653 | **0,868 · 1.718** |
+| Kiss guitarra — dur | 0,921 | 0,921 | 0,921 | **0,934** |
+| Kiss baixo — F1 · dur | 0,914 · 0,930 | igual | igual | **0,913 · 0,950** |
+| Spring baixo — F1 · dur | 0,725 · 0,811 | igual | igual | **0,793 · 0,863** |
+| Spring melodia (PESTO no stem Outros) — F1 · dur | 0,292 · 0,725 | igual | igual | 0,292 · **0,922** |
+| `.beatmap` **não confiável** — Kiss baixo / Spring baixo | 0,336 / 0,046 | igual | igual | **0,913 / 0,793** (igual ao confiável) |
+| Sem `.beatmap` (grade fixa) — notas entregues × transcritas | ~1 compasso fora quando há anacruse | igual | igual | **0,989** |
+
+O MuScriptor e o ADTOF dão a mesma saída nas três versões nestas músicas (a v6.2 ainda não tinha o filtro de extensão — no Spring isso eram 198 notas de "guitarra" a mais, todas falsas, antes do portão do teclado). A bateria não muda (0,856 Kiss / 0,705 Spring).
+
+#### 4. Descartado (com os números)
+| Proposta | Medido | Decisão |
+|---|---|---|
+| Basic Pitch de volta só nos trechos em que o MuScriptor deixou guitarra/baixo mudos (≥ 2, 4 ou 8 s), com HPSS + portões do app | Kiss guitarra +6 notas, **0 certas** (0,852 → 0,850); Kiss baixo +1, 0 certas; Spring baixo: nenhum trecho mudo ≥ 4 s (as notas que faltam estão no meio das frases); Spring "guitarra" (não existe): +1 a +5 falsas | **Rejeitado** |
+| Tercinas decididas por pista (não só pela bateria) | Spring baixo 0,793 → 0,789; Kiss guitarra 0,868 → 0,861 | **Rejeitado** |
+| Sem tercinas | Spring baixo 0,725 → 0,602 | **Rejeitado** (a bateria segue decidindo) |
+| Legato 0 (sem absorver nenhuma pausa) | igual ao legato 1 nas durações (±0,004), TAB mais picotada | legato 1 |
+| Grade neural / trava de oitava como causa | Beat This! não foi escolhido em nenhuma das duas (Kiss: erro 0,117 × 0,104 do `.beatmap`; Spring: instável) | sem mudança |
+| Skip Silence, emenda dos blocos, cache fp16 do decodificador Kotlin, bends | nenhum bloco pulado (mínimo −28/−36 dB); emenda confere com a referência; tokens divergem um pouco com a mesma qualidade (guitarra 0,791 × 0,804); 5 bends no Kiss inteiro, sem mexer em ataque/duração | sem mudança |
+| MuScriptor large no S25 | o aparelho informa ~10,9 GB e o large pede 12 GB; continua só por escolha manual (sem medição nova) | sem mudança |
+
+**Atenção ao usar:** a partitura transcrita passa a seguir a grade gravada na transcrição. Se o `.beatmap` do VS for corrigido depois (Tempo 1, BPM), transcreva de novo — ou use o deslocamento de compasso/ajuste fino do Estúdio.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.

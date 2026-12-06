@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v6.5**).
+  .1, .2, .3… (atual: **v6.6**).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -53,3 +53,13 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Transkun V2** opcional no Teclado para piano (Estúdio HD): F1 0,913 × 0,540 do Basic Pitch num piano com gabarito.
 - **Cifra** presa aos compassos do `.beatmap` e controles em duas linhas no modo retrato.
 - Chimbal mais sensível e divisão Guitarra Base/Solo foram medidos e descartados.
+
+## v6.6 — sincronia e notas do arquivo final
+- **Grade única de verdade:** toda transcrição grava a grade em que as notas foram quantizadas (`grid.json`); cursor,
+  sync points e synth seguem essa grade mesmo com `.beatmap` não confiável ou ausente (antes: 1 compasso de atraso e
+  deriva — baixo do Kiss 0,336 → 0,913).
+- **TAB na afinação certa:** Drop D / Drop C / baixo de 5 cordas pela nota mais grave; acordes com nota fora do braço
+  não perdem as outras notas (guitarra do Kiss: 1.653 → 1.718 notas, baixo do Spring 0,725 → 0,793).
+- **Durações:** pausa absorvida só até 1 semicolcheia (melodia com duração certa 0,725 → 0,922).
+- **Teste da cadeia inteira no CI** (`TranscriptionChainTest`) contra os gabaritos `.mid`. Tabela v6.2 × v6.3 × v6.5 ×
+  v6.6 e descartes em `CRONOGRAMA_V7_ESTUDIO.md`.
