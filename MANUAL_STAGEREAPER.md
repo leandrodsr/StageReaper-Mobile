@@ -83,7 +83,7 @@ O cabeçalho fica no topo de todas as abas, em retrato e em paisagem.
 ### Seleção de banda e Perfil
 - **Nome da banda:** toque para abrir **Minhas Bandas** — criar banda, trocar de banda, logo e playlist do Spotify da banda. Cada banda tem seu setlist, seus VS e suas configurações de click/mixer.
 - **Avatar / nome:** abre **Perfil & Backup Completo** (foto, nome, instrumento, notas de afinação, abertura animada, atualizações, backup e este manual).
-- **Monitor de Hardware (HUD):** chave em Perfil & Backup Completo. Ligado, mostra no topo da tela uma cápsula âmbar com a RAM real do app (nativa + JVM) contra a RAM do aparelho, a CPU usada pelo app e a temperatura da bateria, a cada 1,5 s; fica vermelha acima de 85% de uso. Toque na cápsula para alternar entre 1 linha e o detalhe. Desligado, não gasta CPU.
+- **Monitor de Hardware (HUD):** chave em Perfil & Backup Completo. Ligado, mostra numa faixa fina logo abaixo da barra superior uma cápsula âmbar com a RAM real do app (nativa + JVM) contra a RAM do aparelho, a CPU usada pelo app e a temperatura da bateria, a cada 1,5 s; fica vermelha acima de 85% de uso. Toque na cápsula para alternar entre 1 linha e o detalhe; segure e arraste para soltá-la em qualquer ponto da tela; toque duplo devolve à faixa. Desligado, não gasta CPU.
 - **Ícone de paleta:** abre **Personalização Visual** (skins e estilo de canto).
 
 ### Barra de monitoramento

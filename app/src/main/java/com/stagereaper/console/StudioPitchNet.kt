@@ -21,6 +21,12 @@ object StudioPitchNet {
 
     /** Quádruplas (início s, fim s, midi, confiança) ou null se o áudio não pôde ser lido. */
     suspend fun transcribeVoice(session: OrtSession, path22k: String, progress: (Float) -> Unit = {}): FloatArray? {
+        val (hz, conf) = f0(session, path22k, progress) ?: return null
+        return StudioTranscribeNative.f0Notes(hz, conf, 0.4f, 40, 84, 0.12f, 0.08f, 15, 6f, false)
+    }
+
+    /** v6.4: f0 (Hz) e confiança por quadro de 10 ms — usado também nos bends/vibrato da guitarra. */
+    suspend fun f0(session: OrtSession, path22k: String, progress: (Float) -> Unit = {}): Pair<FloatArray, FloatArray>? {
         val audio22 = StudioTranscriber.readF32Public(path22k)
         if (audio22.size < 22050) return null
         val x = StudioTranscribeNative.resample(audio22, 22050, SR)
@@ -57,6 +63,6 @@ object StudioPitchNet {
             f += step
             progress(min(1f, f.toFloat() / frames))
         }
-        return StudioTranscribeNative.f0Notes(hz, conf, 0.4f, 40, 84, 0.12f, 0.08f, 15, 6f, false)
+        return hz to conf
     }
 }

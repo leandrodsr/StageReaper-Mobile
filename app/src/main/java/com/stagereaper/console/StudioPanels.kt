@@ -762,6 +762,10 @@ private fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefault
                         fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(pack.sizeLabel + " · " + pack.description, color = TextSecondary, fontSize = 10.sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
+                    // v6.4: bancos grandes (MuseScore General, FatBoy) avisam no perfil Leve
+                    if (pack.ramMb > 400 && tier == PerfTier.LEVE) {
+                        Text("Pesado para o perfil Leve (~${pack.ramMb} MB de RAM)", color = LedRed, fontSize = 10.sp, maxLines = 1)
+                    }
                     if (busy == pack) {
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
                     }
