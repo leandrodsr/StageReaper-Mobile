@@ -465,33 +465,39 @@ object StudioFretResolver {
     /** Todas as digitações possíveis do acorde (uma nota por corda), limitadas às 24 de menor custo. */
     private fun candidatesFor(keys: IntArray, tuning: IntArray, maxFret: Int): List<Fingering> {
         val strings = tuning.size
-        val sorted = keys.distinct().sortedDescending().take(strings)
         val out = ArrayList<Fingering>()
         val frets = IntArray(strings) { -1 }
-        fun place(i: Int) {
-            if (out.size > 400) return
-            if (i == sorted.size) {
-                out.add(Fingering(frets.copyOf()))
-                return
+        fun enumerate(sorted: List<Int>) {
+            fun place(i: Int) {
+                if (out.size > 400) return
+                if (i == sorted.size) {
+                    out.add(Fingering(frets.copyOf()))
+                    return
+                }
+                val key = sorted[i]
+                for (s in 0 until strings) {
+                    if (frets[s] >= 0) continue
+                    val fret = key - tuning[s]
+                    if (fret < 0 || fret > maxFret) continue
+                    frets[s] = fret
+                    place(i + 1)
+                    frets[s] = -1
+                }
             }
-            val key = sorted[i]
-            for (s in 0 until strings) {
-                if (frets[s] >= 0) continue
-                val fret = key - tuning[s]
-                if (fret < 0 || fret > maxFret) continue
-                frets[s] = fret
-                place(i + 1)
-                frets[s] = -1
-            }
+            place(0)
         }
-        place(0)
+        val sorted = keys.distinct().sortedDescending().take(strings)
+        enumerate(sorted)
+        if (out.isEmpty() && sorted.size > 1) {
+            // v6.6 (E2): acorde com nota fora do braço — antes sobrava só a nota mais aguda; agora cada nota
+            // inalcançável vai para a oitava tocável mais próxima e o acorde inteiro continua na TAB
+            enumerate(sorted.map { foldIntoNeck(it, tuning, maxFret) }.distinct().sortedDescending().take(strings))
+        }
         if (out.isEmpty()) {
             // Nota fora da extensão: tenta a nota mais aguda sozinha numa oitava alcançável
             val fallback = IntArray(strings) { -1 }
             val key = sorted.firstOrNull() ?: return listOf(Fingering(fallback))
-            var k = key
-            while (k < tuning[0]) k += 12
-            while (k - tuning[strings - 1] > maxFret) k -= 12
+            val k = foldIntoNeck(key, tuning, maxFret)
             for (s in strings - 1 downTo 0) {
                 val fret = k - tuning[s]
                 if (fret in 0..maxFret) { fallback[s] = fret; break }
@@ -499,5 +505,12 @@ object StudioFretResolver {
             return listOf(Fingering(fallback))
         }
         return out.sortedBy { localCost(it) }.take(24)
+    }
+
+    private fun foldIntoNeck(key: Int, tuning: IntArray, maxFret: Int): Int {
+        var k = key
+        while (k < tuning[0]) k += 12
+        while (k - tuning[tuning.size - 1] > maxFret) k -= 12
+        return k
     }
 }

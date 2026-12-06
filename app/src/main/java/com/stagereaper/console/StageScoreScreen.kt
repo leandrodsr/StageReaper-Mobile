@@ -390,7 +390,8 @@ fun StudioTab(
 
     // Grade do VS (somente leitura): o .beatmap efetivo da faixa que está carregada no motor
     val beatPayload = remember(activeVsTrack?.beatMapPayload) { BeatMapPayload.parse(activeVsTrack?.beatMapPayload) }
-    // v7.4: a transcrição com grade neural (Beat This!) guarda a própria grade — o cursor segue a mesma grade das notas
+    // v7.4/v6.6: toda transcrição guarda a grade em que as notas foram quantizadas (.beatmap, neural ou fixa) —
+    // o cursor, os sync points e o synth seguem essa grade mesmo com o .beatmap do VS não confiável ou ausente
     val gridOverride = remember(songId, meta?.sourceFileName, meta?.importedAtMs) {
         if (meta != null) ScoreStorage.loadGridOverride(context, songId) else null
     }

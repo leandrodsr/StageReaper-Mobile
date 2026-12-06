@@ -232,8 +232,11 @@ object StudioMidiImport {
             val staff = Staff()
             when (kind) {
                 Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
-                Kind.GUITAR -> Tuning.getDefaultTuningFor(6.0)?.let { staff.stringTuning = it }
-                Kind.BASS -> Tuning.getDefaultTuningFor(4.0)?.let { staff.stringTuning = it }
+                // v6.6 (E2): afinação pela nota mais grave da pista — com a afinação padrão fixa, acorde com nota abaixo
+                // da 6ª corda virava só a nota aguda e nota solta subia 1 oitava (Kiss: 65 notas perdidas; Spring: 33
+                // notas do baixo uma oitava acima)
+                Kind.GUITAR -> StudioTabTuning.tuningFor(6, notes.minOf { it.key })?.let { staff.stringTuning = it }
+                Kind.BASS -> StudioTabTuning.tuningFor(4, notes.minOf { it.key })?.let { staff.stringTuning = it }
                 Kind.OTHER -> staff.showTablature = false
             }
             track.addStaff(staff)
@@ -411,6 +414,35 @@ object StudioMidiImport {
         beat.duration = StudioEditor.durationOf(value)
         beat.dots = if (dotted) 1.0 else 0.0
         beat.isEmpty = false
+    }
+}
+
+/**
+ * v6.6 (E2) — Afinação da TAB escolhida pela nota mais grave da pista (presets do próprio alphaTab).
+ * Guitarra: padrão (Mi2 = 40) → Drop D (Ré2 = 38) → Drop C (Dó2 = 36, o limite do filtro de extensão do MuScriptor).
+ * Baixo: 4 cordas (Mi1 = 28) → 5 cordas (Si0 = 23).
+ */
+object StudioTabTuning {
+    const val DROP_D = "Guitar Dropped D Tuning"
+    const val DROP_C = "Guitar Dropped C Tuning"
+
+    /** Nome do preset de guitarra (null = afinação padrão). */
+    fun guitarPreset(lowest: Int): String? = when {
+        lowest >= 40 -> null
+        lowest >= 38 -> DROP_D
+        else -> DROP_C
+    }
+
+    /** Cordas do baixo. */
+    fun bassStrings(lowest: Int): Int = if (lowest >= 28) 4 else 5
+
+    /** [strings] = 6 (guitarra) ou 4 (baixo, vira 5 se preciso). */
+    fun tuningFor(strings: Int, lowest: Int): Tuning? {
+        if (strings == 4) return Tuning.getDefaultTuningFor(bassStrings(lowest).toDouble())
+        val name = guitarPreset(lowest) ?: return Tuning.getDefaultTuningFor(strings.toDouble())
+        val presets = Tuning.getPresetsFor(strings.toDouble())
+        for (i in 0 until presets.length.toInt()) if (presets[i].name == name) return presets[i]
+        return Tuning.getDefaultTuningFor(strings.toDouble())
     }
 }
 

@@ -95,7 +95,7 @@ object StudioTranscriber {
         val muVariant: StudioMuScriptorStore.Variant? = null
     )
 
-    /** [gridJson]: grade neural escolhida (salva em `grid.json` do projeto para a sincronia do cursor). */
+    /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
     class Outcome(val score: Score, val barOffset: Int, val cifra: List<String>?, val report: List<String>, val gridJson: String?,
                   /** v6.4: linha do tempo da cifra (acordes, compassos, blocos de voz) para o modo Cifra Club. */
                   val cifraSync: CifraSync? = null)
@@ -479,10 +479,11 @@ object StudioTranscriber {
                     if (useNeural) "grade neural" else ".beatmap"))
                 if (useNeural) {
                     grid = TxGrid.from(neural.json)
-                    gridJson = neural.json
                 }
             }
         }
+        // v6.6 (E1): a grade usada nas notas vai SEMPRE para o grid.json (cursor e synth seguem a mesma grade)
+        gridJson = grid.json
         if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
         val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
 
@@ -838,7 +839,13 @@ class TxGrid(
     val bpm: Double,
     val num: Int,
     val den: Int,
-    val fallback: Boolean
+    val fallback: Boolean,
+    /**
+     * v6.6 (E1): a grade exatamente como o cursor/synth devem lê-la (`.beatmap`, grade neural ou grade fixa).
+     * Vai para o `grid.json` do projeto em TODA transcrição — sem isso, um `.beatmap` não confiável (ou ausente)
+     * quantizava as notas numa grade e tocava em outra (1 compasso de atraso + deriva do BPM inteiro).
+     */
+    val json: String? = null
 ) {
     val sixteenthSec: Double get() = 15.0 / bpm.coerceIn(30.0, 300.0)
 
@@ -885,16 +892,40 @@ class TxGrid(
             val num = payload?.timeSigNumerator ?: 4
             val den = payload?.timeSigDenominator ?: 4
             if (grid != null && payload != null) {
-                return TxGrid(grid.frames, grid.quarterPos, grid.barQuarters, payload.bpm.toDouble(), num, den, false)
+                return TxGrid(grid.frames, grid.quarterPos, grid.barQuarters, payload.bpm.toDouble(), num, den, false, beatMapJson)
             }
-            // Sem mapa: grade reta (BPM do mapa não confiável ou 120) a partir do início do VS
+            // Sem mapa: grade reta (BPM do mapa não confiável ou 120) a partir do início do VS. Montada pelo MESMO
+            // leitor do cursor (ScoreSync.BeatGrid), para que notas e sync points usem a mesma conta de semínimas.
             val bpm = (payload?.bpm?.toDouble() ?: 120.0).coerceIn(30.0, 300.0)
-            val count = 4096
-            val beatFrames = 48000.0 * 60.0 / bpm
             val start = (payload?.downbeatSample ?: 0L).toDouble()
+            val json = straightJson(bpm, num, den, start)
+            val g = ScoreSync.BeatGrid.fromBeatMapJson(json)
+            if (g != null) return TxGrid(g.frames, g.quarterPos, g.barQuarters, bpm, num, den, true, json)
+            val count = STRAIGHT_BEATS
+            val beatFrames = 48000.0 * 60.0 / bpm
             val f = DoubleArray(count) { start + it * beatFrames }
             val q = DoubleArray(count) { it.toDouble() }
-            return TxGrid(f, q, num * 4.0 / den, bpm, num, den, true)
+            return TxGrid(f, q, num * 4.0 / den, bpm, num, den, true, null)
+        }
+
+        private const val STRAIGHT_BEATS = 4096
+
+        /** Grade fixa em JSON no formato do `.beatmap` (lida pelo ScoreSync.BeatGrid). */
+        fun straightJson(bpm: Double, num: Int, den: Int, startSample: Double, count: Int = STRAIGHT_BEATS): String {
+            val step = 48000.0 * 60.0 / bpm
+            return org.json.JSONObject().apply {
+                put("version", BeatMapPayload.CURRENT_VERSION)
+                put("sampleRate", 48000)
+                put("source", "transcription")
+                put("primaryBpm", bpm)
+                put("primaryTimeSigNumerator", num)
+                put("primaryTimeSigDenominator", den)
+                put("rhythmicConfidenceHigh", true)
+                put("gridAnchorSample", startSample.toLong())
+                put("downbeatSample", startSample.toLong())
+                put("firstBeatSample", startSample.toLong())
+                put("beatFrames", org.json.JSONArray().apply { for (i in 0 until count) put(floor(startSample + i * step)) })
+            }.toString()
         }
     }
 }
@@ -902,6 +933,8 @@ class TxGrid(
 /** Notas/golpes em segundos → MIDI interno quantizado na grade → partitura alphaTab (mesmo caminho do `.mid`). */
 object TxScoreBuilder {
     private const val TPQ = 960
+    /** v6.6: legato das pistas com altura, em semicolcheias (bateria: 1 tempo, fixo no toScore). */
+    const val LEGATO_SLOTS = 1
 
     class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
 
@@ -956,7 +989,10 @@ object TxScoreBuilder {
             trackNames = names,
             programs = programs
         )
-        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = 4, tuplets = true)
+        // v6.6 (E3): pausa de até 1 semicolcheia é absorvida (antes até 1 semínima: a voz dobrava de duração e as
+        // pausas sumiam). Contra os .mid: duração certa (±1/16) voz 0,725 → 0,922, baixo Spring 0,811 → 0,863,
+        // Kiss baixo 0,930 → 0,952 e guitarra 0,921 → 0,932. A bateria segue absorvendo até 1 tempo (toScore).
+        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = LEGATO_SLOTS, tuplets = true)
         applyExpression(score, grid, q0, parts)
         var cifra: List<String>? = null
         if (chordBeats != null) {
