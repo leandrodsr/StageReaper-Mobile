@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v6.4**).
+  .1, .2, .3… (atual: **v6.5**).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -15,7 +15,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
 Tudo baixado sob demanda dos Releases do GitHub, com SHA-256 verificado:
 `models-v1` (HTDemucs 4/6 stems), `models-v2` (Beat This!), `models-v3` (ADTOF — bateria, CC BY-NC-SA 4.0),
 `models-v4` (PESTO — voz/melodia, LGPL-3.0), `models-v5` (MuScriptor small/medium/large — CC BY-NC 4.0),
-`soundfonts-v1` (FluidR3 GM, GeneralUser GS), `soundfonts-v2` (MuseScore General — MIT, FatBoy 0.786 — CC BY-SA 3.0).
+`models-v6` (Transkun V2 — piano, MIT), `soundfonts-v1` (FluidR3 GM, GeneralUser GS), `soundfonts-v2` (MuseScore General — MIT, FatBoy 0.786 — CC BY-SA 3.0).
 
 ## Token dos Releases
 O app usa o Token digitado em Perfil → Atualizações; se o campo estiver vazio, usa o Token de leitura embutido no
@@ -38,10 +38,18 @@ Trava de oitava do BPM da grade neural (±15% do `.beatmap` v5), velocity real d
 motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `CRONOGRAMA_V7_ESTUDIO.md`.
 
 ## Calibragem v6.4 (solos, voz, cifra)
-- **Guitarra (Estúdio HD):** 2ª passada do MuScriptor só no stem de guitarra do HTDemucs 6s (solo com gabarito F1
-  0,361 → 0,541; notas longas deixam de picotar) e **bends/vibrato** pelo PESTO como efeitos nativos na TAB.
-- **Voz (Estúdio HD):** PESTO no stem de voz por padrão (o MuScriptor medium não ouviu voz a cappella).
+- **Bends/vibrato** pelo PESTO como efeitos nativos na TAB (camada auxiliar sobre as notas já cravadas).
+- *(A 2ª passada da guitarra no stem e a voz no PESTO do Estúdio HD foram revertidas na v6.5 — ver abaixo.)*
 - **Cifra estilo Cifra Club:** acordes sobre a letra do Setlist, acorde atual destacado e rolagem pelo playhead;
   harmonia estabilizada por meio-compasso e pelo baixo transcrito.
 - **SoundFonts v2** no Mixer: MuseScore General (MIT) e FatBoy (CC BY-SA 3.0), publicados por `publish-assets.yml`.
 - Relatório completo (antes × depois, descartes e por quê) em `CRONOGRAMA_V7_ESTUDIO.md`.
+
+## Auditoria v6.5 (gabaritos `.mid` do Kiss e do Spring, músicas inteiras)
+- **Regressão da v6.4 corrigida:** a 2ª passada da guitarra no stem derrubava a guitarra do Kiss de F1 0,852 para
+  0,307 (ritmo 0,951 → 0,493). Guitarra e voz voltam ao MuScriptor no VS completo, como na v6.3; baixo (0,891) e
+  bateria (0,856) seguem iguais.
+- **Transcrição em segundo plano** (ForegroundService `dataSync`, notificação com progresso e Cancelar).
+- **Transkun V2** opcional no Teclado para piano (Estúdio HD): F1 0,913 × 0,540 do Basic Pitch num piano com gabarito.
+- **Cifra** presa aos compassos do `.beatmap` e controles em duas linhas no modo retrato.
+- Chimbal mais sensível e divisão Guitarra Base/Solo foram medidos e descartados.

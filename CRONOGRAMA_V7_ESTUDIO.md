@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.4 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.5 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -372,6 +372,56 @@ A cápsula saiu de cima do nome da banda: agora fica numa **faixa fina dedicada 
 6. **HPSS + Basic Pitch** só onde é melhor ou necessário: teclado (venceu o MuScriptor no Spring), acordes (guitarra + piano + baixo) e pistas que o MuScriptor devolve vazias.
 7. **Cifra**: acordes por batida (Viterbi em C++) → estabilizados por meio-compasso e pelo baixo transcrito → linha do tempo salva com a cifra.
 8. **Transkun V2** (piano) e **Whisper** (letra) ficam fora até haver áudio/gabarito para provar ganho.
+
+- [x] **v6.5 — Auditoria de ponta a ponta contra os gabaritos `.mid` (06/12/2026):**
+
+#### 1. Auditoria `v6.3 → v6.4` (o que mudou no motor)
+`git diff 6c79ed5..40dab53`: na transcrição, só três coisas mudaram — (a) **2ª passada do MuScriptor no stem de guitarra** (Estúdio HD), (b) **Voz do Estúdio HD pré-selecionada no PESTO**, (c) bends/vibrato pelo PESTO (só marcações, não mexem em notas) + harmonia da cifra (só a cifra). HTDemucs, Beat This!/trava de oitava, ADTOF, quantização (`TxScoreBuilder`, grade única do `.beatmap` para todas as pistas) e a geração do alphaTab ficaram iguais.
+
+**Causa raiz (medida):** a 2ª passada da guitarra. No gabarito do Kiss a guitarra caiu de **F1 0,852 → 0,307** e o **ritmo de 0,951 → 0,493** — a guitarra deixava de cair nos mesmos tempos das outras pistas ("cada instrumento num tempo diferente"). As cenas sintéticas da v6.4 (onde a passada no stem ganhava) não representavam uma banda real. A voz no PESTO tirava a voz do MuScriptor nos casos em que ele ouve voz. O baixo não teve mudança de código entre as versões (0,891 no Kiss nas três); a perda percebida vinha da guitarra fora do tempo.
+
+#### 2. Material e método
+- Gabaritos novos: `Kiss_-_Creatures_Of_The_Night_Visualizer_mixed_2.mid` (121,43 BPM fixo; bateria 1.846, guitarra 1.588, baixo 1.132 notas; voz só 8 notas → **voz do Kiss sem gabarito útil**) e `Sonic1_SpringYardZone.mid` (100 BPM; baixo, sax = melodia, polysynth/brass/crystal = teclado, bateria). O `.gp5` do Spring não foi usado (o `.mid` tem as mesmas partes).
+- Músicas **inteiras** (Kiss 244 s, Spring 128 s), mesma cadeia do app: HTDemucs 6s → `.beatmap` v5 (`run_real`) → ADTOF / MuScriptor medium / PESTO. Deslocamento do gabarito achado pelos golpes de bumbo/caixa do ADTOF (Kiss −1,93 s, 739 casados; Spring −0,52 s, 559 casados).
+- **F1 nota** = posição na grade do `.beatmap` a ±⅛ de semínima + altura (bateria: peça); **ritmo** = só posições. Scripts em `tools/transcribe-lab/v65/`.
+
+#### 3. Tabela v6.3 × v6.4 × v6.5 (Estúdio HD, F1 nota / ritmo)
+| Pista | Kiss v6.3 | Kiss v6.4 | **Kiss v6.5** | Spring v6.3 | Spring v6.4 | **Spring v6.5** |
+|---|---|---|---|---|---|---|
+| Bateria (ADTOF) | 0,856 | 0,856 | **0,856** | 0,705 | 0,705 | **0,705** |
+| · bumbo / caixa / chimbal | 0,813 / 0,933 / 0,898 | igual | igual | 0,863 / 0,843 / 0,639 | igual | igual |
+| Baixo (MuScriptor no VS) | 0,891 / 0,922 | 0,891 / 0,922 | **0,891 / 0,922** | 0,818 / 0,849 | igual | **0,818 / 0,849** |
+| Guitarra | 0,852 / 0,951 (VS) | **0,307 / 0,493** (stem) | **0,852 / 0,951** (VS) | sem guitarra: ~234 falsas (VS + portão) | 229 falsas | ~234 falsas |
+| Voz / melodia | MuScriptor: 0 notas → PESTO | PESTO | MuScriptor → PESTO | MuScriptor: 0 → PESTO 0,321 / 0,538 | 0,321 / 0,538 | **0,321 / 0,538** |
+| Atraso médio × gabarito | bateria 0 ms (referência), MuScriptor 16–19 ms | — | — | MuScriptor 30 ms, PESTO 25 ms | — | — |
+
+Os atrasos entre motores (≤ 30 ms) ficam bem abaixo de ⅛ de semínima (62 ms a 121 BPM) — não são eles que desalinham a partitura; a grade mestre já é única (todas as pistas passam pela mesma `quarterAt` do `.beatmap`/Beat This!). Por isso não entrou nenhuma compensação por motor. Para referência: o MuScriptor medium faz a bateria do Kiss em 0,908 (ADTOF 0,856) e a do Spring em 0,734 (ADTOF 0,705), mas o ADTOF fica como está por ordem expressa (bumbo/caixa sem duplo disparo).
+
+#### 4. Aprovado (com os números)
+- **Guitarra de volta ao VS completo** (remove a 2ª passada da v6.4): Kiss 0,307 → **0,852**; e 1,6× menos tempo (a passada no stem gastava 1.838 s no Kiss contra 1.118 s do VS inteiro na bancada).
+- **Voz de volta ao MuScriptor** em Equilibrado e Estúdio HD (como na v6.3), com o PESTO só quando o MuScriptor não ouve voz. O PESTO segue **apenas como camada auxiliar** de bends/vibrato sobre as notas já cravadas da guitarra (não cria nem move notas).
+- **Violão solo (The Last of Us):** o HTDemucs manda o polegar do violão para o stem de **baixo** (baixo/VS = 0,31 no violão sozinho); só no stem de guitarra o MuScriptor perdia 4 de 12 graves (8/12). Com a guitarra no VS, os graves ficam; e a volta ao Basic Pitch quando o MuScriptor não acha uma pista agora vale **só para o Teclado** — antes o "baixo" do Basic Pitch transcrevia esse vazamento do polegar como ruído.
+- **Transkun V2 (opcional, Teclado, só Estúdio HD):** front-end em C++ (conferido com o fixture `ref3b`, |Δ| máx 1e-5) e Viterbi semi-CRF em Kotlin (fixtures `ref3c` real, sintético e com início forçado: idênticos). Pacote único `transkun_v2.pack` (55,4 MB, SHA-256 `3af94cd0…`) no Release `models-v6`, publicado por `studio-models-v6.yml`.
+
+| Piano | Transkun V2 | HPSS + Basic Pitch (atual) |
+|---|---|---|
+| Piano com gabarito (baixo + sax + polysynth do Spring num piano GM, 60 s, 510 notas) — F1 / precisão / revocação | **0,913** / 0,976 / 0,859 | 0,540 / 0,644 / 0,465 |
+| Solo de piano real (Fairy Tail, 149 s): notas · tempo na bancada x86 2 núcleos | 423 · 151,6 s (~1× tempo real) | 436 · 7,8 s |
+| Concordância entre os dois no piano real | 0,636 | — |
+| Pico de RAM | ~2,1 GB por segmento de 16 s (segmento de 8 s: 874 MB, mas F1 cai para 0,503) | < 100 MB |
+
+Por isso: opção na pista de Teclado, **fora do pré-ajuste** (sintetizador/órgão seguem no Basic Pitch) e liberada só no perfil **Estúdio HD**.
+- **Transcrição em segundo plano:** `TranscriptionJobs` (escopo do processo) + `TranscriptionService` (`foregroundServiceType="dataSync"`, permissão `FOREGROUND_SERVICE_DATA_SYNC`, `onTimeout` do Android 15 tratado, *wake lock* parcial). Notificação com "% · bloco X de Y" e botão **Cancelar**; sair da tela ou trocar de aba não cancela mais, e o resultado é salvo pelo próprio trabalho.
+- **Cifra:** em retrato (< 520 dp) os controles vão em duas linhas (Tom/Letra; Seguir/Apagar). As linhas agora são presas aos **compassos do `.beatmap`**: cada linha de letra começa no meio-compasso mais próximo, a coluna de cada acorde é a posição dele em compassos (não mais a proporção de caracteres), o número do compasso aparece à esquerda e o destaque segue o tempo real de cada acorde.
+
+#### 5. Descartado (com os números)
+| Proposta | Medido | Decisão |
+|---|---|---|
+| Chimbal abaixo de 0,11 (0,07–0,085) | Kiss: chimbal 0,898 → 0,887 (0,085) → 0,886 (0,07), 837 → 876 golpes para 820 no gabarito (fantasmas); Spring: 0,639 → 0,666 → 0,681 (515 → 581 de 1.053) | **Rejeitado**: ganha no Spring mas gera chimbais fantasmas no Kiss; bumbo/caixa intactos em qualquer caso |
+| Guitarra Base × Guitarra Solo no MIDI | Gabarito do Kiss: 121 compassos com guitarra, **0** compassos "solo" (monofônicos e agudos); polifonia típica 3 notas (59 compassos) — base e solo se misturam no mesmo compasso | **Descartado**: não há como medir nem separar sem confundir a TAB; fica uma pista de guitarra |
+| Compensação de atraso por motor ("relógio mestre") | atrasos de 16–30 ms entre motores, < ⅛ de semínima | Desnecessária: a grade já é única |
+| Guitarra no stem (v6.4) | Kiss 0,852 → 0,307 | **Removida** |
+| Voz pelo PESTO no Estúdio HD (v6.4) | sem ganho no gabarito; tirava a voz do MuScriptor quando ele ouve | **Revertida** |
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
