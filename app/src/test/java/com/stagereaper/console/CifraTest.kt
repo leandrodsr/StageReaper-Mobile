@@ -58,8 +58,8 @@ class CifraTest {
         assertTrue(l1.chords[1].col >= 2)
         assertEquals(2, CifraLayout.currentChord(sync, 7.0))
         assertEquals(lines.indexOf(l1), CifraLayout.currentLine(lines, 5.0))
-        // v6.5: colunas por compasso — Em entra 1 compasso depois de D (13 colunas por compasso nesta linha)
-        assertEquals(13, l1.chords[1].col)
+        // v6.5: colunas por compasso — Em entra 1 compasso depois de D (24 letras em 2 compassos = 12 colunas por compasso)
+        assertEquals(12, l1.chords[1].col)
         assertEquals(3, l1.bar)
         // a segunda linha termina no fim da própria letra (12 s) e o C vira linha instrumental
         assertEquals(listOf("C"), lines.last().chords.map { it.name })
