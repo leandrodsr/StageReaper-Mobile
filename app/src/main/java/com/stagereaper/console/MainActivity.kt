@@ -144,6 +144,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // v6.1: perfil de desempenho (detecção na primeira abertura; escolha manual fica salva)
         DevicePerformanceProfile.init(this)
+        // v6.3: monitor de hardware (HUD) — só lê /proc quando ligado no Perfil
+        HardwareTelemetryMonitor.init(this)
         ensurePermissions()
         // Etapa 5.2: skin e estilo de botão salvos no aparelho, aplicados antes do primeiro quadro.
         StageSkinState.load(this)
@@ -3090,6 +3092,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         ) {
             StageSplashOverlay(onSkip = { showSplashOverlay = false })
         }
+
+        // v6.3: cápsula do monitor de hardware (só a cápsula recebe toque; desligada não compõe nada)
+        HardwareHudCapsule(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 2.dp))
     }
 
     if (availableUpdate != null) {
@@ -4217,6 +4222,9 @@ private fun ProfileAndBackupDialog(
 
                 // v6.1: perfil de desempenho (Leve / Equilibrado / Estúdio HD)
                 PerformanceProfileCard()
+
+                // v6.3: monitor de hardware estilo MSI Afterburner (Ligar/Desligar)
+                HardwareHudToggleCard()
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),

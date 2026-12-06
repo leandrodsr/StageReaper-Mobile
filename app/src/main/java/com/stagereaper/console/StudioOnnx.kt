@@ -90,6 +90,11 @@ object StudioTranscribeNative {
     fun adtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxAdtofPeaks(act, frames, sensitivity) }.getOrDefault(FloatArray(0))
 
+    /** v6.3: velocity MIDI (45–127) de cada golpe pelo pico RMS do áudio da bateria (mono 44,1 kHz). Vazio se falhar. */
+    fun drumVelocities(path44k: String, times: FloatArray, keys: IntArray): IntArray =
+        if (!ready || times.isEmpty()) IntArray(0)
+        else runCatching { nativeTxDrumVelocities(path44k, times, keys) }.getOrDefault(IntArray(0))
+
     /** [deslocamento s, confiança 0–1]: positivo = [pathB] atrasado em relação a [pathA]. */
     fun align(pathA: String, pathB: String, maxLagSec: Double): DoubleArray =
         if (!ready) doubleArrayOf(0.0, 0.0) else runCatching { nativeTxAlign(pathA, pathB, maxLagSec) }
@@ -141,6 +146,7 @@ object StudioTranscribeNative {
                                          minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray
     private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
     private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
+    private external fun nativeTxDrumVelocities(path44k: String, times: FloatArray, keys: IntArray): IntArray
 }
 
 /** Aceleração do ONNX Runtime escolhida pelo músico (o Auto testa e cai para a CPU sozinho). */
@@ -173,23 +179,24 @@ object StudioOnnx {
     }
 
     /** v6.1: teto do perfil de desempenho (Leve 2, Equilibrado 4, Estúdio HD 6). */
-    private fun threads(): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
-        .coerceAtMost(DevicePerformanceProfile.active.maxThreads)
+    private fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        .coerceAtMost(DevicePerformanceProfile.active.maxThreads).coerceAtMost(cap.coerceAtLeast(1))
 
-    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean): OrtSession.SessionOptions {
+    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean, cap: Int): OrtSession.SessionOptions {
         val o = OrtSession.SessionOptions()
+        val nThreads = threads(cap)
         if (lowMemory) {
             // Separador neural: sem arena nem plano de memória — o pico de RAM cai e nada fica retido entre janelas
             o.setCPUArenaAllocator(false)
             o.setMemoryPatternOptimization(false)
         }
         o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        o.setIntraOpNumThreads(threads())
+        o.setIntraOpNumThreads(nThreads)
         // Sem espera ativa: as threads não ficam girando entre janelas (menos calor e bateria)
         o.addConfigEntry("session.intra_op.allow_spinning", "0")
         when (accel) {
             StudioAccel.NNAPI -> o.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16))
-            StudioAccel.AUTO -> if (useXnnpack) o.addXnnpack(mapOf("intra_op_num_threads" to threads().toString()))
+            StudioAccel.AUTO -> if (useXnnpack) o.addXnnpack(mapOf("intra_op_num_threads" to nThreads.toString()))
             StudioAccel.CPU -> Unit
         }
         return o
@@ -197,9 +204,10 @@ object StudioOnnx {
 
     /**
      * Cria a sessão tentando o acelerador pedido e caindo para XNNPACK/CPU se o aparelho recusar.
-     * [bytes] (modelo embutido) ou [path] (pacote baixado).
+     * [bytes] (modelo embutido) ou [path] (pacote baixado). [maxThreads]: teto extra de threads da sessão
+     * (v6.3: MuScriptor = 4 — decodificação token a token escala mal; na bancada 1 → 2 threads deu só 1,53×).
      */
-    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false): Session {
+    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false, maxThreads: Int = Int.MAX_VALUE): Session {
         val attempts = when (accel) {
             StudioAccel.NNAPI -> listOf(StudioAccel.NNAPI to false, StudioAccel.AUTO to true, StudioAccel.CPU to false)
             StudioAccel.AUTO -> listOf(StudioAccel.AUTO to true, StudioAccel.CPU to false)
@@ -207,13 +215,13 @@ object StudioOnnx {
         }
         var last: Throwable? = null
         for ((mode, xnn) in attempts) {
-            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory)
+            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory, maxThreads)
             try {
                 val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
                 val label = when {
                     mode == StudioAccel.NNAPI -> "NNAPI (FP16)"
-                    xnn -> "XNNPACK + CPU (${threads()} threads)"
-                    else -> "CPU (${threads()} threads)"
+                    xnn -> "XNNPACK + CPU (${threads(maxThreads)} threads)"
+                    else -> "CPU (${threads(maxThreads)} threads)"
                 }
                 return Session(s, label, opts)
             } catch (t: Throwable) {

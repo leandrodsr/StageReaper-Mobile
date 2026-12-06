@@ -123,6 +123,42 @@ class MuTracker(private val frameRate: Int = 100) {
     }
 }
 
+/**
+ * v6.3 — regras puras em volta do MuScriptor (testadas na JVM).
+ *
+ * Bancada da v6.3 (3 recortes de 20 s: Kiss, Spring Yard Zone, A Vila; small e medium):
+ *  • repetições da mesma nota vêm sempre com intervalo 0 (reataque explícito do modelo: 143/187 no Kiss, 425/446 em
+ *    A Vila) — fundir "notas repetidas < 35 ms" apagaria a palhetada do riff, por isso NÃO existe fusão aqui;
+ *  • micro-notas < 45 ms: 1–5 por recorte, quase todas notas de acorde — mantidas;
+ *  • nenhuma nota fora da extensão da pista nos 3 recortes: [inRange] fica como proteção.
+ */
+object MuPost {
+    /** Bloco de 5 s abaixo de −45 dBFS RMS: pula o transformer (as notas abertas terminam na emenda). */
+    const val SILENCE_DB = -45.0
+    /** Teto de threads do ONNX Runtime no MuScriptor (decodificação token a token). */
+    const val MAX_THREADS = 4
+
+    /** RMS (dBFS) das [n] primeiras amostras (o último bloco vem completado com zeros, que não entram na conta). */
+    fun rmsDb(x: FloatArray, n: Int = x.size): Double {
+        val m = n.coerceIn(0, x.size)
+        if (m == 0) return -200.0
+        var e = 0.0
+        for (i in 0 until m) e += x[i].toDouble() * x[i]
+        return 10.0 * kotlin.math.log10(e / m + 1e-20)
+    }
+
+    fun isSilent(x: FloatArray, n: Int = x.size, floorDb: Double = SILENCE_DB): Boolean = rmsDb(x, n) < floorDb
+
+    /** Extensão MIDI aceita por pista (guitarra com afinação até Drop C; baixo de 5 cordas; voz humana). */
+    fun inRange(part: StudioTranscriber.Part, pitch: Int): Boolean = when (part) {
+        StudioTranscriber.Part.GUITAR -> pitch in 36..91
+        StudioTranscriber.Part.BASS -> pitch in 23..67
+        StudioTranscriber.Part.VOCALS -> pitch in 36..88
+        StudioTranscriber.Part.KEYS -> pitch in 21..108
+        else -> true
+    }
+}
+
 class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeable {
     private val cfg = JSONObject(File(dir, prefix + "muscriptor.json").readText())
     val dim = cfg.getInt("dim")
@@ -132,8 +168,11 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
     private val initial = cfg.getInt("initial_token")
     private val maskFrom = cfg.optInt("mask_from", MuVocab.SIZE)
     private val maxGen = cfg.optInt("max_gen_len", 2000)
-    private val cond = StudioOnnx.open(null, File(dir, prefix + "cond.onnx").absolutePath, StudioAccel.CPU)
-    private val lm = StudioOnnx.open(null, File(dir, prefix + "lm.onnx").absolutePath, accel)
+    private val cond = StudioOnnx.open(null, File(dir, prefix + "cond.onnx").absolutePath, StudioAccel.CPU, maxThreads = MuPost.MAX_THREADS)
+    private val lm = StudioOnnx.open(null, File(dir, prefix + "lm.onnx").absolutePath, accel, maxThreads = MuPost.MAX_THREADS)
+    /** v6.3: blocos de 5 s pulados por silêncio na última transcrição. */
+    var skippedBlocks = 0
+        private set
     private val emb: FloatArray = run {
         val raw = File(dir, prefix + "emb.f16").readBytes()
         val sb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -188,7 +227,7 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
     }
 
     /** Tokens de um bloco (sem EOS), começando pelo [prompt] forçado. */
-    private fun chunk(mel: FloatArray, prompt: IntArray): IntArray {
+    private suspend fun chunk(mel: FloatArray, prompt: IntArray): IntArray {
         val frames = mel.size / StudioTranscribeNative.MU_MEL_BINS
         val prefix = OnnxTensor.createTensor(StudioOnnx.env, FloatBuffer.wrap(mel), longArrayOf(frames.toLong(), StudioTranscribeNative.MU_MEL_BINS.toLong())).use { t ->
             cond.session.run(mapOf("mel" to t)).use { r -> (r.get(0) as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } } }
@@ -207,6 +246,8 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
         val out = ArrayList<Int>(prompt.toList())
         val one = FloatArray(dim)
         while (out.size < maxGen) {
+            // v6.3: Cancelar responde dentro do bloco (no large um bloco pode levar minutos)
+            if ((out.size and 15) == 0) coroutineContext.ensureActive()
             var best = 0
             var bv = Float.NEGATIVE_INFINITY
             for (i in 0 until min(maskFrom, logits.size)) if (logits[i] > bv) { bv = logits[i]; best = i }
@@ -230,12 +271,20 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
         val seg = 80_000
         val n = (audio16k.size + seg - 1) / seg
         val tracker = MuTracker()
+        skippedBlocks = 0
         for (i in 0 until n) {
             coroutineContext.ensureActive()
             tracker.boundary(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else null)
-            val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
             val chunkAudio = FloatArray(seg)
-            System.arraycopy(audio16k, i * seg, chunkAudio, 0, min(seg, audio16k.size - i * seg))
+            val valid = min(seg, audio16k.size - i * seg)
+            System.arraycopy(audio16k, i * seg, chunkAudio, 0, valid)
+            // v6.3: Skip Silence — bloco mudo não passa pelo transformer; a próxima emenda fecha as notas abertas
+            if (MuPost.isSilent(chunkAudio, valid)) {
+                skippedBlocks++
+                progress(i + 1, n)
+                continue
+            }
+            val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
             val mel = StudioTranscribeNative.muMel(chunkAudio)
             val toks = chunk(mel, prompt)
             for (t in toks) tracker.feed(t)

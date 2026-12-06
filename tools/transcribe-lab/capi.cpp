@@ -110,5 +110,9 @@ int tx_mumel(const float* x, int n, float* out) {
     int frames = 0; auto v = muscriptorMel(std::vector<float>(x, x + n), &frames);
     std::memcpy(out, v.data(), sizeof(float) * v.size()); return frames;
 }
+int tx_drum_vel(const float* x, int n, const float* t, const int* k, int nh, int* out) {
+    auto v = drumVelocities(std::vector<float>(x, x + n), std::vector<float>(t, t + nh), std::vector<int>(k, k + nh), 44100);
+    std::memcpy(out, v.data(), sizeof(int) * v.size()); return static_cast<int>(v.size());
+}
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }

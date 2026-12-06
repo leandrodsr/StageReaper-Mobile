@@ -212,6 +212,10 @@ std::vector<float> adtofSpec(const std::vector<float>& mono44k, int* frames);
  *  período refratário por peça e limite de polifonia (4 membros) em grupos de 30 ms. [act] = frames × 5 sigmoides. */
 std::vector<DrumHit> adtofPeaks(const std::vector<float>& act, int frames, float sensitivity = 1.0f,
                                 float refractorySec = 0.05f, int maxPolyphony = 4);
+// v6.3: velocity MIDI real (45–127) pelo pico RMS (sub-janelas de 5 ms, de −10 a +40 ms do golpe) no áudio da
+// bateria, normalizado por peça (o percentil 95 de cada peça vira 127; 30 dB abaixo dele vira 45). Não muda nenhum golpe.
+std::vector<int> drumVelocities(const std::vector<float>& mono, const std::vector<float>& timesSec,
+                                const std::vector<int>& keys, int sampleRate = 44100);
 
 // --------------------------------------------------------------------------------------------
 // Alinhamento (correlação cruzada de envelopes a 1 kHz). Positivo = [b] atrasado em relação a [a].

@@ -23,6 +23,56 @@ import kotlin.math.sqrt
  *  • Spring Yard Zone (shuffle eletrônico): o Beat This! oscila de pulso (CV 0,25) e é descartado.
  * Por isso a escolha é automática, música a música, pelo encaixe nos ataques reais.
  */
+/**
+ * v6.3 — trava de oitava do BPM: a grade neural só vale na mesma oitava do `.beatmap` v5 validado (±15%).
+ * Meio-tempo (×0,5) ganha as batidas do meio; tempo dobrado (×2) fica com uma batida sim, outra não (a fase com mais
+ * ativação de Tempo 1); qualquer outra razão (×1,5, ×3, grade instável) é rejeitada.
+ *
+ * Bancada (recortes de 20 s): A Vila — Beat This! 69,8 BPM × .beatmap 140,1 (razão 0,498): sem a trava a grade em
+ * meio-tempo ficava a 1,5% de vencer (erro 0,086 × limite 0,085); Spring Yard Zone — 333 BPM instável (razão 3,3);
+ * Kiss — 120,0 × 121,4 (mesma oitava, nada muda).
+ */
+object BpmOctaveLock {
+    const val TOLERANCE = 0.15
+
+    enum class Fold(val label: String) { SAME("mesma oitava"), DOUBLED("meio-tempo → batidas do meio"), HALVED("tempo dobrado → 1 sim, 1 não"), REJECTED("fora da oitava") }
+
+    class Result(val beats: DoubleArray?, val fold: Fold, val ratio: Double)
+
+    fun medianInterval(beats: DoubleArray): Double {
+        if (beats.size < 2) return 0.0
+        val iv = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }.sortedArray()
+        return iv[iv.size / 2]
+    }
+
+    /** [phaseScore]: força de Tempo 1 de cada batida (escolhe a fase ao dividir por 2). */
+    fun fold(beats: DoubleArray, refBpm: Double, phaseScore: (Int) -> Double = { 0.0 }): Result {
+        val med = medianInterval(beats)
+        if (beats.size < 4 || med <= 0.0 || refBpm <= 0.0) return Result(beats, Fold.SAME, 1.0)
+        val ratio = (60.0 / med) / refBpm
+        fun near(k: Double) = kotlin.math.abs(ratio / k - 1.0) <= TOLERANCE
+        return when {
+            near(1.0) -> Result(beats, Fold.SAME, ratio)
+            near(0.5) -> {
+                val out = DoubleArray(beats.size * 2 - 1)
+                for (i in beats.indices) {
+                    out[2 * i] = beats[i]
+                    if (i + 1 < beats.size) out[2 * i + 1] = 0.5 * (beats[i] + beats[i + 1])
+                }
+                Result(out, Fold.DOUBLED, ratio)
+            }
+            near(2.0) -> {
+                var s0 = 0.0
+                var s1 = 0.0
+                for (i in beats.indices) if (i % 2 == 0) s0 += phaseScore(i) else s1 += phaseScore(i)
+                val phase = if (s1 > s0) 1 else 0
+                Result(DoubleArray((beats.size - phase + 1) / 2) { beats[phase + 2 * it] }, Fold.HALVED, ratio)
+            }
+            else -> Result(null, Fold.REJECTED, ratio)
+        }
+    }
+}
+
 object StudioBeatGrid {
     private const val CHUNK = 1500
     private const val BORDER = 6
@@ -35,10 +85,13 @@ object StudioBeatGrid {
         val meter: Int,
         val downbeatIndex: Int,
         val stable: Boolean,
-        val json: String
+        val json: String,
+        /** v6.3: resultado da trava de oitava (null = sem .beatmap de referência). */
+        val octave: BpmOctaveLock.Result? = null
     )
 
-    suspend fun detect(session: OrtSession, mix22kPath: String): Neural? {
+    /** [refBpm]: BPM do `.beatmap` v5 validado (null = sem referência, sem trava de oitava). */
+    suspend fun detect(session: OrtSession, mix22kPath: String, refBpm: Double? = null): Neural? {
         val mel = StudioTranscribeNative.beatThisMel(mix22kPath)
         val frames = mel.size / MELS
         if (frames < 400) return null
@@ -95,7 +148,18 @@ object StudioBeatGrid {
             if (k >= 2 && abs((b - a) / k - med0) < 0.15 * med0) for (j in 1 until k) filled.add(a + (b - a) * j / k)
             filled.add(b)
         }
-        val beats = filled.toDoubleArray()
+        // v6.3: trava de oitava contra o .beatmap (antes de medir estabilidade, compasso e Tempo 1)
+        var octave: BpmOctaveLock.Result? = null
+        var beats = filled.toDoubleArray()
+        if (refBpm != null && refBpm > 0.0) {
+            val r = BpmOctaveLock.fold(beats, refBpm) { i ->
+                val f = (beats[i] * FPS).roundToInt().coerceIn(0, frames - 1)
+                1.0 / (1.0 + exp(-down[f].toDouble()))
+            }
+            octave = r
+            beats = r.beats ?: return Neural(beats, 60.0 / median(DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }),
+                4, 0, false, "", r)
+        }
         val iv = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }
         val med = median(iv)
         val core = iv.filter { it > 0.5 * med && it < 1.5 * med }
@@ -140,7 +204,7 @@ object StudioBeatGrid {
             put("firstBeatSample", (beats[phase] * 48000).toLong())
             put("beatFrames", JSONArray().apply { for (b in beats) put(floor(b * 48000.0)) })
         }.toString()
-        return Neural(beats, bpm, meter, phase, stable, json)
+        return Neural(beats, bpm, meter, phase, stable, json, octave)
     }
 
     /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */
