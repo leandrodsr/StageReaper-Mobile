@@ -2404,6 +2404,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         }
                     }
 
+                    // v6.4: faixa fina dedicada do monitor de hardware (não cobre o cabeçalho)
+                    HardwareHudStrip()
+
                     HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
                 }
             },
@@ -3093,8 +3096,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             StageSplashOverlay(onSkip = { showSplashOverlay = false })
         }
 
-        // v6.3: cápsula do monitor de hardware (só a cápsula recebe toque; desligada não compõe nada)
-        HardwareHudCapsule(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 2.dp))
+        // v6.4: monitor de hardware — leitura única + cápsula solta (arrastável); a faixa fixa fica no topBar
+        HardwareHudSampler()
+        HardwareHudFloating()
     }
 
     if (availableUpdate != null) {

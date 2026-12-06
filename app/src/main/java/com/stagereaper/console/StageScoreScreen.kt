@@ -239,6 +239,8 @@ fun StudioTab(
     var score by remember(songId) { mutableStateOf<Score?>(null) }
     var scoreBytes by remember(songId) { mutableStateOf<ByteArray?>(null) }
     var cifra by remember(songId) { mutableStateOf<List<String>?>(null) }
+    // v6.4: linha do tempo da cifra transcrita (modo Cifra Club: acorde atual + rolagem pelo playhead)
+    var cifraSync by remember(songId) { mutableStateOf<CifraSync?>(null) }
     var showCifra by remember(songId) { mutableStateOf(false) }
     var loading by remember(songId) { mutableStateOf(true) }
     var loadError by remember(songId) { mutableStateOf<String?>(null) }
@@ -271,6 +273,7 @@ fun StudioTab(
         loadError = null
         val loadedMeta = withContext(Dispatchers.IO) { ScoreStorage.loadMeta(context, songId) }
         cifra = withContext(Dispatchers.IO) { ScoreStorage.loadCifra(context, songId) }
+        cifraSync = withContext(Dispatchers.IO) { ScoreStorage.loadCifraSync(context, songId) }
         meta = loadedMeta
         if (loadedMeta != null) {
             val bytes = withContext(Dispatchers.IO) { ScoreStorage.readSource(context, loadedMeta) }
@@ -286,6 +289,23 @@ fun StudioTab(
         }
         showCifra = score == null && cifra != null
         loading = false
+    }
+
+    // v6.4: letra da música do Setlist para a cifra sincronizada (LRC com tempos; letra simples pelos blocos de voz)
+    val cifraLyrics = remember(activeSong.syncedLines, activeSong.lyricsAndChords, activeSong.lyricOffsetSec, cifraSync) {
+        val sync = cifraSync
+        when {
+            sync == null -> emptyList()
+            activeSong.syncedLines.isNotEmpty() -> {
+                val ls = activeSong.syncedLines.sortedBy { it.timeSec }.filter { it.text.isNotBlank() }
+                ls.mapIndexed { i, l ->
+                    val t = (l.timeSec + activeSong.lyricOffsetSec).toDouble()
+                    val next = ls.getOrNull(i + 1)?.let { (it.timeSec + activeSong.lyricOffsetSec).toDouble() } ?: (t + 6.0)
+                    Triple(t, next, l.text.trim())
+                }
+            }
+            else -> CifraLayout.timePlainLyrics(CifraLayout.plainLyrics(activeSong.lyricsAndChords), sync.vocalBlocks)
+        }
     }
 
     /** Resultado de qualquer importação (arquivo, download do navegador ou texto capturado). */
@@ -311,6 +331,7 @@ fun StudioTab(
                 }
                 is ScoreStorage.ImportKind.CifraImported -> {
                     cifra = kind.lines
+                    cifraSync = null
                     showCifra = true
                     onStatusMessage("Cifra salva no Estúdio (${kind.lines.size} linhas).")
                 }
@@ -466,11 +487,11 @@ fun StudioTab(
                 val saved = withContext(Dispatchers.IO) {
                     ScoreStorage.saveTranscription(
                         context, songId, outcome.score, "Transcrição · ${choice.source.label}", outcome.barOffset, outcome.cifra,
-                        outcome.gridJson
+                        outcome.gridJson, outcome.cifraSync
                     )
                 }
                 handleImport(Result.success(saved))
-                if (outcome.cifra != null) cifra = outcome.cifra
+                if (outcome.cifra != null) { cifra = outcome.cifra; cifraSync = outcome.cifraSync }
                 txState.report = outcome.report
                 txState.finished = true
             } catch (_: kotlinx.coroutines.CancellationException) {
@@ -528,8 +549,9 @@ fun StudioTab(
                     scope.launch {
                         withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
                         cifra = null
+                        cifraSync = null
                     }
-                })
+                }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
                 Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp)) {
                         StudioTransport(
@@ -717,9 +739,10 @@ fun StudioTab(
                 scope.launch {
                     withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
                     cifra = null
+                    cifraSync = null
                     showCifra = false
                 }
-            })
+            }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
         } else {
             AlphaTabScoreView(
                 modifier = modifier,

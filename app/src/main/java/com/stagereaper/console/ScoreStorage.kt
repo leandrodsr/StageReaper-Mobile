@@ -24,6 +24,8 @@ object ScoreStorage {
     private const val SOURCE_BASENAME = "source"
     const val EDITED_FILE = "score.gp"
     const val CIFRA_FILE = "cifra.txt"
+    /** v6.4: linha do tempo da cifra gerada pela transcrição (modo Cifra Club sincronizado). */
+    const val CIFRA_SYNC_FILE = "cifra_sync.json"
     /** v7.4: grade neural (Beat This!) usada pela transcrição — mesmo formato do .beatmap v5, só para o cursor. */
     const val GRID_FILE = "grid.json"
     private val CIFRA_EXTENSIONS = setOf("cho", "chordpro", "chopro", "crd", "pro", "txt")
@@ -144,7 +146,7 @@ object ScoreStorage {
      */
     fun saveTranscription(
         context: Context, songId: String, built: Score, displayName: String, barOffset: Int, cifra: List<String>?,
-        gridJson: String? = null
+        gridJson: String? = null, cifraSync: CifraSync? = null
     ): ImportKind.ScoreImported {
         val dir = songDir(context, songId) ?: error("Música inválida para o Estúdio")
         val gp = StudioEditor.exportGp(built)
@@ -157,7 +159,7 @@ object ScoreStorage {
             audioMode = StudioAudioMode.MIXED
         )
         if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
-        if (cifra != null) saveCifra(context, songId, cifra)
+        if (cifra != null) saveCifra(context, songId, cifra, cifraSync)
         return ImportKind.ScoreImported(meta, score)
     }
 
@@ -187,17 +189,27 @@ object ScoreStorage {
         return if (f.isFile) runCatching { f.readText(Charsets.UTF_8).lines() }.getOrNull() else null
     }
 
-    fun saveCifra(context: Context, songId: String, lines: List<String>): Boolean {
+    /** [sync]: linha do tempo da cifra transcrita; cifra importada/colada (sync null) apaga a linha do tempo antiga. */
+    fun saveCifra(context: Context, songId: String, lines: List<String>, sync: CifraSync? = null): Boolean {
         val dir = songDir(context, songId) ?: return false
         return runCatching {
             dir.mkdirs()
             writeAtomic(File(dir, CIFRA_FILE), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+            val sf = File(dir, CIFRA_SYNC_FILE)
+            if (sync != null) writeAtomic(sf, sync.toJson().toByteArray(Charsets.UTF_8)) else if (sf.exists()) sf.delete()
             true
         }.getOrDefault(false)
     }
 
+    fun loadCifraSync(context: Context, songId: String): CifraSync? {
+        val dir = songDir(context, songId) ?: return null
+        val f = File(dir, CIFRA_SYNC_FILE)
+        return if (f.isFile) runCatching { f.readText(Charsets.UTF_8) }.getOrNull()?.let { CifraSync.fromJson(it) } else null
+    }
+
     fun deleteCifra(context: Context, songId: String): Boolean {
         val dir = songDir(context, songId) ?: return false
+        File(dir, CIFRA_SYNC_FILE).let { if (it.exists()) it.delete() }
         return File(dir, CIFRA_FILE).let { !it.exists() || it.delete() }
     }
 

@@ -506,7 +506,7 @@ object StudioChordPro {
         return sb.toString()
     }
 
-    private fun transposeChord(chord: String, semitones: Int, preferFlats: Boolean): String {
+    fun transposeChord(chord: String, semitones: Int, preferFlats: Boolean): String {
         val slash = chord.indexOf('/')
         val main = if (slash >= 0) chord.substring(0, slash) else chord
         val bass = if (slash >= 0) chord.substring(slash + 1) else null

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,11 +43,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -308,12 +312,25 @@ internal fun StudioTextField(
     )
 }
 
-/** Cifra "acordes sobre a letra" com transposição; linhas de acorde em destaque. */
+/**
+ * Cifra "acordes sobre a letra" com transposição; linhas de acorde em destaque.
+ * v6.4: com [sync] (cifra transcrita) vira o modo Cifra Club — acordes coloridos sobre a letra do Setlist, acorde
+ * atual destacado e rolagem automática pelo playhead do VS ([positionSec]); sem [sync], a cifra de texto de sempre.
+ */
 @Composable
-internal fun StudioCifraView(lines: List<String>, modifier: Modifier = Modifier, onDelete: () -> Unit) {
+internal fun StudioCifraView(
+    lines: List<String>,
+    modifier: Modifier = Modifier,
+    onDelete: () -> Unit,
+    sync: CifraSync? = null,
+    lyrics: List<Triple<Double, Double, String>> = emptyList(),
+    positionSec: Float = 0f,
+    playing: Boolean = false
+) {
     var transpose by remember { mutableStateOf(0) }
     var fontSp by remember { mutableStateOf(14) }
     var preferFlats by remember { mutableStateOf(false) }
+    var follow by remember { mutableStateOf(true) }
     LaunchedEffect(lines) { preferFlats = lines.any { l -> StudioChordPro.isChordLine(l) && Regex("[A-G]b").containsMatchIn(l) } }
     Column(modifier.background(BgDark)) {
         Row(
@@ -325,11 +342,18 @@ internal fun StudioCifraView(lines: List<String>, modifier: Modifier = Modifier,
                 onMinus = { transpose = (transpose - 1).coerceIn(-11, 11) }, onPlus = { transpose = (transpose + 1).coerceIn(-11, 11) })
             StepperChip(label = "Letra", value = "$fontSp",
                 onMinus = { fontSp = (fontSp - 1).coerceIn(10, 28) }, onPlus = { fontSp = (fontSp + 1).coerceIn(10, 28) })
+            if (sync != null) {
+                Text(if (follow) "Seguir: ON" else "Seguir: OFF", color = if (follow) AccentGreen else TextSecondary, fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(stageShape(8.dp)).clickable { follow = !follow }.padding(6.dp))
+            }
             Spacer(Modifier.weight(1f))
             Text("Apagar cifra", color = LedRed, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(stageShape(8.dp)).clickable(onClick = onDelete).padding(6.dp))
         }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        if (sync != null && sync.chords.isNotEmpty()) {
+            CifraClubLines(sync, lyrics, transpose, preferFlats, fontSp, positionSec.toDouble(), playing && follow)
+        } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             itemsIndexed(lines) { _, line ->
                 val chordLine = StudioChordPro.isChordLine(line)
                 Text(
@@ -344,6 +368,57 @@ internal fun StudioCifraView(lines: List<String>, modifier: Modifier = Modifier,
             }
             item { Spacer(Modifier.height(160.dp)) }
         }
+    }
+}
+
+private val CifraChordColor = Color(0xFFFF9800)
+private val CifraNowBg = Color(0xFFFFC107)
+
+/** v6.4: linhas estilo Cifra Club (acordes acima da letra), acorde atual destacado e rolagem automática. */
+@Composable
+private fun CifraClubLines(
+    sync: CifraSync,
+    lyrics: List<Triple<Double, Double, String>>,
+    transpose: Int,
+    preferFlats: Boolean,
+    fontSp: Int,
+    positionSec: Double,
+    follow: Boolean
+) {
+    val layout = remember(sync, lyrics) { CifraLayout.build(sync, lyrics) }
+    val nowChord = CifraLayout.currentChord(sync, positionSec)
+    val nowLine = CifraLayout.currentLine(layout, positionSec)
+    val listState = rememberLazyListState()
+    LaunchedEffect(nowLine, follow) {
+        if (follow && layout.isNotEmpty()) listState.animateScrollToItem((nowLine - 1).coerceAtLeast(0))
+    }
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        itemsIndexed(layout) { li, line ->
+            val chordText = buildAnnotatedString {
+                var col = 0
+                for (p in line.chords) {
+                    val name = if (transpose % 12 == 0) p.name else StudioChordPro.transposeChord(p.name, transpose, preferFlats)
+                    if (p.col > col) { append(" ".repeat(p.col - col)); col = p.col }
+                    val now = p.index == nowChord
+                    withStyle(SpanStyle(color = if (now) Color.Black else CifraChordColor, fontWeight = FontWeight.Bold,
+                        background = if (now) CifraNowBg else Color.Transparent)) { append(name) }
+                    append(" ")
+                    col += name.length + 1
+                }
+            }
+            val current = li == nowLine && positionSec > 0.0
+            Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                .background(if (current) Color(0x1AFFC107) else Color.Transparent)) {
+                if (line.chords.isNotEmpty()) {
+                    Text(chordText, fontFamily = FontFamily.Monospace, fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
+                }
+                if (line.text.isNotEmpty()) {
+                    Text(line.text, color = if (current) TextPrimary else TextPrimary.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace,
+                        fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(200.dp)) }
     }
 }
 

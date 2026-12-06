@@ -9,12 +9,18 @@ import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -29,22 +35,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.Locale
 
 /**
  * v6.3 — Monitor de hardware estilo MSI Afterburner (cápsula no topo da UI, ligada/desligada no Perfil).
@@ -83,6 +97,7 @@ object HardwareTelemetryMonitor {
 
     fun init(context: Context) {
         _enabled.value = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
+        HudPlacement.init(context)
     }
 
     fun setEnabled(context: Context, on: Boolean) {
@@ -170,12 +185,32 @@ object HardwareTelemetryMonitor {
 private val HudAmber = Color(0xFFFF9800)
 private val HudRed = Color(0xFFFF3B30)
 
-/**
- * Cápsula discreta no topo (10–11 sp, monoespaçada). Só a própria cápsula recebe toque (alterna 1 linha ↔ detalhado);
- * fora dela os toques seguem para a tela de baixo. Desligada, não compõe nada e não lê nada.
- */
+/** v6.4: posição da cápsula — presa na faixa abaixo da barra superior ou solta (arrastada pelo dedo). */
+object HudPlacement {
+    private const val PREFS = "stagereaper_hud"
+    val floating = MutableStateFlow(false)
+    val x = MutableStateFlow(0f)
+    val y = MutableStateFlow(0f)
+
+    fun init(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        floating.value = p.getBoolean("floating", false)
+        x.value = p.getFloat("x", 0f)
+        y.value = p.getFloat("y", 0f)
+    }
+
+    fun save(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("floating", floating.value).putFloat("x", x.value).putFloat("y", y.value).apply()
+    }
+
+    /** Mantém a cápsula inteira dentro da tela. */
+    fun clamp(v: Float, size: Int, limit: Int): Float = v.coerceIn(0f, (limit - size).coerceAtLeast(0).toFloat())
+}
+
+/** Laço de leitura: um só para a faixa e a cápsula solta; para com o HUD desligado ou o app em segundo plano. */
 @Composable
-fun HardwareHudCapsule(modifier: Modifier = Modifier) {
+fun HardwareHudSampler() {
     val on by HardwareTelemetryMonitor.enabled.collectAsState()
     if (!on) return
     val context = LocalContext.current
@@ -183,17 +218,16 @@ fun HardwareHudCapsule(modifier: Modifier = Modifier) {
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { HardwareTelemetryMonitor.sampleLoop(context) }
     }
-    val s by HardwareTelemetryMonitor.sample.collectAsState()
-    var detailed by remember { mutableStateOf(false) }
-    val sample = s ?: return
+}
+
+@Composable
+private fun HudCapsuleBody(sample: HardwareTelemetryMonitor.Sample, detailed: Boolean, modifier: Modifier = Modifier) {
     val color = if (sample.alert) HudRed else HudAmber
-    Surface(
-        color = Color(0xCC000000), contentColor = color, shape = stageShape(12.dp), border = BorderStroke(1.dp, color.copy(alpha = 0.6f)),
-        modifier = modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { detailed = !detailed }
-    ) {
+    Surface(color = Color(0xCC000000), contentColor = color, shape = stageShape(10.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.6f)), modifier = modifier) {
         if (!detailed) {
             Text(HardwareTelemetryMonitor.compactLine(sample), color = color, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                maxLines = 1, modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.dp))
         } else {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 HardwareTelemetryMonitor.detailLines(sample).forEach {
@@ -201,6 +235,77 @@ fun HardwareHudCapsule(modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+/**
+ * v6.4 — Faixa fina dedicada logo abaixo da barra superior (ocupa o próprio espaço: não cobre o nome da banda nem
+ * botões). Toque = 1 linha ↔ detalhe; segurar e arrastar = solta a cápsula para posicioná-la em qualquer lugar.
+ */
+@Composable
+fun HardwareHudStrip() {
+    val on by HardwareTelemetryMonitor.enabled.collectAsState()
+    val floating by HudPlacement.floating.collectAsState()
+    val s by HardwareTelemetryMonitor.sample.collectAsState()
+    if (!on || floating) return
+    val context = LocalContext.current
+    var detailed by remember { mutableStateOf(false) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxWidth().background(Color(0xFF0B0B0B)).padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+        val sample = s
+        if (sample == null) {
+            Text("HUD: medindo…", color = HudAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        } else {
+            HudCapsuleBody(sample, detailed, Modifier
+                .onGloballyPositioned { origin = it.positionInRoot() }
+                .pointerInput(Unit) { detectTapGestures(onTap = { detailed = !detailed }) }
+                .pointerInput(Unit) {
+                    detectDragGesturesAfterLongPress(onDragStart = {
+                        HudPlacement.x.value = origin.x
+                        HudPlacement.y.value = origin.y
+                        HudPlacement.floating.value = true
+                        HudPlacement.save(context)
+                    }) { change, _ -> change.consume() }
+                })
+        }
+    }
+}
+
+/**
+ * v6.4 — Cápsula solta: arraste com o dedo para qualquer ponto da tela (a posição fica salva); toque duplo devolve à
+ * faixa abaixo da barra superior. Só a própria cápsula recebe toque.
+ */
+@Composable
+fun HardwareHudFloating() {
+    val on by HardwareTelemetryMonitor.enabled.collectAsState()
+    val floating by HudPlacement.floating.collectAsState()
+    val s by HardwareTelemetryMonitor.sample.collectAsState()
+    if (!on || !floating) return
+    val sample = s ?: return
+    val context = LocalContext.current
+    val x by HudPlacement.x.collectAsState()
+    val y by HudPlacement.y.collectAsState()
+    var detailed by remember { mutableStateOf(false) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        HudCapsuleBody(sample, detailed, Modifier
+            .offset { IntOffset(HudPlacement.clamp(x, size.width, w).roundToInt(), HudPlacement.clamp(y, size.height, h).roundToInt()) }
+            .onSizeChanged { size = it }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { detailed = !detailed },
+                    onDoubleTap = { HudPlacement.floating.value = false; HudPlacement.save(context) }
+                )
+            }
+            .pointerInput(w, h) {
+                detectDragGestures(onDragEnd = { HudPlacement.save(context) }) { change, drag ->
+                    change.consume()
+                    HudPlacement.x.value = HudPlacement.clamp(HudPlacement.x.value + drag.x, size.width, w)
+                    HudPlacement.y.value = HudPlacement.clamp(HudPlacement.y.value + drag.y, size.height, h)
+                }
+            })
     }
 }
 
@@ -215,7 +320,8 @@ fun HardwareHudToggleCard() {
             Column(Modifier.weight(1f)) {
                 Text("Monitor de Hardware (HUD)", color = HudAmber, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text("RAM real do app (nativa + JVM), CPU do app e temperatura no topo da tela, a cada 1,5 s. " +
-                    "Toque na cápsula para ver o detalhe. Desligado não gasta CPU.", color = TextSecondary, fontSize = 11.sp)
+                    "Fica numa faixa abaixo da barra superior; toque para o detalhe, segure e arraste para soltá-la na tela " +
+                    "(toque duplo devolve à faixa). Desligado não gasta CPU.", color = TextSecondary, fontSize = 11.sp)
             }
             Switch(checked = on, onCheckedChange = { HardwareTelemetryMonitor.setEnabled(context, it) },
                 colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = HudAmber))

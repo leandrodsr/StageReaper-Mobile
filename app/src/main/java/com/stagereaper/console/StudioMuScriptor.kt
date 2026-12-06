@@ -135,6 +135,8 @@ class MuTracker(private val frameRate: Int = 100) {
 object MuPost {
     /** Bloco de 5 s abaixo de −45 dBFS RMS: pula o transformer (as notas abertas terminam na emenda). */
     const val SILENCE_DB = -45.0
+    /** v6.4: no stem isolado o fundo é muito mais baixo — −52 dB para não pular notas fracas do solo. */
+    const val STEM_SILENCE_DB = -52.0
     /** Teto de threads do ONNX Runtime no MuScriptor (decodificação token a token). */
     const val MAX_THREADS = 4
 
@@ -267,7 +269,8 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
     }
 
     /** Transcreve [audio16k] (mono 16 kHz) em blocos de 5 s. [progress] recebe (bloco, total). */
-    suspend fun transcribe(audio16k: FloatArray, progress: (Int, Int) -> Unit = { _, _ -> }): List<MuNote> {
+    /** [silenceDb]: piso do Skip Silence (VS −45 dB; stem isolado −52 dB, v6.4). */
+    suspend fun transcribe(audio16k: FloatArray, silenceDb: Double = MuPost.SILENCE_DB, progress: (Int, Int) -> Unit = { _, _ -> }): List<MuNote> {
         val seg = 80_000
         val n = (audio16k.size + seg - 1) / seg
         val tracker = MuTracker()
@@ -279,7 +282,7 @@ class StudioMuScriptor(dir: File, prefix: String, accel: StudioAccel) : Closeabl
             val valid = min(seg, audio16k.size - i * seg)
             System.arraycopy(audio16k, i * seg, chunkAudio, 0, valid)
             // v6.3: Skip Silence — bloco mudo não passa pelo transformer; a próxima emenda fecha as notas abertas
-            if (MuPost.isSilent(chunkAudio, valid)) {
+            if (MuPost.isSilent(chunkAudio, valid, silenceDb)) {
                 skippedBlocks++
                 progress(i + 1, n)
                 continue

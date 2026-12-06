@@ -224,7 +224,11 @@ object StudioSoundFontStore {
         val fileName: String,
         val bytes: Long,
         val sha256: String,
-        val description: String
+        val description: String,
+        /** v6.4: Release de onde o pacote vem (v1: FluidR3/GeneralUser; v2: MuseScore General/FatBoy). */
+        val tag: String = "soundfonts-v1",
+        /** Pico de RAM medido no TinySoundFont (CI), em MB — o perfil Leve recebe aviso acima de 400 MB. */
+        val ramMb: Int = 0
     ) {
         FLUID_HD(
             label = "Estúdio Completo HD (FluidR3 GM)",
@@ -239,6 +243,24 @@ object StudioSoundFontStore {
             bytes = 32_319_396L,
             sha256 = "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe",
             description = "GM/GS com overdrive e distorção encorpados, baixos elétricos e kits Rock/Power (S. Christian Collins, licença livre)."
+        ),
+        MUSESCORE_GENERAL(
+            label = "MuseScore General",
+            fileName = "MuseScore_General.sf2",
+            bytes = 215_614_036L,
+            sha256 = "ee51d2c4b1525e70f19a45909c4fd7a2e26d91d115fa89dbf5a6bc413d8b9bf3",
+            description = "Banco GM do MuseScore (licença MIT): pianos, cordas e sopros mais naturais. Usa ~430 MB de RAM com a música aberta.",
+            tag = "soundfonts-v2",
+            ramMb = 430
+        ),
+        FATBOY(
+            label = "FatBoy 0.786",
+            fileName = "FatBoy-v0.786.sf2",
+            bytes = 330_513_518L,
+            sha256 = "8aac3471ea8873b6526325918fff5c83008dccecdc89ecc88d32a7205289307e",
+            description = "GM gordo para game/rock (Kevin Bakhtiari, CC BY-SA 3.0). Usa ~650 MB de RAM com a música aberta — para o Estúdio HD.",
+            tag = "soundfonts-v2",
+            ramMb = 650
         );
 
         val sizeLabel: String get() = "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
@@ -268,7 +290,7 @@ object StudioSoundFontStore {
 
     suspend fun download(context: Context, pack: Pack, onProgress: (Long, Long) -> Unit): Result<Unit> =
         StudioModelStore.downloadReleaseAsset(
-            context, RELEASE_TAG, pack.fileName, pack.bytes, pack.sha256,
+            context, pack.tag, pack.fileName, pack.bytes, pack.sha256,
             file(context, pack), partial(context, pack), marker(context, pack), pack.sizeLabel, onProgress
         )
 
