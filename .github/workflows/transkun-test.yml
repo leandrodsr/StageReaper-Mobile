@@ -1,0 +1,34 @@
+name: Transkun V2 (teste)
+
+# v6.5 — baixa o Transkun V2 ONNX (TuesdayCrowd/transkun-onnx, MIT) do Hugging Face e publica num Release de TESTE
+# (pré-lançamento, não é o "latest") só para a bancada. O app não usa esse Release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  transkun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Baixar todos os arquivos do repositório no Hugging Face
+        run: |
+          set -e
+          mkdir -p out
+          curl -fsSL https://huggingface.co/api/models/TuesdayCrowd/transkun-onnx > out/hf_model.json
+          python3 -c "import json;[print(s['rfilename']) for s in json.load(open('out/hf_model.json'))['siblings']]" > files.txt
+          cat files.txt
+          while read f; do
+            n=$(echo "$f" | tr '/' '_')
+            curl -fL --retry 3 -o "out/$n" "https://huggingface.co/TuesdayCrowd/transkun-onnx/resolve/main/$f"
+          done < files.txt
+          ls -la out; sha256sum out/* | tee -a $GITHUB_STEP_SUMMARY
+      - name: Publicar no Release de teste
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=models-test-transkun
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Teste: Transkun V2 ONNX (bancada)" --notes "Só para a bancada da v6.5. Transkun (Yujia Yan), MIT; ONNX de TuesdayCrowd/transkun-onnx."
+          gh release upload "$TAG" out/* --clobber -R "$GITHUB_REPOSITORY"
