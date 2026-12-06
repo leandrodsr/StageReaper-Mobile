@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.3 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.4 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -267,6 +267,111 @@ F1 **nota** (posição ±⅛ de semínima + altura/peça) · **ritmo** (só posi
 | ADTOF: bumbo / caixa / chimbal | 59 / 22 / 84 | 31 / 24 / 81 | 9 / 11 / 22 (+13 tons) |
 | MuScriptor medium: guitarra / baixo / voz / bateria | 187 / 102 / — / 155 | 160 (synth) / 61 / — / 132 | 446 / 10 / 40 / 104 |
 | MuScriptor medium: tempo do recorte (x86, 2 threads) | 102 s | 67 s | 94 s |
+
+- [x] **v6.4 — Relatório técnico: solos, voz, cifra sincronizada, SoundFonts v2 e HUD na faixa (06/12/2026):**
+
+#### 1. Material da bancada v6.4
+| Recorte | Origem | O que testa |
+|---|---|---|
+| Voz a cappella 0:45–1:05 | New Divide (Linkin Park, acapella) | notas longas, vibrato, divisão rítmica; stems: voz −13 dB, resto ≤ −31 dB |
+| Violão 0:20–0:40 | The Last of Us (tema) | dedilhado limpo; o HTDemucs manda os bordões do violão para o stem de **baixo** (−23 dB) |
+| Guitarra elétrica 0:00–0:04,6 | anexo inteiro (só 4,6 s) | notas agudas e nota longa final com vibrato |
+| Violão/guitarra **na mistura** | o recorte limpo + bateria/baixo/voz do recorte do Kiss, no nível da guitarra do Kiss | o mesmo instrumento soterrado na mixagem (referência = MuScriptor no instrumento limpo) |
+| **Solo sintético com gabarito** | GeneralUser GS no TinySoundFont, 100 BPM, overdrive com pitch wheel: 18 notas, 3 bends (½, 1, 1½ tom) e 7 vibratos (±45 cents, 5,5 Hz) sobre bateria + baixo | F1 exato de notas e das marcações |
+| **Canto sintético com gabarito** | "Voice Oohs" com vibrato ±50 cents/5,5 Hz em 12 de 14 notas longas, sobre bateria + baixo | F1 exato e quanto o vibrato picota a nota |
+| Kiss, Spring Yard Zone, A Vila | recortes de 20 s da v6.3 | regressão do que já funcionava |
+
+O **solo de piano não chegou** nos anexos (vieram 3 arquivos), então o Transkun V2 não pôde ser validado. Scripts: `tools/transcribe-lab/v64/` (cenas sintéticas, avaliação, bends/vibrato). F1 = início ±50 ms + mesma altura; "com fim" exige também o fim a ±max(50 ms, 20% da nota); "notas por nota longa" = quantas notas a transcrição pôs em cada nota ≥ 1 s do gabarito (1,0 = sem picotar).
+
+#### 2. Guitarra: MuScriptor no stem isolado (Estúdio HD) — **entrou**
+| Teste | MuScriptor no VS completo (v6.3) | MuScriptor no stem de guitarra (v6.4) |
+|---|---|---|
+| Solo sintético (gabarito) | F1 0,361 · com fim 0,250 · **4,2 notas por nota longa** | **F1 0,541 · com fim 0,378 · 1,7** |
+| Violão na mistura (ref. = violão limpo) | 0,196 · com fim 0,070 | **0,352 · 0,139** |
+| Guitarra elétrica na mistura | 0,610 · com fim 0,407 | **0,756 · 0,622** |
+| Spring Yard Zone (sem guitarra) | 160 notas falsas (synth rotulado guitarra) | **0** |
+| Kiss (sem gabarito nesta rodada) | 187 notas | 161 notas (concordância 0,684 com o VS) |
+
+- Como funciona: no Estúdio HD, depois da passada no VS (baixo, bateria e o resto), o MuScriptor roda **de novo só no stem `guitar` do HTDemucs 6s**, com Skip Silence em **−52 dB** (stem limpo); as notas de guitarra do stem substituem as do VS. O portão de dominância (teclado/outros) continua valendo.
+- **Fusão de notas sustentadas < 60 ms: descartada** — 0 casos em todos os recortes e nas cenas sintéticas (o modelo já emite a nota longa inteira ou reataca com intervalo zero).
+- Custo: uma passada extra do MuScriptor nos trechos com guitarra (~1× o tempo do VS no medium; blocos mudos do stem são pulados).
+
+#### 3. Bends e vibrato pelo PESTO — **entrou**
+- `GuitarExpression` (Kotlin, mesmo algoritmo da bancada): f0 do PESTO no stem de guitarra, só em notas monofônicas ≥ 150 ms; **vibrato** = oscilação 3–8 Hz, ±20–100 cents, ≥ 2 ciclos (testado primeiro); **bend** = sobe ≥ 80 cents e fica ≥ 60 ms → ½, 1 ou 1½ tom. Vira efeito nativo do alphaTab (bend com pontos em quartos de tom; vibrato "Slight") na partitura e na TAB.
+- A faixa pedida (4–7 Hz, ±25–65 cents) foi alargada: a guitarra real do anexo vibra a **4,7 Hz e ±70 cents**, e com a regra antiga essa nota virava um "bend de 1½ tom" falso.
+
+| Teste | Bends | Vibratos | Falsos |
+|---|---|---|---|
+| Solo sintético limpo | 3/3 (tamanho certo 3/3) | 7/7 | 0 |
+| Solo sintético na mistura (stem) | 3/3 (3/3) | 7/7 | 0 |
+| Guitarra elétrica real | — | 1 (nota longa final, ±70 cents, 4,7 Hz) | — |
+| Violão / Kiss / A Vila | — | — | 0 em 10 / 2 / 0 notas monofônicas |
+
+#### 4. Voz — **PESTO no Estúdio HD** (o decodificador da v6.3 fica como está)
+| Teste | MuScriptor | PESTO v6.3 (mediana 150 ms) | + mediana 120 ms | + gate −42 dB | + grade 1/16 |
+|---|---|---|---|---|---|
+| Canto sintético (gabarito) | VS: **0 notas**; stem de voz: 0,875 · com fim **0,375** · 1,5 notas/nota longa | **0,963 · 0,815 · 1,08** | 0,963 · 0,815 · 1,08 | igual | 0,963 · 0,815 · 1,0 |
+| New Divide a cappella | **0 notas** (no mix e no stem) | 31 notas · 0 curtas · 7 trocas de ±1 semitom coladas · mediana 409 ms | 36 notas (picota mais) | igual (stem limpo) | 31 · 1 curta · 8 trocas |
+| A Vila (concordância com o f0) | medium 40 notas, **74%** no tom cantado | 34 notas, **88%** | — | — | — |
+| Kiss (recorte) | 0 notas | 28 notas | — | — | — |
+
+- Decisão: no **Estúdio HD** a Voz passa a ser pré-selecionada no **PESTO sobre o stem `vocals`** (o MuScriptor medium não ouviu voz no Kiss inteiro da v6.2, nem no recorte, nem no Spring, nem na voz a cappella, e picou as notas longas do canto sintético). O **Equilibrado** segue com o MuScriptor small na voz (no gabarito do Kiss inteiro ele fez 0,237 × 0,093 do PESTO), com a volta automática ao PESTO quando não ouve voz.
+- Mediana de 120 ms, gate de −42 dB e quantização na grade **não melhoraram** (a mediana menor picotou mais; o gate não muda nada num stem limpo; a grade só trocou uma nota de lugar) → descartados. O usuário continua podendo escolher MuScriptor na pista.
+
+#### 5. Bateria — chimbal: **descartado com medição** (bumbo/caixa intactos)
+| Recorte | Chimbal v6.3 (limiar 0,11, 50 ms) | Limiar 0,36 | Retrigger 45 ms |
+|---|---|---|---|
+| Kiss | 84 | 69 (−15, 93% na grade = golpes reais) | 84 (+0) |
+| Spring Yard Zone | 81 | 15 (−66) | 81 (+0) |
+| A Vila | 22 | 4 (−18, 100% na grade) | 22 (+0) |
+
+O limiar do app é **acima da média móvel** (0,11 já é o mais sensível dos cinco); 0,34–0,38 cortaria a condução em vez de recuperá-la. O refratário de 45 ms não acrescentou nenhum golpe (o ADTOF trabalha em quadros de 10 ms e os pares de chimbal a 45–50 ms não existem nos recortes).
+
+#### 6. Cifra estilo Cifra Club — **entrou**
+- **Harmonia pelo baixo** (`CifraHarmony`): por meio-compasso, o acorde da maioria das batidas (some o "pisca" de 1 batida); baixo transcrito na 3ª/5ª de acorde maior/menor → inversão (C/E, Am/E); baixo na fundamental do acorde anterior segura o acorde num trecho sem leitura; power chord não ganha barra. O relatório da transcrição mostra as trocas antes → depois. Sem gabarito de acordes nesta rodada: a regra é conservadora e coberta por testes JVM.
+- **Linha do tempo** (`cifra_sync.json` ao lado do `cifra.txt`): trocas de acorde em segundos do VS, início dos compassos e blocos de voz (notas da Voz juntadas com respiro < 1,2 s). Cifra importada/colada apaga a linha do tempo antiga.
+- **Tela**: acordes em laranja sobre a letra (monoespaçada), **acorde atual destacado** em âmbar e **rolagem automática** pelo playhead do VS (botão "Seguir" liga/desliga). A letra vem da música no **Setlist**: LRC sincronizado usa os próprios tempos (+ ajuste de atraso da letra); letra simples é distribuída pelos blocos de voz, proporcional ao tamanho de cada linha. Trechos sem letra viram linhas só de acordes, de 2 em 2 compassos. Transposição (Tom ±) vale para tudo. Cifra antiga (sem linha do tempo) continua na tela de texto de sempre.
+- **Whisper (letra automática): adiado para a v6.5.** `whisper-base` são 74 M parâmetros (codificador + decodificador autorregressivo + tokenizador BPE + front-end mel próprio); em voz cantada com distorção a taxa de erro é alta e não há gabarito de letra na bancada para medir. A letra do Setlist (digitada, colada ou do LRCLIB) já alimenta a cifra.
+
+#### 7. Transkun V2 (piano) — **adiado para a v6.5**
+O pacote existe (`TuesdayCrowd/transkun-onnx`, MIT): `transkun.onnx` 53 MB + `transkun-heads.onnx` 3,4 MB, front-end de 44,1 kHz (janelas de 4096, salto de 1024, 6 janelas, `freq2mels`) e decodificador **semi-CRF Viterbi fora do grafo**, em segmentos de 16 s com 8 s de sobreposição. A saída `S` é [T, T, 90]: num segmento de 16 s (T ≈ 690) são ~171 MB por segmento. Faltou o **solo de piano** para provar ganho sobre o HPSS + Basic Pitch (regra: só entra com ganho medido). Com o áudio, o próximo passo é portar o front-end e o Viterbi para C++ e medir no piano e no Spring.
+
+#### 8. SoundFonts v2 — **entrou**
+Workflow `publish-assets.yml` (GitHub Actions, com internet) baixa, confere no TinySoundFont (o mesmo do app), mede RAM e publica na tag `soundfonts-v2`; o app lista os dois no seletor `.sf2` do Mixer, com download sob demanda e SHA-256 fixado:
+
+| Banco | Licença | Tamanho | SHA-256 | Presets | Pico de RAM (TinySoundFont) |
+|---|---|---|---|---|---|
+| `MuseScore_General.sf2` | MIT | 215,6 MB | `ee51d2c4…8b9bf3` | 309 | ~427 MB |
+| `FatBoy-v0.786.sf2` | CC BY-SA 3.0 | 330,5 MB | `8aac3471…89307e` | 281 | ~651 MB |
+
+No perfil Leve os dois mostram o aviso "pesado para o perfil Leve".
+
+#### 9. Monitor de hardware (HUD) — **entrou**
+A cápsula saiu de cima do nome da banda: agora fica numa **faixa fina dedicada logo abaixo da barra superior** (ocupa o próprio espaço, não cobre texto nem botão). **Segurar e arrastar** solta a cápsula para qualquer ponto da tela (posição salva); **toque duplo** devolve à faixa; toque simples alterna 1 linha ↔ detalhe. Continua com uma única leitura a cada 1,5 s e 0% de CPU desligado.
+
+#### 10. Antes (v6.3) × Depois (v6.4)
+| Item | v6.3 | v6.4 |
+|---|---|---|
+| Guitarra no Estúdio HD | MuScriptor só no VS | 2ª passada no stem de guitarra: solo sintético F1 0,361 → **0,541**; violão na mistura 0,196 → **0,352**; guitarra na mistura 0,610 → **0,756**; Spring 160 → **0** notas falsas |
+| Notas longas da guitarra | 4,2 notas por nota longa (solo sintético) | **1,7** |
+| Bends / vibrato | não existiam | **3/3 bends e 7/7 vibratos**, 0 falsos; efeitos nativos na TAB |
+| Voz no Estúdio HD | MuScriptor medium (não ouviu voz no Kiss, no Spring e no a cappella) | **PESTO no stem de voz**: canto sintético com fim 0,375 → **0,815** |
+| Chimbal | limiar 0,11 / 50 ms | inalterado (0,36 cortaria 15–66 golpes reais) |
+| Bumbo/caixa, trava de oitava do BPM, velocity RMS | — | intactos |
+| Cifra | `\| F \| F \| G \|` estático | acordes sobre a letra do Setlist, acorde atual destacado, rolagem automática, harmonia pelo baixo |
+| SoundFonts | FluidR3, GeneralUser | + **MuseScore General** e **FatBoy** |
+| HUD | por cima do cabeçalho | faixa própria + arrastável |
+| Transkun V2 / Whisper | — | adiados para a v6.5 (sem piano / sem gabarito de letra) |
+
+#### 11. Como os motores trabalham juntos (Estúdio HD, sem passadas desperdiçadas)
+1. **`.beatmap` v5** (C++, já salvo com o VS) dá a grade; o **Beat This!** só refina se estiver na mesma oitava (trava ±15% da v6.3) e ganhar no erro dos ataques.
+2. **HTDemucs 6s** roda **uma vez** e entrega bateria, baixo, voz, guitarra, piano e outros (stems abaixo de 12% do mais forte são ignorados).
+3. **MuScriptor** (medium): 1 passada no VS (baixo e o que mais estiver no MuScriptor) + 1 passada **só no stem de guitarra**, com Skip Silence (−45 dB no VS, −52 dB no stem) e Cancelar a cada 16 tokens.
+4. **PESTO** (8,8 MB) roda no stem de **voz** (melodia da Voz) e no stem de **guitarra** (bends/vibrato) — o mesmo modelo, sem pacote extra.
+5. **ADTOF** no stem de bateria 44,1 kHz (golpes + velocity pelo pico RMS).
+6. **HPSS + Basic Pitch** só onde é melhor ou necessário: teclado (venceu o MuScriptor no Spring), acordes (guitarra + piano + baixo) e pistas que o MuScriptor devolve vazias.
+7. **Cifra**: acordes por batida (Viterbi em C++) → estabilizados por meio-compasso e pelo baixo transcrito → linha do tempo salva com a cifra.
+8. **Transkun V2** (piano) e **Whisper** (letra) ficam fora até haver áudio/gabarito para provar ganho.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
