@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -333,23 +334,40 @@ internal fun StudioCifraView(
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(lines) { preferFlats = lines.any { l -> StudioChordPro.isChordLine(l) && Regex("[A-G]b").containsMatchIn(l) } }
     Column(modifier.background(BgDark)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-        ) {
-            StepperChip(label = "Tom", value = if (transpose > 0) "+$transpose" else "$transpose",
-                onMinus = { transpose = (transpose - 1).coerceIn(-11, 11) }, onPlus = { transpose = (transpose + 1).coerceIn(-11, 11) })
-            StepperChip(label = "Letra", value = "$fontSp",
-                onMinus = { fontSp = (fontSp - 1).coerceIn(10, 28) }, onPlus = { fontSp = (fontSp + 1).coerceIn(10, 28) })
-            if (sync != null) {
-                Text(if (follow) "Seguir: ON" else "Seguir: OFF", color = if (follow) AccentGreen else TextSecondary, fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(stageShape(8.dp)).clickable { follow = !follow }.padding(6.dp))
+        // v6.5: em retrato (tela estreita) os controles vão em duas linhas — Tom/Letra em cima, Seguir/Apagar embaixo
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val narrow = maxWidth < 520.dp
+            val tomLetra: @Composable () -> Unit = {
+                StepperChip(label = "Tom", value = if (transpose > 0) "+$transpose" else "$transpose",
+                    onMinus = { transpose = (transpose - 1).coerceIn(-11, 11) }, onPlus = { transpose = (transpose + 1).coerceIn(-11, 11) })
+                StepperChip(label = "Letra", value = "$fontSp",
+                    onMinus = { fontSp = (fontSp - 1).coerceIn(10, 28) }, onPlus = { fontSp = (fontSp + 1).coerceIn(10, 28) })
             }
-            Spacer(Modifier.weight(1f))
-            Text("Apagar cifra", color = LedRed, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(stageShape(8.dp)).clickable(onClick = onDelete).padding(6.dp))
+            val seguirApagar: @Composable () -> Unit = {
+                if (sync != null) {
+                    Text(if (follow) "Seguir: ON" else "Seguir: OFF", color = if (follow) AccentGreen else TextSecondary, fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                        modifier = Modifier.clip(stageShape(8.dp)).clickable { follow = !follow }.padding(6.dp))
+                }
+                Text("Apagar cifra", color = LedRed, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = Modifier.clip(stageShape(8.dp)).clickable(onClick = onDelete).padding(6.dp))
+            }
+            if (narrow) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { tomLetra() }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { seguirApagar() }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    tomLetra()
+                    Spacer(Modifier.weight(1f))
+                    seguirApagar()
+                }
+            }
         }
         if (sync != null && sync.chords.isNotEmpty()) {
             CifraClubLines(sync, lyrics, transpose, preferFlats, fontSp, positionSec.toDouble(), playing && follow)
@@ -410,10 +428,15 @@ private fun CifraClubLines(
             Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 .background(if (current) Color(0x1AFFC107) else Color.Transparent)) {
                 if (line.chords.isNotEmpty()) {
-                    Text(chordText, fontFamily = FontFamily.Monospace, fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        // v6.5: número do compasso do .beatmap (o destaque segue o tempo real de cada acorde)
+                        if (line.bar > 0) Text("${line.bar}".padStart(3), color = TextSecondary.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace,
+                            fontSize = (fontSp - 4).coerceAtLeast(8).sp, modifier = Modifier.width((fontSp * 2.2f).dp))
+                        Text(chordText, fontFamily = FontFamily.Monospace, fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
+                    }
                 }
                 if (line.text.isNotEmpty()) {
-                    Text(line.text, color = if (current) TextPrimary else TextPrimary.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace,
+                    Text(line.text, modifier = Modifier.padding(start = if (line.bar > 0) (fontSp * 2.2f).dp else 0.dp), color = if (current) TextPrimary else TextPrimary.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace,
                         fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
                 }
             }

@@ -191,6 +191,17 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAdtofPeaks(JNIEnv* e
     return toJava(env, out);
 }
 
+// v6.5: front-end do Transkun V2 ([quadros × 229 × 6]) de um segmento mono 44,1 kHz.
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxTranskunFeatures(JNIEnv* env, jobject /*thiz*/, jfloatArray audio,
+                                                                           jfloatArray freq2mels, jfloatArray windows) {
+    int frames = 0;
+    const std::vector<float> f = transkunFeatures(toVector(env, audio), toVector(env, freq2mels), toVector(env, windows), &frames);
+    jfloatArray out = env->NewFloatArray(static_cast<jsize>(f.size()));
+    if (out != nullptr && !f.empty()) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(f.size()), f.data());
+    return out;
+}
+
 // v6.3: velocity MIDI (45–127) de cada golpe pelo pico RMS do áudio da bateria (mono 44,1 kHz).
 JNIEXPORT jintArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxDrumVelocities(JNIEnv* env, jobject /*thiz*/, jstring path44k,

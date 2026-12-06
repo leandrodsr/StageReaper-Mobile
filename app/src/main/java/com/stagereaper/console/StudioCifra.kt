@@ -118,7 +118,8 @@ object CifraHarmony {
 
 object CifraLayout {
     data class Placed(val col: Int, val name: String, val timeSec: Double, val index: Int)
-    data class Line(val startSec: Double, val endSec: Double, val text: String, val chords: List<Placed>)
+    /** [bar]: número do compasso (1 = primeiro do .beatmap) em que a linha começa; 0 = sem compassos. */
+    data class Line(val startSec: Double, val endSec: Double, val text: String, val chords: List<Placed>, val bar: Int = 0)
 
     private const val CHORD_ONLY_COLS = 32
 
@@ -154,48 +155,106 @@ object CifraLayout {
         return out
     }
 
+    /** Posição fracionária em compassos (interpola entre os inícios de compasso do .beatmap; extrapola nas bordas). */
+    fun barPos(bars: List<Double>, t: Double): Double {
+        if (bars.size < 2) return 0.0
+        var i = bars.indexOfLast { it <= t }.coerceIn(0, bars.size - 2)
+        if (t < bars[0]) i = 0
+        return i + (t - bars[i]) / (bars[i + 1] - bars[i])
+    }
+
+    private fun barTime(bars: List<Double>, pos: Double): Double {
+        val i = kotlin.math.floor(pos).toInt().coerceIn(0, bars.size - 2)
+        return bars[i] + (pos - i) * (bars[i + 1] - bars[i])
+    }
+
     /**
-     * Monta as linhas: cada linha de letra recebe os acordes que tocam no seu trecho (o acorde que já soa no início
-     * entra na coluna 0); trechos sem letra viram linhas só de acordes, de 2 em 2 compassos.
+     * v6.5 — linhas presas aos COMPASSOS do .beatmap: cada linha de letra começa no meio-compasso mais próximo do seu
+     * tempo e dura compassos inteiros/meios; a coluna de cada acorde é a posição dele em compassos × colunas por
+     * compasso (não mais a proporção de caracteres). Trechos sem letra viram linhas de 2 compassos. Sem compassos,
+     * cai na divisão por tempo da v6.4.
      */
     fun build(sync: CifraSync, lyrics: List<Triple<Double, Double, String>>): List<Line> {
         val chords = sync.chords.sortedBy { it.first }
         if (chords.isEmpty()) return lyrics.map { Line(it.first, it.second, it.third, emptyList()) }
-        val songEnd = maxOf(chords.last().first + 4.0, sync.bars.lastOrNull() ?: 0.0, lyrics.lastOrNull()?.second ?: 0.0)
+        val bars = sync.bars.sorted()
+        if (bars.size < 2) return buildByTime(chords, lyrics, sync.bars)
+        val songEnd = maxOf(chords.last().first + 4.0, bars.last(), lyrics.lastOrNull()?.second ?: 0.0)
         val out = ArrayList<Line>()
         fun active(t: Double): Int = chords.indexOfLast { it.first <= t + 1e-6 }
-        fun place(start: Double, end: Double, width: Int, text: String) {
-            val placed = ArrayList<Placed>()
-            var nextFree = 0
-            val first = active(start)
+        fun pos(t: Double) = barPos(bars, t)
+        fun place(start: Double, end: Double, text: String) {
+            val nb = (pos(end) - pos(start)).coerceAtLeast(0.5)
+            val colsPerBar = maxOf(8, kotlin.math.ceil(text.length / nb).toInt())
             val idx = ArrayList<Int>()
-            if (first >= 0) idx.add(first)
+            active(start).takeIf { it >= 0 }?.let { idx.add(it) }
             for (k in chords.indices) if (chords[k].first > start + 1e-6 && chords[k].first < end - 1e-6) idx.add(k)
-            for (k in idx.distinct()) {
+            var nextFree = 0
+            val placed = idx.distinct().map { k ->
                 val (t, name) = chords[k]
-                val frac = ((t - start) / (end - start)).coerceIn(0.0, 1.0)
-                val col = maxOf(nextFree, (frac * width).roundToInt())
-                placed.add(Placed(col, name, t, k))
+                val col = maxOf(nextFree, ((pos(t) - pos(start)).coerceAtLeast(0.0) * colsPerBar).roundToInt())
                 nextFree = col + name.length + 1
+                Placed(col, name, t, k)
             }
-            out.add(Line(start, end, text, placed))
+            out.add(Line(start, end, text, placed, kotlin.math.floor(pos(start) + 1e-6).toInt() + 1))
         }
         fun instrumental(from: Double, to: Double) {
-            if (to - from < 0.5) return
-            val bars = sync.bars.filter { it > from + 1e-6 && it < to - 1e-6 }
-            val cuts = ArrayList<Double>().apply { add(from); bars.forEachIndexed { i, b -> if (i % 2 == 1) add(b) }; add(to) }
-            for (i in 0 until cuts.size - 1) if (cuts[i + 1] - cuts[i] >= 0.25) place(cuts[i], cuts[i + 1], CHORD_ONLY_COLS, "")
+            var a = from
+            while (to - a > 0.25) {
+                val b = minOf(to, barTime(bars, kotlin.math.floor(pos(a) + 1e-6) + 2.0))
+                if (b - a < 0.25) break
+                place(a, b, "")
+                a = b
+            }
         }
+        // inícios das linhas de letra presos ao meio-compasso mais próximo, sempre crescentes
         val lyr = lyrics.sortedBy { it.first }
-        var t = minOf(chords.first().first, lyr.firstOrNull()?.first ?: Double.MAX_VALUE)
+        val starts = ArrayList<Double>()
+        for (l in lyr) {
+            var p = Math.round(pos(l.first) * 2.0) / 2.0
+            if (starts.isNotEmpty()) p = maxOf(p, pos(starts.last()) + 0.5)
+            starts.add(barTime(bars, p))
+        }
+        var t = barTime(bars, kotlin.math.floor(pos(minOf(chords.first().first, starts.firstOrNull() ?: Double.MAX_VALUE)) + 1e-6))
         for ((i, l) in lyr.withIndex()) {
-            val next = lyr.getOrNull(i + 1)?.first ?: songEnd
-            if (l.first > t + 0.5) instrumental(t, l.first)
-            val end = minOf(next, maxOf(l.second, l.first + 0.5), l.first + 8.0).coerceAtLeast(l.first + 0.5)
+            val st = starts[i]
+            if (st > t + 0.25) instrumental(t, st)
+            val next = starts.getOrNull(i + 1) ?: songEnd
+            val ownEnd = barTime(bars, maxOf(Math.round(pos(l.second) * 2.0) / 2.0, pos(st) + 0.5))
+            val end = minOf(next, ownEnd, barTime(bars, pos(st) + 4.0))
+            place(st, end, l.third)
+            t = end
+        }
+        if (songEnd > t + 0.25) instrumental(t, songEnd)
+        return out
+    }
+
+    /** Divisão por tempo (v6.4) — só quando a cifra não tem compassos gravados. */
+    private fun buildByTime(chords: List<Pair<Double, String>>, lyrics: List<Triple<Double, Double, String>>, barsIn: List<Double>): List<Line> {
+        val songEnd = maxOf(chords.last().first + 4.0, barsIn.lastOrNull() ?: 0.0, lyrics.lastOrNull()?.second ?: 0.0)
+        val out = ArrayList<Line>()
+        fun place(start: Double, end: Double, width: Int, text: String) {
+            val idx = ArrayList<Int>()
+            chords.indexOfLast { it.first <= start + 1e-6 }.takeIf { it >= 0 }?.let { idx.add(it) }
+            for (k in chords.indices) if (chords[k].first > start + 1e-6 && chords[k].first < end - 1e-6) idx.add(k)
+            var nextFree = 0
+            out.add(Line(start, end, text, idx.distinct().map { k ->
+                val (t, name) = chords[k]
+                val col = maxOf(nextFree, (((t - start) / (end - start)).coerceIn(0.0, 1.0) * width).roundToInt())
+                nextFree = col + name.length + 1
+                Placed(col, name, t, k)
+            }))
+        }
+        var t = minOf(chords.first().first, lyrics.firstOrNull()?.first ?: Double.MAX_VALUE)
+        for ((i, l) in lyrics.sortedBy { it.first }.withIndex()) {
+            if (l.first > t + 0.5) { var a = t; while (l.first - a > 0.5) { val b = minOf(l.first, a + 8.0); place(a, b, CHORD_ONLY_COLS, ""); a = b } }
+            val next = lyrics.getOrNull(i + 1)?.first ?: songEnd
+            val end = minOf(next, l.first + 8.0).coerceAtLeast(l.first + 0.5)
             place(l.first, end, maxOf(l.third.length, 16), l.third)
             t = end
         }
-        if (songEnd > t) instrumental(t, songEnd)
+        var a = t
+        while (songEnd - a > 0.5) { val b = minOf(songEnd, a + 8.0); place(a, b, CHORD_ONLY_COLS, ""); a = b }
         return out
     }
 

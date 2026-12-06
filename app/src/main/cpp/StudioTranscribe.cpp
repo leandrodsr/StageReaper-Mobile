@@ -781,6 +781,50 @@ std::vector<float> muMelFilterbank() {
 }
 }  // namespace
 
+std::vector<float> transkunFeatures(const std::vector<float>& x, const std::vector<float>& f2m,
+                                    const std::vector<float>& win, int* framesOut) {
+    constexpr int kW = 4096, kHop = 1024, kBins = kW / 2 + 1, kMel = 229, kWins = 6;
+    if (framesOut) *framesOut = 0;
+    const int n = static_cast<int>(x.size());
+    if (n <= 0 || f2m.size() != static_cast<size_t>(kBins) * kMel || win.size() != static_cast<size_t>(kWins) * kW) return {};
+    const int frames = (n + kHop - 1) / kHop + 1;
+    const int lPad = kW / 2;
+    auto sample = [&](long long i) -> double { const long long k = i - lPad; return (k >= 0 && k < n) ? x[static_cast<size_t>(k)] : 0.0; };
+    // média e desvio (ddof = 1) sobre TODOS os quadros (amostras repetidas pela sobreposição contam de novo)
+    double sum = 0.0, sq = 0.0;
+    for (int f = 0; f < frames; ++f)
+        for (int i = 0; i < kW; ++i) { const double v = sample(static_cast<long long>(f) * kHop + i); sum += v; sq += v * v; }
+    const double cnt = static_cast<double>(frames) * kW;
+    const double mean = sum / cnt;
+    const double sd = std::sqrt(std::max(0.0, (sq - cnt * mean * mean) / (cnt - 1.0)));
+    const double inv = 1.0 / (sd + 1e-8);
+    // faixa não nula de cada filtro mel (a matriz é esparsa)
+    std::vector<int> lo(kMel, kBins), hi(kMel, -1);
+    for (int b = 0; b < kBins; ++b)
+        for (int m = 0; m < kMel; ++m)
+            if (f2m[static_cast<size_t>(b) * kMel + m] != 0.0f) { lo[m] = std::min(lo[m], b); hi[m] = std::max(hi[m], b); }
+    const Fft fft(kW);
+    std::vector<std::complex<float>> buf(kW);
+    std::vector<float> frame(kW), power(kBins);
+    std::vector<float> out(static_cast<size_t>(frames) * kMel * kWins);
+    for (int f = 0; f < frames; ++f) {
+        for (int i = 0; i < kW; ++i) frame[i] = static_cast<float>((sample(static_cast<long long>(f) * kHop + i) - mean) * inv);
+        for (int w = 0; w < kWins; ++w) {
+            const float* wv = &win[static_cast<size_t>(w) * kW];
+            for (int i = 0; i < kW; ++i) buf[i] = std::complex<float>(frame[i] * wv[i], 0.0f);
+            fft.transform(buf.data(), false);
+            for (int b = 0; b < kBins; ++b) power[b] = std::norm(buf[b]) / static_cast<float>(kW);   // rfft norm="ortho", ao quadrado
+            for (int m = 0; m < kMel; ++m) {
+                double acc = 0.0;
+                for (int b = lo[m]; b <= hi[m]; ++b) acc += static_cast<double>(power[b]) * f2m[static_cast<size_t>(b) * kMel + m];
+                out[(static_cast<size_t>(f) * kMel + m) * kWins + w] = static_cast<float>(std::log10(acc + 1e-5) / 5.0 + 1.0);
+            }
+        }
+    }
+    if (framesOut) *framesOut = frames;
+    return out;
+}
+
 std::vector<float> muscriptorMel(const std::vector<float>& x, int* framesOut) {
     constexpr int kN = 2048, kHop = 160, kFreqs = kN / 2 + 1;
     if (framesOut) *framesOut = 0;

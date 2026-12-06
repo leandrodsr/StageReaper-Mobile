@@ -83,6 +83,19 @@ object StudioModelStore {
             description = "Detector de altura monofônico para voz e melodia: segue vibrato e portamento sem picotar " +
                 "em semicolcheias falsas. Licença LGPL-3.0.",
             tag = "models-v4"
+        ),
+        /** v6.5: Transkun V2 (Yujia Yan et al., NeurIPS 2021; MIT) — piano por semi-CRF neural, opcional na pista de
+         *  Teclado. Pacote único com o ONNX e as constantes do front-end (Release models-v6). */
+        TRANSKUN(
+            label = "Piano neural (Transkun V2)",
+            fileName = "transkun_v2.pack",
+            bytes = 55_366_422L,
+            sha256 = "3af94cd0c59dfe8142e74f2a658395c1deaa335025c6c66b6fe6bcfcd9baf17f",
+            sources = emptyList(),
+            description = "Especialista em piano acústico/elétrico na pista de Teclado (sintetizador e órgão continuam no " +
+                "Basic Pitch). Piano com gabarito: F1 0,91 × 0,54 do Basic Pitch; mais lento (~1× o tempo da música) e ~2 GB de RAM " +
+                "por trecho de 16 s — só no perfil Estúdio HD. Licença MIT.",
+            tag = "models-v6"
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"

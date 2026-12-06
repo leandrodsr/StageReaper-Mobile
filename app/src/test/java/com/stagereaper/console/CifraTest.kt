@@ -58,6 +58,21 @@ class CifraTest {
         assertTrue(l1.chords[1].col >= 2)
         assertEquals(2, CifraLayout.currentChord(sync, 7.0))
         assertEquals(lines.indexOf(l1), CifraLayout.currentLine(lines, 5.0))
+        // v6.5: colunas por compasso — Em entra 1 compasso depois de D (13 colunas por compasso nesta linha)
+        assertEquals(13, l1.chords[1].col)
+        assertEquals(3, l1.bar)
+        // a segunda linha termina no fim da própria letra (12 s) e o C vira linha instrumental
+        assertEquals(listOf("C"), lines.last().chords.map { it.name })
+    }
+
+    @Test
+    fun lyricStartsSnapToHalfBars() {
+        // compassos de 2 s; letra cantada em 4,3 s → começa no compasso 3 (4,0 s), não no tempo da sílaba
+        val sync = CifraSync(listOf(0.0 to "A", 4.0 to "E"), List(9) { it * 2.0 }, emptyList())
+        val lines = CifraLayout.build(sync, listOf(Triple(4.3, 7.9, "linha cantada")))
+        val l = lines.first { it.text.isNotEmpty() }
+        assertEquals(4.0, l.startSec, 1e-9)
+        assertEquals(2.0, CifraLayout.barPos(sync.bars, 4.0), 1e-9)
     }
 
     @Test

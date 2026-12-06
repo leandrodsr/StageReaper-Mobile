@@ -694,6 +694,23 @@ object StudioTranscriber {
                     "prato ${hits.count { it.key == 49 }})")
                 continue
             }
+            // v6.5: Teclado pelo Transkun V2 (piano), quando escolhido na pista e baixado
+            if (t.part == Part.KEYS && req.engines[Part.KEYS] == TxEngine.TRANSKUN && TxEngine.TRANSKUN.available(context)) {
+                val t0 = SystemClock.elapsedRealtime()
+                val tk = runCatching {
+                    StudioTranskun.transcribe(context, req.accel, t.path) { f -> progress(0.9f, "Piano (Transkun V2): ${(100 * f).roundToInt()}%") }
+                }.onFailure { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    report.add("Transkun indisponível (${e.message ?: e.javaClass.simpleName}) — Basic Pitch no Teclado.")
+                }.getOrNull()
+                if (tk != null) {
+                    val notes = tk.map { TxNote(it.start - t.shiftSec, it.end - t.shiftSec, it.pitch, 80) }
+                    parts.add(Part.KEYS to notes)
+                    report.add(String.format(Locale.US, "Teclado (Transkun V2): %d notas em %.0f s.", notes.size,
+                        (SystemClock.elapsedRealtime() - t0) / 1000.0))
+                    continue
+                }
+            }
             val pitched = voiceNotes[t]
             if (pitched != null) {
                 val notes = ArrayList<TxNote>(pitched.size / 4)
