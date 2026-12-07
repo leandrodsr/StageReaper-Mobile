@@ -158,7 +158,14 @@ object StudioMidiImport {
      * tercinas de colcheia ou sextinas (semicolcheia suingada 0, ⅓, ½, ⅚). Sem isso, tudo vai para semicolcheias.
      * Internamente a linha do tempo usa 12 unidades por semínima (semicolcheia = 3, tercina = 4, sextina = 2).
      */
-    fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0, tuplets: Boolean = false): Score {
+    /**
+     * v6.7: legato de uma faixa. [slots] = semicolcheias de pausa absorvidas pela nota anterior; [keepTupletRests] = nos
+     * tempos em tercina/sextina nenhuma pausa é absorvida (a pausa de 1/6 de tempo do shuffle continua escrita).
+     */
+    class LegatoRule(val slots: Int, val keepTupletRests: Boolean = false)
+
+    fun toScore(parsed: Parsed, title: String, artist: String, legatoSlots: Int = 0, tuplets: Boolean = false,
+                legatoByTrack: Map<Int, LegatoRule> = emptyMap()): Score {
         require(parsed.notes.isNotEmpty()) { "O MIDI não tem notas" }
         val div = parsed.division.toDouble()
         // A bateria dita a subdivisão: ataques de notas com altura (Basic Pitch) oscilam demais e inventavam
@@ -260,7 +267,13 @@ object StudioMidiImport {
                 val maxEnd = byOnset.getValue(onsets[i]).maxOf { q(it.end) }
                 val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
                 var e = maxOf(s + stepOf(s / UNITS_PER_QUARTER), minOf(maxEnd, nextOnset, endSlot))
-                val fill = (if (kind == Kind.DRUMS && legatoSlots > 0) 4 else legatoSlots) * 3
+                val rule = legatoByTrack[trackIdx]
+                val fill = when {
+                    kind == Kind.DRUMS -> (if (legatoSlots > 0) 4 else 0) * 3
+                    rule == null -> legatoSlots * 3
+                    rule.keepTupletRests && stepOf(s / UNITS_PER_QUARTER) != 3 -> 0
+                    else -> rule.slots * 3
+                }
                 if (fill > 0 && nextOnset - e in 1..fill) e = minOf(nextOnset, endSlot)
                 segments.add(Segment(s, e, chords[i], fingerings?.get(i)))
                 cursor = e
