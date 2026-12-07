@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.6 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.7 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -463,6 +463,43 @@ O MuScriptor e o ADTOF dão a mesma saída nas três versões nestas músicas (a
 | MuScriptor large no S25 | o aparelho informa ~10,9 GB e o large pede 12 GB; continua só por escolha manual (sem medição nova) | sem mudança |
 
 **Atenção ao usar:** a partitura transcrita passa a seguir a grade gravada na transcrição. Se o `.beatmap` do VS for corrigido depois (Tempo 1, BPM), transcreva de novo — ou use o deslocamento de compasso/ajuste fino do Estúdio.
+
+- [x] **v6.7 — Notas e figuras rítmicas da partitura (06/12/2026):**
+
+#### 1. Auditoria v6.1 → v6.6 (só notas e figuras)
+- A release `V6.1` (APK de 04/12) ainda não tinha o Estúdio; o código "v6.1" (`d34a609`, Basic Pitch por stem, legato 2) nunca virou APK. Legato: 2 (v6.1) → 4 (v6.2–v6.5) → 1 (v6.6).
+- Figura certa (altura + ataque + duração exatos, contra o tempo do próprio `.mid`): Kiss guitarra 0,230 (v6.1) · 0,795 (v6.2/6.3/6.5) · **0,268 (v6.4, guitarra no stem)** · 0,831 (v6.6); Kiss baixo 0,117 · 0,841 · 0,841 · 0,862; Spring baixo 0,119 · 0,129 · 0,129 · 0,163. Nas notas casadas o ataque escrito é exato em 99–100% em todas as versões.
+- O decodificador Kotlin no caminho real do app (VS → 22,05 kHz → 16 kHz, mel C++, cache KV folgado), música inteira, contra a referência Python: Kiss guitarra 0,841 × 0,852, baixo 0,887 × 0,891, bateria 0,910 × 0,908; Spring baixo 0,812 × 0,818, bateria 0,728 × 0,734 — diferença ≤ 1,1 ponto, não é a causa.
+
+#### 2. Viabilidade e decisão
+| Falha | Opções medidas | Decisão |
+|---|---|---|
+| **F1** — bends/vibrato do PESTO | Atual: Kiss 5 bends, **5 falsos** (gabarito sem pitch bend; as 5 notas estão certas e tocavam até 1½ tom acima). Dobra por módulo 1.200 cents + rejeição do 3º e 5º harmônicos: **ainda 1 falso** no Kiss. No caminho do app (notas do MuScriptor no VS) a cena sintética com gabarito dá **0 de 3 bends e 0 de 7 vibratos** nas duas versões; violão, A Vila, guitarra do anexo, Spring: 0 bends em ambas | **Desligado**: guitarra 100% limpa. `StudioGuitarExpression.kt`, a passada do PESTO no stem de guitarra e `applyExpression` saem do app (menos uma passada de rede no Estúdio HD) |
+| **F2** — fase do compasso | `BarPhase` (Kotlin): bumbo/caixa do ADTOF por posição no compasso. Só desloca em 4/4 ou 2/4 com caixa ≥ 3× mais em 1/3 que em 2/4 (≥ 16 golpes, nos dois tempos), bumbo ≥ 1,5× mais em 2/4 e desempate com folga (bumbo + 2 × prato). Kiss inteiro → **+1** (caixa 115/109 nos tempos 1/3; prato 38 no novo tempo 1); recorte do Kiss → +1; Spring, recorte do Spring, A Vila (caixa só no 3 = meio-tempo), cenas sintéticas → **0**; Spring com o Tempo 1 errado de propósito (±1) → volta ao certo; 3/4 e 6/8 → nunca mexe; sintético com o Tempo 1 errado e bumbo igual no 1 e no 3 → 0 (sem desempate não arrisca) | **Entrou**. Muda só a grade da transcrição (`grid.json`); o `.beatmap` do Palco fica como está |
+| **F3** — legato da guitarra/baixo | v6.6 (1 semicolcheia sempre) × sem legato só nos tempos de tercina/sextina × legato = 1 passo da tercina | **Sem legato nos tempos de tercina** (os outros dois não ganham nada) |
+| **F4** — legato da voz/melodia | 1 (v6.6): 41 pausas escritas, **25 falsas**, duração ±1/16 0,922 · 2: 20 pausas, **5 falsas** (6 na bancada Python), 0,804 · 4: 14 pausas, 1 falsa, 0,725 | **2 (1 colcheia)** — veja a troca abaixo |
+| Legato 0 em todas as pistas | Kiss baixo: pausas falsas 3 → 19 | Descartado |
+
+#### 3. Antes (v6.6) × depois (v6.7), arquivo escrito × gabaritos
+| Música / pista | Medida | v6.6 | v6.7 | |
+|---|---|---|---|---|
+| Kiss — guitarra | notas no tempo certo do compasso | 0% (todas um tempo deslocadas) | **100%** | ganho |
+| | notas ligadas atravessando a barra | 29 | **0** | ganho |
+| | bends falsos (Estúdio HD) | 5 | **0** | ganho |
+| | figura certa · duração exata · notas | 0,831 · 0,911 · 1.718 | 0,831 · 0,911 · 1.718 | igual |
+| Kiss — baixo | tempo certo do compasso · ligaduras na barra | 0% · 10 | **100% · 0** | ganho |
+| | figura certa · pausas do gabarito mantidas · pausas falsas | 0,862 · 0,837 · 3 | igual | igual |
+| Spring — baixo | figura certa | 0,163 | **0,208** | ganho |
+| | duração exata · ±1/16 | 0,224 · 0,863 | **0,285 · 0,866** | ganho |
+| | pausas falsas · compasso | 5 · 100% | 5 · 100% | igual |
+| Spring — melodia (PESTO) | pausas escritas · falsas | 41 · 25 | **20 · 5** | ganho |
+| | duração ±1/16 · exata · figura certa | 0,922 · 0,392 · 0,073 | 0,804 · 0,275 · 0,051 | **perda (troca)** |
+| The Last of Us — violão | notas · pausas · ligaduras · bends | 183 · 0 · 0 · 0 | igual | sem mudança (sem bateria, sem tercinas) |
+| Fairy Tail — piano | Teclado | — | igual por construção (regra de legato do Teclado = v6.6, sem bateria, sem guitarra) | sem mudança |
+
+**A troca da melodia:** o PESTO corta a nota quando a confiança cai; com legato de 1 semicolcheia, 25 das 41 pausas escritas na melodia do Spring não existem no gabarito (leitura picotada). Com 1 colcheia ficam 5, e a duração ±1/16 volta a 0,804 — ainda acima da v6.5 (0,725), que é o que daria o legato 4 pedido (1 falsa, mas 0,725 e figura certa 0,036). Ficou a 1 colcheia por equilibrar as duas medidas; a voz do Kiss não tem gabarito útil (8 notas). O `.gp5` do Kiss não chegou nesta conversa (só o do Spring, com as mesmas partes do `.mid`).
+
+Teste no CI: `TranscriptionChainTest` (cadeia real Kotlin → eventos do synth) trava F1 (nenhum bend/vibrato na partitura), F2 (deslocamento +1 no Kiss, 0 no Spring, volta do Spring errado de propósito, 3/4, 6/8, meio-tempo e empate não mexem; 1ª nota da guitarra do Kiss abre compasso; ≤ 3 ligaduras na barra), F3 (duração exata do baixo do Spring ≥ 0,27) e F4 (≤ 24 pausas na melodia, ≤ 8 falsas). Scripts: `tools/transcribe-lab/v67/`.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.

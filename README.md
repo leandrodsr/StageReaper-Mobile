@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v6.6**).
+  .1, .2, .3… (atual: **v6.7**).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -38,7 +38,7 @@ Trava de oitava do BPM da grade neural (±15% do `.beatmap` v5), velocity real d
 motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `CRONOGRAMA_V7_ESTUDIO.md`.
 
 ## Calibragem v6.4 (solos, voz, cifra)
-- **Bends/vibrato** pelo PESTO como efeitos nativos na TAB (camada auxiliar sobre as notas já cravadas).
+- *(Bends/vibrato pelo PESTO foram desligados na v6.7: na guitarra distorcida marcavam bends falsos em notas certas.)*
 - *(A 2ª passada da guitarra no stem e a voz no PESTO do Estúdio HD foram revertidas na v6.5 — ver abaixo.)*
 - **Cifra estilo Cifra Club:** acordes sobre a letra do Setlist, acorde atual destacado e rolagem pelo playhead;
   harmonia estabilizada por meio-compasso e pelo baixo transcrito.
@@ -63,3 +63,12 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Durações:** pausa absorvida só até 1 semicolcheia (melodia com duração certa 0,725 → 0,922).
 - **Teste da cadeia inteira no CI** (`TranscriptionChainTest`) contra os gabaritos `.mid`. Tabela v6.2 × v6.3 × v6.5 ×
   v6.6 e descartes em `CRONOGRAMA_V7_ESTUDIO.md`.
+
+## v6.7 — notas e figuras rítmicas
+- **Compasso no lugar:** o Tempo 1 é conferido pela bateria transcrita (bumbo 1/3, caixa 2/4) antes de quantizar.
+  No Kiss o Tempo 1 do `.beatmap` caía no tempo 4: as notas iam todas para o tempo errado do compasso (29 ligaduras
+  na barra só na guitarra). Agora 100% no tempo certo; Spring, A Vila e 3/4/6/8 não mudam.
+- **Guitarra limpa:** sem bends/vibrato automáticos (no Kiss os 5 marcados eram falsos e tocavam até 1½ tom acima).
+- **Figuras por pista:** guitarra/baixo não engolem a pausa curta nos tempos em tercina/sextina (baixo do Spring:
+  figura certa 0,163 → 0,208); voz/melodia absorve até 1 colcheia (pausas falsas 25 → 5, com duração ±1/16
+  0,922 → 0,804 — troca explicada no Cronograma).

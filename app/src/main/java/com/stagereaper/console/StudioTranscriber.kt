@@ -18,7 +18,6 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
-import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -102,7 +101,7 @@ object StudioTranscriber {
 
     /** Notas em segundos da linha do tempo do VS. */
     /** [bend]: semitons do bend (0 = nenhum); [vibrato]: vibrato marcado (v6.4, guitarra pelo PESTO). */
-    class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int, val bend: Int = 0, val vibrato: Boolean = false)
+    class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int)
 
     // ------------------------------------------------------------------------------------------------
     // Basic Pitch
@@ -577,30 +576,9 @@ object StudioTranscriber {
                 }
             }
         }
-        // v6.4: bends e vibrato pelo PESTO no stem de guitarra (só notas monofônicas ≥ 150 ms)
-        val gStemExpr = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated && it.shiftSec == 0.0 }
-        val gMu = muNotes[Part.GUITAR]
-        if (gStemExpr != null && gMu != null && gMu.isNotEmpty() && DevicePerformanceProfile.active == PerfTier.ESTUDIO_HD &&
-            StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
-            runCatching {
-                val f0 = StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, req.accel).use { s ->
-                    StudioPitchNet.f0(s.session, gStemExpr.path) { f -> progress(0.9f, "Bends/vibrato (PESTO): ${(100 * f).roundToInt()}%") }
-                }
-                if (f0 != null) {
-                    var bends = 0
-                    var vibs = 0
-                    muNotes[Part.GUITAR] = gMu.map { n ->
-                        val mono = n.end - n.start >= 0.15 && gMu.none { o -> o !== n && o.start < n.end - 0.03 && o.end > n.start + 0.03 }
-                        when (val m = if (mono) GuitarExpression.detect(f0.first, f0.second, n.start, n.end, n.key) else null) {
-                            is GuitarExpression.Mark.Bend -> { bends++; TxNote(n.start, n.end, n.key, n.velocity, bend = m.semitones) }
-                            is GuitarExpression.Mark.Vibrato -> { vibs++; TxNote(n.start, n.end, n.key, n.velocity, vibrato = true) }
-                            null -> n
-                        }
-                    }.toMutableList()
-                    report.add("Guitarra: $bends bend(s) e $vibs vibrato(s) marcados pelo PESTO.")
-                }
-            }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }
-        }
+        // v6.7 (F1): sem bends/vibrato automáticos. Na guitarra distorcida o PESTO salta para os harmônicos da nota
+        // (+700/+1.900 cents): no Kiss os 5 bends marcados caíam em notas certas e as tocavam até 1½ tom acima; com a
+        // dobra corrigida ainda sobrava 1 falso, e na mistura sintética com gabarito acertava 0 de 3 bends e 0 de 7 vibratos.
         // Voz pelo MuScriptor só quando ele ouviu voz; música instrumental volta para o PESTO/Basic Pitch (melodia)
         val muHeardVoice = muNotes[Part.VOCALS]?.isNotEmpty() == true && muVoiceFound
         // v6.3: pista do MuScriptor que voltou vazia (ex.: sintetizador rotulado como guitarra, teclado sem notas) cai
@@ -745,6 +723,15 @@ object StudioTranscriber {
             report.add("${t.part.label}: ${notes.size} notas")
         }
 
+        // v6.7 (F2): Tempo 1 conferido pela bateria antes de quantizar (o .beatmap do Palco não é alterado)
+        val (phased, phaseShift) = BarPhase.align(grid, parts.firstOrNull { it.first == Part.DRUMS }?.second.orEmpty())
+        if (phaseShift != 0) {
+            grid = phased
+            gridJson = phased.json
+            report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
+                "(caixa nos tempos 1 e 3 da grade do .beatmap).")
+        }
+
         var chordBeats: List<String?>? = null
         var cifraSync: CifraSync? = null
         if (Part.CHORDS in req.parts && chordPaths.isNotEmpty()) {
@@ -849,6 +836,23 @@ class TxGrid(
 ) {
     val sixteenthSec: Double get() = 15.0 / bpm.coerceIn(30.0, 300.0)
 
+    /**
+     * v6.7 (F2): a mesma grade com o Tempo 1 [shift] batidas adiante (negativo = atrás). Reescreve só o
+     * `downbeatSample` do JSON e relê pelo mesmo leitor do cursor — notas, sync points e synth continuam na mesma grade.
+     */
+    fun shiftedDownbeat(shift: Int): TxGrid? {
+        val src = json ?: return null
+        val zero = quarterPos.indexOfFirst { kotlin.math.abs(it) < 1e-6 }
+        val k = zero + shift
+        if (zero < 0 || k !in frames.indices) return null
+        val obj = runCatching { org.json.JSONObject(src) }.getOrNull() ?: return null
+        obj.put("downbeatSample", Math.round(frames[k]))
+        val moved = obj.toString()
+        val g = ScoreSync.BeatGrid.fromBeatMapJson(moved) ?: return null
+        if (g.frames.size != frames.size || kotlin.math.abs(g.quarterPos[k]) > 1e-6) return null
+        return TxGrid(g.frames, g.quarterPos, g.barQuarters, bpm, num, den, fallback, moved)
+    }
+
     /** Posição em semínimas de um instante (s) da linha do tempo do VS (interpola; extrapola nas pontas). */
     fun quarterAt(sec: Double): Double {
         val f = sec * 48000.0
@@ -930,11 +934,98 @@ class TxGrid(
     }
 }
 
+/**
+ * v6.7 (F2) — Fase do compasso pelos golpes da bateria transcrita (ADTOF).
+ *
+ * Num rock/pop em 4/4 o bumbo cai nos tempos 1 e 3 e a caixa no 2 e no 4. Quando o Tempo 1 do `.beatmap` está uma
+ * batida fora, a caixa aparece nos tempos 1 e 3 da grade. Só desloca com evidência clara: caixa ≥ 3× mais em 1/3 do
+ * que em 2/4 (≥ 16 golpes), nos DOIS tempos (caixa só no 3 = meio-tempo), bumbo ≥ 1,5× mais em 2/4, e o novo tempo 1
+ * decidido com folga (bumbo + 2 × prato de ataque) entre as duas batidas candidatas. Fora de 4/4 e 2/4: nada muda.
+ * Bancada (gabaritos .mid): Kiss → +1 (o Tempo 1 do .beatmap caía no tempo 4); Spring, A Vila, cenas sintéticas → 0;
+ * Spring com o Tempo 1 errado de propósito → volta ao certo.
+ */
+object BarPhase {
+    const val MIN_SNARES = 16
+    const val SNARE_RATIO = 3.0
+    const val KICK_RATIO = 1.5
+    private const val TOL_SEC = 0.06
+
+    class Counts(val kick: DoubleArray, val snare: DoubleArray, val crash: DoubleArray)
+
+    /** Golpes por posição no compasso (0 = Tempo 1 atual), casando cada golpe com a batida mais próxima (± 60 ms). */
+    fun counts(grid: TxGrid, hits: List<StudioTranscriber.TxNote>, beatsPerBar: Int): Counts? {
+        val zero = grid.quarterPos.indexOfFirst { kotlin.math.abs(it) < 1e-6 }
+        val f = grid.frames
+        if (zero < 0 || f.size < 2 || beatsPerBar < 2) return null
+        val kick = DoubleArray(beatsPerBar)
+        val snare = DoubleArray(beatsPerBar)
+        val crash = DoubleArray(beatsPerBar)
+        for (h in hits) {
+            val x = h.start * 48000.0
+            var i = java.util.Arrays.binarySearch(f, x).let { if (it >= 0) it else (-it - 1) }
+            if (i >= f.size || (i > 0 && x - f[i - 1] < f[i] - x)) i -= 1
+            if (kotlin.math.abs(f[i] - x) > TOL_SEC * 48000.0) continue
+            val p = Math.floorMod(i - zero, beatsPerBar)
+            when (h.key) {
+                35, 36 -> kick[p] += 1.0
+                37, 38, 40 -> snare[p] += 1.0
+                49, 52, 55, 57 -> crash[p] += 1.0
+            }
+        }
+        return Counts(kick, snare, crash)
+    }
+
+    /** Batidas para mover o Tempo 1 (0 = manter). */
+    fun shift(c: Counts): Int {
+        val k = c.kick
+        val s = c.snare
+        if (k.size == 2) {
+            return if (s[0] >= MIN_SNARES && s[0] >= SNARE_RATIO * s[1] && k[1] >= KICK_RATIO * k[0] && k[1] > 0) 1 else 0
+        }
+        if (k.size != 4) return 0
+        val onOdd = s[0] + s[2]
+        val onEven = s[1] + s[3]
+        if (onOdd < MIN_SNARES || onOdd < SNARE_RATIO * onEven) return 0
+        if (minOf(s[0], s[2]) < 0.25 * onOdd) return 0
+        if (k[1] + k[3] < KICK_RATIO * (k[0] + k[2]) || k[1] + k[3] <= 0.0) return 0
+        val s1 = k[1] + 2 * c.crash[1]
+        val s3 = k[3] + 2 * c.crash[3]
+        if (kotlin.math.abs(s1 - s3) < maxOf(4.0, 0.15 * (s1 + s3))) return 0
+        return if (s1 > s3) 1 else -1
+    }
+
+    /** Só 4/4 e 2/4 (batida = semínima). */
+    fun beatsPerBar(grid: TxGrid): Int = if (grid.den == 4 && (grid.num == 4 || grid.num == 2)) grid.num else 0
+
+    /** Grade com o Tempo 1 conferido pela bateria + batidas movidas (0 = a mesma grade). */
+    fun align(grid: TxGrid, drums: List<StudioTranscriber.TxNote>): Pair<TxGrid, Int> {
+        val bpb = beatsPerBar(grid)
+        if (drums.isEmpty() || bpb == 0) return grid to 0
+        val shift = counts(grid, drums, bpb)?.let { shift(it) } ?: 0
+        if (shift == 0) return grid to 0
+        val moved = grid.shiftedDownbeat(shift) ?: return grid to 0
+        return moved to shift
+    }
+}
+
 /** Notas/golpes em segundos → MIDI interno quantizado na grade → partitura alphaTab (mesmo caminho do `.mid`). */
 object TxScoreBuilder {
     private const val TPQ = 960
     /** v6.6: legato das pistas com altura, em semicolcheias (bateria: 1 tempo, fixo no toScore). */
     const val LEGATO_SLOTS = 1
+    /**
+     * v6.7 (F4): voz/melodia absorve até 1 colcheia de pausa — o PESTO corta a nota quando a confiança cai, e com 1
+     * semicolcheia 25 das 41 pausas escritas na melodia do Spring não existiam (com 2: 6; com 4: 1, mas a duração certa
+     * caía de 0,922 para 0,725 — 2 fica com 0,804).
+     */
+    const val VOICE_LEGATO_SLOTS = 2
+
+    /** v6.7 (F3): legato por pista — guitarra/baixo não absorvem pausas nos tempos em tercina/sextina. */
+    fun legatoFor(part: StudioTranscriber.Part): StudioMidiImport.LegatoRule = when (part) {
+        StudioTranscriber.Part.VOCALS -> StudioMidiImport.LegatoRule(VOICE_LEGATO_SLOTS)
+        StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS -> StudioMidiImport.LegatoRule(LEGATO_SLOTS, keepTupletRests = true)
+        else -> StudioMidiImport.LegatoRule(LEGATO_SLOTS)
+    }
 
     class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
 
@@ -960,8 +1051,10 @@ object TxScoreBuilder {
         val names = HashMap<Int, String>()
         val programs = HashMap<Pair<Int, Int>, Int>()
         var channel = 0
+        val legato = HashMap<Int, StudioMidiImport.LegatoRule>()
         parts.forEachIndexed { trackIdx, (part, list) ->
             if (list.isEmpty()) return@forEachIndexed
+            legato[trackIdx] = legatoFor(part)
             val ch = if (part == StudioTranscriber.Part.DRUMS) 9 else { if (channel == 9) channel++; channel++.coerceAtMost(15) }
             names[trackIdx] = part.label
             programs[trackIdx to ch] = part.program
@@ -992,60 +1085,13 @@ object TxScoreBuilder {
         // v6.6 (E3): pausa de até 1 semicolcheia é absorvida (antes até 1 semínima: a voz dobrava de duração e as
         // pausas sumiam). Contra os .mid: duração certa (±1/16) voz 0,725 → 0,922, baixo Spring 0,811 → 0,863,
         // Kiss baixo 0,930 → 0,952 e guitarra 0,921 → 0,932. A bateria segue absorvendo até 1 tempo (toScore).
-        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = LEGATO_SLOTS, tuplets = true)
-        applyExpression(score, grid, q0, parts)
+        val score = StudioMidiImport.toScore(parsed, title, artist, legatoSlots = LEGATO_SLOTS, tuplets = true, legatoByTrack = legato)
         var cifra: List<String>? = null
         if (chordBeats != null) {
             applyChords(score, grid, q0, chordBeats)
             cifra = cifraLines(grid, q0, score.masterBars.length.toInt(), chordBeats)
         }
         return Built(score, firstBar, score.masterBars.length.toInt(), cifra)
-    }
-
-    /**
-     * v6.4: bends (½, 1, 1½ tom) e vibrato marcados pelo PESTO viram efeitos nativos do alphaTab (partitura + TAB).
-     * Valor do bend em quartos de tom (1 semitom = 2); a nota casa por altura e início (± 1 semicolcheia).
-     */
-    private fun applyExpression(score: Score, grid: TxGrid, q0: Double,
-                                parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>) {
-        for ((part, list) in parts) {
-            val marks = list.filter { it.bend > 0 || it.vibrato }
-            if (marks.isEmpty()) continue
-            val tracks = score.tracks
-            val tIdx = (0 until tracks.length.toInt()).firstOrNull { tracks[it].name == part.label } ?: continue
-            val st = tracks[tIdx].staves
-            if (st.length <= 0.0) continue
-            val staff = st[0]
-            val byPitch = HashMap<Int, MutableList<Pair<Double, alphaTab.model.Note>>>()
-            for (b in 0 until staff.bars.length.toInt()) {
-                val bar = staff.bars[b]
-                val barStart = score.masterBars[b].start
-                for (v in 0 until bar.voices.length.toInt()) {
-                    val voice = bar.voices[v]
-                    for (bi in 0 until voice.beats.length.toInt()) {
-                        val beat = voice.beats[bi]
-                        for (ni in 0 until beat.notes.length.toInt()) {
-                            val note = beat.notes[ni]
-                            byPitch.getOrPut(note.realValue.toInt()) { ArrayList() }.add((barStart + beat.playbackStart) to note)
-                        }
-                    }
-                }
-            }
-            for (m in marks) {
-                val t = (grid.quarterAt(m.start) - q0) * TPQ
-                val cand = byPitch[m.key]?.minByOrNull { abs(it.first - t) } ?: continue
-                if (abs(cand.first - t) > TPQ / 4.0) continue
-                val note = cand.second
-                if (m.vibrato) note.vibrato = alphaTab.model.VibratoType.Slight
-                if (m.bend > 0) {
-                    val q = m.bend * 2.0
-                    note.bendType = alphaTab.model.BendType.Bend
-                    note.addBendPoint(alphaTab.model.BendPoint(0.0, 0.0))
-                    note.addBendPoint(alphaTab.model.BendPoint(15.0, q))
-                    note.addBendPoint(alphaTab.model.BendPoint(60.0, q))
-                }
-            }
-        }
     }
 
     /** Nome do acorde na primeira batida de cada troca, na faixa de guitarra (ou na primeira faixa com altura). */
