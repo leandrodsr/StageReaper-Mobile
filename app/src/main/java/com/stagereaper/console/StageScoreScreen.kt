@@ -493,8 +493,6 @@ fun StudioTab(
             accel = choice.accel,
             reuseSeparatedStems = choice.reuseStems,
             neuralGrid = choice.neuralGrid,
-            neuralDrums = choice.neuralDrums,
-            neuralVoice = choice.neuralVoice,
             engines = choice.engines,
             muVariant = choice.muVariant
         )

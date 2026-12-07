@@ -78,8 +78,7 @@ class StudioTranscribeChoice(
     val accel: StudioAccel,
     val reuseStems: Boolean,
     val neuralGrid: Boolean = true,
-    val neuralDrums: Boolean = true,
-    val neuralVoice: Boolean = true,
+    /** v7.1: única fonte de verdade dos motores (os antigos interruptores neuralDrums/neuralVoice eram controles mortos). */
     val engines: Map<StudioTranscriber.Part, TxEngine> = emptyMap(),
     val muVariant: StudioMuScriptorStore.Variant? = null
 )
@@ -118,8 +117,6 @@ internal fun StudioTranscribeDialog(
     var accel by remember { mutableStateOf(StudioAccel.AUTO) }
     var reuse by remember { mutableStateOf(true) }
     var neuralGrid by remember { mutableStateOf(true) }
-    var neuralDrums by remember { mutableStateOf(true) }
-    var neuralVoice by remember { mutableStateOf(true) }
     var perfStamp by remember { mutableStateOf(0) }
     // v6.2: motor por pista (pré-seleção do perfil, trocável) e variante do MuScriptor
     val engines = remember { mutableStateMapOf<StudioTranscriber.Part, TxEngine>() }
@@ -131,6 +128,10 @@ internal fun StudioTranscribeDialog(
         muChoice = StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
     }
     LaunchedEffect(Unit) { applyPreset() }
+    /** v7.1: apagar um pacote em uso devolve a pista ao pré-ajuste (que já cai para o motor disponível). */
+    fun resetIfGone() {
+        for ((p, e) in engines.toMap()) if (!e.available(context)) engines[p] = StudioEngines.preset(context, p, DevicePerformanceProfile.active)
+    }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -185,7 +186,7 @@ internal fun StudioTranscribeDialog(
                     val subtitle = when (s) {
                         StudioTranscriber.Source.MIX -> if (hasVs) "Sem download · Centro/Lados + Basic Pitch. Rascunho rápido e editável." else "Vincule um VS a esta música no Setlist."
                         StudioTranscriber.Source.STEMS -> "WAV/MP3 já separados por instrumento (ex.: stems do Suno). Melhor precisão, 0 MB."
-                        else -> pack!!.description + " · " + pack.sizeLabel + if (installed) " · baixado ✓" else ""
+                        else -> pack!!.description + " · " + pack.sizeLabel + if (installed) " · instalado" else ""
                     }
                     SourceRow(
                         label = s.label, subtitle = subtitle, selected = source == s,
@@ -304,11 +305,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.ADTOF,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF),
                         progress = downloadProgress[StudioModelStore.Pack.ADTOF],
-                        enabled = neuralDrums,
-                        onLabel = "Rede neural ADTOF ✓",
-                        offLabel = "Detector por energia",
-                        onToggle = { neuralDrums = !neuralDrums },
-                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.ADTOF); packVersion++ },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.ADTOF); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.ADTOF) }
                     )
                 }
@@ -318,11 +315,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.PESTO,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO),
                         progress = downloadProgress[StudioModelStore.Pack.PESTO],
-                        enabled = neuralVoice,
-                        onLabel = "Rede neural PESTO ✓",
-                        offLabel = "Basic Pitch",
-                        onToggle = { neuralVoice = !neuralVoice },
-                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++ },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.PESTO) }
                     )
                 }
@@ -333,18 +326,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.TRANSKUN,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.TRANSKUN),
                         progress = downloadProgress[StudioModelStore.Pack.TRANSKUN],
-                        enabled = engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN,
-                        onLabel = "Transkun (piano) ✓",
-                        offLabel = "Motor do pré-ajuste",
-                        onToggle = {
-                            val k = StudioTranscriber.Part.KEYS
-                            engines[k] = if (engines[k] == TxEngine.TRANSKUN) StudioEngines.preset(context, k, DevicePerformanceProfile.active) else TxEngine.TRANSKUN
-                        },
-                        onDelete = {
-                            StudioModelStore.delete(context, StudioModelStore.Pack.TRANSKUN); packVersion++
-                            if (engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN)
-                                engines[StudioTranscriber.Part.KEYS] = StudioEngines.preset(context, StudioTranscriber.Part.KEYS, DevicePerformanceProfile.active)
-                        },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.TRANSKUN); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.TRANSKUN) }
                     )
                 }
@@ -411,7 +393,10 @@ internal fun StudioTranscribeDialog(
 
                 // ---------- v6.2: motor por pista ----------
                 SectionTitle("Motor por pista")
-                StudioTranscriber.Part.entries.filter { parts[it] == true && StudioEngines.options(it).size > 1 }.forEach { p ->
+                Text("Só roda o motor marcado com ✓ em cada pista ligada. Reserva (fallback) só se ele devolver 0 notas, e aparece em âmbar no relatório.",
+                    color = TextSecondary, fontSize = 11.sp)
+                // v7.1: toda pista ligada aparece (antes, pistas de 1 motor — Cifra, Outros — sumiam e rodavam escondidas)
+                StudioTranscriber.Part.entries.filter { parts[it] == true }.forEach { p ->
                     Text(p.label, color = TextPrimary, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         StudioEngines.options(p).forEach { e ->
@@ -429,13 +414,13 @@ internal fun StudioTranscribeDialog(
                     pack = StudioModelStore.Pack.BEAT_THIS,
                     installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS),
                     progress = downloadProgress[StudioModelStore.Pack.BEAT_THIS],
-                    enabled = neuralGrid,
-                    onLabel = "Recalibrar com IA: automático ✓",
-                    offLabel = "Usar só o .beatmap",
-                    onToggle = { neuralGrid = !neuralGrid },
                     onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.BEAT_THIS); packVersion++ },
                     onDownload = { download(StudioModelStore.Pack.BEAT_THIS) }
                 )
+                if (packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip("Recalibrar com IA: automático" + if (neuralGrid) " ✓" else "", active = neuralGrid, color = AccentCyan) { neuralGrid = true }
+                    Chip("Usar só o .beatmap" + if (!neuralGrid) " ✓" else "", active = !neuralGrid, color = AccentCyan) { neuralGrid = false }
+                }
 
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -468,9 +453,7 @@ internal fun StudioTranscribeDialog(
                         enabled = ready,
                         onClick = {
                             onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid,
-                    engines[StudioTranscriber.Part.DRUMS]?.let { it == TxEngine.ADTOF } ?: neuralDrums,
-                    engines[StudioTranscriber.Part.VOCALS]?.let { it == TxEngine.PESTO } ?: neuralVoice,
-                    engines.toMap(), muChoice))
+                                engines.toMap(), muChoice))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)
@@ -569,26 +552,26 @@ private fun Chip(label: String, active: Boolean, color: Color, enabled: Boolean 
     )
 }
 
-/** Pacote de modelo opcional (download único do Release, com verificação SHA-256) e o interruptor de uso. */
+/**
+ * Pacote de modelo opcional (download único do Release, com verificação SHA-256).
+ * v7.1: o cartão só mostra INSTALAÇÃO ("Instalado" + "Apagar"); a escolha do motor fica só no "Motor por pista"
+ * (antes o chip verde "Rede neural … ✓" parecia seleção ativa e não mudava nada).
+ */
 @Composable
 private fun OptionalModelPack(
     pack: StudioModelStore.Pack,
     installed: Boolean,
     progress: Float?,
-    enabled: Boolean,
-    onLabel: String,
-    offLabel: String,
-    onToggle: () -> Unit,
     onDelete: () -> Unit,
     onDownload: () -> Unit
 ) {
-    Text(pack.label + " · " + pack.sizeLabel + (if (installed) " · baixado ✓" else ""), color = TextPrimary,
-        fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Text(pack.label + " · " + pack.sizeLabel, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     Text(pack.description, color = TextSecondary, fontSize = 11.sp)
     if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (installed) {
-            Chip(if (enabled) onLabel else offLabel, active = enabled, color = AccentGreen, onClick = onToggle)
+            Text("Instalado", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.border(1.dp, TextSecondary.copy(alpha = 0.5f), stageShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
             Chip("Apagar", active = false, color = LedRed, onClick = onDelete)
         } else if (progress == null) {
             Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)

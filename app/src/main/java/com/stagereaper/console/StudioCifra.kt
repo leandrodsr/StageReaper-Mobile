@@ -264,3 +264,42 @@ object CifraLayout {
     /** Índice da linha que contém [t] (0 antes da primeira). */
     fun currentLine(lines: List<Line>, t: Double): Int = lines.indexOfLast { it.startSec <= t + 1e-6 }.coerceAtLeast(0)
 }
+
+/**
+ * v7.1 (Frente 1, D1) — Cifra pelas "Notas transcritas": monta o mesmo piano-roll [quadros × 88] que o Basic Pitch
+ * entrega ao decodificador de acordes (C++ `chordsPerBeat`), só que a partir das notas já transcritas (guitarra,
+ * baixo, teclado, outros). Zero modelo extra. Kotlin puro (testado em `NoteChordsTest`).
+ */
+object NoteChords {
+    const val KEYS = 88
+    private const val MIDI_OFFSET = 21
+    private const val HOP_SEC = 256.0 / 22050.0
+    private const val ANNOT_FRAMES = 172
+    /** Mesmo deslocamento de janela do Basic Pitch (`basicPitchFrameTime` em StudioTranscribe.cpp). */
+    private const val WINDOW_OFFSET = HOP_SEC * (ANNOT_FRAMES - (43844.0 / 256.0)) + 0.0018
+
+    val HARMONIC_PARTS = setOf(StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS, StudioTranscriber.Part.KEYS, StudioTranscriber.Part.OTHER)
+
+    fun frameTime(frame: Int): Double = frame * HOP_SEC - WINDOW_OFFSET * kotlin.math.floor(frame.toDouble() / ANNOT_FRAMES)
+
+    fun frames(roll: FloatArray): Int = roll.size / KEYS
+
+    /** Notas (início s, fim s, MIDI) → piano-roll 0/1. Notas fora de 21–108 ou com duração ≤ 0 são ignoradas. */
+    fun pianoRoll(notes: List<Triple<Double, Double, Int>>, maxSec: Double = 3600.0): FloatArray {
+        val valid = notes.filter { it.second > it.first && it.first >= -1.0 && it.third in MIDI_OFFSET until MIDI_OFFSET + KEYS && it.first.isFinite() && it.second.isFinite() }
+        if (valid.isEmpty()) return FloatArray(0)
+        val endSec = minOf(maxSec, valid.maxOf { it.second })
+        var n = 0
+        while (frameTime(n) <= endSec && n < 2_000_000) n++
+        val roll = FloatArray(n * KEYS)
+        val times = DoubleArray(n) { frameTime(it) }
+        for ((s, e, k) in valid) {
+            var f = java.util.Arrays.binarySearch(times, s).let { if (it < 0) -it - 1 else it }
+            while (f < n && times[f] < e) {
+                roll[f * KEYS + (k - MIDI_OFFSET)] = 1f
+                f++
+            }
+        }
+        return roll
+    }
+}
