@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.0 (app v7.0 — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
+Versão do manual: 7.1 (app v7.1 — dezembro/2026). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -46,21 +46,21 @@ O StageReaper Console é uma central de palco para o músico que toca com **VS**
 3. Toque em **TOCAR VS**. Com **Link Click: ON**, o click entra junto no Tempo 1.
 4. Para ouvir no fone, use um fone com fio ou um adaptador USB-C → P2. Bluetooth tem atraso alto e não é recomendado para tocar com click.
 
-### Interface USB plug-and-play (ex.: Joyo Momix)
+### Interface USB plug-and-play
 1. Ligue a interface na porta USB-C do celular (cabo OTG ou USB-C direto).
-2. O Android reconhece sozinho (*class compliant*): o cabeçalho troca `S25` por **USB** e aparece o aviso "Interface USB conectada".
+2. O Android reconhece sozinho (*class compliant*): o cabeçalho troca `INTERNO` por **USB** e aparece o aviso "Interface USB conectada" com o nome que a própria interface informa (ou o apelido que você deu em Perfil → **Meu Equipamento / Setup**).
 3. Toque em **IN** para ligar a entrada. O rótulo mostra `IN:<nome da interface>` e o medidor **SINAL** começa a se mexer.
-4. No Mixer, escolha o preset **Direto Momix** (sinal limpo, só o limiter de proteção).
-5. Toque no botão **USB/S25** do cabeçalho para ver o status do hardware e reescanear, se precisar.
+4. No Mixer, escolha o preset **Direto (Interface USB)** (sinal limpo, só o limiter de proteção).
+5. Toque no botão **USB/INTERNO** do cabeçalho para ver o status do hardware e reescanear, se precisar.
 
 > Dica: se a interface tiver chave de *loopback*, desligue-a ao gravar com VS + Click, para não gravar o retorno do próprio celular duas vezes.
 
-### Mesa digital (ex.: Behringer XR12)
-A XR12 não funciona como interface de áudio USB para o celular (a porta USB dela grava em pendrive). A ligação é por cabo:
+### Mesa de som (Saída Principal / Mesa L-R)
+Muitas mesas digitais não funcionam como interface de áudio USB para o celular (a porta USB grava em pendrive). Nesses casos a ligação é por cabo:
 1. Saída do celular (USB-C → P2) para um cabo **Y P2 estéreo → 2 × P10** (ou 2 × XLR com DI).
 2. Ponta **L** em um canal de linha da mesa; ponta **R** em outro canal.
 3. Na mesa, mande o canal do VS para o **Main/PA** e o canal do Click **somente para o auxiliar do in-ear** (nunca para o PA).
-4. Para gravar o som da mesa no app, ligue uma saída Aux/Bus da mesa a uma interface USB (ex.: Momix) conectada ao celular e ative **IN**.
+4. Para gravar o som da mesa no app, ligue uma saída Aux/Bus da mesa a uma interface USB conectada ao celular e ative **IN**.
 
 ### Roteamento clássico de palco / In-Ear
 | Lado do cabo | O que sai | Para onde vai |
@@ -82,7 +82,8 @@ O cabeçalho fica no topo de todas as abas, em retrato e em paisagem.
 
 ### Seleção de banda e Perfil
 - **Nome da banda:** toque para abrir **Minhas Bandas** — criar banda, trocar de banda, logo e playlist do Spotify da banda. Cada banda tem seu setlist, seus VS e suas configurações de click/mixer.
-- **Avatar / nome:** abre **Perfil & Backup Completo** (foto, nome, instrumento, notas de afinação, abertura animada, atualizações, backup e este manual).
+- **Avatar / nome:** abre **Perfil & Backup Completo** (foto, nome, instrumento, notas de afinação, **Meu Equipamento / Setup**, abertura animada, atualizações, backup e este manual).
+- **Meu Equipamento / Setup (v7.1):** cada integrante descreve o próprio kit — apelido do aparelho, apelido da interface USB (vazio = o nome que a interface informa), Saída Principal / Mesa L-R, monitoramento, função na banda e observações. Mostra também o que está conectado agora. Vai no backup .JSON e .ZIP.
 - **Monitor de Hardware (HUD):** chave em Perfil & Backup Completo. Ligado, mostra numa faixa fina logo abaixo da barra superior uma cápsula âmbar com a RAM real do app (nativa + JVM) contra a RAM do aparelho, a CPU usada pelo app e a temperatura da bateria, a cada 1,5 s; fica vermelha acima de 85% de uso. Toque na cápsula para alternar entre 1 linha e o detalhe; segure e arraste para soltá-la em qualquer ponto da tela; toque duplo devolve à faixa. Desligado, não gasta CPU.
 - **Ícone de paleta:** abre **Personalização Visual** (skins e estilo de canto).
 
@@ -93,11 +94,11 @@ O cabeçalho fica no topo de todas as abas, em retrato e em paisagem.
 | **SINAL** (medidor) | Nível da entrada em dB em tempo real. Verde = bom; âmbar = forte; vermelho = perto de clipar. Toque para abrir o status do hardware. |
 | **OUT** | Liga/desliga a saída. `OUT:ON` = tocando; `MUDO` = saída silenciada; `OUT:OFF` = stream fechado. |
 | **Tela** | `Tela:ON` mantém a tela sempre acesa (recomendado no palco). |
-| **USB / S25** | Mostra se há interface USB ligada. Toque para ver entrada, saída, rotas de VS/Click e reescanear. |
+| **USB / INTERNO** | Mostra se há interface USB ligada. Toque para ver entrada, saída, rotas de VS/Click e reescanear. |
 | **Sair** | Para o áudio, encerra o serviço em segundo plano e fecha o app. |
 
-### Barra inferior
-Seis abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar** e **Vídeo**. Em paisagem, as telas se dividem em 2 painéis lado a lado.
+### Barra de abas
+Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo** e **Estúdio**. Com o celular em pé, a barra fica embaixo; com o celular deitado e em tablets, ela vira uma **barra lateral** à esquerda (mais altura útil para palco, mixer e partitura). Em paisagem, as telas se dividem em 2 painéis lado a lado.
 
 ---
 
@@ -164,9 +165,9 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 ### Presets
 | Preset | Ganho | Grave / Médio / Agudo | HPF | Gate | Comp. | Limiter | Uso |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Direto Momix** | 0 dB | 0 / 0 / 0 dB | — | — | — | ✓ | Sinal limpo de interface ou mesa |
+| **Direto (Interface USB)** | 0 dB | 0 / 0 / 0 dB | — | — | — | ✓ | Sinal limpo de interface ou mesa |
 | **Show In-Ear** | 0 dB | −1,5 / +1,5 / +1,0 dB | ✓ | ✓ | ✓ | ✓ | Mix do in-ear ao vivo |
-| **Mic S25** | +3 dB | −3,0 / +1,0 / +2,0 dB | ✓ | ✓ | ✓ | ✓ | Microfone interno do celular |
+| **Mic do Aparelho** | +3 dB | −3,0 / +1,0 / +2,0 dB | ✓ | ✓ | ✓ | ✓ | Microfone interno do celular |
 | **Bateria Kit** | −2 dB | +2,5 / −2,0 / +3,0 dB | ✓ | ✓ | ✓ | ✓ | Kit de bateria acústica |
 
 ### Ganho & EQ
@@ -238,6 +239,13 @@ Afina peças da bateria pela **frequência fundamental**: escolha a peça (caixa
 ### Estéreo L/R ou Mono
 - **Estéreo (L/R):** mantém os lados separados (ex.: VS no L, Click no R, entrada nos dois). Ideal para mixar depois.
 - **Rascunho Mono:** arquivo menor, tudo somado num canal. Ideal para ideias rápidas.
+
+### Áudio Puro ou Áudio Mixado (v7.1)
+Chave **ÁUDIO DA INTERFACE NO ARQUIVO** (também no popover Áudio/Sync do Vídeo):
+- **Áudio Puro (padrão):** o sinal da interface entra no WAV/vídeo sem nenhum processamento (nem ganho, EQ, dinâmica ou limiter).
+- **Áudio Mixado:** a cadeia do Mixer (ganho, EQ de 3 bandas, HPF/gate/compressor) + **Reverb/Sala** (controles Reverb e Sala) + **Limiter de segurança −1 dB**, **só no arquivo**. O que você ouve no fone/interface não muda (o reverb nunca volta para o monitoramento, para não somar eco e atraso ao retorno direto da interface).
+
+A chave fica travada durante a gravação e entra no backup.
 
 ### Mistura de fontes
 Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de **Entrada**, **VS** e **Click**. Pelo menos uma precisa estar ativa. Com VS ou Click marcados, eles começam a tocar junto com o REC. O áudio da entrada é alinhado ao que soou no fone (compensação de latência ida-e-volta).
@@ -360,14 +368,24 @@ No Perfil (cartão de desempenho, com **Automático (Recomendado)** para o apare
 |---|---|---|
 | **MuScriptor small / medium / large** | guitarra, baixo, voz (e teclado opcional) | transformer que escreve notas direto; **medium = padrão recomendado do Estúdio HD** |
 | **ADTOF** | bateria | bumbo, caixa, tons, chimbal e pratos, com velocity pelo pico de cada golpe |
-| **PESTO** | voz | usado quando o MuScriptor não ouve voz |
-| **Basic Pitch** | teclado e reserva | embutido no app; é a última queda se o MuScriptor não couber |
+| **PESTO** | voz | principal (Voz = PESTO) ou reserva **depois** do MuScriptor, só se ele devolver 0 notas de voz |
+| **Basic Pitch** | teclado, cifra (opção) e reserva | embutido no app; só roda na pista em que está marcado ou como reserva declarada |
 | **Transkun V2** | piano (pista de Teclado) | opcional, pacote próprio |
 | **Beat This!** | grade | confere o `.beatmap`; o relatório diz qual grade foi usada |
 
+**Motor por pista (v7.1):** só roda o motor marcado com ✓ em cada pista ligada — nada roda escondido. A reserva (fallback) existe só onde faz sentido (Voz MuScriptor → PESTO → Basic Pitch; Teclado MuScriptor/Transkun → Basic Pitch; Bateria ADTOF → energia; MuScriptor que não coube → Basic Pitch) e só entra **depois** que o motor escolhido devolve 0 notas ou falha. Toda reserva usada aparece em âmbar no topo do relatório, e o bloco **Motores executados** lista exatamente o que rodou.
+
+**Cifra:** agora é uma linha do "Motor por pista": **Notas transcritas** (padrão — acordes tirados das notas de guitarra, baixo e teclado já transcritas, sem modelo extra; na bancada do Creatures of the Night acertou a raiz em 98% das batidas × 93–95% do Basic Pitch) ou **Basic Pitch** (piano-roll dos stems, opção manual).
+
+**Cartões dos pacotes:** mostram só a instalação (**Instalado** + **Apagar**, ou **Baixar**). O ✓ aparece apenas na escolha do motor, no "Motor por pista".
+
+**Recalibrar BPM / Tempo 1 com stems:** em **Grade rítmica**, quando os stems da IA desta música já estão guardados, **Recalibrar com stems** roda o analisador do Palco no stem de bateria (+ baixo), sem separar de novo, e mostra **Atual × Stems** (BPM, compasso, Tempo 1). Nada muda até você tocar **Aplicar ao .beatmap** — aí vira uma edição manual do mapa, conferida pelo motor (mapa de outra faixa é recusado).
+
+**Re-scan de solo:** com a fonte **IA Estúdio HD** e Guitarra = MuScriptor, digite os compassos de solo da partitura (ex.: `34-36, 51`). O MuScriptor relê só esses compassos sobre Guitarra + Outros e troca só as notas deles; fora dos compassos marcados a guitarra não muda.
+
 **Seletor do MuScriptor:** cada variante tem um cartão com nome, tamanho e estado (**Em uso**, **Baixada**, **Não baixada**) e os botões Usar / Apagar / Baixar.
 
-> **MuScriptor large (Ultra / Experimental):** só para uso offline, sem pressa. No teste do S25 (Creatures of the Night) levou 3,7× o tempo do medium e acertou **menos** notas de guitarra (80% × 91%) e baixo (84% × 94%); o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM.
+> **MuScriptor large (Ultra / Experimental):** só para uso offline, sem pressa. No teste de referência (Creatures of the Night) levou 3,7× o tempo do medium e acertou **menos** notas de guitarra (80% × 91%) e baixo (84% × 94%); o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM.
 
 ### Memória, quedas e avisos do relatório
 - O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.
@@ -412,7 +430,8 @@ Em Perfil → **Backup Completo**:
 ### Atualizações
 O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
 - As tags são lidas sem diferenciar maiúsculas/minúsculas e comparadas pelos números: `V6.0`, `v6.0.0` e `V6.0.Final` valem **6.0**; `V5.0.video.on` vale **5.0**.
-- **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso e abre o instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper).
+- **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso, confere o arquivo (SHA-256 publicado no Release, mesmo app, versão mais nova e **mesma assinatura** do app instalado), para o VS/Click e fecha o motor de áudio, e instala pelo instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper). Durante uma gravação ou transcrição a atualização espera.
+- **Assinatura fixa (v7.1):** a partir da V7.1 todo APK sai assinado com a mesma chave, e as próximas versões atualizam por dentro do app. **Só desta vez**, quem está na V7.0 precisa instalar manualmente: (1) Perfil → **Exportar .ZIP** e copie o arquivo para fora do celular; (2) desinstale a V7.0 (trocar a chave exige isso, e o Android apaga os dados do app); (3) instale a V7.1; (4) **Restaurar .ZIP**. Se o app detectar um APK com outra assinatura, ele avisa e não tenta instalar.
 - **Release mais nova sem APK anexado:** o botão abre a página da Release no navegador.
 - **Repositório privado ou sem acesso à API:** o card mostra em âmbar *"Repositório privado ou sem acesso direto à API — toque para abrir Releases no navegador"* e o botão **Abrir Releases no navegador**. O app nunca diz "última versão" sem ter conseguido ler as Releases.
 - **Token opcional (repositório privado):** em **Configurar Token do GitHub**, cole um token pessoal só de leitura (permissão *Contents: Read-only* neste repositório) e toque em **Salvar Token**. Com ele, a verificação e o download do APK funcionam direto no app. O token fica só neste aparelho e não entra nos backups; **Remover** apaga.
@@ -462,7 +481,7 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.0**). *
 
 ### Interface USB não aparece
 - Confira o cabo OTG/USB-C e a alimentação da interface.
-- Toque em **USB/S25** → reescanear, ou desligue e ligue **IN**.
+- Toque em **USB/INTERNO** → reescanear, ou desligue e ligue **IN**.
 - Ao desconectar o USB, VS e Click param por segurança: reconecte e dê Play de novo.
 
 ### O app fechou ou travou
