@@ -364,15 +364,21 @@ object MuBudget {
 }
 
 /**
- * V6.8 — threads do decodificador do MuScriptor (regras puras, testadas na JVM).
+ * Threads do decodificador do MuScriptor (regras puras, testadas na JVM).
  *
- * O teto fixo de 4 threads (v6.3) saiu: no Estúdio HD os 3 primeiros blocos com fala medem 4, 6 e 8 threads (até o
- * número de núcleos) e o resto da música usa a mais rápida em ms/token. Spin-wait só no decodificador. Com a bateria
- * ≥ 42 °C ou o app em segundo plano, volta para 4 threads sem spin até o fim da transcrição.
+ * V6.8: sem o teto fixo de 4 threads (v6.3) — no Estúdio HD os 3 primeiros blocos com fala medem 4, 6 e 8 threads (até
+ * o número de núcleos) e o resto usa a mais rápida em ms/token; spin-wait só no decodificador.
+ * v7.0: o governador térmico deixou de travar a música inteira em 4 threads ([Governor], bloco a bloco com histerese).
  */
 object MuThreads {
     const val SAFE = 4
-    const val HOT_C = 42.0
+    const val MID = 6
+    /** v7.0: faixas da bateria (S25: 30–32 °C em repouso, 41–44 °C sob carga). Desce em 43,5 / 46,0 °C. */
+    const val WARM_C = 43.5
+    const val HOT_C = 46.0
+    /** Histerese: de 4 threads volta a 6 abaixo de 45,5 °C; para a melhor contagem só abaixo de 42,5 °C. */
+    const val HOT_EXIT_C = 45.5
+    const val COOL_C = 42.5
     /** Bloco só conta na calibração com pelo menos isto de tokens medidos (blocos quase mudos dão ms/token ruidoso). */
     const val MIN_TOKENS = 32
     /** Blocos decodificados no máximo até fechar a calibração (música esparsa: escolhe com o que mediu). */
@@ -383,8 +389,45 @@ object MuThreads {
         return listOf(4, 6, 8).filter { it <= top }.ifEmpty { listOf(top.coerceAtLeast(1)) }
     }
 
-    fun throttle(batteryTempC: Double?, background: Boolean): Boolean =
-        background || (batteryTempC != null && batteryTempC >= HOT_C)
+    /** Faixa térmica: FULL = melhor contagem calibrada + spin; WARM = 6 sem spin; HOT = 4 sem spin. */
+    enum class Level { FULL, WARM, HOT }
+
+    /** Leitura entre blocos: temperatura da bateria (null = desconhecida) e app fora do primeiro plano. */
+    class Reading(val batteryTempC: Double?, val background: Boolean)
+
+    /**
+     * v7.0 — governador bloco a bloco com histerese. Desce na hora (≥ 43,5 °C → 6; ≥ 46 °C ou segundo plano → 4) e sobe
+     * sozinho: de 4 para 6 em primeiro plano abaixo de 45,5 °C, para a melhor contagem abaixo de 42,5 °C.
+     */
+    class Governor {
+        var level = Level.FULL
+            private set
+        var maxTempC: Double? = null
+            private set
+
+        fun update(r: Reading): Level {
+            val t = r.batteryTempC
+            if (t != null) maxTempC = maxOf(maxTempC ?: t, t)
+            val temp = t ?: Double.NEGATIVE_INFINITY
+            level = when {
+                r.background || temp >= HOT_C -> Level.HOT
+                temp >= WARM_C -> if (level == Level.HOT && temp >= HOT_EXIT_C) Level.HOT else Level.WARM
+                temp >= COOL_C -> when (level) {
+                    Level.FULL -> Level.FULL
+                    else -> Level.WARM          // de HOT sobe só até 6; para subir mais precisa esfriar abaixo de 42,5 °C
+                }
+                else -> Level.FULL
+            }
+            return level
+        }
+    }
+
+    /** (threads, spin) de cada faixa, limitados ao que o perfil/aparelho permite ([top] = maior candidata). */
+    fun plan(level: Level, best: Int, top: Int): Pair<Int, Boolean> = when (level) {
+        Level.FULL -> best to true
+        Level.WARM -> min(MID, top) to false
+        Level.HOT -> min(SAFE, top) to false
+    }
 
     class Calibrator(val candidates: List<Int>) {
         private val ms = LinkedHashMap<Int, Double>()
@@ -435,11 +478,14 @@ class StudioMuScriptor(
         cond.close(); throw t
     }
     private val kv = MuKvCache(kvMemory, layers, heads, headDim)
-    private var throttled = false
+    private val governor = MuThreads.Governor()
+    private val topThreads = threadCandidates.max()
+    private var lmThreads = calibrator.current
+    private var lmSpin = true
     /** v6.3: blocos de 5 s pulados por silêncio na última transcrição. */
     var skippedBlocks = 0
         private set
-    /** V6.8: calibração de threads, queda térmica/segundo plano e pico do cache KV nativo (para o relatório). */
+    /** Calibração de threads, distribuição térmica (v7.0) e pico do cache KV nativo (para o relatório). */
     val runNotes = ArrayList<String>()
     val kvPeakBytes: Long get() = kv.peakBytes
     val accelerator: String get() = lm.accelerator
@@ -448,8 +494,10 @@ class StudioMuScriptor(
         StudioOnnx.open(null, lmPath, accel, exactThreads = threads, spinning = spinning)
 
     private fun reopenLm(threads: Int, spinning: Boolean) {
+        if (threads == lmThreads && spinning == lmSpin) return
         lm.close()
         lm = openLm(threads, spinning)
+        lmThreads = threads; lmSpin = spinning
     }
 
     /** Uma passada do lm: [rows] linhas a partir de [start]; o kv_new vai direto para a saída nativa do cache. */
@@ -524,16 +572,20 @@ class StudioMuScriptor(
     /**
      * Transcreve [audio16k] (mono 16 kHz) em blocos de 5 s. [progress] recebe (bloco, total).
      * [silenceDb]: piso do Skip Silence (VS −45 dB; stem isolado −52 dB, v6.4).
-     * [throttle]: V6.8 — true = bateria quente ou app em segundo plano (consultado entre blocos).
+     * [sense]: v7.0 — temperatura da bateria e primeiro plano, lidos antes de cada bloco ([MuThreads.Governor]).
      */
     suspend fun transcribe(
-        audio16k: FloatArray, silenceDb: Double = MuPost.SILENCE_DB, throttle: () -> Boolean = { false },
+        audio16k: FloatArray, silenceDb: Double = MuPost.SILENCE_DB,
+        sense: () -> MuThreads.Reading = { MuThreads.Reading(null, false) },
         progress: (Int, Int) -> Unit = { _, _ -> }
     ): List<MuNote> {
         val seg = 80_000
         val n = (audio16k.size + seg - 1) / seg
         val tracker = MuTracker()
         skippedBlocks = 0
+        // blocos decodificados por configuração ("8 threads + spin" → n) e trocas de faixa térmica
+        val perConfig = LinkedHashMap<String, Int>()
+        var changes = 0
         try {
             for (i in 0 until n) {
                 coroutineContext.ensureActive()
@@ -547,28 +599,36 @@ class StudioMuScriptor(
                     progress(i + 1, n)
                     continue
                 }
-                if (!throttled && runCatching(throttle).getOrDefault(false)) {
-                    throttled = true
-                    reopenLm(MuThreads.SAFE, spinning = false)
-                    runNotes.add("MuScriptor: bateria ≥ ${MuThreads.HOT_C.toInt()} °C ou app em segundo plano no bloco ${i + 1} → " +
-                        "${MuThreads.SAFE} threads sem spin até o fim.")
-                }
+                val before = governor.level
+                val level = governor.update(runCatching(sense).getOrDefault(MuThreads.Reading(null, false)))
+                if (level != before) changes++
+                // FULL: a calibração (se ainda aberta) escolhe as threads; fora dela, a melhor medida
+                val best = calibrator.chosen ?: calibrator.current
+                val (threads, spin) = MuThreads.plan(level, best, topThreads)
+                reopenLm(threads, spin)
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
                 val c = chunk(mel, prompt)
                 for (t in c.tokens) tracker.feed(t)
-                if (!throttled && !calibrator.done) {
-                    val before = calibrator.current
-                    val next = calibrator.record(c.timedTokens, c.timedMillis)
+                val key = "$threads${if (spin) "+spin" else ""}"
+                perConfig[key] = (perConfig[key] ?: 0) + 1
+                // só blocos rodados na faixa FULL com a candidata da vez entram na calibração
+                if (level == MuThreads.Level.FULL && !calibrator.done && threads == calibrator.current) {
+                    calibrator.record(c.timedTokens, c.timedMillis)
                     if (calibrator.done) runNotes.add("MuScriptor: threads calibradas — " +
                         calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } +
-                        " ⇒ $next threads com spin.")
-                    if (next != before) reopenLm(next, spinning = true)
+                        " ⇒ ${calibrator.chosen} threads com spin.")
                 }
                 progress(i + 1, n)
             }
         } finally {
             kv.releaseAll()
+            if (perConfig.isNotEmpty()) runNotes.add("MuScriptor: blocos por threads — " +
+                perConfig.entries.joinToString(", ") { (k, v) -> "${k.replace("+spin", " com spin")}: $v" } +
+                " · trocas de faixa térmica: $changes · bateria máx. " +
+                (governor.maxTempC?.let { String.format(java.util.Locale.US, "%.1f °C", it) } ?: "n/d") + ".")
+            if (!calibrator.done && calibrator.measured.isNotEmpty()) runNotes.add("MuScriptor: calibração incompleta — " +
+                calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } + ".")
         }
         tracker.finish()
         return tracker.notes.sortedBy { it.start }

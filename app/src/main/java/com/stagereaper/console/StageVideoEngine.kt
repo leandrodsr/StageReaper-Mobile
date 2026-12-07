@@ -1258,6 +1258,8 @@ class StageVideoController(private val context: Context) {
         audioCaptureThread = Thread({
           // Blindagem: o stop/cleanup pode liberar o encoder com a thread ainda viva (join com timeout);
           // MediaCodec então lança IllegalStateException fora dos try locais e derrubaria o app.
+          // v7.0 (auditoria 7.5): o WAV separado é fechado (e o cabeçalho fechado com o que foi gravado) também nesse caso.
+          var openWav: Triple<FileOutputStream, File, () -> Long>? = null
           try {
             val encoder = audioEncoder ?: return@Thread
             val bufferInfo = MediaCodec.BufferInfo()
@@ -1286,6 +1288,7 @@ class StageVideoController(private val context: Context) {
 
             val wavStream: FileOutputStream? = wavFos
             val wavTarget: File? = wavFile
+            if (wavStream != null && wavTarget != null) openWav = Triple(wavStream, wavTarget) { wavDataBytes }
 
             // Etapa 4 — alinhamento A/V amostra-exato. O áudio que chega antes do 1º quadro fica na fila
             // até sabermos A0 (amostra 0 soou/foi captada) e V0 (captura do 1º quadro): descartamos
@@ -1519,6 +1522,7 @@ class StageVideoController(private val context: Context) {
             }
 
             if (wavStream != null && wavTarget != null) {
+                openWav = null
                 try {
                     wavStream.flush()
                     wavStream.close()
@@ -1527,6 +1531,11 @@ class StageVideoController(private val context: Context) {
                 }
             }
           } catch (_: Throwable) {
+          } finally {
+            openWav?.let { (stream, file, bytes) ->
+                runCatching { stream.flush(); stream.close() }
+                runCatching { finalizeWavHeader(file, sampleRate, channels, bytes()) }
+            }
           }
         }, "StageAudioVideoMuxThread").apply { start() }
     }

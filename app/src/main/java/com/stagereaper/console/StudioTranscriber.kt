@@ -312,8 +312,8 @@ object StudioTranscriber {
         }
     }
 
-    /** V6.8: bateria ≥ 42 °C ou app fora do primeiro plano → MuScriptor volta para 4 threads sem spin. */
-    private fun muThrottle(context: Context): Boolean {
+    /** v7.0: temperatura da bateria e primeiro plano, lidos antes de cada bloco do MuScriptor (governador térmico). */
+    private fun muSense(context: Context): MuThreads.Reading {
         val tempC = runCatching {
             context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
                 ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
@@ -323,7 +323,7 @@ object StudioTranscriber {
         val background = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
             .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) >
             android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        return MuThreads.throttle(tempC, background)
+        return MuThreads.Reading(tempC, background)
     }
 
     private fun formatEta(sec: Double): String {
@@ -581,7 +581,7 @@ object StudioTranscriber {
                     val t0 = SystemClock.elapsedRealtime()
                     StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
                         MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
-                        val notes = mu.transcribe(audio16, throttle = { muThrottle(context) }) { i, n ->
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }) { i, n ->
                             progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
                         }
                         val hasVoice = notes.any { it.program in 52..54 }

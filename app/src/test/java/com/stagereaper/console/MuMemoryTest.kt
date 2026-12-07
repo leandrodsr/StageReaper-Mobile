@@ -276,10 +276,32 @@ class MuMemoryTest {
         assertTrue(sparse.done); assertEquals(4, sparse.chosen)
         assertTrue(MuThreads.Calibrator(listOf(2)).done)
 
-        assertTrue(MuThreads.throttle(42.0, false))
-        assertFalse(MuThreads.throttle(41.9, false))
-        assertTrue(MuThreads.throttle(30.0, true))
-        assertFalse(MuThreads.throttle(null, false))
+    }
+
+    @Test
+    fun thermalGovernorPerBlockWithHysteresis() {
+        val g = MuThreads.Governor()
+        fun step(t: Double?, bg: Boolean = false) = g.update(MuThreads.Reading(t, bg))
+        val F = MuThreads.Level.FULL; val W = MuThreads.Level.WARM; val H = MuThreads.Level.HOT
+        // S25 sob carga: 41–44 °C. Até 43,4 fica tudo; 43,5 → 6 sem spin
+        assertEquals(listOf(F, F, F, W, W), listOf(31.0, 41.0, 43.4, 43.5, 45.4).map { step(it) })
+        // de 6 não volta a 8 em 43 °C (histerese): só abaixo de 42,5
+        assertEquals(listOf(W, W, F), listOf(43.0, 42.5, 42.4).map { step(it) })
+        // 46 °C → 4 sem spin; em 45,6 continua 4; abaixo de 45,5 sobe para 6; abaixo de 42,5 volta à melhor contagem
+        assertEquals(listOf(H, H, W, W, F), listOf(46.0, 45.6, 45.4, 43.0, 42.0).map { step(it) })
+        // segundo plano → 4; de volta ao primeiro plano frio → sobe de novo (V6.8 travava até o fim)
+        assertEquals(H, step(38.0, bg = true))
+        assertEquals(F, step(38.0))
+        assertEquals(H, step(43.0, bg = true))
+        assertEquals(W, step(43.0))        // primeiro plano, morno: 6
+        assertEquals(F, step(null))        // sem leitura de temperatura = frio
+        assertEquals(46.0, g.maxTempC!!, 1e-9)
+        // threads por faixa, limitadas ao aparelho/perfil
+        assertEquals(8 to true, MuThreads.plan(F, 8, 8))
+        assertEquals(6 to false, MuThreads.plan(W, 8, 8))
+        assertEquals(4 to false, MuThreads.plan(H, 8, 8))
+        assertEquals(4 to false, MuThreads.plan(W, 4, 4))   // Equilibrado: nunca acima de 4
+        assertEquals(2 to false, MuThreads.plan(H, 2, 2))   // Leve
     }
 
     @Test
