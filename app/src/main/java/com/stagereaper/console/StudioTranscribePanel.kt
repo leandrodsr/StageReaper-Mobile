@@ -353,28 +353,51 @@ internal fun StudioTranscribeDialog(
                 Text("Transformer que lê o VS completo e escreve todas as pistas de uma vez. Pesos CC BY-NC 4.0 (uso não " +
                     "comercial). Roda em blocos de 5 s e libera a memória a cada bloco.", color = TextSecondary, fontSize = 11.sp)
                 val hwRam = remember { DevicePerformanceProfile.hardware(context).totalRamGb }
+                // V6.8: um cartão por variante — nome, tamanho, estado explícito e botões dentro do mesmo cartão
                 StudioMuScriptorStore.Variant.entries.forEach { v ->
                     val installed = muStamp >= 0 && StudioMuScriptorStore.isInstalled(context, v)
                     val prog = muProgress[v]
-                    Text(v.label + " · " + v.params + " parâmetros · " + (if (v.published) v.sizeLabel else "não publicado") +
-                        (if (installed) " · baixado ✓" else ""), color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    if (v.experimental) Text("⚠ Ultra / Experimental: exige 12 GB+ de RAM e leva bem mais tempo." +
-                        if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(java.util.Locale.US, hwRam)} GB." else "",
-                        color = LedRed, fontSize = 11.sp)
-                    if (prog != null) LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (installed) {
-                            Chip(if (muChoice == v) "Em uso ✓" else "Usar", active = muChoice == v, color = AccentGreen) { muChoice = v }
-                            Chip("Apagar", active = false, color = LedRed) {
-                                StudioMuScriptorStore.delete(context, v); if (muChoice == v) muChoice = null; muStamp++; applyPreset()
+                    val status = StudioMuScriptorStore.status(v, installed, muChoice)
+                    val tone = when (status) {
+                        StudioMuScriptorStore.Status.IN_USE -> AccentGreen
+                        StudioMuScriptorStore.Status.DOWNLOADED -> AccentCyan
+                        StudioMuScriptorStore.Status.NOT_DOWNLOADED -> TextSecondary
+                    }
+                    Surface(
+                        shape = stageShape(10.dp), color = CardElevated,
+                        border = BorderStroke(if (status == StudioMuScriptorStore.Status.IN_USE) 2.dp else 1.dp, tone.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(v.label, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text(v.params + " parâmetros · " + (if (v.published) v.sizeLabel else "não publicado"),
+                                        color = TextSecondary, fontSize = 11.sp)
+                                }
+                                Text((if (status == StudioMuScriptorStore.Status.IN_USE) "✓ " else "") + status.label,
+                                    color = tone, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
-                        } else if (prog == null && v.published) {
-                            Chip("Baixar ${v.sizeLabel}", active = true, color = AccentCyan) {
-                                muProgress[v] = 0f
-                                scope.launch {
-                                    val r = StudioMuScriptorStore.download(context, v) { d, t -> muProgress[v] = (d.toDouble() / t).toFloat() }
-                                    muProgress.remove(v); downloadMessage = r.exceptionOrNull()?.message; muStamp++
-                                    if (r.isSuccess) { muChoice = muChoice ?: v; applyPreset() }
+                            if (v.experimental) Text("⚠ Ultra / Experimental: exige 12 GB+ de RAM e leva bem mais tempo." +
+                                (if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(Locale.US, hwRam)} GB." else "") +
+                                " Se não couber na memória livre, a transcrição desce para o medium/small e avisa no relatório.",
+                                color = LedRed, fontSize = 11.sp)
+                            if (prog != null) LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (installed) {
+                                    if (status != StudioMuScriptorStore.Status.IN_USE) Chip("Usar", active = false, color = AccentGreen) { muChoice = v }
+                                    Chip("Apagar", active = false, color = LedRed) {
+                                        StudioMuScriptorStore.delete(context, v); if (muChoice == v) muChoice = null; muStamp++; applyPreset()
+                                    }
+                                } else if (prog == null && v.published) {
+                                    Chip("Baixar ${v.sizeLabel}", active = true, color = AccentCyan) {
+                                        muProgress[v] = 0f
+                                        scope.launch {
+                                            val r = StudioMuScriptorStore.download(context, v) { d, t -> muProgress[v] = (d.toDouble() / t).toFloat() }
+                                            muProgress.remove(v); downloadMessage = r.exceptionOrNull()?.message; muStamp++
+                                            if (r.isSuccess) { muChoice = muChoice ?: v; applyPreset() }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -467,7 +490,16 @@ private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOp
         } else {
             state.error?.let { Text(it, color = LedRed, fontSize = 13.sp) }
             if (state.finished) Text("Transcrição pronta", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            state.report.forEach { Text("• $it", color = TextSecondary, fontSize = 12.sp) }
+            // V6.8: avisos fixos no topo (âmbar = MuScriptor desceu de variante; vermelho = caiu no Basic Pitch)
+            val parsed = state.report.map { StudioTranscriber.TxAlert.parse(it) }
+            parsed.filter { it.first != null }.sortedByDescending { it.first }.forEach { (level, text) ->
+                val c = if (level == MuBudget.Alert.RED) LedRed else AccentAmber
+                Surface(shape = stageShape(8.dp), color = c.copy(alpha = 0.15f), border = BorderStroke(1.dp, c), modifier = Modifier.fillMaxWidth()) {
+                    Text((if (level == MuBudget.Alert.RED) "⛔ " else "⚠ ") + text, color = c, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                        modifier = Modifier.padding(8.dp))
+                }
+            }
+            parsed.filter { it.first == null }.forEach { Text("• ${it.second}", color = TextSecondary, fontSize = 12.sp) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onBack) { Text("Voltar", color = TextSecondary) }
                 if (state.finished) {

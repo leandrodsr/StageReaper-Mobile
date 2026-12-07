@@ -39,7 +39,8 @@ object StudioNativeBridge {
             }
         }
         val custom = customSoundFontFile(context)
-        if (custom.isFile && loadSoundFontBytes(runCatching { custom.readBytes() }.getOrNull())) {
+        // V6.8: .sf2 do usuário lido pelo C++ direto do arquivo (antes: readBytes() inteiro no heap Java, até 256 MB)
+        if (custom.isFile && loadSoundFontFile(custom.absolutePath)) {
             soundFontName = "Personalizada (.sf2)"
             return true
         }
@@ -81,24 +82,36 @@ object StudioNativeBridge {
     @Synchronized
     fun importSoundFont(context: Context, uri: Uri): Result<String> = runCatching {
         check(ready) { "Motor de áudio indisponível" }
-        val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-            val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                total += n
-                check(total <= MAX_SF2_BYTES) { "SoundFont grande demais (máx. 256 MB)" }
-                out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        } ?: error("Não foi possível abrir o arquivo")
-        check(isSoundFont2(bytes)) { "O arquivo não é uma SoundFont .sf2" }
-        check(loadSoundFontBytes(bytes)) { "O sintetizador não conseguiu ler esta SoundFont" }
+        // V6.8: copiado em blocos de 64 KB para um arquivo e lido pelo C++ pelo caminho — nada do .sf2 passa pelo heap Java
         val file = customSoundFontFile(context)
         file.parentFile?.mkdirs()
-        file.writeBytes(bytes)
+        val part = File(file.parentFile, "$CUSTOM_SF2_FILE.part")
+        try {
+            val head = ByteArray(12)
+            var headLen = 0
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                part.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (headLen < head.size) {
+                            val k = minOf(n, head.size - headLen)
+                            System.arraycopy(buf, 0, head, headLen, k); headLen += k
+                        }
+                        total += n
+                        check(total <= MAX_SF2_BYTES) { "SoundFont grande demais (máx. 256 MB)" }
+                        out.write(buf, 0, n)
+                    }
+                }
+            } ?: error("Não foi possível abrir o arquivo")
+            check(isSoundFont2(head.copyOf(headLen))) { "O arquivo não é uma SoundFont .sf2" }
+            check(loadSoundFontFile(part.absolutePath)) { "O sintetizador não conseguiu ler esta SoundFont" }
+            check(part.renameTo(file) || (file.delete() && part.renameTo(file))) { "Não foi possível guardar a SoundFont" }
+        } finally {
+            part.delete()
+        }
         StudioSoundFontStore.select(context, null)
         soundFontName = "Personalizada (.sf2)"
         soundFontName

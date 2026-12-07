@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v6.7**).
+  .1, .2, .3… (atual: **v6.8**).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -34,7 +34,7 @@ app (delta de `/proc/self/stat` ÷ núcleos) e a temperatura da bateria; vermelh
 
 ## Calibragem v6.3 (transcrição)
 Trava de oitava do BPM da grade neural (±15% do `.beatmap` v5), velocity real da bateria pelo pico RMS de cada golpe
-(45–127), MuScriptor com Skip Silence (−45 dB), teto de 4 threads, Cancelar dentro do bloco e pista vazia caindo para o
+(45–127), MuScriptor com Skip Silence (−45 dB), teto de 4 threads (calibrado 4/6/8 na v6.8), Cancelar dentro do bloco e pista vazia caindo para o
 motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `CRONOGRAMA_V7_ESTUDIO.md`.
 
 ## Calibragem v6.4 (solos, voz, cifra)
@@ -72,3 +72,19 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Figuras por pista:** guitarra/baixo não engolem a pausa curta nos tempos em tercina/sextina (baixo do Spring:
   figura certa 0,163 → 0,208); voz/melodia absorve até 1 colcheia (pausas falsas 25 → 5, com duração ±1/16
   0,922 → 0,804 — troca explicada no Cronograma).
+
+## v6.8 — memória e velocidade do MuScriptor
+- **Diagnóstico unificado (`novo2.mid`, S25, medium):** o arquivo bate 96% com a réplica da bancada v6.7 (guitarra
+  1.442/1.588 notas certas, figura 0,831; baixo 1.067/1.132, figura 0,870), deslocado de exatamente 1 compasso em
+  relação ao gabarito, sem deriva. O `.mid` ruim anterior era o **Basic Pitch**: o large estourou o heap Java
+  (`allocateDirect` de 261.881.875 bytes, teto 512 MB) e a queda foi silenciosa.
+- **Cache KV nativo:** cache e saída `kv_new` do decodificador em memória nativa (calloc zerado, `NewDirectByteBuffer`,
+  saída "pinada" do ORT, liberação garantida no `finally`/`close`, inclusive ao Cancelar). Heap Java do KV: 0 (antes,
+  no large, cache 262 MB + 2 cópias de 167 MB do prefixo). Tokens idênticos à v6.7 na bancada (small e medium).
+- **Queda visível:** escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ pesos + pico do
+  cache + 1,2 GB, com aviso **âmbar** (desceu de variante) ou **vermelho fixo** (Basic Pitch) no topo do relatório.
+- **Threads:** sem o teto fixo de 4; no Estúdio HD os 3 primeiros blocos medem 4/6/8 threads e fica a mais rápida;
+  spin-wait só no decodificador; bateria ≥ 42 °C ou app em segundo plano → 4 threads sem spin.
+- **SoundFont `.sf2` do usuário** lida pelo C++ direto do arquivo (antes: o arquivo inteiro no heap Java).
+- **Seletor do MuScriptor** em cartões: nome, tamanho, estado explícito ("Em uso", "Baixada", "Não baixada") e botões
+  no mesmo cartão. O large continua **experimental** até ser validado no S25.
