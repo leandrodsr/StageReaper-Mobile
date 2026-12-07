@@ -41,7 +41,7 @@ enum class PerfTier(
     ),
     ESTUDIO_HD(
         "Estúdio HD", "HD", 6, 4, 26, false, StudioModelStore.Pack.HD, StudioSoundFontStore.Pack.FLUID_HD,
-        "Janelas amplas (26 s), até 6 threads. HTDemucs 6 stems + MuScriptor medium + ADTOF; libera o MuScriptor large (Ultra)."
+        "Janelas amplas (26 s), até 6 threads (MuScriptor calibra 4/6/8). HTDemucs 6 stems + MuScriptor medium + ADTOF; libera o MuScriptor large (Ultra)."
     );
 }
 

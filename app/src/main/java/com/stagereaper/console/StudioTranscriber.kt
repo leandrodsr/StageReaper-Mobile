@@ -95,6 +95,21 @@ object StudioTranscriber {
     )
 
     /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
+    /**
+     * V6.8: aviso fixo no topo do relatório (âmbar = MuScriptor desceu de variante; vermelho = caiu no Basic Pitch).
+     * Vai como linha marcada do próprio relatório, então chega à tela pelo mesmo caminho (serviço → StageScoreScreen).
+     */
+    object TxAlert {
+        private const val AMBER = "\u0001amber\u0001"
+        private const val RED = "\u0001red\u0001"
+        fun tag(level: MuBudget.Alert, text: String): String = (if (level == MuBudget.Alert.RED) RED else AMBER) + text
+        fun parse(line: String): Pair<MuBudget.Alert?, String> = when {
+            line.startsWith(RED) -> MuBudget.Alert.RED to line.removePrefix(RED)
+            line.startsWith(AMBER) -> MuBudget.Alert.AMBER to line.removePrefix(AMBER)
+            else -> null to line
+        }
+    }
+
     class Outcome(val score: Score, val barOffset: Int, val cifra: List<String>?, val report: List<String>, val gridJson: String?,
                   /** v6.4: linha do tempo da cifra (acordes, compassos, blocos de voz) para o modo Cifra Club. */
                   val cifraSync: CifraSync? = null)
@@ -242,35 +257,43 @@ object StudioTranscriber {
             val model = StudioModelStore.file(context, pack).absolutePath
             StudioOnnx.open(null, model, accel, lowMemory = true).use { s ->
                 val env = StudioOnnx.env
-                fun direct(floats: Long): ByteBuffer = ByteBuffer.allocateDirect((floats * 4).toInt()).order(ByteOrder.nativeOrder())
-                val mix = direct(2L * DEMUCS_SEG)
-                val spec = direct(4L * DEMUCS_BINS * DEMUCS_FRAMES)
-                val specOut = direct(sources.toLong() * 4 * DEMUCS_BINS * DEMUCS_FRAMES)
-                val waveOut = direct(sources.toLong() * 2 * DEMUCS_SEG)
-                val tMix = OnnxTensor.createTensor(env, mix.asFloatBuffer(), longArrayOf(1, 2, DEMUCS_SEG.toLong()))
-                val tSpec = OnnxTensor.createTensor(env, spec.asFloatBuffer(), longArrayOf(1, 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
-                val tSpecOut = OnnxTensor.createTensor(env, specOut.asFloatBuffer(),
-                    longArrayOf(1, sources.toLong(), 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
-                val tWaveOut = OnnxTensor.createTensor(env, waveOut.asFloatBuffer(), longArrayOf(1, sources.toLong(), 2, DEMUCS_SEG.toLong()))
+                // V6.8: entradas/saídas (~96 MB no 6 stems) em memória nativa, devolvidas no finally — antes eram
+                // allocateDirect (heap Java no Android) e ficavam esperando o GC quando o MuScriptor abria em seguida
+                val buffers = ArrayList<ByteBuffer>(4)
+                fun direct(floats: Long): ByteBuffer = (StudioTranscribeNative.directAlloc(floats * 4)
+                    ?: throw OutOfMemoryError("Memória insuficiente para separar esta música.")).also { buffers.add(it) }
                 try {
-                    val segments = StudioTranscribeNative.demucsSegments(handle)
-                    val t0 = SystemClock.elapsedRealtime()
-                    for (k in 0 until segments) {
-                        coroutineContext.ensureActive()
-                        check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec)) { "Falha ao preparar a janela ${k + 1}" }
-                        s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
-                            .use { }
-                        check(StudioTranscribeNative.demucsConsume(handle, k, specOut, waveOut)) { "Falha ao montar a janela ${k + 1}" }
-                        val elapsed = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                        val eta = elapsed / (k + 1) * (segments - k - 1)
-                        progress(0.05f + 0.6f * (k + 1) / segments,
-                            String.format(Locale.US, "Separando stems: janela %d de %d · faltam ~%s", k + 1, segments, formatEta(eta)))
+                    val mix = direct(2L * DEMUCS_SEG)
+                    val spec = direct(4L * DEMUCS_BINS * DEMUCS_FRAMES)
+                    val specOut = direct(sources.toLong() * 4 * DEMUCS_BINS * DEMUCS_FRAMES)
+                    val waveOut = direct(sources.toLong() * 2 * DEMUCS_SEG)
+                    val tMix = OnnxTensor.createTensor(env, mix.asFloatBuffer(), longArrayOf(1, 2, DEMUCS_SEG.toLong()))
+                    val tSpec = OnnxTensor.createTensor(env, spec.asFloatBuffer(), longArrayOf(1, 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
+                    val tSpecOut = OnnxTensor.createTensor(env, specOut.asFloatBuffer(),
+                        longArrayOf(1, sources.toLong(), 4, DEMUCS_BINS.toLong(), DEMUCS_FRAMES.toLong()))
+                    val tWaveOut = OnnxTensor.createTensor(env, waveOut.asFloatBuffer(), longArrayOf(1, sources.toLong(), 2, DEMUCS_SEG.toLong()))
+                    try {
+                        val segments = StudioTranscribeNative.demucsSegments(handle)
+                        val t0 = SystemClock.elapsedRealtime()
+                        for (k in 0 until segments) {
+                            coroutineContext.ensureActive()
+                            check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec)) { "Falha ao preparar a janela ${k + 1}" }
+                            s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
+                                .use { }
+                            check(StudioTranscribeNative.demucsConsume(handle, k, specOut, waveOut)) { "Falha ao montar a janela ${k + 1}" }
+                            val elapsed = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                            val eta = elapsed / (k + 1) * (segments - k - 1)
+                            progress(0.05f + 0.6f * (k + 1) / segments,
+                                String.format(Locale.US, "Separando stems: janela %d de %d · faltam ~%s", k + 1, segments, formatEta(eta)))
+                        }
+                        val total = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                        report.add(String.format(Locale.US, "Separação: %d janelas de 7,8 s em %.0f s (%.1f s/janela) · %s",
+                            segments, total, total / max(1, segments), s.accelerator))
+                    } finally {
+                        tMix.close(); tSpec.close(); tSpecOut.close(); tWaveOut.close()
                     }
-                    val total = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                    report.add(String.format(Locale.US, "Separação: %d janelas de 7,8 s em %.0f s (%.1f s/janela) · %s",
-                        segments, total, total / max(1, segments), s.accelerator))
                 } finally {
-                    tMix.close(); tSpec.close(); tSpecOut.close(); tWaveOut.close()
+                    buffers.forEach { StudioTranscribeNative.directFree(it) }
                 }
             }
             outDir.mkdirs()
@@ -287,6 +310,20 @@ object StudioTranscriber {
         } finally {
             StudioTranscribeNative.demucsFree(handle)
         }
+    }
+
+    /** V6.8: bateria ≥ 42 °C ou app fora do primeiro plano → MuScriptor volta para 4 threads sem spin. */
+    private fun muThrottle(context: Context): Boolean {
+        val tempC = runCatching {
+            context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+                ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                ?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 }
+        }.getOrNull()
+        val info = android.app.ActivityManager.RunningAppProcessInfo()
+        val background = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
+            .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) >
+            android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        return MuThreads.throttle(tempC, background)
     }
 
     private fun formatEta(sec: Double): String {
@@ -524,37 +561,62 @@ object StudioTranscriber {
             val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
             if (variant == null || vsPcm == null) {
                 report.add("MuScriptor indisponível (${if (variant == null) "pacote não baixado" else "VS ausente"}) — motores embutidos.")
-            } else runCatching {
-                val t0 = SystemClock.elapsedRealtime()
+            } else {
+                // V6.8: nenhuma sessão ONNX (HTDemucs, PESTO, Beat This!) pode seguir aberta quando o MuScriptor abre
+                if (StudioOnnx.openSessions > 0) report.add("Aviso: ${StudioOnnx.openSessions} sessão(ões) ONNX ainda abertas antes do MuScriptor.")
                 val vs22 = File(work, "vs22.f32")
-                check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
-                val audio16 = StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
-                StudioMuScriptor(StudioMuScriptorStore.dir(context), variant.prefix, req.accel).use { mu ->
-                    val notes = mu.transcribe(audio16) { i, n -> progress(0.4f + 0.5f * i / n, "${variant.label}: bloco $i de $n") }
-                    val hasVoice = notes.any { it.program in 52..54 }
-                    muVoiceFound = hasVoice
-                    var outOfRange = 0
-                    for (n in notes) {
-                        val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
-                        if (part !in muParts) continue
-                        // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
-                        if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
-                        val vel = if (n.isDrum) 100 else 90
-                        muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+                val audio16 = runCatching {
+                    check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
+                    StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
+                }.getOrElse { e -> report.add("MuScriptor: ${e.message ?: "VS ilegível"} — motores embutidos."); null }
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
+                val cores = Runtime.getRuntime().availableProcessors()
+                // V6.8: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ estimativa + 1,2 GB
+                val used = if (audio16 == null) null else MuBudget.runChain(chain,
+                    avail = { android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem },
+                    log = { report.add(it) }
+                ) { v ->
+                    muNotes.clear()
+                    val t0 = SystemClock.elapsedRealtime()
+                    StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
+                        MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
+                        val notes = mu.transcribe(audio16, throttle = { muThrottle(context) }) { i, n ->
+                            progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
+                        }
+                        val hasVoice = notes.any { it.program in 52..54 }
+                        muVoiceFound = hasVoice
+                        var outOfRange = 0
+                        for (n in notes) {
+                            val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
+                            if (part !in muParts) continue
+                            // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
+                            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
+                            val vel = if (n.isDrum) 100 else 90
+                            muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+                        }
+                        report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
+                            (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
+                            muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
+                        report.addAll(mu.runNotes)
+                        report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
+                            mu.kvPeakBytes / 1_048_576.0))
+                        if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
+                        if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
+                        // v6.5: a 2ª passada da v6.4 (MuScriptor só no stem de guitarra) foi REMOVIDA. Contra o gabarito do Kiss
+                        // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
+                        // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                     }
-                    report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", variant.label,
-                        (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
-                        muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
-                    if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
-                    if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
-                    // v6.5: a 2ª passada da v6.4 (MuScriptor só no stem de guitarra) foi REMOVIDA. Contra o gabarito do Kiss
-                    // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
-                    // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                 }
-            }.onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                muNotes.clear()
-                report.add("MuScriptor falhou (${e.message ?: e.javaClass.simpleName}) — motores embutidos.")
+                if (used == null) muNotes.clear()
+                when (MuBudget.alert(variant, used)) {
+                    MuBudget.Alert.AMBER -> report.add(0, TxAlert.tag(MuBudget.Alert.AMBER,
+                        "${variant.label} não coube/falhou neste aparelho — a transcrição usou o ${used!!.label}."))
+                    MuBudget.Alert.RED -> report.add(0, TxAlert.tag(MuBudget.Alert.RED,
+                        "MuScriptor não rodou (${chain.joinToString(" → ") { it.label }}): as pistas vieram do Basic Pitch " +
+                            "(motores embutidos), com bem menos precisão. Veja os motivos abaixo."))
+                    null -> Unit
+                }
             }
         }
         // v6.2: notas de "guitarra" do MuScriptor onde teclado + outros (stems do Estúdio HD) soam ≥ 1,5 × a guitarra são

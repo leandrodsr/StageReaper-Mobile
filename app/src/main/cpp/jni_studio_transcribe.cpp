@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "MuKvCache.h"
 #include "StudioTranscribe.h"
 
 using namespace stagereaper::tx;
@@ -399,6 +400,54 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsWriteSource44k(J
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsFree(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
     delete reinterpret_cast<DemucsJob*>(handle);
+}
+
+// V6.8 — buffers diretos em memória nativa (calloc + NewDirectByteBuffer: nada no heap Java). Cache KV do MuScriptor e
+// entradas/saídas do HTDemucs.
+JNIEXPORT jobject JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDirectAlloc(JNIEnv* env, jobject /*thiz*/, jlong bytes) {
+    uint8_t* p = stagereaper::mukv::alloc(bytes);
+    if (p == nullptr) return nullptr;
+    jobject buf = env->NewDirectByteBuffer(p, bytes);
+    if (buf == nullptr) stagereaper::mukv::release(p);
+    return buf;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDirectFree(JNIEnv* env, jobject /*thiz*/, jobject buf) {
+    if (buf == nullptr) return;
+    stagereaper::mukv::release(static_cast<uint8_t*>(env->GetDirectBufferAddress(buf)));
+}
+
+JNIEXPORT jobject JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeMuKvGrow(JNIEnv* env, jobject /*thiz*/, jobject old, jlong blocks,
+                                                                   jlong oldCap, jlong newCap, jlong keep, jlong rowBytes) {
+    const auto* src = old != nullptr ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(old)) : nullptr;
+    if (src != nullptr && env->GetDirectBufferCapacity(old) < blocks * oldCap * rowBytes) return nullptr;
+    uint8_t* nb = stagereaper::mukv::grow(src, blocks, src != nullptr ? oldCap : 0, newCap, src != nullptr ? keep : 0, rowBytes);
+    if (nb == nullptr) return nullptr;
+    jobject buf = env->NewDirectByteBuffer(nb, blocks * newCap * rowBytes);
+    if (buf == nullptr) stagereaper::mukv::release(nb);
+    return buf;  // o antigo continua vivo: o Kotlin libera depois de trocar a referência
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeMuKvAppend(JNIEnv* env, jobject /*thiz*/, jobject cache, jobject src,
+                                                                     jlong blocks, jlong cap, jlong t, jlong s, jlong rowBytes) {
+    if (cache == nullptr || src == nullptr) return JNI_FALSE;
+    auto* dst = static_cast<uint8_t*>(env->GetDirectBufferAddress(cache));
+    const auto* from = static_cast<const uint8_t*>(env->GetDirectBufferAddress(src));
+    return stagereaper::mukv::append(dst, env->GetDirectBufferCapacity(cache), from, env->GetDirectBufferCapacity(src), blocks, cap, t,
+                                     s, rowBytes) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlongArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDirectStats(JNIEnv* env, jobject /*thiz*/, jboolean resetPeak) {
+    const jlong v[2] = {stagereaper::mukv::liveBytes().load(), stagereaper::mukv::peakBytes().load()};
+    if (resetPeak) stagereaper::mukv::peakBytes().store(stagereaper::mukv::liveBytes().load());
+    jlongArray out = env->NewLongArray(2);
+    if (out != nullptr) env->SetLongArrayRegion(out, 0, 2, v);
+    return out;
 }
 
 }  // extern "C"

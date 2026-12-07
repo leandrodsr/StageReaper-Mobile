@@ -70,6 +70,16 @@ object StudioMuScriptorStore {
         return Result.success(Unit)
     }
 
+    /** V6.8: estado explícito de cada cartão do seletor. */
+    enum class Status(val label: String) { IN_USE("Em uso"), DOWNLOADED("Baixada"), NOT_DOWNLOADED("Não baixada") }
+
+    /** "Em uso" só quando a variante é a escolhida E está baixada (um cartão por variante, sem ambiguidade de linha). */
+    fun status(v: Variant, installed: Boolean, chosen: Variant?): Status = when {
+        !installed -> Status.NOT_DOWNLOADED
+        chosen == v -> Status.IN_USE
+        else -> Status.DOWNLOADED
+    }
+
     /** Variante sugerida pelo perfil: Equilibrado → small; Estúdio HD → medium (large só por escolha manual). */
     fun suggested(tier: PerfTier): Variant? = when (tier) {
         PerfTier.LEVE -> null

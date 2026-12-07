@@ -120,6 +120,37 @@ object StudioTranscribeNative {
         if (handle != 0L) nativeDemucsFree(handle)
     }
 
+    /**
+     * V6.8: buffer direto ZERADO em memória nativa (calloc + NewDirectByteBuffer). No Android o
+     * `ByteBuffer.allocateDirect` mora no heap gerenciado (limite 512 MB com largeHeap) — foi ele que derrubou o
+     * MuScriptor large no S25 (261.881.875 bytes). Ordem nativa já aplicada. null = sem memória. Liberar com [directFree].
+     */
+    fun directAlloc(bytes: Long): java.nio.ByteBuffer? =
+        if (!ready || bytes <= 0) null else runCatching { nativeDirectAlloc(bytes) }.getOrNull()?.order(java.nio.ByteOrder.nativeOrder())
+
+    fun directFree(buf: java.nio.ByteBuffer?) {
+        if (ready && buf != null) nativeDirectFree(buf)
+    }
+
+    /** V6.8: novo cache [blocks][newCap][row] com as [keep] primeiras posições de [old] (que continua vivo). */
+    fun muKvGrow(old: java.nio.ByteBuffer?, blocks: Long, oldCap: Long, newCap: Long, keep: Long, rowBytes: Long): java.nio.ByteBuffer? =
+        if (!ready) null else runCatching { nativeMuKvGrow(old, blocks, oldCap, newCap, keep, rowBytes) }.getOrNull()
+            ?.order(java.nio.ByteOrder.nativeOrder())
+
+    /** V6.8: kv_new [blocks][t][row] → posições [s, s+t) do cache [blocks][cap][row]. */
+    fun muKvAppend(cache: java.nio.ByteBuffer, src: java.nio.ByteBuffer, blocks: Long, cap: Long, t: Long, s: Long, rowBytes: Long): Boolean =
+        ready && nativeMuKvAppend(cache, src, blocks, cap, t, s, rowBytes)
+
+    /** V6.8: [bytes vivos, pico] dos buffers de [directAlloc]; [resetPeak] recomeça o pico do valor atual. */
+    fun directStats(resetPeak: Boolean = false): LongArray =
+        if (!ready) longArrayOf(0, 0) else runCatching { nativeDirectStats(resetPeak) }.getOrDefault(longArrayOf(0, 0))
+
+    private external fun nativeDirectAlloc(bytes: Long): java.nio.ByteBuffer?
+    private external fun nativeDirectFree(buf: java.nio.ByteBuffer)
+    private external fun nativeMuKvGrow(old: java.nio.ByteBuffer?, blocks: Long, oldCap: Long, newCap: Long, keep: Long, rowBytes: Long): java.nio.ByteBuffer?
+    private external fun nativeMuKvAppend(cache: java.nio.ByteBuffer, src: java.nio.ByteBuffer, blocks: Long, cap: Long, t: Long, s: Long,
+                                          rowBytes: Long): Boolean
+    private external fun nativeDirectStats(resetPeak: Boolean): LongArray
     private external fun nativeTxMidSide(pcmPath: String, channels: Int, outMid: String, outSide: String): Boolean
     private external fun nativeTxPcmToMono22k(pcmPath: String, channels: Int, outPath: String): Boolean
     private external fun nativeTxBasicPitchNotes(
@@ -177,19 +208,33 @@ object StudioOnnx {
         val accelerator: String,
         private val options: OrtSession.SessionOptions
     ) : AutoCloseable {
+        private val open = java.util.concurrent.atomic.AtomicBoolean(true)
+        init { live.incrementAndGet() }
         override fun close() {
+            if (!open.compareAndSet(true, false)) return
+            live.decrementAndGet()
             runCatching { session.close() }
             runCatching { options.close() }
         }
     }
 
-    /** v6.1: teto do perfil de desempenho (Leve 2, Equilibrado 4, Estúdio HD 6). */
-    private fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+    /** V6.8: sessões ainda abertas (o MuScriptor confere que o HTDemucs e os demais modelos já foram fechados). */
+    private val live = java.util.concurrent.atomic.AtomicInteger(0)
+    val openSessions: Int get() = live.get()
+
+    /**
+     * v6.1: teto do perfil de desempenho (Leve 2, Equilibrado 4, Estúdio HD 6). V6.8: sem o teto fixo de 6 — o teto é
+     * só o do perfil e o número de núcleos (no S25, 8 núcleos, o Estúdio HD continua em 6 para os demais modelos).
+     */
+    private fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         .coerceAtMost(DevicePerformanceProfile.active.maxThreads).coerceAtMost(cap.coerceAtLeast(1))
 
-    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean, cap: Int): OrtSession.SessionOptions {
+    /** V6.8: [exact] = threads escolhidas pela calibração do MuScriptor (limitadas aos núcleos); [spinning] = espera ativa. */
+    private fun resolveThreads(cap: Int, exact: Int?): Int =
+        exact?.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)) ?: threads(cap)
+
+    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean, nThreads: Int, spinning: Boolean): OrtSession.SessionOptions {
         val o = OrtSession.SessionOptions()
-        val nThreads = threads(cap)
         if (lowMemory) {
             // Separador neural: sem arena nem plano de memória — o pico de RAM cai e nada fica retido entre janelas
             o.setCPUArenaAllocator(false)
@@ -197,8 +242,9 @@ object StudioOnnx {
         }
         o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
         o.setIntraOpNumThreads(nThreads)
-        // Sem espera ativa: as threads não ficam girando entre janelas (menos calor e bateria)
-        o.addConfigEntry("session.intra_op.allow_spinning", "0")
+        // Sem espera ativa por padrão: as threads não ficam girando entre janelas (menos calor e bateria).
+        // V6.8: só o decodificador do MuScriptor liga o spin (milhares de passos curtos seguidos, token a token).
+        o.addConfigEntry("session.intra_op.allow_spinning", if (spinning) "1" else "0")
         when (accel) {
             StudioAccel.NNAPI -> o.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16))
             StudioAccel.AUTO -> if (useXnnpack) o.addXnnpack(mapOf("intra_op_num_threads" to nThreads.toString()))
@@ -209,24 +255,29 @@ object StudioOnnx {
 
     /**
      * Cria a sessão tentando o acelerador pedido e caindo para XNNPACK/CPU se o aparelho recusar.
-     * [bytes] (modelo embutido) ou [path] (pacote baixado). [maxThreads]: teto extra de threads da sessão
-     * (v6.3: MuScriptor = 4 — decodificação token a token escala mal; na bancada 1 → 2 threads deu só 1,53×).
+     * [bytes] (modelo embutido) ou [path] (pacote baixado). [maxThreads]: teto extra de threads da sessão.
+     * V6.8: [exactThreads] fixa o número de threads (calibração do MuScriptor) e [spinning] liga a espera ativa.
      */
-    fun open(bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false, maxThreads: Int = Int.MAX_VALUE): Session {
+    fun open(
+        bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false, maxThreads: Int = Int.MAX_VALUE,
+        exactThreads: Int? = null, spinning: Boolean = false
+    ): Session {
         val attempts = when (accel) {
             StudioAccel.NNAPI -> listOf(StudioAccel.NNAPI to false, StudioAccel.AUTO to true, StudioAccel.CPU to false)
             StudioAccel.AUTO -> listOf(StudioAccel.AUTO to true, StudioAccel.CPU to false)
             StudioAccel.CPU -> listOf(StudioAccel.CPU to false)
         }
+        val n = resolveThreads(maxThreads, exactThreads)
+        val spin = if (spinning) " · spin" else ""
         var last: Throwable? = null
         for ((mode, xnn) in attempts) {
-            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory, maxThreads)
+            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory, n, spinning)
             try {
                 val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
                 val label = when {
                     mode == StudioAccel.NNAPI -> "NNAPI (FP16)"
-                    xnn -> "XNNPACK + CPU (${threads(maxThreads)} threads)"
-                    else -> "CPU (${threads(maxThreads)} threads)"
+                    xnn -> "XNNPACK + CPU ($n threads$spin)"
+                    else -> "CPU ($n threads$spin)"
                 }
                 return Session(s, label, opts)
             } catch (t: Throwable) {

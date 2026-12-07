@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.7 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** v6.8 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -500,6 +500,35 @@ O MuScriptor e o ADTOF dão a mesma saída nas três versões nestas músicas (a
 **A troca da melodia:** o PESTO corta a nota quando a confiança cai; com legato de 1 semicolcheia, 25 das 41 pausas escritas na melodia do Spring não existem no gabarito (leitura picotada). Com 1 colcheia ficam 5, e a duração ±1/16 volta a 0,804 — ainda acima da v6.5 (0,725), que é o que daria o legato 4 pedido (1 falsa, mas 0,725 e figura certa 0,036). Ficou a 1 colcheia por equilibrar as duas medidas; a voz do Kiss não tem gabarito útil (8 notas). O `.gp5` do Kiss não chegou nesta conversa (só o do Spring, com as mesmas partes do `.mid`).
 
 Teste no CI: `TranscriptionChainTest` (cadeia real Kotlin → eventos do synth) trava F1 (nenhum bend/vibrato na partitura), F2 (deslocamento +1 no Kiss, 0 no Spring, volta do Spring errado de propósito, 3/4, 6/8, meio-tempo e empate não mexem; 1ª nota da guitarra do Kiss abre compasso; ≤ 3 ligaduras na barra), F3 (duração exata do baixo do Spring ≥ 0,27) e F4 (≤ 24 pausas na melodia, ≤ 8 falsas). Scripts: `tools/transcribe-lab/v67/`.
+
+- [x] **v6.8 — Memória e velocidade do MuScriptor (06/12/2026):**
+
+#### 1. Diagnóstico unificado (`novo2.mid`, S25, MuScriptor medium, 641 s com 4 threads)
+- **O `novo2.mid` é o MuScriptor funcionando:** concorda 96% com a réplica da bancada v6.7 do mesmo VS (o MP3 da bancada é byte a byte o mesmo do S25). Contra o gabarito: guitarra 1.442 de 1.588 notas certas (figura certa 0,831), baixo 1.067 de 1.132 (figura 0,870). As notas ficam exatamente **1 compasso (4,000 semínimas)** depois do gabarito, em todas as pistas e sem deriva (a medida anterior de 3,917 semínimas / 41 ms era empate da busca).
+- **O `.mid` ruim anterior era o Basic Pitch:** concorda 96% (guitarra) e 93% (baixo) com o Basic Pitch da bancada. Causa: com o **large** escolhido, `StudioMuScriptor.allocCache` pediu `ByteBuffer.allocateDirect` de 261.881.856 bytes (cache de 888 posições × 294.912 bytes/token) + 19 de cabeçalho = **261.881.875**, exatamente o OOM do relatório — no Android o `allocateDirect` mora no heap gerenciado (teto 512 MB com `largeHeap`, já ligado). Antes disso o prefixo já tinha copiado o `kv_new` (167 MB no large) duas vezes para o heap (`getShortBuffer` + `ShortBuffer.allocate`). O `runCatching` do Transcritor caiu no Basic Pitch com uma linha discreta no relatório.
+- **Erros que sobram na guitarra são do modelo** (c. 34 corrida 1/16 adiantada; c. 51–52 acordes sustentados re-atacados com Eb2 a mais; c. 88–89 quintas 50/55 a mais e 79 no lugar de 77). Fundir re-ataques foi medido e piora (figura 0,831 → 0,385): **sem pós-filtro**.
+- **Voz:** o MuScriptor não ouviu voz (0 notas) e o PESTO escreveu 233; a classe de altura bate 37% com a melodia do karaokê (acaso 8%), só 20 notas exatas. Sem gabarito de voz: **sem mudança na voz**.
+- **Seletor:** na captura, o "Em uso ✓" era do medium — a linha de botões de cada variante vinha embaixo do nome e parecia pertencer à variante seguinte.
+
+#### 2. O que entrou
+| Item | Mudança | Medido / garantido |
+|---|---|---|
+| Cache KV nativo | `MuKvCache` (Kotlin) + `MuKvCache.h`/JNI: calloc zerado + `NewDirectByteBuffer`; crescimento 1,5× copiando só as posições preenchidas; `kv_new` escrito pelo ORT direto num buffer nativo (saída "pinada") e copiado pelo C++; `releaseCache` no `finally` de cada bloco, `close` idempotente (Cancelar incluso). Folga +384 mantida | Heap Java do KV: **0** (v6.7 no large: 262 MB de cache + 2 × 167 MB do prefixo). Bancada (Kiss, 3 blocos): tokens **idênticos** à v6.7 no small e no medium; nativo vivo = 0 depois de cada bloco; pico nativo 62,5 MB (small) / 95,4 MB (medium). Tempo: small 9,6–10,4 s × 10,3–11,2 s; medium igual (±5%). ASan/LSan no C++ (200 ciclos) sem erro nem vazamento |
+| Buffers do HTDemucs | entradas/saídas (~96 MB no 6 stems) em memória nativa, devolvidas no `finally`; contador de sessões ONNX abertas conferido antes do MuScriptor | nada do separador fica no heap esperando o GC quando o MuScriptor abre |
+| Cadeia de queda | escolhida → medium → small → Basic Pitch (`MuBudget`). Cada degrau só abre com `MemoryInfo.availMem` ≥ pesos + pico do cache (teto do bloco com o cache anterior vivo no último crescimento) + 1,2 GB; falha (OOM, modelo ilegível) desce um degrau; Cancelar não desce | RAM livre exigida: small 1,44 GB · medium 1,85 GB · large 3,60 GB. Aviso no topo do relatório: **âmbar** ao descer de variante, **vermelho fixo** no Basic Pitch |
+| Threads | sem os tetos fixos (4 do MuScriptor, 6 do `StudioOnnx`); Estúdio HD: blocos 1–3 com fala medem 4, 6 e 8 threads (até os núcleos; bloco com < 32 tokens não conta; fecha em 6 blocos), o resto usa a menor ms/token; `allow_spinning` só no decodificador; bateria ≥ 42 °C ou app fora do primeiro plano → 4 threads sem spin até o fim. Equilibrado/Leve seguem 4/2; os demais modelos no Estúdio HD continuam em 6 | bancada de 2 núcleos (medium): 1 → 2 threads 1,57×; spin desligado 10% mais lento. Estimativa no S25 (8 núcleos): 641 s → ~370–480 s — **a confirmar no aparelho** (o relatório mostra os ms/token medidos) |
+| SoundFont do usuário | `.sf2` personalizada lida pelo C++ pelo caminho; a importação copia em blocos de 64 KB para o arquivo e só confere o cabeçalho | antes: o arquivo inteiro (até 256 MB) no heap Java ao abrir e ao importar |
+| Seletor do MuScriptor | um cartão por variante: nome, parâmetros, tamanho, estado ("Em uso", "Baixada", "Não baixada") e botões dentro do cartão; "Em uso" só para a escolhida **e** baixada | sem ambiguidade de linha |
+
+#### 3. Positivos e negativos
+- **Positivos:** o large deixa de ser barrado pelo heap Java; uma queda nunca mais é silenciosa; o caminho do medium (o que o S25 usa hoje) dá os mesmos tokens com menos cópias.
+- **Negativos / riscos:** a calibração reabre o decodificador até 3 vezes (no large, alguns segundos por reabertura); a estimativa de RAM é conservadora (pior caso do bloco) e pode fazer o large descer para o medium num aparelho com pouca RAM livre — o aviso âmbar mostra quando isso acontece; o ganho de threads/spin no S25 **ainda não foi medido** no aparelho.
+- **Large continua experimental** até uma transcrição completa no S25 com o relatório da v6.8.
+
+#### 4. Descartes respeitados
+`largeHeap` não mexido (já `true`); folga de +384 do cache mantida; modelo não re-exportado com o cache dentro do grafo; sem pós-filtros para os erros do modelo na guitarra (fundir re-ataques: 0,831 → 0,385); voz sem mudança enquanto não houver gabarito de voz.
+
+Teste no CI: `MuMemoryTest` — cache KV (300 blocos com crescimento, conteúdo e zeros conferidos, alocações = liberações, pico constante; cancelamento e falta de memória no meio do bloco sem vazamento), orçamento por variante (o cache de 888 posições do large = o OOM do S25), ordem e simulação da queda (âmbar/vermelho, Cancelar sobe), calibração de threads e regra térmica, estado dos cartões. Script da bancada: `tools/transcribe-lab/v68/`.
 
 #### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
