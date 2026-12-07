@@ -100,4 +100,27 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Auditoria 7.5:** vazamentos de codec/arquivo no vídeo corrigidos, `.sf2` do usuário no Backup .ZIP, backup duplicado
   removido, `-Wall -Wextra -Werror` no C++ e `allWarningsAsErrors` no Kotlin, R8 no release (33,8 MB × 93,4 MB do debug).
 - **Manual Oficial v7.0** com o capítulo da Aba Estúdio, também no leitor offline do Perfil.
-- Próximos passos (v7.1+): "Recalibrar BPM / Tempo 1 com stems" e "Re-scan cirúrgico de solo (Guitarra + Outros)".
+- Próximos passos: ver **v7.1 — em planejamento** abaixo.
+
+## v7.1 — em planejamento (auditoria concluída, código ainda não alterado)
+Plano completo, com arquivo/linha da auditoria, critérios de aceite e descartes, em `CRONOGRAMA_V7_ESTUDIO.md`
+("FASE v7.1"). Cada frente só começa após aprovação.
+
+1. **Blindagem estrita de motores (prioridade #1).** Na V7.0 o HPSS rodava em toda guitarra/teclado isolados antes de
+   olhar o motor escolhido (`StudioTranscriber.kt:526–533`, resultado sem uso), e a **Cifra** chamava o Basic Pitch nos
+   stems de guitarra + baixo (`:661`) sem aparecer no "Motor por pista" (`StudioTranscribePanel.kt:414` esconde pistas
+   de 1 motor) — as "2 faixas" do relatório. A v7.1 executa só um plano (`TxPlan`) montado do "Motor por pista",
+   põe a Cifra no seletor, roda o PESTO só como fallback **depois** do MuScriptor e registra todo fallback no topo do
+   relatório. Os cartões de pacote mostram `Instalado` + `Apagar` (sem ✓); o ✓ fica só na seleção. `TxPlanTest` no CI.
+2. **Atualizador sem conflito de assinatura.** Chave fixa nos Secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`,
+   `KEY_ALIAS`, `KEY_PASSWORD`) no `build.yml`/`release.yml`, conferência do certificado no CI, instalação por
+   `PackageInstaller.Session` com validação do APK (SHA-256, pacote, versão, certificado) e parada segura do Oboe.
+   **A V7.0 usou chave temporária: a V7.1 exige uma última instalação manual** (Backup .ZIP → desinstalar → instalar →
+   restaurar); dali em diante, atualização por dentro do app.
+3. **Gravação `Áudio Puro` (padrão, bypass total) × `Áudio Mixado`** (EQ 3 bandas + Reverb/Sala + Limiter −1 dB só no
+   WAV/vídeo, nada volta ao fone).
+4. **Setup genérico + "Meu Equipamento / Setup" no Perfil** (sem marcas fixas na UI, nome real da interface USB,
+   migração dos presets e no backup).
+5. **Layout universal** (Compact/Medium/Expanded, safe areas, retrato e paisagem, tela por tela com prints).
+6. **Áudio:** Recalibrar BPM / Tempo 1 com os stems em cache (JNI nova, `.beatmap` v5) e re-scan de solo só nos
+   compassos marcados (Guitarra + Outros).
