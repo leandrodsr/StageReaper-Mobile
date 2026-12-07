@@ -46,7 +46,7 @@ class TxPlanTest {
     }
 
     private fun primaryKinds(part: Part, e: TxEngine): Set<Kind> = when (e) {
-        TxEngine.MUSCRIPTOR -> setOf(Kind.MUSCRIPTOR)
+        TxEngine.MUSCRIPTOR -> if (part == Part.GUITAR) setOf(Kind.MUSCRIPTOR, Kind.MUSCRIPTOR_SOLO) else setOf(Kind.MUSCRIPTOR)
         TxEngine.PESTO -> setOf(Kind.PESTO)
         TxEngine.ADTOF -> setOf(Kind.ADTOF)
         TxEngine.ENERGY -> setOf(Kind.ENERGY_DRUMS)
@@ -208,6 +208,23 @@ class TxPlanTest {
         assertFalse(plan(parts = parts, engines = e, grid = false).allows(Kind.GRID_ONSETS, null))
         assertFalse(plan(parts = parts, engines = e, beatThis = false).allows(Kind.BEAT_THIS, null))
         assertFalse(plan(Source.MIX, parts, e).allows(Kind.DEMUCS, null))
+    }
+
+    @Test
+    fun soloRescanOnlyWhenGuitarIsMuScriptorOnHd() {
+        val parts = setOf(Part.GUITAR, Part.BASS)
+        val mu = mapOf(Part.GUITAR to TxEngine.MUSCRIPTOR, Part.BASS to TxEngine.MUSCRIPTOR)
+        val hd = TxPlan.build(Source.NEURAL_HD, parts, mu, all, true, true, true, soloRescan = true)
+        assertTrue(hd.allows(Kind.MUSCRIPTOR_SOLO, Part.GUITAR))
+        assertNoHiddenEngine(hd, "solo HD")
+        // sem marcar compassos: nunca roda
+        assertFalse(TxPlan.build(Source.NEURAL_HD, parts, mu, all, true, true, true).allows(Kind.MUSCRIPTOR_SOLO, Part.GUITAR))
+        // VS completo ou guitarra no Basic Pitch: ignorado com aviso
+        val mix = TxPlan.build(Source.MIX, parts, mu, all, true, true, true, soloRescan = true)
+        assertFalse(mix.allows(Kind.MUSCRIPTOR_SOLO, Part.GUITAR))
+        assertTrue(mix.substitutions.any { it.contains("Re-scan de solo ignorado") })
+        val bp = TxPlan.build(Source.NEURAL_HD, parts, mapOf(Part.GUITAR to TxEngine.BASIC_PITCH), all, true, true, true, soloRescan = true)
+        assertFalse(bp.allows(Kind.MUSCRIPTOR_SOLO, Part.GUITAR))
     }
 
     @Test

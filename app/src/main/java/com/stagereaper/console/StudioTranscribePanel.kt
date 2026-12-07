@@ -51,8 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** Estado da transcrição em andamento (vive no StudioTab: fechar o diálogo não interrompe o trabalho). */
@@ -80,7 +82,9 @@ class StudioTranscribeChoice(
     val neuralGrid: Boolean = true,
     /** v7.1: única fonte de verdade dos motores (os antigos interruptores neuralDrums/neuralVoice eram controles mortos). */
     val engines: Map<StudioTranscriber.Part, TxEngine> = emptyMap(),
-    val muVariant: StudioMuScriptorStore.Variant? = null
+    val muVariant: StudioMuScriptorStore.Variant? = null,
+    /** v7.1 (6b): compassos de solo para o re-scan cirúrgico (vazio = desligado). */
+    val soloBars: List<IntRange> = emptyList()
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -101,7 +105,11 @@ internal fun StudioTranscribeDialog(
     onStart: (StudioTranscribeChoice) -> Unit,
     onCancelJob: () -> Unit,
     onOpenResult: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** v7.1 (6a): .beatmap atual da música (para o antes × depois). */
+    currentBeatMapJson: String? = null,
+    /** v7.1 (6a): aplica o mapa dos stems pelo caminho de edição manual (motor confere a faixa); devolve a mensagem. */
+    onApplyStemBeatMap: (((Long) -> String?) -> String)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,6 +125,7 @@ internal fun StudioTranscribeDialog(
     var accel by remember { mutableStateOf(StudioAccel.AUTO) }
     var reuse by remember { mutableStateOf(true) }
     var neuralGrid by remember { mutableStateOf(true) }
+    var soloBarsText by remember { mutableStateOf("") }
     var perfStamp by remember { mutableStateOf(0) }
     // v6.2: motor por pista (pré-seleção do perfil, trocável) e variante do MuScriptor
     val engines = remember { mutableStateMapOf<StudioTranscriber.Part, TxEngine>() }
@@ -363,7 +372,7 @@ internal fun StudioTranscribeDialog(
                             // v7.0: rótulo pelo resultado medido no S25 (Kiss, gabarito GP3): large × medium
                             if (v == StudioMuScriptorStore.Variant.MEDIUM) Text("Padrão recomendado do Estúdio HD.",
                                 color = AccentGreen, fontSize = 11.sp)
-                            if (v.experimental) Text("⚠ Ultra / Experimental — só para uso offline, sem pressa. No teste do S25 levou " +
+                            if (v.experimental) Text("⚠ Ultra / Experimental — só para uso offline, sem pressa. No teste de referência levou " +
                                 "3,7× o tempo do medium e acertou MENOS notas de guitarra (80% × 91%) e baixo (84% × 94%); " +
                                 "o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM." +
                                 (if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(Locale.US, hwRam)} GB." else "") +
@@ -409,6 +418,24 @@ internal fun StudioTranscribeDialog(
                 }
                 Chip("Restaurar sugestão do perfil", active = false, color = AccentGreen) { applyPreset() }
 
+                // v7.1 (Frente 6b): re-scan cirúrgico só nos compassos de solo marcados (Guitarra + Outros, Estúdio HD)
+                if (source == StudioTranscriber.Source.NEURAL_HD && parts[StudioTranscriber.Part.GUITAR] == true &&
+                    engines[StudioTranscriber.Part.GUITAR] == TxEngine.MUSCRIPTOR) {
+                    SectionTitle("Re-scan de solo (opcional)")
+                    Text("Compassos de solo da partitura (ex.: 34-36, 51). O MuScriptor relê só esses compassos sobre Guitarra + Outros " +
+                        "e troca só as notas deles; o resto da guitarra não muda. Vazio = desligado.", color = TextSecondary, fontSize = 11.sp)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = soloBarsText, onValueChange = { soloBarsText = it.take(80) }, singleLine = true,
+                        placeholder = { Text("Ex.: 34-36", color = TextSecondary) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val parsedSolo = SoloRescan.parseBars(soloBarsText)
+                    if (soloBarsText.isNotBlank()) Text(
+                        if (parsedSolo.isEmpty()) "Não entendi os compassos — use números e traço (34-36)."
+                        else "Solo: " + parsedSolo.joinToString { if (it.first == it.last) "c. ${it.first}" else "c. ${it.first}–${it.last}" },
+                        color = if (parsedSolo.isEmpty()) LedRed else AccentGreen, fontSize = 11.sp)
+                }
+
                 SectionTitle("Grade rítmica")
                 OptionalModelPack(
                     pack = StudioModelStore.Pack.BEAT_THIS,
@@ -421,6 +448,9 @@ internal fun StudioTranscribeDialog(
                     Chip("Recalibrar com IA: automático" + if (neuralGrid) " ✓" else "", active = neuralGrid, color = AccentCyan) { neuralGrid = true }
                     Chip("Usar só o .beatmap" + if (!neuralGrid) " ✓" else "", active = !neuralGrid, color = AccentCyan) { neuralGrid = false }
                 }
+                // v7.1 (Frente 6a): recalibrar o .beatmap da música com os stems já separados (sem separar de novo)
+                if (onApplyStemBeatMap != null && packVersion >= 0 && StudioTranscriber.stemsForBeatMap(context, songId, vsPcmPath) != null)
+                    StemBeatMapRow(context, songId, vsPcmPath, currentBeatMapJson, onApplyStemBeatMap)
 
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -453,7 +483,8 @@ internal fun StudioTranscribeDialog(
                         enabled = ready,
                         onClick = {
                             onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid,
-                                engines.toMap(), muChoice))
+                                engines.toMap(), muChoice,
+                                if (source == StudioTranscriber.Source.NEURAL_HD) SoloRescan.parseBars(soloBarsText) else emptyList()))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)
@@ -626,4 +657,50 @@ fun PerformanceProfileCard() {
                 (active.suggestedSoundFont?.label ?: "Padrão"), color = TextSecondary, fontSize = 11.sp)
         }
     }
+}
+
+
+/**
+ * v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems". Mostra antes × depois e só grava depois do "Aplicar"
+ * (edição manual do .beatmap, vinculada ao fingerprint do VS; o motor recusa se a faixa não for a mesma).
+ */
+@Composable
+private fun StemBeatMapRow(
+    context: android.content.Context,
+    songId: String,
+    vsPcmPath: String?,
+    currentJson: String?,
+    onApply: ((Long) -> String?) -> String
+) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun describe(p: BeatMapPayload?): String = if (p == null) "sem mapa" else
+        String.format(Locale.US, "%.1f BPM · %d/%d · Tempo 1 em %.2f s", p.bpm, p.timeSigNumerator, p.timeSigDenominator,
+            p.downbeatSample / BeatMapPayload.SAMPLE_RATE_48K.toDouble())
+    Text("Recalibrar BPM / Tempo 1 com os stems da IA (já separados, sem nova separação).", color = TextSecondary, fontSize = 11.sp)
+    val pending = result
+    if (pending == null) {
+        Chip(if (busy) "Analisando a bateria…" else "Recalibrar com stems", active = false, color = AccentCyan, enabled = !busy) {
+            busy = true; message = null
+            scope.launch {
+                val json = withContext(Dispatchers.Default) { runCatching { StudioTranscriber.stemBeatMap(context, songId, vsPcmPath) }.getOrNull() }
+                busy = false
+                if (json == null || BeatMapPayload.parse(json) == null) message = "Os stems não deram um mapa utilizável — nada foi alterado."
+                else result = json
+            }
+        }
+    } else {
+        Text("Atual: " + describe(BeatMapPayload.parse(currentJson)), color = TextPrimary, fontSize = 12.sp)
+        Text("Stems: " + describe(BeatMapPayload.parse(pending)), color = AccentGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Aplicar ao .beatmap", active = true, color = AccentGreen) {
+                message = onApply { frames -> pending.replace(Regex("\"trackFrames\": -?\\d+"), "\"trackFrames\": $frames") }
+                result = null
+            }
+            Chip("Descartar", active = false, color = LedRed) { result = null; message = "Mapa dos stems descartado." }
+        }
+    }
+    message?.let { Text(it, color = AccentAmber, fontSize = 11.sp) }
 }

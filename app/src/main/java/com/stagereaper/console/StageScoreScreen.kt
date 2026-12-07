@@ -208,7 +208,9 @@ fun StudioTab(
     onToggleVsPlay: () -> Unit,
     onGoToSetlist: () -> Unit,
     onStatusMessage: (String) -> Unit,
-    onLeaveStudio: () -> Unit
+    onLeaveStudio: () -> Unit,
+    /** v7.1 (Frente 6a): grava o .beatmap recalibrado pelos stems (edição manual conferida pelo motor). */
+    onApplyStemBeatMap: (((Long) -> String?) -> String)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -494,7 +496,8 @@ fun StudioTab(
             reuseSeparatedStems = choice.reuseStems,
             neuralGrid = choice.neuralGrid,
             engines = choice.engines,
-            muVariant = choice.muVariant
+            muVariant = choice.muVariant,
+            soloBars = choice.soloBars
         )
         txState.reset()
         txState.running = true
@@ -521,7 +524,9 @@ fun StudioTab(
                 onDismiss = {
                     showTranscribe = false
                     if (!txState.running) { txState.reset(); TranscriptionJobs.clear() }
-                }
+                },
+                currentBeatMapJson = activeVsTrack?.beatMapPayload,
+                onApplyStemBeatMap = onApplyStemBeatMap
             )
         }
     }

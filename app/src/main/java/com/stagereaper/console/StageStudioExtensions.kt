@@ -439,12 +439,9 @@ object StageStudioExtensions {
 
         val isUsb = usbIn != null || usbOut != null
         val rawUsbName = (usbIn?.productName ?: usbOut?.productName)?.toString()?.trim().orEmpty()
-        val cleanUsbName = when {
-            rawUsbName.isBlank() || rawUsbName.equals("SM-S931B", ignoreCase = true) -> "Interface USB"
-            else -> rawUsbName
-        }
-
-        val inLabel = if (usbIn != null) "USB Momix" else "Mic S25"
+        // v7.1 (Frente 4): nome real da interface (AudioDeviceInfo.productName) ou o apelido do Setup; sem marcas fixas
+        val cleanUsbName = GearLabels.usbName(rawUsbName, Build.MODEL)
+        val inLabel = GearLabels.inputLabel(usbIn != null, rawUsbName, Build.MODEL)
         val outLabel = when {
             usbOut != null -> "Saída USB"
             wiredOut != null -> "Fone P2"

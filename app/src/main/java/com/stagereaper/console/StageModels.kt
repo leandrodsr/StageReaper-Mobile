@@ -14,13 +14,16 @@ data class MusicianProfile(
     val name: String = "",
     val instrument: String = "",
     val tuningNotes: String = "",
-    val photoBase64: String? = null
+    val photoBase64: String? = null,
+    /** v7.1 (Frente 4): "Meu Equipamento / Setup" — vai no backup .JSON/.ZIP junto do perfil. */
+    val setup: GearSetup = GearSetup()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
         put("instrument", instrument)
         put("tuningNotes", tuningNotes)
         if (photoBase64 != null) put("photoBase64", photoBase64)
+        put("setup", setup.toJson())
     }
 
     companion object {
@@ -30,7 +33,8 @@ data class MusicianProfile(
                 name = obj.optString("name", ""),
                 instrument = obj.optString("instrument", ""),
                 tuningNotes = obj.optString("tuningNotes", ""),
-                photoBase64 = obj.optString("photoBase64", "").ifBlank { null }
+                photoBase64 = obj.optString("photoBase64", "").ifBlank { null },
+                setup = GearSetup.fromJson(obj.optJSONObject("setup"))
             )
         }
     }
@@ -66,7 +70,7 @@ data class MixerState(
             if (obj == null) return MixerState()
             return MixerState(
                 masterVolume = obj.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
-                activePreset = obj.optString("activePreset", "Flat / Neutro").ifBlank { "Flat / Neutro" },
+                activePreset = MixerPresetNames.migrate(obj.optString("activePreset", "Flat / Neutro").ifBlank { "Flat / Neutro" }),
                 inputGainDb = obj.optDouble("inputGainDb", 0.0).toFloat().coerceIn(-12f, 24f),
                 eqLowDb = obj.optDouble("eqLowDb", 0.0).toFloat().coerceIn(-12f, 12f),
                 eqMidDb = obj.optDouble("eqMidDb", 0.0).toFloat().coerceIn(-12f, 12f),

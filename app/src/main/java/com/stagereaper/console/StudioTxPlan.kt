@@ -31,6 +31,7 @@ class TxPlan private constructor(
         GRID_ONSETS("Grade: ataques por energia (comparação .beatmap × Beat This!)"),
         BEAT_THIS("Grade neural Beat This!"),
         MUSCRIPTOR("MuScriptor"),
+        MUSCRIPTOR_SOLO("MuScriptor — re-scan só nos compassos de solo (Guitarra + Outros)"),
         PESTO("PESTO"),
         ADTOF("ADTOF"),
         ENERGY_DRUMS("Bateria por energia (embutido)"),
@@ -143,7 +144,9 @@ class TxPlan private constructor(
             hasVs: Boolean,
             neuralGrid: Boolean,
             beatThisInstalled: Boolean,
-            pestoInstalled: Boolean = available(TxEngine.PESTO)
+            pestoInstalled: Boolean = available(TxEngine.PESTO),
+            /** v7.1 (6b): o usuário marcou compassos de solo para o re-scan cirúrgico. */
+            soloRescan: Boolean = false
         ): TxPlan {
             val engines = LinkedHashMap<Part, TxEngine>()
             val subs = ArrayList<String>()
@@ -216,6 +219,11 @@ class TxPlan private constructor(
                     }
                     Part.OTHER -> bp(p, Role.PRIMARY)
                 }
+            }
+            if (soloRescan) {
+                if (engines[Part.GUITAR] == TxEngine.MUSCRIPTOR && source == Source.NEURAL_HD)
+                    steps.add(Step(Kind.MUSCRIPTOR_SOLO, Part.GUITAR, Role.PRIMARY))
+                else subs.add("Re-scan de solo ignorado: precisa de Guitarra = MuScriptor e fonte IA Estúdio HD (stems Guitarra + Outros).")
             }
             return TxPlan(source, parts, engines, steps, subs)
         }

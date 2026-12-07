@@ -2291,6 +2291,18 @@ void AudioEngine::setRecordingLatencyTrimMs(float trimMs) {
     mRecLatencyTrimMs.store(clampf(trimMs, -250.0f, 250.0f), std::memory_order_relaxed);
 }
 
+void AudioEngine::setRecordingMode(int mode) {
+    // Travado durante a gravação (o arquivo não muda de cadeia no meio)
+    if (mIsRecording.load()) return;
+    mRecMode.store(mode == stagereaper::REC_MODE_MIXED ? stagereaper::REC_MODE_MIXED : stagereaper::REC_MODE_PURE,
+                   std::memory_order_relaxed);
+}
+
+void AudioEngine::setRecordingReverb(float mix, float roomSize) {
+    mRecReverbMix.store(clampf(mix, 0.0f, 1.0f), std::memory_order_relaxed);
+    mRecRoomSize.store(clampf(roomSize, 0.0f, 1.0f), std::memory_order_relaxed);
+}
+
 void AudioEngine::serviceStreamClocks() {
     StreamClockSnapshot snap;
     float outLatMs = -1.0f;
@@ -3194,6 +3206,9 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     const bool monitorOn = mInputMonitorEnabled.load();
     const int syncSrc = mAutoSyncSource.load();
     const float inSr = static_cast<float>(std::max(8000, mInputSampleRate.load()));
+    const int recMode = mRecMode.load(std::memory_order_relaxed);
+    const float recRevMix = mRecReverbMix.load(std::memory_order_relaxed);
+    const float recRoom = mRecRoomSize.load(std::memory_order_relaxed);
 
     float sumSq = 0.0f;
     float maxGrDb = 0.0f;
@@ -3225,6 +3240,8 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
         }
         if (mRecStartFrame.load(std::memory_order_relaxed) < 0) {
             mRecStartFrame.store(inBlockBase, std::memory_order_release);
+            mRecChain.setRate(static_cast<int>(inSr));
+            mRecChain.reset();  // gravação nova: sem cauda de reverb da anterior
         }
     } else {
         mPairOffsetInit = false;
@@ -3233,6 +3250,8 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
     for (int32_t i = 0; i < numFrames; ++i) {
         float inL = inData[i * channelCount] / 32768.0f;
         float inR = (channelCount > 1) ? (inData[i * channelCount + 1] / 32768.0f) : inL;
+        const float rawL = inL;  // v7.1: entrada da interface antes de qualquer processamento (Áudio Puro)
+        const float rawR = inR;
 
         inL *= gain;
         inR *= gain;
@@ -3294,9 +3313,19 @@ void AudioEngine::processInputFrames(const int16_t* inData, int32_t numFrames, i
             mPairOffsetCur += std::clamp(diff, -0.001, 0.001);
             readOutBusFrame(mPairOffsetCur + pairB * static_cast<double>(inBlockBase + i), busL, busR);
 
-            float recL = clampf(inL + busL, -1.0f, 1.0f);
-            float recR = clampf(inR + busR, -1.0f, 1.0f);
-            if (recStereo) {
+            // v7.1 (Frente 3): Puro = entrada crua (+ VS/Click se escolhidos); Mixado = cadeia do Mixer + Reverb +
+            // Limiter −1 dB. O monitor (pushMonitorFrame acima) e o afinador não passam por aqui.
+            float recL = 0.0f;
+            float recR = 0.0f;
+            mRecChain.frame(recMode, rawL, rawR, inL, inR, busL, busR, recRevMix, recRoom, recL, recR);
+            if (recMode == stagereaper::REC_MODE_PURE) {
+                if (recStereo) {
+                    localRecBuf[localRecCount++] = stagereaper::recFloatToInt16Exact(recL);
+                    localRecBuf[localRecCount++] = stagereaper::recFloatToInt16Exact(recR);
+                } else {
+                    localRecBuf[localRecCount++] = stagereaper::recFloatToInt16Exact(0.5f * (recL + recR));
+                }
+            } else if (recStereo) {
                 localRecBuf[localRecCount++] = floatToInt16(recL);
                 localRecBuf[localRecCount++] = floatToInt16(recR);
             } else {

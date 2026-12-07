@@ -139,6 +139,9 @@ internal fun RecordingBoothCard(
                 )
             }
 
+            // v7.1 (Frente 3): Áudio Puro (padrão) × Áudio Mixado — só no arquivo
+            RecordCaptureModeKeys(isRecording = isRecording)
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",

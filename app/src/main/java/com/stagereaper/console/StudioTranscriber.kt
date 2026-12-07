@@ -87,7 +87,9 @@ object StudioTranscriber {
         /** v6.2: motor escolhido por pista; v7.1: é a ÚNICA fonte (pista sem motor = motor embutido, ver [TxPlan]). */
         val engines: Map<Part, TxEngine> = emptyMap(),
         /** v6.2: variante do MuScriptor escolhida (null = a do perfil). */
-        val muVariant: StudioMuScriptorStore.Variant? = null
+        val muVariant: StudioMuScriptorStore.Variant? = null,
+        /** v7.1 (6b): compassos (1 = primeiro da partitura) marcados como solo para o re-scan cirúrgico. */
+        val soloBars: List<IntRange> = emptyList()
     )
 
     /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
@@ -335,6 +337,23 @@ object StudioTranscriber {
     fun workDir(context: Context, songId: String): File = File(File(context.cacheDir, "studio_tx"), songId)
 
     /** Stems separados pela IA ainda válidos para este VS? */
+    /** v7.1 (Frente 6a): há stems da IA em cache para este VS (HD ou Rápido)? */
+    fun stemsForBeatMap(context: Context, songId: String, vsPcmPath: String?): File? =
+        listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).firstOrNull { cachedNeuralStems(context, songId, it, vsPcmPath) }
+            ?.let { File(workDir(context, songId), "neural_${it.name.lowercase(Locale.ROOT)}") }
+
+    /**
+     * v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems" — reaproveita bateria (44,1 kHz) + baixo (22,05 kHz) já
+     * separados, sem nova separação. Devolve o .beatmap v5 ou null (sem stems / mapa não utilizável).
+     */
+    fun stemBeatMap(context: Context, songId: String, vsPcmPath: String?): String? {
+        val dir = stemsForBeatMap(context, songId, vsPcmPath) ?: return null
+        val drums = File(dir, DRUMS_44K).takeIf { it.isFile && it.length() > 0 } ?: return null
+        val bass = File(dir, "bass.f32").takeIf { it.isFile && it.length() > 0 }
+        val vsFrames = vsPcmPath?.let { File(it).length() / 4 } ?: -1L // s16le estéreo 48 kHz = 4 bytes por quadro
+        return StudioTranscribeNative.stemBeatMap(drums.absolutePath, 44100, bass?.absolutePath, 22050, vsFrames).takeIf { it.isNotBlank() }
+    }
+
     fun cachedNeuralStems(context: Context, songId: String, pack: StudioModelStore.Pack, vsPcmPath: String?): Boolean {
         if (vsPcmPath == null) return false
         val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
@@ -359,7 +378,8 @@ object StudioTranscriber {
 
         // v7.1 (Frente 1): plano de motores montado antes de qualquer áudio — só roda o que está no "Motor por pista"
         val plan = TxPlan.build(req.source, req.parts, req.engines, { it.available(context) }, hasVs = vsPcm != null,
-            neuralGrid = req.neuralGrid, beatThisInstalled = StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS))
+            neuralGrid = req.neuralGrid, beatThisInstalled = StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS),
+            soloRescan = req.soloBars.isNotEmpty())
         val ledger = plan.ledger()
         for (s in plan.substitutions) ledger.fallbacks.add(s)
 
@@ -532,6 +552,7 @@ object StudioTranscriber {
         val muParts = plan.muParts
         val muNotes = HashMap<Part, MutableList<TxNote>>()
         var muVoiceFound = false
+        var muUsed: StudioMuScriptorStore.Variant? = null
         if (muParts.isNotEmpty()) {
             val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
             if (variant == null || vsPcm == null) {
@@ -583,6 +604,7 @@ object StudioTranscriber {
                         // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                     }
                 }
+                muUsed = used
                 if (used == null) muNotes.clear()
                 else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)
                 when (MuBudget.alert(variant, used)) {
@@ -845,6 +867,57 @@ object StudioTranscriber {
             gridJson = phased.json
             report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
                 "(caixa nos tempos 1 e 3 da grade do .beatmap).")
+        }
+
+        // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
+        val soloVariant = muUsed
+        val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
+        val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated }
+        if (req.soloBars.isNotEmpty() && plan.allows(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR) && Part.GUITAR in muDone &&
+            soloVariant != null && gIdx >= 0 && gTrack != null) {
+            val dir = File(gTrack.path).parentFile
+            val gFile = File(dir, "guitar.f32")
+            val oFile = File(dir, "other.f32")
+            runCatching {
+                check(gFile.isFile && oFile.isFile) { "stems Guitarra/Outros ausentes" }
+                val t0 = SystemClock.elapsedRealtime()
+                val q0 = SoloRescan.firstBarQuarter(grid, parts)
+                val soloSec = req.soloBars.map { SoloRescan.window(grid, q0, it) }
+                val g = readF32(gFile.absolutePath)
+                val o = readF32(oFile.absolutePath)
+                val fresh = ArrayList<TxNote>()
+                StudioMuScriptor(StudioMuScriptorStore.dir(context), soloVariant.prefix, req.accel,
+                    MuThreads.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active)).use { mu ->
+                    req.soloBars.forEachIndexed { k, bars ->
+                        coroutineContext.ensureActive()
+                        val (s, e) = SoloRescan.window(grid, q0, bars, marginBars = 1)
+                        val a = (s * 22050).toInt().coerceIn(0, g.size)
+                        val b = (e * 22050).toInt().coerceIn(a, minOf(g.size, o.size))
+                        if (b - a < 22050) return@forEachIndexed
+                        val sum = FloatArray(b - a) { g[a + it] + o[a + it] }
+                        val audio16 = StudioTranscribeNative.resample(sum, 22050, 16000)
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }) { i, n ->
+                            progress(0.92f, "Re-scan de solo ${k + 1}/${req.soloBars.size}: bloco $i de $n")
+                        }
+                        val off = a / 22050.0
+                        for (n in notes) {
+                            if (StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
+                            fresh.add(TxNote(n.start + off, n.end + off, n.pitch, 90))
+                        }
+                    }
+                }
+                val before = parts[gIdx].second
+                val merged = SoloRescan.merge(before, fresh, soloSec)
+                parts[gIdx] = Part.GUITAR to merged
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                ledger.ran(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR, String.format(Locale.US, "%.0f s", secs))
+                report.add(String.format(Locale.US, "Re-scan de solo (compassos %s, Guitarra + Outros): %d notas novas nos solos em %.0f s; fora deles nada mudou.",
+                    req.soloBars.joinToString { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" },
+                    fresh.count { f -> soloSec.any { (x, y) -> f.start >= x && f.start < y } }, secs))
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Re-scan de solo não rodou (${e.message ?: e.javaClass.simpleName}) — guitarra original mantida.")
+            }
         }
 
         var chordBeats: List<String?>? = null

@@ -3,9 +3,7 @@ package com.stagereaper.console
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -24,7 +22,10 @@ data class AppReleaseInfo(
     /** URL do asset na API (api.github.com/.../assets/ID): usada com Token para repositório privado. */
     val apkApiUrl: String,
     val apkSizeBytes: Long,
-    val htmlUrl: String
+    val htmlUrl: String,
+    /** v7.1: `app-debug.apk.sha256` publicado pelo release.yml (vazio em Releases antigas). */
+    val shaDownloadUrl: String = "",
+    val shaApiUrl: String = ""
 ) {
     val hasApk: Boolean get() = apkDownloadUrl.isNotBlank() || apkApiUrl.isNotBlank()
 }
@@ -188,10 +189,12 @@ object StageAutoUpdater {
 
         val assets = json.optJSONArray("assets")
         var chosen: JSONObject? = null
+        var sha: JSONObject? = null
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "")
+                if (name.equals("$PREFERRED_APK_NAME.sha256", ignoreCase = true)) { sha = asset; continue }
                 if (!name.endsWith(".apk", ignoreCase = true)) continue
                 if (name.equals(PREFERRED_APK_NAME, ignoreCase = true)) {
                     chosen = asset
@@ -209,7 +212,9 @@ object StageAutoUpdater {
             apkDownloadUrl = chosen?.optString("browser_download_url", "").orEmpty(),
             apkApiUrl = chosen?.optString("url", "").orEmpty(),
             apkSizeBytes = chosen?.optLong("size", 0L) ?: 0L,
-            htmlUrl = json.optString("html_url", RELEASES_WEB_URL)
+            htmlUrl = json.optString("html_url", RELEASES_WEB_URL),
+            shaDownloadUrl = sha?.optString("browser_download_url", "").orEmpty(),
+            shaApiUrl = sha?.optString("url", "").orEmpty()
         )
     }
 
@@ -325,58 +330,37 @@ object StageAutoUpdater {
         throw IllegalStateException("Redirecionamentos demais ao baixar o APK")
     }
 
-    /** Dispara o instalador nativo (FileProvider + ACTION_INSTALL_PACKAGE). */
-    fun installDownloadedApk(context: Context, apkFile: File): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !context.packageManager.canRequestPackageInstalls()
-            ) {
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(permIntent)
-                return false
-            }
-
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            @Suppress("DEPRECATION")
-            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                setDataAndType(contentUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+    /** v7.1: SHA-256 publicado no Release (null = Release antiga sem `.sha256`; a assinatura continua conferida). */
+    suspend fun fetchExpectedSha256(context: Context, release: AppReleaseInfo): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = StudioReleaseToken.effective(context)
+            val useApi = token.isNotBlank() && release.shaApiUrl.isNotBlank()
+            val url = if (useApi) release.shaApiUrl else release.shaDownloadUrl
+            if (url.isBlank()) return@runCatching null
+            val conn = openFollowingRedirects(url, if (useApi) token else "")
             try {
-                context.startActivity(installIntent)
-            } catch (_: Exception) {
-                // Fallback: alguns aparelhos só aceitam ACTION_VIEW para o pacote
-                context.startActivity(
-                    Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(contentUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
-            true
-        } catch (_: Exception) {
-            false
-        }
+                if (conn.responseCode !in 200..299) null
+                else ApkCheck.parseSha256File(conn.inputStream.use { it.readBytes().take(512).toByteArray() }.toString(Charsets.UTF_8))
+            } finally { conn.disconnect() }
+        }.getOrNull()
     }
 
-    // ---------------------------------------------------------------- Versões
-
     /**
-     * Extrai a versão numérica de uma tag, sem diferenciar maiúsculas/minúsculas:
-     * "V6.0" → "6.0", "v6.0.0" → "6.0.0", "V6.0.Final" → "6.0", "V5.0.video.on" → "5.0",
-     * "release-6.1-beta" → "6.1". Retorna null se não houver número.
+     * v7.1: confere o APK (SHA-256 do Release, pacote, versão, assinatura) e instala por PackageInstaller.Session,
+     * fechando o motor de áudio antes. Falha = mensagem legível; nada é instalado.
+     * Permissão "instalar apps desconhecidos" ainda é pedida na primeira vez.
      */
+    fun installDownloadedApk(context: Context, apkFile: File, expectedSha256: String?): Result<Unit> {
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            runCatching {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            return Result.failure(IllegalStateException("Permita instalar apps desconhecidos e toque em Atualizar novamente"))
+        }
+        return StageApkInstaller.install(context, apkFile, expectedSha256)
+    }
+
     internal fun extractNumericVersion(raw: String): String? {
         val match = Regex("""(\d+(?:\.\d+)*)""").find(raw.trim().lowercase()) ?: return null
         return match.groupValues[1]

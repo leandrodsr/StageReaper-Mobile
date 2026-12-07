@@ -891,6 +891,31 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingLatencyTrimMs(
     getEngine().setRecordingLatencyTrimMs(static_cast<float>(trimMs));
 }
 
+// v7.1 (Frente 3): funções NOVAS — nenhuma assinatura existente mudou
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jint mode) {
+    getEngine().setRecordingMode(static_cast<int>(mode));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetRecordingMode(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jint>(getEngine().getRecordingMode());
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingReverb(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jfloat mix,
+        jfloat roomSize) {
+    getEngine().setRecordingReverb(static_cast<float>(mix), static_cast<float>(roomSize));
+}
+
 } // extern "C"
 
 // ============================================================================

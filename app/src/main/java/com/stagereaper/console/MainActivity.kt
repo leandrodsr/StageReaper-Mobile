@@ -76,6 +76,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -152,9 +153,12 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = stageColorScheme()) {
-                StageReaperApp(onExitApp = {
-                    performCompleteShutdown()
-                })
+                // v7.1 (Frente 5): classe da janela disponível para qualquer tela (LocalStageWindow.current)
+                androidx.compose.runtime.CompositionLocalProvider(LocalStageWindow provides rememberStageWindow()) {
+                    StageReaperApp(onExitApp = {
+                        performCompleteShutdown()
+                    })
+                }
             }
         }
     }
@@ -214,7 +218,7 @@ private fun hasRecordAudioPermission(context: Context): Boolean {
 
 private data class SavedMixerPrefs(
     val masterVolume: Float = 1.0f,
-    val activePreset: String = "Direto Momix",
+    val activePreset: String = MixerPresetNames.DIRECT,
     val inputGainDb: Float = 0f,
     val eqLowDb: Float = 0f,
     val eqMidDb: Float = 0f,
@@ -229,7 +233,8 @@ private fun loadMixerPrefs(context: Context): SavedMixerPrefs {
     val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
     return SavedMixerPrefs(
         masterVolume = prefs.getFloat("mixer_master_vol", 1.0f).coerceIn(0f, 1.3f),
-        activePreset = prefs.getString("mixer_preset", "Direto Momix") ?: "Direto Momix",
+        // v7.1: nomes antigos ("Direto Momix", "Mic S25") convertidos para os rótulos neutros
+        activePreset = MixerPresetNames.migrate(prefs.getString("mixer_preset", MixerPresetNames.DIRECT)),
         inputGainDb = prefs.getFloat("mixer_gain_db", 0f).coerceIn(-18f, 18f),
         eqLowDb = prefs.getFloat("mixer_eq_low", 0f).coerceIn(-12f, 12f),
         eqMidDb = prefs.getFloat("mixer_eq_mid", 0f).coerceIn(-12f, 12f),
@@ -314,6 +319,7 @@ private suspend fun exportCompleteWorkspaceZip(
                 put("compEnabled", m.compEnabled)
                 put("limiterEnabled", m.limiterEnabled)
                 put("splashEnabled", isSplashEnabledInPrefs(context))
+                put("recCapture", StageRecPrefs.load(context).toJson()) // v7.1: Áudio Puro/Mixado
             }.toString(2).toByteArray(Charsets.UTF_8)
             zos.putNextEntry(ZipEntry("mixer_prefs.json"))
             zos.write(mixerJson)
@@ -455,9 +461,10 @@ private suspend fun importCompleteWorkspaceZip(
                 if (obj.has("splashEnabled")) {
                     setSplashEnabledInPrefs(context, obj.optBoolean("splashEnabled", true))
                 }
+                obj.optJSONObject("recCapture")?.let { StageRecPrefs.save(context, StageRecPrefs.Settings.fromJson(it)) }
                 SavedMixerPrefs(
                     masterVolume = obj.optDouble("masterVolume", 1.0).toFloat().coerceIn(0f, 1.3f),
-                    activePreset = obj.optString("activePreset", "Direto Momix"),
+                    activePreset = MixerPresetNames.migrate(obj.optString("activePreset", MixerPresetNames.DIRECT)),
                     inputGainDb = obj.optDouble("inputGainDb", 0.0).toFloat().coerceIn(-18f, 18f),
                     eqLowDb = obj.optDouble("eqLowDb", 0.0).toFloat().coerceIn(-12f, 12f),
                     eqMidDb = obj.optDouble("eqMidDb", 0.0).toFloat().coerceIn(-12f, 12f),
@@ -886,9 +893,13 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // v7.1 (Frente 5): classe da janela (Compacta/Média/Expandida) para todas as telas
+    val stageWindow = rememberStageWindow()
     val scope = rememberCoroutineScope()
 
     var workspace by remember { mutableStateOf(loadWorkspaceFromPrefs(context)) }
+    // v7.1 (Frente 4): apelidos do "Meu Equipamento / Setup" nos rótulos de hardware (sem marcas fixas)
+    LaunchedEffect(workspace.profile.setup) { GearLabels.setup = workspace.profile.setup }
     var saveWorkspaceJob by remember { mutableStateOf<Job?>(null) }
     var hasPendingWorkspaceSave by remember { mutableStateOf(false) }
     val latestWorkspace by rememberUpdatedState(workspace)
@@ -991,6 +1002,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var editingSong by remember { mutableStateOf<SetlistSong?>(null) }
     var isCreatingNewSong by remember { mutableStateOf(false) }
     var statusToastBanner by remember { mutableStateOf<String?>(null) }
+    // v7.1: mensagens do instalador (confirmação do Android, erro, cancelamento)
+    val installerMessage by StageApkInstaller.status.collectAsState()
+    LaunchedEffect(installerMessage) { installerMessage?.let { statusToastBanner = it } }
 
     var spotifyPlayerExpanded by remember { mutableStateOf(false) }
 
@@ -1410,6 +1424,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             NativeAudioBridge.setInputGainDb(inputGainDb)
             // Etapa 4: compensação de latência USB também vale para a aba Gravar (sem abrir a aba Vídeo)
             NativeAudioBridge.setRecordingLatencyTrimMs(StageVideoPrefs.loadRecLatencyTrimMs(context).toFloat())
+            StageRecPrefs.applyToEngine(context) // v7.1: Áudio Puro/Mixado da gravação
             NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
             NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
             isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
@@ -2054,7 +2069,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         if (uri != null) {
             try {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(workspace.toJsonString().toByteArray(Charsets.UTF_8))
+                    // v7.1: o modo de gravação (Puro/Mixado) vai junto; o Setup já está dentro do perfil
+                    val json = JSONObject(workspace.toJsonString()).put("recCapture", StageRecPrefs.load(context).toJson())
+                    out.write(json.toString(2).toByteArray(Charsets.UTF_8))
                 }
                 statusToastBanner = "Backup JSON salvo com sucesso!"
             } catch (_: Exception) {
@@ -2070,6 +2087,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             try {
                 val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 val restored = StageWorkspace.fromJsonString(raw).relinkMissingFiles(context)
+                runCatching { JSONObject(raw ?: "").optJSONObject("recCapture") }.getOrNull()
+                    ?.let { StageRecPrefs.save(context, StageRecPrefs.Settings.fromJson(it)) }
                 updateWorkspace(restored)
                 statusToastBanner = "Backup restaurado (caminhos de VS re-vinculados)!"
             } catch (_: Exception) {
@@ -2416,17 +2435,20 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                 }
             },
             bottomBar = {
-                StageBottomNavBar(
+                // v7.1 (Frente 5, D4): barra inferior só no celular em pé; paisagem e telas largas usam a barra lateral
+                if (!stageWindow.useNavRail) StageBottomNavBar(
                     selectedIndex = currentTab,
-                    compact = isLandscape,
+                    compact = false,
                     onSelectTab = { currentTab = it }
                 )
             }
         ) { innerPadding ->
+          Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (stageWindow.useNavRail) StageNavRail(currentTab, STAGE_TAB_LABELS) { currentTab = it }
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
+                    .weight(1f)
+                    .fillMaxHeight()
                     .background(stageBackgroundBrush())
             ) {
                 if (workspace.bands.isEmpty()) {
@@ -2780,7 +2802,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onSelectPreset = { presetName ->
                                 activePreset = presetName
                                 when (presetName) {
-                                    "Direto Momix" -> {
+                                    MixerPresetNames.DIRECT -> {
                                         inputGainDb = 0f; eqLowDb = 0f; eqMidDb = 0f; eqHighDb = 0f
                                         hpfEnabled = false; gateEnabled = false; compEnabled = false; limiterEnabled = true
                                     }
@@ -2788,7 +2810,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                         inputGainDb = 0f; eqLowDb = -1.5f; eqMidDb = 1.5f; eqHighDb = 1.0f
                                         hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
                                     }
-                                    "Mic S25" -> {
+                                    MixerPresetNames.PHONE_MIC -> {
                                         inputGainDb = 3f; eqLowDb = -3.0f; eqMidDb = 1.0f; eqHighDb = 2.0f
                                         hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
                                     }
@@ -3079,6 +3101,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                             onToggleVsPlay = { handleToggleVsPlay() },
                             onGoToSetlist = { currentTab = 2 },
                             onStatusMessage = { statusToastBanner = it },
+                            onApplyStemBeatMap = { build ->
+                                // v7.1 (6a): mesmo caminho da revisão manual — o motor confere a faixa antes de salvar
+                                val applied = applyManualBeatMapEdit("Os stems não deram um mapa utilizável — nada foi alterado.") { _, _, frames ->
+                                    build(frames)
+                                }
+                                if (applied != null) String.format(java.util.Locale.US,
+                                    "Mapa recalibrado pelos stems: %.1f BPM, Tempo 1 em %.2f s (salvo como edição manual).",
+                                    applied.bpm, applied.downbeatSample / BeatMapPayload.SAMPLE_RATE_48K.toDouble())
+                                else statusToastBanner ?: "Nada foi alterado."
+                            },
                             onLeaveStudio = {
                                 // Palco intacto: sem synth/stretch/VS silencioso; velocidade e loop do Palco de volta
                                 StudioNativeBridge.resetToStage()
@@ -3092,6 +3124,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     }
                 }
             }
+          }
         }
 
         AnimatedVisibility(
@@ -3135,12 +3168,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     )
                     isDownloadingUpdate = false
                     result.onSuccess { apkFile ->
-                        val launched = StageAutoUpdater.installDownloadedApk(context, apkFile)
-                        if (launched) {
-                            availableUpdate = null
-                        } else {
-                            statusToastBanner = "Permita instalar apps desconhecidos e toque em Atualizar novamente"
-                        }
+                        // v7.1: SHA-256 do Release + pacote + versão + assinatura conferidos; PackageInstaller.Session
+                        val expected = StageAutoUpdater.fetchExpectedSha256(context, targetRelease)
+                        StageAutoUpdater.installDownloadedApk(context, apkFile, expected)
+                            .onSuccess { availableUpdate = null }
+                            .onFailure { err -> statusToastBanner = err.message ?: "Falha ao instalar a atualização" }
                     }.onFailure { err ->
                         statusToastBanner = "Falha ao baixar atualização: ${err.message ?: "erro"}"
                     }
@@ -3715,7 +3747,7 @@ private fun LandscapeCompactHeader(
             border = BorderStroke(1.dp, if (hwStatus.isUsbConnected) AccentGreen else BorderSubtle)
         ) {
             Text(
-                text = if (hwStatus.isUsbConnected) "USB" else "S25",
+                text = if (hwStatus.isUsbConnected) "USB" else "INTERNO",
                 color = if (hwStatus.isUsbConnected) AccentGreen else TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -3898,7 +3930,7 @@ private fun GlobalMonitoringBar(
             border = BorderStroke(1.dp, if (hwStatus.isUsbConnected) AccentGreen else BorderSubtle)
         ) {
             Text(
-                text = if (hwStatus.isUsbConnected) "USB" else "S25",
+                text = if (hwStatus.isUsbConnected) "USB" else "INTERNO",
                 color = if (hwStatus.isUsbConnected) AccentGreen else TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 10.sp,
@@ -4094,6 +4126,14 @@ private fun ProfileAndBackupDialog(
     var instrument by remember { mutableStateOf(profile.instrument) }
     var tuningNotes by remember { mutableStateOf(profile.tuningNotes) }
     var photoBase64 by remember { mutableStateOf(profile.photoBase64) }
+    // v7.1 (Frente 4): Meu Equipamento / Setup
+    var gearDevice by remember { mutableStateOf(profile.setup.deviceNickname) }
+    var gearUsb by remember { mutableStateOf(profile.setup.usbInterfaceNickname) }
+    var gearMain by remember { mutableStateOf(profile.setup.mainOutput) }
+    var gearMonitor by remember { mutableStateOf(profile.setup.monitoring) }
+    var gearRole by remember { mutableStateOf(profile.setup.role) }
+    var gearNotes by remember { mutableStateOf(profile.setup.notes) }
+    val detectedHw = remember { runCatching { StageStudioExtensions.inspectHardware(context) }.getOrNull() }
     var tokenInput by remember(githubToken) { mutableStateOf(githubToken) }
     var showTokenEditor by remember { mutableStateOf(false) }
 
@@ -4195,6 +4235,26 @@ private fun ProfileAndBackupDialog(
                     singleLine = false,
                     minLines = 2
                 )
+
+                // v7.1 (Frente 4): cada integrante descreve o próprio kit (vai no backup .JSON/.ZIP)
+                Text("Meu Equipamento / Setup", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(
+                    "Detectado agora: ${GearLabels.DEVICE} ${android.os.Build.MODEL}" +
+                        if (detectedHw?.isUsbConnected == true) " · ${GearLabels.USB_INTERFACE}: ${detectedHw.usbName}" else " · nenhuma interface USB conectada",
+                    color = TextSecondary, fontSize = 11.sp
+                )
+                StageTextField(value = gearDevice, onValueChange = { gearDevice = it.take(60) },
+                    label = "Apelido do aparelho (opcional)", placeholder = "Ex: Celular do palco")
+                StageTextField(value = gearUsb, onValueChange = { gearUsb = it.take(60) },
+                    label = "${GearLabels.USB_INTERFACE} (apelido, opcional)", placeholder = "Vazio = nome que a interface informa")
+                StageTextField(value = gearMain, onValueChange = { gearMain = it.take(80) },
+                    label = GearLabels.MAIN_OUTPUT, placeholder = "Ex: Mesa digital, canais 11-12")
+                StageTextField(value = gearMonitor, onValueChange = { gearMonitor = it.take(80) },
+                    label = "Monitoramento", placeholder = "Ex: In-ear sem fio, fone, retorno")
+                StageTextField(value = gearRole, onValueChange = { gearRole = it.take(60) },
+                    label = "Função na banda", placeholder = "Ex: Guitarra base e backing vocal")
+                StageTextField(value = gearNotes, onValueChange = { gearNotes = it.take(1000) },
+                    label = "Observações do setup", placeholder = "Ex: cabo Y no canal L = click", singleLine = false, minLines = 2)
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -4449,7 +4509,9 @@ private fun ProfileAndBackupDialog(
                                     name = name.trim(),
                                     instrument = instrument.trim(),
                                     tuningNotes = tuningNotes.trim(),
-                                    photoBase64 = photoBase64
+                                    photoBase64 = photoBase64,
+                                    setup = GearSetup(gearDevice.trim(), gearUsb.trim(), gearMain.trim(), gearMonitor.trim(),
+                                        gearRole.trim(), gearNotes.trim())
                                 )
                             )
                         },
@@ -4515,7 +4577,7 @@ private fun HardwareStatusDialog(
                     text = if (hwStatus.isUsbConnected) {
                         "Interface USB detectada: ${hwStatus.usbName}"
                     } else {
-                        "Modo Celular S25 (${hwStatus.outputLabel})"
+                        "Modo ${GearLabels.deviceName(android.os.Build.MODEL)} (${hwStatus.outputLabel})"
                     },
                     color = if (hwStatus.isUsbConnected) AccentGreen else TextSecondary,
                     fontSize = 12.sp
@@ -4612,13 +4674,15 @@ private fun HardwareStatusDialog(
     }
 }
 
+internal val STAGE_TAB_LABELS = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo", "Estúdio")
+
 @Composable
 private fun StageBottomNavBar(
     selectedIndex: Int,
     compact: Boolean = false,
     onSelectTab: (Int) -> Unit
 ) {
-    val items = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo", "Estúdio")
+    val items = STAGE_TAB_LABELS
     Surface(
         color = CardDark,
         border = BorderStroke(1.dp, BorderSubtle)
