@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v6.8**).
+  .1, .2, .3… (atual: **v7.0 — marco final**).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -88,3 +88,16 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **SoundFont `.sf2` do usuário** lida pelo C++ direto do arquivo (antes: o arquivo inteiro no heap Java).
 - **Seletor do MuScriptor** em cartões: nome, tamanho, estado explícito ("Em uso", "Baixada", "Não baixada") e botões
   no mesmo cartão. O large continua **experimental** até ser validado no S25.
+
+## v7.0 — marco final (Estúdio offline concluído)
+- **7 abas:** Palco, Mixer, Setlist, Afinador, Gravar, Vídeo e **Estúdio** (partitura/TAB pelo alphaTab, cifra sincronizada,
+  letra, edição touch, sintetizador `.sf2`, importação Guitar Pro/MIDI/MusicXML/cifra e transcrição offline do VS).
+- **Transcrição no S25** (Creatures of the Night × gabarito GP3): MuScriptor **medium** 90,8% das notas de guitarra e 94,3% do
+  baixo em 641 s — **padrão recomendado do Estúdio HD**; o **large** fica *Ultra / Experimental* (80,0% / 83,7%, 3,7× o tempo,
+  melhor só na voz); o Basic Pitch, última queda, 37,9% / 33,7%.
+- **Governador térmico bloco a bloco** com histerese (< 43,5 °C melhor contagem até 8 threads + spin; 43,5–45,9 °C 6 threads;
+  ≥ 46 °C ou segundo plano 4 threads; volta a subir sozinho) e relatório com blocos por faixa e temperatura máxima.
+- **Auditoria 7.5:** vazamentos de codec/arquivo no vídeo corrigidos, `.sf2` do usuário no Backup .ZIP, backup duplicado
+  removido, `-Wall -Wextra -Werror` no C++ e `allWarningsAsErrors` no Kotlin, R8 no release (33,8 MB × 93,4 MB do debug).
+- **Manual Oficial v7.0** com o capítulo da Aba Estúdio, também no leitor offline do Perfil.
+- Próximos passos (v7.1+): "Recalibrar BPM / Tempo 1 com stems" e "Re-scan cirúrgico de solo (Guitarra + Outros)".

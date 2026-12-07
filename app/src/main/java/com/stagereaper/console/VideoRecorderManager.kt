@@ -195,13 +195,18 @@ class VideoRecorderManager(private val context: Context) {
      * Codifica o WAV PCM 16-bit 48kHz do Oboe em AAC-LC e faz o muxing com a trilha de vídeo MP4.
      */
     private fun muxVideoAndWavToMp4(videoFile: File, wavFile: File, outputFile: File): Boolean {
+        // v7.0 (auditoria 7.5): codificador, extrator, muxer e o WAV são liberados no finally — antes, qualquer exceção
+        // no meio (amostra de vídeo > 1 MB, codec recusando buffer) deixava o MediaCodec preso até o processo morrer.
+        var wavInput: FileInputStream? = null
+        var encoder: MediaCodec? = null
+        var encoderStarted = false
+        var extractor: android.media.MediaExtractor? = null
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
         return try {
-            val wavInput = FileInputStream(wavFile)
+            val wav = FileInputStream(wavFile).also { wavInput = it }
             val header = ByteArray(44)
-            if (wavInput.read(header) < 44) {
-                wavInput.close()
-                return false
-            }
+            if (wav.read(header) < 44) return false
             val channels = (header[22].toInt() and 0xFF) or ((header[23].toInt() and 0xFF) shl 8)
             val sampleRate = (header[24].toInt() and 0xFF) or
                     ((header[25].toInt() and 0xFF) shl 8) or
@@ -217,36 +222,30 @@ class VideoRecorderManager(private val context: Context) {
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384)
             }
 
-            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-            encoder.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoder.start()
+            val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also { encoder = it }
+            enc.configure(audioFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            enc.start()
+            encoderStarted = true
 
-            val extractor = android.media.MediaExtractor()
-            extractor.setDataSource(videoFile.absolutePath)
+            val ext = android.media.MediaExtractor().also { extractor = it }
+            ext.setDataSource(videoFile.absolutePath)
             var videoTrackIndex = -1
-            for (i in 0 until extractor.trackCount) {
-                val fmt = extractor.getTrackFormat(i)
+            for (i in 0 until ext.trackCount) {
+                val fmt = ext.getTrackFormat(i)
                 val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
                 if (mime.startsWith("video/")) {
                     videoTrackIndex = i
                     break
                 }
             }
-            if (videoTrackIndex < 0) {
-                encoder.stop()
-                encoder.release()
-                extractor.release()
-                wavInput.close()
-                return false
-            }
+            if (videoTrackIndex < 0) return false
 
-            extractor.selectTrack(videoTrackIndex)
-            val videoFormat = extractor.getTrackFormat(videoTrackIndex)
+            ext.selectTrack(videoTrackIndex)
+            val videoFormat = ext.getTrackFormat(videoTrackIndex)
 
-            val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val muxVideoTrack = muxer.addTrack(videoFormat)
+            val mux = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+            val muxVideoTrack = mux.addTrack(videoFormat)
             var muxAudioTrack = -1
-            var muxerStarted = false
 
             val bufferInfo = MediaCodec.BufferInfo()
             val pcmChunk = ByteArray(4096)
@@ -256,68 +255,74 @@ class VideoRecorderManager(private val context: Context) {
 
             while (!encoderDone) {
                 if (!inputDone) {
-                    val inIdx = encoder.dequeueInputBuffer(5000)
+                    val inIdx = enc.dequeueInputBuffer(5000)
                     if (inIdx >= 0) {
-                        val inBuf = encoder.getInputBuffer(inIdx)
+                        val inBuf = enc.getInputBuffer(inIdx)
                         inBuf?.clear()
-                        val bytesRead = wavInput.read(pcmChunk)
+                        val bytesRead = wav.read(pcmChunk)
                         if (bytesRead <= 0) {
-                            encoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            enc.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
                             inBuf?.put(pcmChunk, 0, bytesRead)
                             val ptsUs = (totalSamplesEncoded * 1_000_000L) / safeRate
                             val framesRead = bytesRead / (2 * safeChannels)
                             totalSamplesEncoded += framesRead
-                            encoder.queueInputBuffer(inIdx, 0, bytesRead, ptsUs, 0)
+                            enc.queueInputBuffer(inIdx, 0, bytesRead, ptsUs, 0)
                         }
                     }
                 }
 
-                val outIdx = encoder.dequeueOutputBuffer(bufferInfo, 5000)
+                val outIdx = enc.dequeueOutputBuffer(bufferInfo, 5000)
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    muxAudioTrack = muxer.addTrack(encoder.outputFormat)
-                    muxer.start()
+                    muxAudioTrack = mux.addTrack(enc.outputFormat)
+                    mux.start()
                     muxerStarted = true
 
-                    // Copia todos os frames de vídeo para o muxer
-                    val videoBuf = ByteBuffer.allocate(1024 * 1024)
+                    // Copia todos os frames de vídeo para o muxer (buffer do tamanho máximo declarado; quadros-chave em
+                    // 4K passam de 1 MB e o readSampleData recusava o buffer fixo antigo)
+                    val maxSample = if (videoFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))
+                        videoFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+                    val videoBuf = ByteBuffer.allocate(maxOf(maxSample, 4 * 1024 * 1024))
                     val videoInfo = MediaCodec.BufferInfo()
                     while (true) {
-                        val sampleSize = extractor.readSampleData(videoBuf, 0)
+                        val sampleSize = ext.readSampleData(videoBuf, 0)
                         if (sampleSize < 0) break
                         videoInfo.offset = 0
                         videoInfo.size = sampleSize
-                        videoInfo.presentationTimeUs = extractor.sampleTime
-                        videoInfo.flags = extractor.sampleFlags
-                        muxer.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
-                        extractor.advance()
+                        videoInfo.presentationTimeUs = ext.sampleTime
+                        videoInfo.flags = ext.sampleFlags
+                        mux.writeSampleData(muxVideoTrack, videoBuf, videoInfo)
+                        ext.advance()
                     }
                 } else if (outIdx >= 0) {
-                    val encodedData = encoder.getOutputBuffer(outIdx)
+                    val encodedData = enc.getOutputBuffer(outIdx)
                     if (encodedData != null && muxerStarted && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
                         encodedData.position(bufferInfo.offset)
                         encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                        muxer.writeSampleData(muxAudioTrack, encodedData, bufferInfo)
+                        mux.writeSampleData(muxAudioTrack, encodedData, bufferInfo)
                     }
-                    encoder.releaseOutputBuffer(outIdx, false)
+                    enc.releaseOutputBuffer(outIdx, false)
                     if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                         encoderDone = true
                     }
                 }
             }
 
-            wavInput.close()
-            extractor.release()
-            encoder.stop()
-            encoder.release()
             if (muxerStarted) {
-                muxer.stop()
+                mux.stop()
+                muxerStarted = false
             }
-            muxer.release()
             true
         } catch (_: Exception) {
             false
+        } finally {
+            runCatching { wavInput?.close() }
+            runCatching { extractor?.release() }
+            runCatching { if (encoderStarted) encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { if (muxerStarted) muxer?.stop() }
+            runCatching { muxer?.release() }
         }
     }
 }

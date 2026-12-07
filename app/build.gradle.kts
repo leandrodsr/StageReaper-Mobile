@@ -65,7 +65,11 @@ android {
             }
         }
         getByName("release") {
-            isMinifyEnabled = false
+            // v7.0 (7.5.2): R8 + encolhimento de recursos no release; regras em proguard-rules.pro (JNI, ONNX Runtime,
+            // alphaTab). O APK publicado continua sendo o debug até o release minificado ser validado no aparelho.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             val releaseSign = signingConfigs.findByName("release")
             if (releaseSign?.storeFile != null) {
                 signingConfig = releaseSign
@@ -111,6 +115,8 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+        // v7.0 (7.5): zero avisos do Kotlin é regra — qualquer aviso novo quebra o build
+        allWarningsAsErrors.set(true)
         // A API Kotlin do alphaTab é marcada com estes opt-ins (transpilada do TypeScript)
         optIn.addAll(
             "kotlin.ExperimentalUnsignedTypes",

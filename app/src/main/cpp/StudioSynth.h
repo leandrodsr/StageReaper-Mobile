@@ -116,7 +116,6 @@ private:
     float mOutputRate = 48000.0f;
     std::unique_ptr<VsStretcher> mStretcher;
     bool mVsPulledThisBlock = false;
-    bool mVsPulledLastBlock = false;
 
     SynthFont* mAudioFont = nullptr;
     EventList* mAudioEvents = nullptr;

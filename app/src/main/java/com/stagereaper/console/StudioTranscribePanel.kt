@@ -378,7 +378,12 @@ internal fun StudioTranscribeDialog(
                                 Text((if (status == StudioMuScriptorStore.Status.IN_USE) "✓ " else "") + status.label,
                                     color = tone, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
-                            if (v.experimental) Text("⚠ Ultra / Experimental: exige 12 GB+ de RAM e leva bem mais tempo." +
+                            // v7.0: rótulo pelo resultado medido no S25 (Kiss, gabarito GP3): large × medium
+                            if (v == StudioMuScriptorStore.Variant.MEDIUM) Text("Padrão recomendado do Estúdio HD.",
+                                color = AccentGreen, fontSize = 11.sp)
+                            if (v.experimental) Text("⚠ Ultra / Experimental — só para uso offline, sem pressa. No teste do S25 levou " +
+                                "3,7× o tempo do medium e acertou MENOS notas de guitarra (80% × 91%) e baixo (84% × 94%); " +
+                                "o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM." +
                                 (if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(Locale.US, hwRam)} GB." else "") +
                                 " Se não couber na memória livre, a transcrição desce para o medium/small e avisa no relatório.",
                                 color = LedRed, fontSize = 11.sp)

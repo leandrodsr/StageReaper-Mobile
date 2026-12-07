@@ -180,6 +180,42 @@ object StudioNativeBridge {
     private fun customSoundFontFile(context: Context): File =
         File(File(context.filesDir, CUSTOM_SF2_DIR), CUSTOM_SF2_FILE)
 
+    /** v7.0 (auditoria 7.5): a .sf2 importada pelo usuário entra no Backup .ZIP (antes ficava de fora e se perdia). */
+    const val BACKUP_SF2_ENTRY = "$CUSTOM_SF2_DIR/$CUSTOM_SF2_FILE"
+
+    fun backupSoundFontFile(context: Context): File? = customSoundFontFile(context).takeIf { it.isFile && it.length() > 0 }
+
+    /** Restaura a .sf2 do backup (só se o cabeçalho RIFF/sfbk conferir e couber no limite de 256 MB). */
+    fun restoreSoundFont(context: Context, input: java.io.InputStream): Boolean {
+        val file = customSoundFontFile(context)
+        file.parentFile?.mkdirs()
+        val part = File(file.parentFile, "$CUSTOM_SF2_FILE.part")
+        return try {
+            val head = ByteArray(12)
+            var headLen = 0
+            part.outputStream().use { out ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (headLen < head.size) {
+                        val k = minOf(n, head.size - headLen)
+                        System.arraycopy(buf, 0, head, headLen, k); headLen += k
+                    }
+                    total += n
+                    if (total > MAX_SF2_BYTES) return false
+                    out.write(buf, 0, n)
+                }
+            }
+            isSoundFont2(head.copyOf(headLen)) && (part.renameTo(file) || (file.delete() && part.renameTo(file)))
+        } catch (_: Exception) {
+            false
+        } finally {
+            part.delete()
+        }
+    }
+
     private external fun nativeStudioInit()
     private external fun nativeStudioLoadSoundFont(data: ByteArray): Boolean
     private external fun nativeStudioHasSoundFont(): Boolean

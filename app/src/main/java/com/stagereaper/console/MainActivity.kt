@@ -352,6 +352,8 @@ private suspend fun exportCompleteWorkspaceZip(
             ScoreStorage.backupEntries(context).forEach { (entryPath, file) ->
                 addFileToZip(entryPath, file)
             }
+            // v7.0 (7.5): SoundFont .sf2 importada pelo usuário
+            StudioNativeBridge.backupSoundFontFile(context)?.let { addFileToZip(StudioNativeBridge.BACKUP_SF2_ENTRY, it) }
 
             val videoDirs = listOfNotNull(
                 File(context.filesDir, "videos"),
@@ -421,6 +423,9 @@ private suspend fun importCompleteWorkspaceZip(
                                 zis.copyTo(fos, bufferSize = 16 * 1024)
                             }
                             restoredMedia++
+                        }
+                        entry.name == StudioNativeBridge.BACKUP_SF2_ENTRY -> {
+                            if (StudioNativeBridge.restoreSoundFont(context, zis)) restoredMedia++
                         }
                         entry.name.startsWith("${ScoreStorage.ROOT_DIR}/") && safeName.isNotBlank() -> {
                             if (ScoreStorage.restoreBackupEntry(context, entry.name, zis)) restoredMedia++
