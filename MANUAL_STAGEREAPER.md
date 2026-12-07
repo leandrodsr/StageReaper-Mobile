@@ -1,8 +1,8 @@
 # Manual Oficial do StageReaper Console
 
-> Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV e câmera de palco num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
+> Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 6.0 (app v6.0 — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
+Versão do manual: 7.0 (app v7.0 — dezembro/2026). Aparelho de referência: Samsung Galaxy S25.
 
 ---
 
@@ -315,7 +315,82 @@ Toque no selo de formato do topo (ex.: **1080p•60p**):
 
 ---
 
-## 10. Personalização Visual (Skins) e Backup
+## 10. Aba Estúdio (partitura, TAB, cifra e transcrição offline)
+
+O Estúdio é a 7ª aba. Tudo roda no aparelho, sem internet (a internet só é usada para baixar pacotes de modelos e SoundFonts uma vez). Cada música do Setlist tem no máximo uma partitura no Estúdio; o VS, o `.beatmap` e o Setlist nunca são alterados por ele.
+
+### Abrir uma partitura
+No menu **Estúdio** da tela:
+- **Importar arquivo (.gp, .mid, MusicXML, cifra):** Guitar Pro (`.gp`, `.gp3`, `.gp4`, `.gp5`, `.gpx`), MIDI, MusicXML ou cifra em texto (`.cho`, `.crd`, `.txt`…).
+- **Buscar na web (música + banda):** abre a busca e importa o arquivo baixado.
+- **Transcrever áudio (VS, stems ou IA offline):** gera partitura, TAB e cifra a partir do VS vinculado (veja abaixo).
+- **Exportar Guitar Pro (.gp)** e **Exportar MIDI (.mid):** salvam a partitura atual (com as suas edições).
+- **Remover partitura:** apaga só o projeto do Estúdio desta música.
+
+A partitura é desenhada pelo **alphaTab** (MPL-2.0). Os botões **Ritmo, Braço, Acorde, Letra e Bateria** trocam a vista; toque numa faixa para exibi-la (Solo tem prioridade sobre Mute).
+
+### Tocar junto com o VS (Sincronia)
+- **VS**, **Synth** e **Misto** escolhem o que soa: só o VS, só a partitura no sintetizador, ou os dois juntos.
+- O cursor segue a grade do **`.beatmap`** do VS. Sem VS vinculado o cursor fica parado; sem `.beatmap` confiável ele segue o andamento do arquivo.
+- **Ajustes de sincronia** (recolhíveis): deslocamento da música e da tela em ms e compasso inicial.
+- **Loop A–B:** toque em A, depois em B, para repetir um trecho.
+
+### Edição, letra e cifra
+- **Editar partitura:** toque numa nota e use as setas de batida, Ponto, Tercina, Pausa, Apagar, Desfazer/Refazer; **Concluir edição** grava.
+- **Letra:** distribui sílabas (`can- tar`) a partir da nota tocada, ou usa a letra do Setlist.
+- **Cifra:** a transcrição gera uma cifra sincronizada (troca de acordes por meio-compasso, com o baixo); **Seguir: ON** rola junto com o VS. Toque num acorde para trocá-lo (ex.: `Dsus4`).
+
+### Sintetizador e SoundFonts (.sf2)
+- O sintetizador nativo usa **SONiVOX** embutido ou os pacotes baixáveis (ex.: **Estúdio Completo HD — FluidR3 GM**), sugeridos pelo perfil de hardware.
+- **.sf2:** importa uma SoundFont sua. O arquivo é lido direto pelo motor C++ (sem passar pela memória Java), até 256 MB, e entra no **Backup .ZIP**.
+
+### Perfis de hardware
+No Perfil (cartão de desempenho, com **Automático (Recomendado)** para o aparelho) ou no chip **Perfil:** da tela de transcrição, que alterna entre os três:
+
+| Perfil | Janelas | Threads | Motores principais |
+|---|---|---|---|
+| **Leve** | 8 s | 2 | Basic Pitch + PESTO + ADTOF (pico < 200 MB) |
+| **Equilibrado** | 12 s | 4 | MuScriptor small + ADTOF |
+| **Estúdio HD** | 26 s | até 6 (MuScriptor calibra 4/6/8) | HTDemucs 6 stems + MuScriptor medium + ADTOF; libera o MuScriptor large |
+
+### Transcrição: fontes e modelos
+**Fonte do áudio:** VS (Mid/Side, rápido), stems importados, **IA Rápido (4 stems)** ou **IA Estúdio HD (6 stems, HTDemucs)**. Os stems da IA ficam guardados e são reaproveitados se o VS e o pacote não mudarem.
+
+| Modelo | Onde entra | Observação |
+|---|---|---|
+| **MuScriptor small / medium / large** | guitarra, baixo, voz (e teclado opcional) | transformer que escreve notas direto; **medium = padrão recomendado do Estúdio HD** |
+| **ADTOF** | bateria | bumbo, caixa, tons, chimbal e pratos, com velocity pelo pico de cada golpe |
+| **PESTO** | voz | usado quando o MuScriptor não ouve voz |
+| **Basic Pitch** | teclado e reserva | embutido no app; é a última queda se o MuScriptor não couber |
+| **Transkun V2** | piano (pista de Teclado) | opcional, pacote próprio |
+| **Beat This!** | grade | confere o `.beatmap`; o relatório diz qual grade foi usada |
+
+**Seletor do MuScriptor:** cada variante tem um cartão com nome, tamanho e estado (**Em uso**, **Baixada**, **Não baixada**) e os botões Usar / Apagar / Baixar.
+
+> **MuScriptor large (Ultra / Experimental):** só para uso offline, sem pressa. No teste do S25 (Creatures of the Night) levou 3,7× o tempo do medium e acertou **menos** notas de guitarra (80% × 91%) e baixo (84% × 94%); o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM.
+
+### Memória, quedas e avisos do relatório
+- O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.
+- Cada variante só abre com RAM livre suficiente (pesos + cache + 1,2 GB de folga); senão a transcrição desce: escolhida → medium → small → Basic Pitch.
+- O relatório abre com um aviso **âmbar** quando desceu de variante e **vermelho** quando caiu no Basic Pitch (bem menos preciso).
+
+### Governador térmico do MuScriptor
+Antes de cada bloco o app lê a temperatura da bateria e se o app está em primeiro plano:
+
+| Bateria | Threads do decodificador |
+|---|---|
+| abaixo de 43,5 °C | a melhor contagem calibrada (até 8) com espera ativa |
+| 43,5 a 45,9 °C | 6, sem espera ativa |
+| 46 °C ou mais, ou app em segundo plano | 4, sem espera ativa |
+
+Ele volta a subir sozinho: de 4 para 6 abaixo de 45,5 °C (em primeiro plano) e para a melhor contagem abaixo de 42,5 °C. No fim, o relatório mostra quantos blocos rodaram em cada faixa e a temperatura máxima. Para a transcrição mais rápida, deixe o app aberto e o aparelho fora da capa/carregador.
+
+### Cancelar e continuar usando
+A transcrição roda num serviço com notificação: dá para sair da tela ou trocar de aba. Só **Cancelar** (na tela ou na notificação) interrompe; a memória é devolvida na hora. O **Monitor de Hardware (HUD)**, ligado no Perfil, mostra RAM, CPU e temperatura durante o trabalho.
+
+---
+
+## 11. Personalização Visual (Skins) e Backup
 
 ### Skins
 Toque no ícone de paleta do cabeçalho:
@@ -327,14 +402,15 @@ Estilo de canto: **Arredondado Moderno** ou **Console Angular**. A escolha fica 
 
 ### Backup e restauração
 Em Perfil → **Backup Completo**:
-- **Exportar .ZIP:** configurações, bandas, setlists, VS, mapas `.beatmap`, gravações WAV e vídeos.
+- **Exportar .ZIP:** configurações, bandas, setlists, VS, mapas `.beatmap`, ajustes do mixer, gravações WAV, vídeos, projetos do Estúdio (partituras, cifras, grade da transcrição) e a SoundFont `.sf2` importada.
 - **Restaurar .ZIP:** recupera tudo num aparelho novo.
 - **Exportar / Restaurar .JSON:** só as configurações (bandas, setlist, perfil), sem áudios.
+- Pacotes de modelos de IA e SoundFonts baixáveis **não** entram no backup (são baixados de novo no Estúdio).
 
 > Faça um backup .ZIP antes de cada turnê e guarde fora do celular.
 
 ### Atualizações
-O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v6.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
+O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
 - As tags são lidas sem diferenciar maiúsculas/minúsculas e comparadas pelos números: `V6.0`, `v6.0.0` e `V6.0.Final` valem **6.0**; `V5.0.video.on` vale **5.0**.
 - **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso e abre o instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper).
 - **Release mais nova sem APK anexado:** o botão abre a página da Release no navegador.
@@ -343,7 +419,7 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v6.0**). *
 
 ---
 
-## 11. Checklist Pré-Show
+## 12. Checklist Pré-Show
 
 1. **Bateria** acima de 80% e carregador à mão; **Tela:ON** ligado.
 2. **Modo avião** ou "Não perturbe" ativo (notificações não entram no PA).
@@ -358,7 +434,7 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v6.0**). *
 
 ---
 
-## 12. Solução de Problemas
+## 13. Solução de Problemas
 
 ### Latência (atraso no fone)
 - Use fone com fio ou interface USB; **Bluetooth adiciona atraso** que nenhum ajuste corrige.

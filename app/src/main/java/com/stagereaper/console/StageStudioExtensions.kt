@@ -29,13 +29,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -47,9 +44,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
@@ -124,26 +118,6 @@ sealed class VsImportResult {
     data class Success(val track: VsTrackItem) : VsImportResult()
     data class Error(val message: String) : VsImportResult()
 }
-
-data class FullBackupExportResult(
-    val backupFile: File,
-    val vsFilesCount: Int,
-    val wavFilesCount: Int,
-    val mp4FilesCount: Int
-)
-
-data class FullBackupUriExportResult(
-    val vsFilesCount: Int,
-    val wavFilesCount: Int,
-    val mp4FilesCount: Int
-)
-
-data class FullBackupImportResult(
-    val workspace: StageWorkspace,
-    val restoredVsCount: Int,
-    val restoredWavCount: Int,
-    val restoredMp4Count: Int
-)
 
 class RecordingTimelinePlayer {
     private var mediaPlayer: MediaPlayer? = null
@@ -1647,259 +1621,6 @@ object StageStudioExtensions {
         fos.write(buf.array())
     }
 
-    // =========================================================================
-    // BACKUP COMPLETO (.ZIP COM WORKSPACE JSON + VS + GRAVAÇÕES WAV + VÍDEOS MP4)
-    // =========================================================================
-
-    private fun writeBackupZipToStream(
-        context: Context,
-        workspace: StageWorkspace,
-        outputStream: OutputStream,
-        includeVideos: Boolean
-    ): Triple<Int, Int, Int> {
-        var vsCount = 0
-        var wavCount = 0
-        var mp4Count = 0
-
-        ZipOutputStream(BufferedOutputStream(outputStream)).use { zos ->
-            val jsonBytes = workspace.toJsonString().toByteArray(Charsets.UTF_8)
-            zos.putNextEntry(ZipEntry("workspace.json"))
-            zos.write(jsonBytes)
-            zos.closeEntry()
-
-            val addedVsNames = mutableSetOf<String>()
-            val vsCacheDir = File(context.filesDir, "vs_cache")
-            if (vsCacheDir.exists()) {
-                vsCacheDir.listFiles()?.forEach { f ->
-                    if (f.isFile && addedVsNames.add(f.name)) {
-                        writeFileToZip(zos, f, "vs_cache/${f.name}")
-                        vsCount++
-                    }
-                }
-            }
-            workspace.bands.forEach { band ->
-                band.vsLibrary.forEach { vs ->
-                    val f = File(vs.filePath)
-                    if (f.exists() && f.isFile && addedVsNames.add(f.name)) {
-                        writeFileToZip(zos, f, "vs_cache/${f.name}")
-                        vsCount++
-                    }
-                }
-            }
-
-            listRecordings(context).forEach { wav ->
-                if (wav.exists() && wav.isFile) {
-                    writeFileToZip(zos, wav, "recordings/${wav.name}")
-                    wavCount++
-                }
-            }
-
-            if (includeVideos) {
-                listRecordedVideos(context).forEach { mp4 ->
-                    if (mp4.exists() && mp4.isFile) {
-                        writeFileToZip(zos, mp4, "videos/${mp4.name}")
-                        mp4Count++
-                    }
-                }
-            }
-        }
-
-        return Triple(vsCount, wavCount, mp4Count)
-    }
-
-    suspend fun exportCompleteWorkspaceBackup(
-        context: Context,
-        workspace: StageWorkspace,
-        includeVideos: Boolean = true
-    ): Result<FullBackupExportResult> = withContext(Dispatchers.IO) {
-        try {
-            val backupDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "Backups").apply {
-                mkdirs()
-            }
-            backupDir.listFiles()?.forEach { old ->
-                if (old.name.startsWith("StageReaper_FullBackup_")) {
-                    runCatching { old.delete() }
-                }
-            }
-
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-            val outZip = File(backupDir, "StageReaper_FullBackup_$stamp.zip")
-
-            val (vsCount, wavCount, mp4Count) = FileOutputStream(outZip).use { fos ->
-                writeBackupZipToStream(context, workspace, fos, includeVideos)
-            }
-
-            Result.success(
-                FullBackupExportResult(
-                    backupFile = outZip,
-                    vsFilesCount = vsCount,
-                    wavFilesCount = wavCount,
-                    mp4FilesCount = mp4Count
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun exportCompleteWorkspaceBackupToUri(
-        context: Context,
-        workspace: StageWorkspace,
-        targetUri: Uri,
-        includeVideos: Boolean = true
-    ): Result<FullBackupUriExportResult> = withContext(Dispatchers.IO) {
-        try {
-            val outStream = context.contentResolver.openOutputStream(targetUri)
-                ?: return@withContext Result.failure(Exception("Não foi possível gravar no destino selecionado."))
-
-            val (vsCount, wavCount, mp4Count) = outStream.use { os ->
-                writeBackupZipToStream(context, workspace, os, includeVideos)
-            }
-
-            Result.success(
-                FullBackupUriExportResult(
-                    vsFilesCount = vsCount,
-                    wavFilesCount = wavCount,
-                    mp4FilesCount = mp4Count
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun importCompleteWorkspaceBackup(
-        context: Context,
-        uri: Uri
-    ): Result<FullBackupImportResult> = withContext(Dispatchers.IO) {
-        try {
-            val header = ByteArray(4)
-            val readLen = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: 0
-            val isZip = readLen == 4 &&
-                header[0] == 0x50.toByte() &&
-                header[1] == 0x4B.toByte() &&
-                header[2] == 0x03.toByte() &&
-                header[3] == 0x04.toByte()
-
-            if (!isZip) {
-                val rawJson = context.contentResolver.openInputStream(uri)
-                    ?.bufferedReader()
-                    ?.use { it.readText() }
-                    ?: return@withContext Result.failure(Exception("Não foi possível ler o arquivo de backup."))
-
-                val parsed = StageWorkspace.fromJsonString(rawJson).relinkMissingFiles(context)
-                if (parsed.bands.isEmpty() && parsed.profile.name.isBlank()) {
-                    return@withContext Result.failure(Exception("Arquivo JSON inválido ou vazio."))
-                }
-                return@withContext Result.success(
-                    FullBackupImportResult(
-                        workspace = parsed,
-                        restoredVsCount = 0,
-                        restoredWavCount = 0,
-                        restoredMp4Count = 0
-                    )
-                )
-            }
-
-            val vsCacheDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
-            val recordingsDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
-            val moviesBase = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
-            val videosDir = File(moviesBase, "StageReaperVideos").apply { mkdirs() }
-
-            var workspaceJsonText: String? = null
-            var restoredVs = 0
-            var restoredWav = 0
-            var restoredMp4 = 0
-
-            val inputStream = context.contentResolver.openInputStream(uri)
-                ?: return@withContext Result.failure(Exception("Não foi possível abrir o pacote ZIP."))
-
-            ZipInputStream(BufferedInputStream(inputStream)).use { zis ->
-                var entry: ZipEntry? = zis.nextEntry
-                val buffer = ByteArray(16 * 1024)
-                while (entry != null) {
-                    if (!entry.isDirectory) {
-                        val entryName = entry.name.replace('\\', '/')
-                        val safeFileName = File(entryName).name
-                        when {
-                            entryName == "workspace.json" || (!entryName.contains('/') && entryName.endsWith(".json")) -> {
-                                val baos = ByteArrayOutputStream()
-                                while (true) {
-                                    val count = zis.read(buffer)
-                                    if (count <= 0) break
-                                    baos.write(buffer, 0, count)
-                                }
-                                workspaceJsonText = baos.toString(Charsets.UTF_8.name())
-                            }
-                            entryName.startsWith("vs_cache/") && safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
-                                val target = File(vsCacheDir, safeFileName)
-                                FileOutputStream(target).use { fos ->
-                                    while (true) {
-                                        val count = zis.read(buffer)
-                                        if (count <= 0) break
-                                        fos.write(buffer, 0, count)
-                                    }
-                                }
-                                restoredVs++
-                            }
-                            (entryName.startsWith("recordings/") || entryName.startsWith("StageReaper_Recordings/")) &&
-                                safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
-                                val target = File(recordingsDir, safeFileName)
-                                FileOutputStream(target).use { fos ->
-                                    while (true) {
-                                        val count = zis.read(buffer)
-                                        if (count <= 0) break
-                                        fos.write(buffer, 0, count)
-                                    }
-                                }
-                                restoredWav++
-                            }
-                            (entryName.startsWith("videos/") || entryName.startsWith("StageReaperVideos/")) &&
-                                safeFileName.isNotBlank() && safeFileName != "." && safeFileName != ".." -> {
-                                val target = File(videosDir, safeFileName)
-                                FileOutputStream(target).use { fos ->
-                                    while (true) {
-                                        val count = zis.read(buffer)
-                                        if (count <= 0) break
-                                        fos.write(buffer, 0, count)
-                                    }
-                                }
-                                restoredMp4++
-                            }
-                        }
-                    }
-                    zis.closeEntry()
-                    entry = zis.nextEntry
-                }
-            }
-
-            val rawJson = workspaceJsonText
-                ?: return@withContext Result.failure(Exception("O pacote ZIP não contém o arquivo workspace.json."))
-
-            val restoredWorkspace = StageWorkspace.fromJsonString(rawJson).relinkMissingFiles(context)
-            Result.success(
-                FullBackupImportResult(
-                    workspace = restoredWorkspace,
-                    restoredVsCount = restoredVs,
-                    restoredWavCount = restoredWav,
-                    restoredMp4Count = restoredMp4
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    private fun writeFileToZip(zos: ZipOutputStream, file: File, entryPath: String) {
-        zos.putNextEntry(ZipEntry(entryPath))
-        BufferedInputStream(FileInputStream(file)).use { bis ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val read = bis.read(buf)
-                if (read <= 0) break
-                zos.write(buf, 0, read)
-            }
-        }
-        zos.closeEntry()
-    }
+    // v7.0 (auditoria 7.5): o Backup .ZIP antigo daqui (sem os projetos do Estúdio) não tinha chamadas e foi removido.
+    // O backup em uso é o do Perfil (MainActivity.exportCompleteWorkspaceZip / importCompleteWorkspaceZip).
 }

@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** v6.8 (rodada de calibragem; `v7.0` fica reservada para o marco final aprovado).  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída).  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -24,7 +24,7 @@
 3. **Sync points gerados do `.beatmap` v5:** cada compasso da partitura é ancorado no frame real do VS, com ajuste de deslocamento em compassos pelo músico.
 4. **Time-stretch:** `Signalsmith Stretch` (MIT) no `Estúdio`; no `Palco` o varispeed atual continua sendo o padrão (latência mínima), com "manter tom" apenas como opção desligada por padrão. Em 1,00x o caminho de áudio é idêntico ao da v6.1.
 5. **Synth:** `TinySoundFont` no callback do Oboe com `tsf_set_max_voices` pré-alocado; SoundFont padrão SONiVOX (Apache-2.0, 1,3 MB) embutido + importação de `.sf2` externo. Eventos MIDI sempre em frames do VS: a transcrição da 7.4 gera uma partitura alphaTab e reaproveita o mesmo caminho.
-6. **APK:** `abiFilters("arm64-v8a")`, ícone em WebP. O `studio_pack.bin` foi **descartado** (SONiVOX e Basic Pitch são pequenos e o APK já é compactado). Minify/R8 fica para a 7.5 (exige regras para JNI e alphaTab).
+6. **APK:** `abiFilters("arm64-v8a")`, ícone em WebP. O `studio_pack.bin` foi **descartado** (SONiVOX e Basic Pitch são pequenos e o APK já é compactado). Minify/R8 fica para a 7.5 (exige regras para JNI e alphaTab) — feito na v7.0, só no release.
 7. **Navegador enxuto:** somente download direto de arquivos (`.gp`, `.mid`, `.musicxml`) e colagem/captura de texto de cifra/ChordPro. Sem scraping de páginas.
 8. **Formato de projeto:** arquivo-fonte importado preservado + `score.meta.json` (vínculo com VS, deslocamento de compassos, faixas). A partir da 7.3 (edição), o canônico passa a ser `score.gp` exportado pelo alphaTab. Tudo entra no Backup `.ZIP`.
 9. **Restrições mantidas:** 4 relógios de áudio, `mRecLatencyTrimMs`, assinaturas JNI existentes (só funções novas), payload `.beatmap` v5 e clique em semínima (1x) por padrão.
@@ -530,11 +530,70 @@ Teste no CI: `TranscriptionChainTest` (cadeia real Kotlin → eventos do synth) 
 
 Teste no CI: `MuMemoryTest` — cache KV (300 blocos com crescimento, conteúdo e zeros conferidos, alocações = liberações, pico constante; cancelamento e falta de memória no meio do bloco sem vazamento), orçamento por variante (o cache de 888 posições do large = o OOM do S25), ordem e simulação da queda (âmbar/vermelho, Cancelar sobe), calibração de threads e regra térmica, estado dos cartões. Script da bancada: `tools/transcribe-lab/v68/`.
 
-#### Para fazer depois da v7.0: "Recalibrar BPM / Tempo 1 com stems"
+- [x] **v7.0 — Marco final (07/12/2026):**
+
+#### 1. Comparação oficial: Basic Pitch × MuScriptor medium × MuScriptor large (S25, VS de "Creatures of the Night")
+Arquivos do S25: `.mid` antigo (queda no Basic Pitch), `novo2.mid` (medium, V6.7) e o `.mid` do large (V6.8). Gabarito: `kiss-creatures_of_the_night.gp3` (guitarra 1.588 notas, baixo 1.132); voz contra a melodia do `Creatures Of The Night 1 (Karaoke).mid` (canal 6, 191 notas). Nota certa = mesma altura com ataque a ±⅛ de semínima; figura = ataque a ±0,1 e duração a ±0,04 semínima. Os três arquivos ficam 1 compasso depois do gabarito, sem deriva. Script: `tools/transcribe-lab/v70/v70cmp.py`.
+
+| | Basic Pitch | MuScriptor medium | MuScriptor large |
+|---|---|---|---|
+| Guitarra — notas certas | 602 (37,9%) | **1.442 (90,8%)** | 1.271 (80,0%) |
+| Guitarra — figura certa | 0,224 | **0,831** | 0,727 |
+| Guitarra — sobras (re-ataques) | 892 (568) | 269 (145) | **251 (118)** |
+| Guitarra — oitava trocada | 152 | **33** | 112 |
+| Baixo — notas certas | 381 (33,7%) | **1.067 (94,3%)** | 947 (83,7%) |
+| Baixo — figura certa | 0,124 | **0,870** | 0,736 |
+| Baixo — sobras (re-ataques) | 444 (215) | **145 (107)** | 159 (112) |
+| Solo c. 34 (16 notas) — certas | 0 | 0 | 0 |
+| Acordes sustentados c. 51–52 (13) — certas / re-ataques | 2 / 32 | **8** / 18 | 5 / **6** |
+| Riff de Sol2 c. 88–89 (55) — certas / figura | 10 / 9 | **47 / 35** | 29 / 27 |
+| Voz (191) — altura exata | 0 notas | 18 (PESTO, 233 notas) | **57 (MuScriptor, 184 notas)** |
+| Tempo do MuScriptor no S25 | — | **641 s** (4 threads) | 2.376 s (4 threads sem spin) |
+
+- **Large × medium:** 1.334 notas de guitarra em comum (88% do large). O large perde em notas espalhadas pela música toda (22 compassos com ≥ 4 notas a menos, não um bloco cortado) e troca mais oitavas; ganha na voz e tem menos re-ataques nos acordes sustentados (c. 51–52).
+- **Solo c. 34:** nenhum dos três acerta (a corrida sai uma semicolcheia adiantada nas duas variantes do MuScriptor). Erro do modelo: fica para o re-scan de solo (abaixo).
+- **Decisão:** o **medium segue como padrão recomendado do Estúdio HD**. O large fica **Ultra / Experimental**, só para uso offline, sem pressa; o cartão do seletor mostra esses números. O tempo do large foi medido com o governador da V6.8 travado em 4 threads desde o bloco 1 (corrigido abaixo), então o 3,7× é o pior caso.
+
+#### 2. Governador térmico dinâmico (corrige a trava da V6.8)
+Na V6.8, bateria ≥ 42 °C ou app em segundo plano no bloco 1 travava a música inteira em 4 threads sem spin. Agora a decisão é tomada **antes de cada bloco**, com histerese (`MuThreads.Governor`):
+
+| Faixa | Condição (bateria do S25: 30–32 °C em repouso, 41–44 °C sob carga) | Decodificador |
+|---|---|---|
+| FULL | < 43,5 °C, primeiro plano | melhor contagem calibrada (até 8) + `allow_spinning = 1` |
+| WARM | 43,5–45,9 °C, primeiro plano | 6 threads, sem spin |
+| HOT | ≥ 46,0 °C ou segundo plano | 4 threads, sem spin |
+
+Desce na hora; sobe sozinho — de HOT para WARM abaixo de 45,5 °C em primeiro plano, para FULL abaixo de 42,5 °C. A calibração 4/6/8 pausa fora da faixa FULL e continua quando ela volta. O decodificador só é reaberto quando threads/spin mudam. O relatório mostra os blocos por configuração, as trocas de faixa e a temperatura máxima da bateria. Teste: `MuMemoryTest.thermalGovernorPerBlockWithHysteresis`.
+
+#### 3. Etapa 7.5 — auditoria e correções
+| # | Área | Encontrado | Correção |
+|---|---|---|---|
+| 1 | MuScriptor | governador térmico travava em 4 threads até o fim | governador bloco a bloco com histerese (acima) |
+| 2 | Vídeo (mux WAV → AAC + MP4) | qualquer exceção no meio deixava `MediaCodec`, `MediaExtractor`, `MediaMuxer` e o WAV abertos (codec de hardware preso até o processo morrer); quadros de vídeo > 1 MB (chave em 4K) estouravam o buffer fixo e derrubavam o mux | liberação no `finally`; buffer do tamanho `KEY_MAX_INPUT_SIZE` (mín. 4 MB) |
+| 3 | Vídeo (thread de áudio) | erro no meio da gravação deixava o WAV separado aberto e com cabeçalho de tamanho 0 | `finally` fecha o arquivo e grava o cabeçalho com os bytes já escritos |
+| 4 | Backup .ZIP | a SoundFont `.sf2` importada pelo usuário não entrava no backup (não dá para baixar de novo) | entra como `studio_soundfont/custom.sf2`; restauração confere o cabeçalho RIFF/sfbk e o limite de 256 MB |
+| 5 | Backup .ZIP | segunda implementação de backup (`StageStudioExtensions`) sem os projetos do Estúdio, sem nenhuma chamada | removida; o backup do Perfil é o único |
+| 6 | C++ | com `-Wall -Wextra`: campo `mVsPulledLastBlock` sem uso no `StudioSynth` | removido; `-Wall -Wextra -Werror` ligados nas fontes do app |
+| 7 | Kotlin | 0 avisos | `allWarningsAsErrors` ligado: aviso novo quebra o build |
+| 8 | APK (7.5.2) | Minify/R8 desligado | R8 + `shrinkResources` no `assembleRelease` com `proguard-rules.pro` (JNI do app, `ai.onnxruntime.**`, `net.alphatab.**`, enums); o CI confere que as classes JNI/ONNX continuam com o mesmo nome no dex. Release R8: **33,8 MB** × debug 93,4 MB |
+
+**Conferido sem precisar de mudança:** pares `Get*/Release*` do JNI equilibrados; restauração do .ZIP protegida contra *zip-slip* (só o nome do arquivo é usado; o Estúdio confere `studio/<id>/<arquivo>`); rotação sem perda de estado (`configChanges` na Activity); HUD amostra só com o app visível (`repeatOnLifecycle(STARTED)`); Cancelar a transcrição devolve a memória nativa (cache KV, buffers do HTDemucs) e não reaproveita stems pela metade (o carimbo só é gravado no fim); `MuMemoryTest` cobre 300 blocos sem vazamento.
+
+**Limites desta auditoria:** a varredura foi no código e no build (CI). Estresse de áudio Oboe (troca rápida Palco ↔ Estúdio, L/R, efeitos, gravação), reprodução mista e alphaTab não podem rodar sem o aparelho e ficam para o checklist no S25. O APK publicado continua sendo o **debug** (assinado pelo CI, mesmo nome que o atualizador do app baixa); o release R8 sai sem assinatura enquanto o CI não tiver chave, por isso ainda não foi instalado nem testado no aparelho.
+
+#### 4. Descartes mantidos
+`largeHeap` intacto; folga de +384 do cache mantida; modelo não re-exportado; sem PESTO na guitarra; sem pós-filtro de fusão de re-ataques; voz sem mudança enquanto não houver gabarito vocal (a melodia do karaokê serve só de referência).
+
+### Backlog v7.1+ (registrado, fora da v7.0)
+
+#### "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
 
+#### "Re-scan cirúrgico de solo (Guitarra + Outros)"
+Os solos são o pior trecho em todas as variantes (c. 34 do Kiss: 0 de 16 notas). Ideia: detectar os compassos de solo (densidade de notas agudas + energia do stem de guitarra), rodar o MuScriptor de novo só nesses trechos sobre a soma **Guitarra + Outros** do HTDemucs (o solo vaza para "Outros") com janelas alinhadas ao compasso, e trocar só as notas desses compassos. Exige medição contra os gabaritos (Kiss, Spring) antes de entrar; a 2ª passada da v6.4 no stem isolado, aplicada à música toda, piorou a guitarra (F1 0,852 → 0,307), por isso o recorte precisa ser só no solo. Sem mudança no motor de importação JNI.
+
 ### Etapa 7.5 — Auditoria Final, Manual v7.0 & Fechamento
-- [ ] **7.5.1 Varredura & Estresse:** troca `Palco` ↔ `Estúdio`, memória, rotação, restauração de backup `.ZIP`.
-- [ ] **7.5.2 Otimização de APK:** avaliar Minify/R8 com regras para JNI e alphaTab.
-- [ ] **7.5.3 Manual Oficial v7.0** (`MANUAL_STAGEREAPER.md` + leitor offline no Perfil).
-- [ ] **7.5.4 Fechamento na `main`:** build final sem warnings e cronograma concluído.
+- [x] **7.5.1 Varredura & Estresse:** código, JNI/C++, memória nativa, cancelamento, rotação e backup `.ZIP` (8 achados corrigidos — ver "v7.0 — Marco final"); estresse de áudio no aparelho fica no checklist do S25.
+- [x] **7.5.2 Otimização de APK:** R8 + encolhimento de recursos no `assembleRelease` com `proguard-rules.pro` (JNI, ONNX Runtime, alphaTab); debug publicado sem mudança.
+- [x] **7.5.3 Manual Oficial v7.0** (`MANUAL_STAGEREAPER.md` com o capítulo 10 — Aba Estúdio; o leitor offline do Perfil lê o mesmo arquivo).
+- [x] **7.5.4 Fechamento na `main`:** `testDebugUnitTest`, `assembleDebug` e `assembleRelease` no CI com 0 avisos de Kotlin e C++ (`-Werror`); release **V7.0** com `marco_final: true`.

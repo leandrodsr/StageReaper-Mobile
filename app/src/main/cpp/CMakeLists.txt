@@ -21,8 +21,8 @@ add_library(
 # (avisos de código de terceiros não poluem o build do app)
 target_include_directories(stagereaper_audio SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
-# v7.0 (7.5): avisos ligados nas fontes do app (terceiros entram como SYSTEM e ficam de fora)
-target_compile_options(stagereaper_audio PRIVATE -Wall -Wextra)
+# v7.0 (7.5): avisos ligados e tratados como erro nas fontes do app (terceiros entram como SYSTEM e ficam de fora)
+target_compile_options(stagereaper_audio PRIVATE -Wall -Wextra -Werror)
 
 target_link_libraries(
         stagereaper_audio
