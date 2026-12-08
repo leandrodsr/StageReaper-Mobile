@@ -458,7 +458,10 @@ internal fun StudioActionsMenu(
     onDeleteScore: () -> Unit,
     onDismiss: () -> Unit,
     /** v7.2.1: Mixer de stems (null = música sem VS). */
-    onStems: (() -> Unit)? = null
+    onStems: (() -> Unit)? = null,
+    /** v7.3: o lápis saiu do cabeçalho — "Editar partitura" fica aqui (null = sem partitura/cifra na tela). */
+    editing: Boolean = false,
+    onEditScore: (() -> Unit)? = null
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
@@ -467,7 +470,10 @@ internal fun StudioActionsMenu(
                 MenuItem("Importar arquivo (.gp, .mid, MusicXML, cifra)") { onDismiss(); onImport() }
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }
-                if (onStems != null) MenuItem("Mixer de stems (Volume, Mute e Solo por instrumento)") { onDismiss(); onStems() }
+                if (onEditScore != null) MenuItem(if (editing) "✓ Concluir edição da partitura" else "✎ Editar partitura (notas, letra)") {
+                    onDismiss(); onEditScore()
+                }
+                if (onStems != null) MenuItem("Faixas & Mixer (stems e synth por instrumento)") { onDismiss(); onStems() }
                 if (hasScore) {
                     MenuItem("Exportar Guitar Pro (.gp)") { onDismiss(); onExportGp() }
                     MenuItem("Exportar MIDI (.mid)") { onDismiss(); onExportMidi() }

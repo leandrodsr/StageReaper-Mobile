@@ -1,5 +1,10 @@
 package com.stagereaper.console
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -978,7 +983,26 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     var keepScreenOn by remember { mutableStateOf(false) }
     var isVideoRecordingActive by remember { mutableStateOf(false) }
-    val effectiveKeepScreenOn = keepScreenOn || isVideoRecordingActive
+    // v7.3: trabalho pesado do Estúdio (transcrição/stems) e Modo OLED decidem a flag junto com "Tela" e o vídeo
+    val heavyJob by TranscriptionJobs.state.collectAsState()
+    val oledActive by OledMode.active.collectAsState()
+    val oledAuto by OledMode.auto.collectAsState()
+    val heavyRunning = heavyJob?.running == true
+    var playingForScreen by remember { mutableStateOf(false) }
+    val effectiveKeepScreenOn = OledRules.keepScreenOn(keepScreenOn, isVideoRecordingActive, heavyRunning, playingForScreen, oledActive)
+    LaunchedEffect(heavyRunning, oledAuto) {
+        OledMode.touched(android.os.SystemClock.uptimeMillis())
+        while (heavyRunning && oledAuto) {
+            delay(1000)
+            if (OledRules.shouldAutoEnter(heavyRunning, oledAuto, OledMode.active.value, OledMode.lastTouchMs,
+                    android.os.SystemClock.uptimeMillis())) OledMode.enter()
+        }
+    }
+    LaunchedEffect(heavyRunning, oledActive) {
+        // terminou com a tela preta: mostra o resultado por 30 s e devolve a tela normal (sem segurar a tela acesa)
+        if (oledActive && !heavyRunning) { delay(30_000); OledMode.exit() }
+    }
+    BackHandler(enabled = oledActive) { OledMode.exit() }
     DisposableEffect(effectiveKeepScreenOn) {
         val window = (context as? Activity)?.window
         if (effectiveKeepScreenOn) {
@@ -1062,6 +1086,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
     var isVsPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(isVsPlaying) { playingForScreen = isVsPlaying }
     var isVsStartPending by remember { mutableStateOf(false) }
     var vsPosSec by remember { mutableFloatStateOf(0f) }
     var vsDurSec by remember { mutableFloatStateOf(0f) }
@@ -2228,7 +2253,13 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
 
     val studioFocus = currentTab == STUDIO_TAB_INDEX && workspace.bands.isNotEmpty() && !studioBarsExpanded
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+        // v7.3: último toque (Modo OLED automático após 15 s sem toque) — só observa, não consome
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            OledMode.touched(android.os.SystemClock.uptimeMillis())
+        }
+    }) {
       // v7.3: a barra lateral ocupa a altura INTEIRA da tela (ao lado do cabeçalho) — antes ficava abaixo das barras
       // globais e, no S25 deitado, Palco e Mixer saíam cortados no topo
       Row(Modifier.fillMaxSize()) {
@@ -3301,6 +3332,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 containerColor = CardDark
             )
         }
+    
+        // v7.3: Modo Tela Preta OLED por cima de tudo (transcrição/stems em segundo plano)
+        if (oledActive) StageOledOverlay(heavyJob)
     }
 
     if (availableUpdate != null) {

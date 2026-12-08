@@ -270,7 +270,6 @@ fun StudioTab(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showStems by remember { mutableStateOf(false) }
-    var stemsJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }   // v7.2.1: geração dos stems
     var showBrowser by remember { mutableStateOf(false) }
     var showTranscribe by remember { mutableStateOf(false) }
     val txState = remember(songId) { StudioTranscribeState() }
@@ -393,11 +392,11 @@ fun StudioTab(
         val data = pendingExport
         pendingExport = null
         if (uri == null || data == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(data) } != null }.getOrDefault(false)
-            }
-            onStatusMessage(if (ok) "Arquivo exportado." else "Falha ao exportar.")
+        // v7.3: a escrita roda no escopo do processo — trocar de aba ou apagar a tela não corta o arquivo no meio
+        val app = context.applicationContext
+        TranscriptionJobs.launchIo {
+            val ok = runCatching { app.contentResolver.openOutputStream(uri, "wt")?.use { it.write(data) } != null }.getOrDefault(false)
+            withContext(Dispatchers.Main) { onStatusMessage(if (ok) "Arquivo exportado." else "Falha ao exportar.") }
         }
     }
     fun export(kind: String) {
@@ -465,6 +464,10 @@ fun StudioTab(
         }
     }
     val vsPcmPathForStems = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
+    fun toggleEditFromMenu() {
+        editing = !editing
+        if (editing) { showCifra = false; openCategory = null }
+    }
     val menuDialog: @Composable () -> Unit = {
         if (showMenu) {
             StudioActionsMenu(
@@ -477,35 +480,46 @@ fun StudioTab(
                 onExportMidi = { export("mid") },
                 onDeleteScore = { showDeleteConfirm = true },
                 onDismiss = { showMenu = false },
-                onStems = if (hasStageAudio && vsPcmPathForStems != null) ({ showStems = true }) else null
+                onStems = if (score != null) ({ showTrackSheet = true })
+                    else if (hasStageAudio && vsPcmPathForStems != null) ({ showStems = true }) else null,
+                editing = editing,
+                onEditScore = if (score != null && !showCifra) ({ toggleEditFromMenu() }) else null
             )
         }
     }
 
     // ---------------- Transcrição offline (7.4) ----------------
     val vsPcmPath = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
-    fun keepScreenOn(on: Boolean) {
-        val window = (context as? android.app.Activity)?.window ?: return
-        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-    // v6.5: a transcrição roda em segundo plano (TranscriptionJobs + ForegroundService dataSync). Sair da tela não
-    // cancela mais; esta tela só espelha o estado e recebe o resultado (já salvo) quando ele chega.
-    DisposableEffect(txState) {
-        onDispose { keepScreenOn(false) }
-    }
+    // v7.3: a tela do Estúdio não segura mais FLAG_KEEP_SCREEN_ON durante transcrição/stems — quem decide é a
+    // MainActivity (OledRules.keepScreenOn): com o player parado a tela apaga no tempo normal do S25.
     val bgJob by TranscriptionJobs.state.collectAsState()
+    val stemsGenerating = bgJob?.let { it.kind == TranscriptionJobs.Kind.STEMS && it.running && it.songId == songId } == true
     var consumedResult by remember(songId) { mutableStateOf(0L) }
     LaunchedEffect(bgJob, songId) {
         val j = bgJob ?: return@LaunchedEffect
         if (j.songId != songId) return@LaunchedEffect
+        if (j.kind == TranscriptionJobs.Kind.STEMS) {
+            // v7.3: stems gerados em segundo plano (fila única com a transcrição)
+            stemsProgress = j.progress
+            stemsPhase = j.phase
+            stemsError = j.error
+            val r = j.stems
+            if (j.finished && r != null && j.resultId != consumedResult) {
+                consumedResult = j.resultId
+                stemsMix = StudioStems.Mix.unity(r.names.size)
+                stemsReady = r
+                stemsOn = true
+                onStatusMessage("Stems prontos: ${r.names.joinToString { StudioStems.label(it) }}.")
+                TranscriptionJobs.clear()
+            }
+            return@LaunchedEffect
+        }
         txState.running = j.running
         txState.progress = j.progress
         txState.phase = j.phase
         txState.error = j.error
         txState.report = j.report
         txState.finished = j.finished
-        keepScreenOn(j.running)
         val saved = j.saved
         if (j.finished && saved != null && j.resultId != consumedResult) {
             consumedResult = j.resultId
@@ -538,7 +552,6 @@ fun StudioTab(
         txState.reset()
         txState.running = true
         txState.phase = "Preparando…"
-        keepScreenOn(true)
         if (!TranscriptionJobs.start(context, request, "Transcrição · ${choice.source.label}")) txState.reset()
     }
     val transcribeDialog: @Composable () -> Unit = {
@@ -552,7 +565,7 @@ fun StudioTab(
                 state = txState,
                 onStart = {
                     // v7.2.1: separador ocupado gerando stems — uma separação por vez (memória)
-                    if (stemsJob?.isActive == true) onStatusMessage("Aguarde a geração dos stems terminar.")
+                    if (stemsGenerating) onStatusMessage("Aguarde a separação dos instrumentos terminar.")
                     else startTranscription(it)
                 },
                 onCancelJob = { TranscriptionJobs.cancel() },
@@ -571,13 +584,6 @@ fun StudioTab(
         }
     }
 
-    // ---------------- v7.2.1: Mixer de stems ----------------
-    var stemsReady by remember(songId, vsPcmPath) { mutableStateOf<StudioStems.Ready?>(null) }
-    var stemsOn by remember(songId) { mutableStateOf(false) }
-    var stemsMix by remember(songId) { mutableStateOf(StudioStems.Mix.unity(0)) }
-    var stemsProgress by remember { mutableStateOf(0f) }
-    var stemsPhase by remember { mutableStateOf("") }
-    var stemsError by remember(songId) { mutableStateOf<String?>(null) }
     // v7.2.2: chave A/B (stem da pista × synth da TAB) — o stem certo vem da pista exibida
     var abSide by remember(songId) { mutableStateOf(StudyTools.AbSide.OFF) }
     var abStemIdx by remember(songId) { mutableIntStateOf(-1) }
@@ -606,37 +612,15 @@ fun StudioTab(
     }
     fun generateStems(pack: StudioModelStore.Pack) {
         val pcm = vsPcmPath ?: return
-        if (stemsJob?.isActive == true) return
+        // v7.3: gerenciador de processo + ForegroundService; uma tarefa pesada por vez (RAM e calor)
         if (TranscriptionJobs.isRunning || txState.running) {
-            onStatusMessage("Aguarde a transcrição terminar para gerar os stems.")
+            onStatusMessage(if (stemsGenerating) "A separação já está em andamento." else "Aguarde a transcrição terminar para gerar os stems.")
             return
         }
         stemsError = null
         stemsProgress = 0f
         stemsPhase = "Preparando…"
-        keepScreenOn(true)
-        stemsJob = scope.launch {
-            try {
-                val r = withContext(Dispatchers.Default) {
-                    StudioStems.generate(context, songId, pcm, pack, StudioAccel.AUTO) { p, phase ->
-                        scope.launch { stemsProgress = p; stemsPhase = phase }
-                    }
-                }
-                stemsMix = StudioStems.Mix.unity(r.names.size)
-                StudioStems.saveMix(context, songId, stemsMix)
-                stemsReady = r
-                stemsOn = true
-                onStatusMessage("Stems prontos: ${r.names.joinToString { StudioStems.label(it) }}.")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                stemsError = "Geração cancelada."
-                throw e
-            } catch (e: Throwable) {
-                stemsError = e.message ?: e.javaClass.simpleName
-            } finally {
-                keepScreenOn(false)
-                stemsJob = null
-            }
-        }
+        if (!TranscriptionJobs.startStems(context, songId, activeSong.title, pcm, pack)) onStatusMessage("Já existe um processamento em andamento.")
     }
     val stemsDialog: @Composable () -> Unit = {
         if (showStems) {
@@ -647,7 +631,7 @@ fun StudioTab(
             StudioStemsDialog(
                 ui = StudioStemsUi(
                     names = ready?.names,
-                    generating = stemsJob?.isActive == true,
+                    generating = stemsGenerating,
                     progress = stemsProgress,
                     phase = stemsPhase,
                     error = stemsError,
@@ -663,7 +647,7 @@ fun StudioTab(
                     StudioStems.saveMix(context, songId, m)
                 },
                 onGenerate = { generateStems(it) },
-                onCancelGenerate = { stemsJob?.cancel() },
+                onCancelGenerate = { TranscriptionJobs.cancel() },
                 abSide = abSide,
                 abStemLabel = stemsReady?.names?.getOrNull(abStemIdx)?.let { StudioStems.label(it) },
                 abAvailable = score != null && abStemIdx >= 0,
@@ -693,8 +677,8 @@ fun StudioTab(
         if (cifraLines != null) {
             // Só cifra: cabeçalho + cifra + transporte simples do VS
             Column(Modifier.fillMaxSize()) {
-                StudioTopRow(songTitle = activeSong.title, subtitle = "Cifra", showAb = false, ab = {}, editing = false, canEdit = false,
-                    onToggleEdit = {}, onOpenMenu = { showMenu = true })
+                StudioTopRow(songTitle = activeSong.title, subtitle = "Cifra", showAb = false, ab = {}, pill = null, editing = false,
+                    onDoneEditing = {}, onOpenMenu = { showMenu = true })
                 StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = {
                     scope.launch {
                         withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
@@ -768,8 +752,8 @@ fun StudioTab(
             StudyTools.stemForTrack(t.name, t.playbackInfo.program.toInt(), StudioEditor.isPercussion(readyScore, abTrack), names)
         }.getOrDefault(-1)
     }
-    LaunchedEffect(audioMode, synthReady, hasStageAudio, built, readyMeta.mutedTracks, readyMeta.soloTracks, synthVolume, abSide,
-        abTrack) {
+    LaunchedEffect(audioMode, synthReady, hasStageAudio, built, readyMeta.mutedTracks, readyMeta.soloTracks, readyMeta.trackVolumes,
+        synthVolume, abSide, abTrack) {
         if (!synthReady) return@LaunchedEffect
         // A/B: A = só o stem da pista (VS pelos stems, synth mudo); B = só a pista da TAB no synth (VS mudo)
         val ab = if (stemsReady != null) abSide else StudyTools.AbSide.OFF
@@ -955,10 +939,7 @@ fun StudioTab(
     }
 
     val trackLabel = trackOf(readyScore, displayedTrack)?.name?.ifBlank { "Faixa ${displayedTrack + 1}" } ?: "-"
-    val toggleEdit = {
-        editing = !editing
-        if (editing) { showCifra = false; openCategory = null }
-    }
+    val toggleEdit = { toggleEditFromMenu() }
     val hasVs = hasStageAudio && activeVsTrack != null
     val syncPanel: @Composable () -> Unit = {
         StudioSyncPanel(
@@ -1142,35 +1123,11 @@ fun StudioTab(
                     onPlus = { pitchSemis = StudyTools.clampSemis(pitchSemis + 1) })
                 StudioChipFlow {
                     if (pitchSemis != 0) StudyChip(text = "Tom original", on = false, accent = LedAmber, onClick = { pitchSemis = 0 })
-                    StudyChip(text = if (stemsOn) "Mixer de stems (ligado)" else "Mixer de stems", on = stemsOn, accent = LedAmber,
-                        onClick = {
-                            if (hasStageAudio && vsPcmPathForStems != null) showStems = true
-                            else onStatusMessage("O mixer de stems precisa de um VS vinculado a esta música.")
-                        })
+                    StudyChip(text = "Faixas & Mixer", on = stemsOn, accent = LedAmber, onClick = { showTrackSheet = true })
                 }
-                if (!abAvailable) Text("A chave A/B (stem × synth) aparece no topo quando esta música tem stems.",
+                Text("O tom muda sem mudar a velocidade. Volume, Mute e Solo por instrumento ficam na pílula de Faixas & Mixer " +
+                    "no topo" + (if (!abAvailable) "; a chave A/B (stem × synth) aparece lá quando esta música tem stems." else "."),
                     color = TextSecondary, fontSize = 11.sp)
-            }
-            StudioCategory.TAB -> {
-                StudioTrackChip(trackLabel, onOpenTracks = { showTrackSheet = true }, modifier = Modifier.fillMaxWidth())
-                StageSegmented(
-                    options = viewModes.map { it.label }, selected = viewModes.indexOf(viewMode), fontSize = 11,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabledAt = { i -> !(percussionTrack && viewModes[i] == StudioViewMode.TAB) },
-                    onSelect = { i ->
-                        when (val m = viewModes[i]) {
-                            StudioViewMode.CIFRA -> { showCifra = true; editing = false }
-                            else -> { showCifra = false; staveMode = m }
-                        }
-                    }
-                )
-                StudioChipFlow {
-                    StudyChip(text = if (quickTabOn) "✎ TAB: toque na nota" else "✎ Editor rápido TAB", on = quickTabOn,
-                        accent = AccentCyan, onClick = { quickTabOn = !quickTabOn })
-                    if (undoStack.isNotEmpty() && !editBusy) StudyChip(text = "↶ Desfazer", on = false, accent = AccentCyan,
-                        onClick = { restore(undoStack, redoStack) })
-                }
-                AlphaTabCredit()
             }
             StudioCategory.SYNC -> syncPanel()
         }
@@ -1214,15 +1171,29 @@ fun StudioTab(
             }
         }
     }
+    val instrument = runCatching { trackOf(readyScore, displayedTrack)?.let { instrumentOf(it) } }.getOrNull()
+    val pillLed = when {
+        stemsGenerating -> LedAmber
+        stemsReady != null && stemsOn -> AccentGreen
+        stemsReady != null -> AccentCyan
+        else -> TextSecondary
+    }
+    val pill: @Composable (Modifier, Int) -> Unit = { m, maxW ->
+        StudioAudioPill(
+            icon = instrument?.icon ?: "🎼", trackName = trackLabel,
+            stemsText = StudioCentralRules.pillStems(stemsReady?.names?.size, stemsGenerating),
+            ledColor = pillLed, onClick = { openCategory = null; showTrackSheet = true }, modifier = m, maxWidthDp = maxW
+        )
+    }
     val topRow: @Composable () -> Unit = {
         StudioTopRow(
             songTitle = activeSong.title,
             subtitle = if (studioLayout.sidePanel) "" else listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
-            showAb = abAvailable && !editing && !studioLayout.sidePanel,
-            ab = { abSwitch(Modifier.width(150.dp)) },
+            showAb = abAvailable && !studioLayout.sidePanel,
+            ab = { StudioAbSwitch(abSide, { abSide = it }, Modifier.width(84.dp), compact = true) },
+            pill = if (studioLayout.sidePanel) null else ({ pill(Modifier, STUDIO_PILL_MAX_DP) }),
             editing = editing,
-            canEdit = !showCifra,
-            onToggleEdit = toggleEdit,
+            onDoneEditing = toggleEdit,
             onOpenMenu = { showMenu = true }
         )
     }
@@ -1242,9 +1213,11 @@ fun StudioTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 topRow()
+                StudioJobBanner()
                 if (editing) {
                     editPanel(Modifier)
                 } else {
+                    pill(Modifier.fillMaxWidth(), studioLayout.panelDp)
                     if (abAvailable) abSwitch(Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         StudioPlayButton(isVsPlaying, canPlay, onPlayPause)
@@ -1260,6 +1233,7 @@ fun StudioTab(
     } else {
         Column(Modifier.fillMaxSize()) {
             topRow()
+            StudioJobBanner()
             scoreArea(Modifier.weight(1f).fillMaxWidth())
             if (editing) {
                 editPanel(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
@@ -1295,40 +1269,77 @@ fun StudioTab(
         }
     }
     if (showTrackSheet) {
-        StudioMixerSheet(
-            score = readyScore,
-            meta = readyMeta,
-            synthVolume = synthVolume,
-            soundFontName = soundFontName,
-            onSelectDisplayed = { idx ->
-                // Fecha a folha e troca a faixa: o visor congela a imagem atual até o novo desenho (sem tela preta)
-                showTrackSheet = false
-                selection = null
-                updateMeta { it.copy(displayedTrackIndex = idx) }
-            },
-            onToggleSolo = { idx ->
-                updateMeta { m -> m.copy(soloTracks = if (idx in m.soloTracks) m.soloTracks - idx else m.soloTracks + idx) }
-            },
-            onToggleMute = { idx ->
-                updateMeta { m -> m.copy(mutedTracks = if (idx in m.mutedTracks) m.mutedTracks - idx else m.mutedTracks + idx) }
-            },
-            onSynthVolume = { v ->
-                synthVolume = v
-                StudioPrefs.setSynthVolume(context, v)
-            },
-            onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
-            onSoundFontChanged = { name ->
-                soundFontName = name
-                onStatusMessage("SoundFont ativa: $name")
-            },
-            onDefaultSoundFont = {
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
-                    soundFontName = StudioNativeBridge.soundFontName
-                    onStatusMessage(if (ok) "SoundFont padrão (SONiVOX) carregada." else "Falha ao carregar a SoundFont padrão.")
-                }
-            },
-            onDismiss = { showTrackSheet = false }
+        // v7.3: Central de Faixas, Separação & Mixer (pílula do cabeçalho)
+        val trackThrottle = remember { FaderThrottle() }
+        val tracks = remember(readyScore, readyMeta) {
+            readyScore.tracks.toList().mapIndexed { i, t ->
+                val ins = instrumentOf(t)
+                CentralTrack(i, ins.icon, t.name.ifBlank { "Faixa ${i + 1} · ${ins.name}" }, readyMeta.trackVolume(i),
+                    i in readyMeta.mutedTracks, i in readyMeta.soloTracks, readyMeta.isTrackAudible(i))
+            }
+        }
+        val installedPacks = remember(showTrackSheet) {
+            listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).filter { StudioModelStore.isInstalled(context, it) }
+        }
+        StudioCentralDialog(
+            ui = StudioCentralUi(
+                tracks = tracks, displayed = displayedTrack, playing = isVsPlaying, viewModes = viewModes, viewMode = viewMode,
+                percussion = percussionTrack, quickTabOn = quickTabOn, audioMode = audioMode, synthVolume = synthVolume,
+                soundFontName = soundFontName, stemNames = stemsReady?.names, stemsMix = if (stemsReady != null) stemsMix else null,
+                stemsOn = stemsOn, stemsGenerating = stemsGenerating, stemsProgress = stemsProgress, stemsPhase = stemsPhase,
+                stemsError = stemsError, packs = installedPacks, canSeparate = hasStageAudio && vsPcmPath != null
+            ),
+            act = StudioCentralActions(
+                onSelectTrack = { idx ->
+                    if (idx != displayedTrack) {
+                        selection = null
+                        updateMeta { it.copy(displayedTrackIndex = idx) }
+                    }
+                },
+                onViewMode = { m ->
+                    when (m) {
+                        StudioViewMode.CIFRA -> { showCifra = true; editing = false }
+                        else -> { showCifra = false; staveMode = m }
+                    }
+                },
+                onQuickTab = { quickTabOn = !quickTabOn },
+                onTrackVolume = { idx, v, final ->
+                    // arrasto: ganho direto no synth (o fader já limita a 40 ms); soltar: salva na partitura
+                    if (final) {
+                        updateMeta { m -> m.copy(trackVolumes = m.trackVolumes + (idx to v)) }
+                    } else if (trackThrottle.shouldSend(android.os.SystemClock.uptimeMillis())) {
+                        StudioNativeBridge.setChannelGains(studioChannelGains(readyScore, readyMeta.copy(
+                            trackVolumes = readyMeta.trackVolumes + (idx to v))))
+                    }
+                },
+                onTrackMute = { idx ->
+                    updateMeta { m -> m.copy(mutedTracks = if (idx in m.mutedTracks) m.mutedTracks - idx else m.mutedTracks + idx) }
+                },
+                onTrackSolo = { idx ->
+                    updateMeta { m -> m.copy(soloTracks = if (idx in m.soloTracks) m.soloTracks - idx else m.soloTracks + idx) }
+                },
+                onSynthVolume = { v ->
+                    synthVolume = v
+                    StudioPrefs.setSynthVolume(context, v)
+                },
+                onStemsMix = { m, final ->
+                    stemsMix = m
+                    if (!stemsOn) stemsOn = true
+                    if (final) StudioStems.saveMix(context, songId, m)
+                },
+                onStemsOn = { stemsOn = it },
+                onSeparate = { generateStems(it) },
+                onCancelSeparate = { TranscriptionJobs.cancel() },
+                onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
+                onDefaultSoundFont = {
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
+                        soundFontName = StudioNativeBridge.soundFontName
+                        onStatusMessage(if (ok) "SoundFont padrão (SONiVOX) carregada." else "Falha ao carregar a SoundFont padrão.")
+                    }
+                },
+                onDismiss = { showTrackSheet = false }
+            )
         )
     }
     if (showDeleteConfirm) {

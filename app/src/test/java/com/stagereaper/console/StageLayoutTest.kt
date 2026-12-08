@@ -130,26 +130,26 @@ class StageLayoutTest {
     fun categoriesLightUpWithShortSummaries() {
         fun st(
             speed: Int = 100, trainer: Boolean = false, loop: StudioLoopState = StudioLoopState.OFF, countIn: Boolean = false,
-            pitch: Int = 0, stems: Boolean = false, quick: Boolean = false, view: StudioViewMode = StudioViewMode.BOTH,
-            bar: Int = 0, fine: Int = 0, visual: Int = 0, warn: Boolean = false
-        ) = StudioControlsState(speed, trainer, 75, loop, countIn, pitch, stems, quick, view, "Guitarra", bar, fine, visual, warn)
+            pitch: Int = 0, bar: Int = 0, fine: Int = 0, visual: Int = 0, warn: Boolean = false
+        ) = StudioControlsState(speed, trainer, 75, loop, countIn, pitch, false, false, StudioViewMode.BOTH, "Guitarra", bar, fine,
+            visual, warn)
         val idle = st()
-        for (c in StudioCategory.entries) {
-            assertFalse("$c acesa sem nada ligado", StudioCategories.active(c, idle))
-        }
-        assertEquals("Tempo", StudioCategories.summary(StudioCategory.TEMPO, idle))
-        assertEquals("TAB • Guitarra", StudioCategories.summary(StudioCategory.TAB, idle))
-        assertEquals("Tempo • 85%", StudioCategories.summary(StudioCategory.TEMPO, st(speed = 85)))
-        assertEquals("Tempo • 75%↑ Loop", StudioCategories.summary(StudioCategory.TEMPO,
-            st(trainer = true, loop = StudioLoopState.ACTIVE)))
+        // v7.3: 3 categorias largas (Faixa/TAB/mixer subiram para a pílula do cabeçalho)
+        assertEquals(listOf("Tempo & Loop", "Tom", "Sincronia"), StudioCategory.entries.map { it.title })
+        for (c in StudioCategory.entries) assertFalse("$c acesa sem nada ligado", StudioCategories.active(c, idle))
+        assertEquals("100%", StudioCategories.summary(StudioCategory.TEMPO, idle))
+        assertEquals("85%", StudioCategories.summary(StudioCategory.TEMPO, st(speed = 85)))
+        assertEquals("75%↑ · Loop", StudioCategories.summary(StudioCategory.TEMPO, st(trainer = true, loop = StudioLoopState.ACTIVE)))
         assertTrue(StudioCategories.active(StudioCategory.TEMPO, st(countIn = true)))
-        assertEquals("Tom • +2", StudioCategories.summary(StudioCategory.PITCH, st(pitch = 2)))
-        assertEquals("Tom • -3 Stems", StudioCategories.summary(StudioCategory.PITCH, st(pitch = -3, stems = true)))
-        assertEquals("TAB • TAB", StudioCategories.summary(StudioCategory.TAB, st(view = StudioViewMode.TAB)))
-        assertEquals("TAB • editor", StudioCategories.summary(StudioCategory.TAB, st(quick = true)))
-        assertEquals("Sinc", StudioCategories.summary(StudioCategory.SYNC, idle))
-        assertEquals("Sinc • ajustada", StudioCategories.summary(StudioCategory.SYNC, st(bar = -1)))
-        assertEquals("Sinc • revisar", StudioCategories.summary(StudioCategory.SYNC, st(warn = true)))
+        assertEquals("original", StudioCategories.summary(StudioCategory.PITCH, idle))
+        assertEquals("+2 st", StudioCategories.summary(StudioCategory.PITCH, st(pitch = 2)))
+        assertEquals("ok", StudioCategories.summary(StudioCategory.SYNC, idle))
+        assertEquals("ajustada", StudioCategories.summary(StudioCategory.SYNC, st(bar = -1)))
+        assertEquals("revisar", StudioCategories.summary(StudioCategory.SYNC, st(warn = true)))
+        // sem corte: o título mais longo cabe num botão em pé até em 360 dp ((360 − 20 − 12) / 3 = 109 dp):
+        // "Tempo & Loop" a 12 sp negrito ≈ 12 × 6,5 dp + ícone 16 + respiro 10 (em pé a seta sai; o LED e a borda mostram)
+        val perButton = (360 - 20 - 12) / 3
+        assertTrue(12 * 6.5 + 16 + 10 <= perButton)
     }
 
     @Test

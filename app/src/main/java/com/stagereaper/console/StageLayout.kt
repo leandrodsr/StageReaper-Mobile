@@ -29,8 +29,8 @@ object StageLayout {
     const val FOCUS_BAR_DP = 40
     /** Linha do título do Estúdio (título, A/B, editar, menu). */
     const val STUDIO_TOP_ROW_DP = 52
-    /** Painel de baixo (em pé) com a gaveta fechada: transporte 56 + categorias 48 + espaços. */
-    const val STUDIO_PANEL_CLOSED_DP = 8 + 56 + 6 + 48 + 8
+    /** Painel de baixo (em pé) com a gaveta fechada: transporte 56 + 3 categorias (52, ícone + LED + resumo) + espaços. */
+    const val STUDIO_PANEL_CLOSED_DP = 8 + 56 + 6 + 52 + 8
     /** O painel de controles em pé nunca passa disto da altura da janela. */
     const val STUDIO_PANEL_MAX_FRACTION = 0.30f
     /** Faixa de partitura pedida (fração da altura livre) com as gavetas fechadas. */

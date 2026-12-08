@@ -31,12 +31,17 @@ data class StudioScoreMeta(
     /** Mixer do Estúdio (índices de faixa do alphaTab). */
     val mutedTracks: Set<Int> = emptySet(),
     val soloTracks: Set<Int> = emptySet(),
+    /** v7.3: volume de cada faixa no synth (0–100%; ausente = 100%). */
+    val trackVolumes: Map<Int, Float> = emptyMap(),
     /** Última chave de áudio usada nesta música. */
     val audioMode: StudioAudioMode = StudioAudioMode.VS
 ) {
     /** A faixa soa? (Solo tem prioridade sobre Mute, como no Songsterr/Guitar Pro.) */
     fun isTrackAudible(index: Int): Boolean =
         if (soloTracks.isNotEmpty()) index in soloTracks else index !in mutedTracks
+
+    /** v7.3: volume da faixa no synth (0..1). */
+    fun trackVolume(index: Int): Float = (trackVolumes[index] ?: 1f).coerceIn(0f, 1f)
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("schema", SCHEMA)
@@ -53,6 +58,7 @@ data class StudioScoreMeta(
         put("fineOffsetMs", fineOffsetMs)
         put("mutedTracks", JSONArray(mutedTracks.sorted()))
         put("soloTracks", JSONArray(soloTracks.sorted()))
+        put("trackVolumes", JSONObject().apply { trackVolumes.toSortedMap().forEach { (k, v) -> put(k.toString(), v.toDouble()) } })
         put("audioMode", audioMode.name)
     }
 
@@ -79,9 +85,21 @@ data class StudioScoreMeta(
                 fineOffsetMs = obj.optInt("fineOffsetMs", 0).coerceIn(-FINE_OFFSET_LIMIT_MS, FINE_OFFSET_LIMIT_MS),
                 mutedTracks = intSet(obj.optJSONArray("mutedTracks")),
                 soloTracks = intSet(obj.optJSONArray("soloTracks")),
+                trackVolumes = volumes(obj.optJSONObject("trackVolumes")),
                 audioMode = StudioAudioMode.entries.firstOrNull { it.name == obj.optString("audioMode", "") }
                     ?: StudioAudioMode.VS
             )
+        }
+
+        private fun volumes(o: JSONObject?): Map<Int, Float> {
+            if (o == null) return emptyMap()
+            val out = LinkedHashMap<Int, Float>()
+            for (k in o.keys()) {
+                val i = k.toIntOrNull() ?: continue
+                val v = o.optDouble(k, 1.0).toFloat()
+                if (i in 0..255 && v.isFinite()) out[i] = v.coerceIn(0f, 1f)
+            }
+            return out
         }
 
         private fun intSet(arr: JSONArray?): Set<Int> {

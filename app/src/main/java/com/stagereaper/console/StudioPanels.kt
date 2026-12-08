@@ -222,20 +222,36 @@ internal fun AlphaTabCredit() {
 
 /** Ganho por canal MIDI a partir do Solo/Mute das faixas (canal sem faixa fica em 1). */
 internal fun studioChannelGains(score: Score, meta: StudioScoreMeta): FloatArray {
-    val gains = FloatArray(16) { 1f }
-    val used = BooleanArray(16)
-    val audible = BooleanArray(16)
-    score.tracks.forEachIndexed { idx, track ->
+    val channels = score.tracks.map { track ->
         val info = track.playbackInfo
-        for (chD in listOf(info.primaryChannel, info.secondaryChannel)) {
-            val ch = chD.toInt()
-            if (ch !in 0..15) continue
-            used[ch] = true
-            if (meta.isTrackAudible(idx)) audible[ch] = true
-        }
+        listOf(info.primaryChannel.toInt(), info.secondaryChannel.toInt())
     }
-    for (ch in 0 until 16) if (used[ch]) gains[ch] = if (audible[ch]) 1f else 0f
-    return gains
+    return StudioMixer.channelGains(channels, meta)
+}
+
+/** v7.3 — mixer por pista (Kotlin puro): canais MIDI de cada faixa + Mute/Solo/volume → ganho dos 16 canais do synth. */
+internal object StudioMixer {
+    /** Canal compartilhado por duas faixas soa com o MAIOR volume entre as faixas audíveis dele. */
+    fun channelGains(trackChannels: List<List<Int>>, meta: StudioScoreMeta): FloatArray {
+        val gains = FloatArray(16) { 1f }
+        val used = BooleanArray(16)
+        val level = FloatArray(16)
+        trackChannels.forEachIndexed { idx, chans ->
+            for (ch in chans) {
+                if (ch !in 0..15) continue
+                used[ch] = true
+                if (meta.isTrackAudible(idx)) level[ch] = maxOf(level[ch], meta.trackVolume(idx))
+            }
+        }
+        for (ch in 0 until 16) if (used[ch]) gains[ch] = level[ch]
+        return gains
+    }
+
+    /** Fader: fração da trilha → valor, com trava magnética em 100% (±4%). */
+    const val MAGNET = 0.04f
+    fun fromFraction(fraction: Float, max: Float): Float = magnet((fraction.coerceIn(0f, 1f) * max))
+    fun magnet(v: Float): Float = if (kotlin.math.abs(v - 1f) <= MAGNET) 1f else v
+    fun percent(v: Float): String = "${(v * 100f).roundToInt()}%"
 }
 
 internal data class InstrumentLabel(val icon: String, val name: String)
