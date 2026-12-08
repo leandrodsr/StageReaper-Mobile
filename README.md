@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v7.1**; último marco: v7.0).
+  .1, .2, .3… (atual: **v7.2**; último marco: v7.0).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -128,9 +128,16 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
    abertura em modo seguro. Testes: `WavFilesTest`, `BackupRestoreTest`, `AudioQuiescerTest`, `A6OriginTest`,
    `CrashGuardTest`.
 
-## v7.2 — Estúdio de estudo (em andamento)
+## v7.2 — Estúdio de estudo (concluída em 08/12/2026)
 - **7.2.1 Mixer de stems:** stems de reprodução gerados sob demanda pelo HTDemucs (estéreo 48 kHz, quadros exatos
   do VS, resíduo em "Outros"), mapeados com `mmap` no motor; Volume 0–150%, Mute e Solo por stem; tudo a 100% =
   VS bit-exato; limiter −1 dBFS na mistura; "Limpar cache de stems" no Perfil. Testes: `stemmix_test`,
   `stembuild_test`, `StudioStemsTest`. Detalhes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.2").
+- **7.2.2 Ferramentas de estudo:** Count-in de 1 compasso (o VS espera parado no ponto do Play), Speed Trainer
+  (+5% por volta do loop A–B até o teto), Tom −6…+6 semitons pelo Signalsmith (synth junto; Palco intacto), editor
+  rápido corda/casa na TAB e chave A/B stem da pista × synth da TAB. Testes: `studystudy_test`, `StudyToolsTest`.
+- **7.2.3 Layout universal:** `StageLayout` decide tudo pela classe da janela (`LocalStageWindow`); Gravar com REC
+  sempre à vista, nome inteiro e lixeira confirmada; ações principais ≥ 56 dp com trava; destrutivas confirmadas;
+  submenus com seta 180°; animações 120–180 ms respeitando o sistema. Teste: `StageLayoutTest` (8 janelas × 5 telas).
+- **Actions:** artifacts com `retention-days: 2` e limpeza automática dos APKs antigos (Releases não são tocados).
 

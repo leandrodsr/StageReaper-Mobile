@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.1 (app v7.1 — dezembro/2026). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.2 (app v7.2 — dezembro/2026). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -235,6 +235,7 @@ Afina peças da bateria pela **frequência fundamental**: escolha a peça (caixa
 ### Cabine NO AR
 - Em espera, o letreiro mostra **ESTÚDIO PRONTO** apagado. Gravando, acende **NO AR • GRAVANDO** com as luzes piloto.
 - O visor digital mostra o tempo `00:00:00` e o **NÍVEL DE ENTRADA** num VU de 32 LEDs com pico retido.
+- **REC sempre à vista (v7.2):** o botão **GRAVAR AGORA (REC)** fica logo abaixo do visor, então continua visível mesmo com o painel do **Áudio Mixado** (Reverb/Sala) aberto. Com o celular deitado o letreiro sai e o REC vem primeiro.
 
 ### Estéreo L/R ou Mono
 - **Estéreo (L/R):** mantém os lados separados (ex.: VS no L, Click no R, entrada nos dois). Ideal para mixar depois.
@@ -254,7 +255,7 @@ Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de 
 1. Toque em **GRAVAR AGORA (REC)**.
 2. Para encerrar, toque em **PARAR E SALVAR WAV**. VS e Click param juntos.
 3. O arquivo aparece em **Gravações Salvas** (`StageRec_AAAAMMDD_HHMMSS.wav`, 48 kHz, 16 bits).
-4. Em cada gravação: **Ouvir**, **−10s / +10s**, **Editar Detalhes & Vínculos** (nome, anotações, vínculo com música do Setlist), **Compartilhar**, **+ Usar como VS** e **Excluir**.
+4. Em cada gravação: **Ouvir**, **−10s / +10s**, **Editar Detalhes & Vínculos** (nome, anotações, vínculo com música do Setlist), **Compartilhar**, **+ Usar como VS** e **Excluir**. O nome aparece inteiro (com a hora) numa linha própria; a lixeira fica separada de Editar/Compartilhar e sempre pede confirmação.
 
 > Fontes e modo Estéreo/Mono ficam travados durante a gravação. Se o armazenamento encher, a gravação é encerrada com aviso e o WAV gravado até ali é preservado.
 
@@ -349,6 +350,14 @@ A partitura é desenhada pelo **alphaTab** (MPL-2.0). Os botões **Ritmo, Braço
 - **Ajustes de sincronia** (recolhíveis): deslocamento da música e da tela em ms e compasso inicial.
 - **Loop A–B:** toque em A, depois em B, para repetir um trecho.
 
+### Ferramentas de estudo (v7.2)
+Ficam na barra de prática do Estúdio (o Palco não muda):
+- **Count-in 1 comp.:** com a chave ligada, o Play conta um compasso de clique (a 1ª batida acentuada) e só então o VS anda, a partir de onde o cursor está. O andamento da contagem é o do `.beatmap` naquele ponto, já na velocidade de estudo. Tocar Play de novo durante a contagem cancela.
+- **Speed Trainer** (submenu com seta): escolha **Início** e **Teto** (ex.: 70% → 100%), ligue e marque o **Loop A–B**. A cada volta completa a velocidade sobe **+5%** até o teto, sem mudar o tom.
+- **Tom (semitons):** transpõe de **−6 a +6** o VS (ou os stems) pelo mesmo Signalsmith Stretch da velocidade, e o sintetizador acompanha. No Palco o tom nunca muda.
+- **✎ Editor rápido TAB:** com a chave ligada, toque numa nota da tablatura: para cada nota da batida aparecem **Corda aguda ↑ / Corda grave ↓** (mesma nota em outra corda, casa recalculada) e **Casa −1 / +1** (meio tom). Grava na partitura, com Desfazer no modo edição.
+- **A/B stem × synth:** com os stems gerados, compara em um toque o **stem da pista exibida** (A — por exemplo, a guitarra separada) com a **pista da TAB no sintetizador** (B). Também fica no Mixer de stems. **A/B desl.** volta ao normal.
+
 ### Mixer de stems (v7.2)
 - Menu do Estúdio → **Mixer de stems**. Na primeira vez, toque em **Gerar stems** (usa o separador neural instalado: 4 stems no Pacote Rápido, 6 no Estúdio HD). Leva alguns minutos; mantenha o Estúdio aberto.
 - Cada stem tem **Volume (0–150%)**, **M** (mudo) e **S** (solo). Eles tocam no mesmo tempo do VS, com loop e velocidade de estudo.
@@ -420,6 +429,9 @@ Ele volta a subir sozinho: de 4 para 6 abaixo de 45,5 °C (em primeiro plano) e 
 A transcrição roda num serviço com notificação: dá para sair da tela ou trocar de aba. Só **Cancelar** (na tela ou na notificação) interrompe; a memória é devolvida na hora. O **Monitor de Hardware (HUD)**, ligado no Perfil, mostra RAM, CPU e temperatura durante o trabalho.
 
 ---
+
+### Layout em qualquer tela (v7.2)
+O app escolhe o arranjo pela **classe da janela**, não só por estar deitado: celular em pé (barra de abas embaixo), celular deitado (barra lateral, cabeçalho compacto), dobrável e tablet (painéis lado a lado, cabeçalho completo). O Estúdio ganha painel lateral também num tablet grande em pé, e a barra de baixo do celular em pé rola sozinha para a partitura nunca sumir. As ações principais (**REC, Tocar/Pausar, Transcrever, Aplicar ao .beatmap, Atualizar**) têm no mínimo 56 dp e ignoram toque duplo; exclusões têm contorno vermelho e pedem confirmação; submenus mostram o valor atual e uma seta que gira ao abrir. Se o Android estiver com **Remover animações** ligado, o app também não anima.
 
 ## 11. Personalização Visual (Skins) e Backup
 

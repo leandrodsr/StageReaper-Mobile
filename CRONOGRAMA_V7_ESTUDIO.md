@@ -986,7 +986,18 @@ anotados para conferência assim que ele estiver com ela (roteiro entregue no ch
 
 ---
 
-## FASE v7.2 — ESTÚDIO DE ESTUDO (aprovada em 07/12/2026; começa depois da V7.1)
+## FASE v7.2 — ESTÚDIO DE ESTUDO (aprovada em 07/12/2026; concluída em 08/12/2026)
+
+> **Status (08/12/2026):** 7.2.1 a 7.2.4 concluídas na branch `claude/v7.2-estudio` (PR #16), CI verde
+> (testes nativos no host + JVM + APK debug/release com a chave fixa). `versionName=7.2` (`versionCode` 702).
+> **Pendências só de aparelho** (não bloqueiam): tempo de geração dos stems no S25 (HD × Rápido), audição de
+> Mute/Solo/A-B e teste físico de A1/A7 da 7.1.9 com a interface USB.
+
+### Checklist da v7.2
+- [x] **7.2.1** Mixer de stems (mmap, resíduo em Outros, Volume/Mute/Solo, limiter −1 dBFS, geração sob demanda, cache no Perfil).
+- [x] **7.2.2** Recursos de estudo (Count-in, Speed Trainer, Pitch ±6, editor rápido na TAB, chave A/B).
+- [x] **7.2.3** Layout universal + botões, submenus e animações (sem esperar prints: varredura no código + teste geométrico).
+- [x] **7.2.4** Fechamento: versão 7.2, Manual, README, cronograma, limpeza do Actions e relatório.
 
 ### Descartes medidos (aprovados — não voltam sem fato novo)
 - **SwiftF0** e **ROSVOT** (voz): não superaram o decodificador atual na bancada.
@@ -1029,6 +1040,24 @@ anotados para conferência assim que ele estiver com ela (roteiro entregue no ch
 - Tocar na nota da TAB abre o seletor corda/casa.
 - Chave A/B: stem real × synth.
 
+#### Execução da 7.2.2 (08/12/2026)
+- **Count-in de 1 compasso** (`StudioStudy.h` → `CountInClick` no `StudioRuntime`): o Play arma N batidas e o
+  callback SEGURA o playhead do VS parado enquanto toca o clique (1ª acentuada); na última amostra o VS parte do
+  ponto exato do Play — nada pulado, nada cortado, e os 4 relógios não mudam (o VS só não anda durante a contagem).
+  Andamento: semínima do `.beatmap` na posição do Play ÷ velocidade de estudo; compostos (6/8…) em semínima pontuada.
+  Medido no teste: 4 batidas de 0,5 s = 96 000 amostras exatas; cancelável.
+- **Speed Trainer** (`StudyTools.SpeedTrainer`): Início/Teto em passos de 5% (40–120%), +5% a cada volta B → A do
+  loop A–B, para no teto. A volta é detectada pela tela (`loopWrapped`), seek manual não conta.
+- **Pitch −6…+6 semitons**: transposição pelo mesmo Signalsmith Stretch do Estúdio (`transposeFactor`, compensando
+  saída ≠ 48 kHz), vale para VS e stems; o synth transpõe junto (bateria não). Medido: 440 Hz +5 st → 588 Hz
+  (esperado 587). `resetToStage` volta a 0 → Palco intacto (varispeed).
+- **Editor rápido na TAB** (chave "✎ Editor rápido TAB"): tocar numa nota abre corda ↑/↓ (mesma nota, casa
+  recalculada, corda ocupada bloqueada) e casa ±1; grava via `StudioEditor.moveNote` (com Desfazer).
+- **Chave A/B**: A = só o stem da pista exibida (Solo temporário, sem mexer na mistura salva); B = só a pista da TAB
+  no synth (VS mudo). Mapeamento pista → stem por nome/programa GM/bateria (`stemForTrack`).
+- **Testes:** `studystudy_test` (host) e `StudyToolsTest` (JVM: progressão do trainer, voltas, count-in por compasso,
+  limites do pitch, corda/casa na TAB e edição numa partitura real do alphaTab, mapeamento A/B).
+
 ### 7.2.3 — Layout universal + botões e animações tela a tela
 Depois do fechamento da v7.1, com os prints do usuário em pé e deitado (continua a Frente 5). Já anotados pelos prints
 da aba **Gravar**:
@@ -1036,6 +1065,34 @@ da aba **Gravar**:
 - Nome completo do `StageRec_AAAAMMDD_HHMMSS.wav` sem cortar a hora.
 - Mais espaço entre a lixeira e os botões de editar/compartilhar.
 
+#### Execução da 7.2.3 (08/12/2026 — sem prints: varredura no código)
+- **`StageLayout`** (Kotlin puro): todas as decisões vêm da classe da janela (`LocalStageWindow`) — cabeçalho
+  compacto por ALTURA compacta (tablet deitado usa o completo), painel lateral do Estúdio deitado ou em tela ≥ 840 dp
+  (largura 236/320 dp que nunca deixa a partitura < 300 dp), duas colunas em Gravar/Palco/Mixer pela largura útil,
+  vídeo lado a lado pela largura. `isLandscape` saiu do Estúdio, do Mixer, do cabeçalho e do `AdaptivePaneLayout`
+  (a câmera continua seguindo a orientação física). Conteúdo com `WindowInsets.safeDrawing` nas laterais.
+- **Gravar:** REC logo abaixo do visor (e antes dele em altura compacta) → visível mesmo com o Áudio Mixado aberto;
+  nome inteiro em linha própria; lixeira afastada (24 dp + divisória), contorno vermelho e confirmação.
+- **Botões:** ações principais ≥ 56 dp com trava contra toque duplo (REC, Tocar VS, Play/Pause do Estúdio,
+  Transcrever, Aplicar ao .beatmap, Atualizar, Gerar stems); destrutivas com contorno vermelho e confirmação
+  (excluir gravação/VS, remover banda, apagar/limpar stems, descartar mapa); submenus com resumo do valor e seta que
+  gira 180° com borda destacada aberta; animações 120–180 ms, desligadas com "Remover animações" do sistema.
+  Barra de baixo do Estúdio em pé rola sozinha e não passa de 45% da altura.
+- **Testes:** `StageLayoutTest` — 8 janelas (360×800, 800×360, 412×915, 915×412, 673×841, 841×673, 800×1280,
+  1280×800) × 5 telas (Gravar, Estúdio, Palco, Mixer, diálogos): nada fora da área útil, nada sobreposto, ações
+  principais ≥ 56 dp, REC na primeira tela. É um teste geométrico das regras (as mesmas que as telas usam), não um
+  print de pixels.
+
 ### 7.2.4 — Fechamento
 Bancada, Manual v7.2 e Release **V7.2**.
+
+#### Execução da 7.2.4 (08/12/2026)
+- `versionName=7.2` (`versionCode` 702); Manual (embutido no APK) com Mixer de stems, ferramentas de estudo e
+  layout adaptativo; README e este cronograma.
+- **GitHub Actions:** 174 artifacts (3,66 GB, todos `StageReaper-S25-APK` de builds antigos) → 1 (o build verde
+  mais recente, 31 MB). Os 26 Releases (V7.1, V7.0, models-v1…v6, soundfonts…) conferidos antes/depois: idênticos.
+  `build.yml`: `retention-days: 2` + passo que apaga os APKs de builds anteriores após o upload (permissão
+  `actions: write` só para isso).
+- Descartes medidos de 07/12 mantidos fora; núcleo Oboe, 4 relógios, `mRecLatencyTrimMs`, `.beatmap` v5 e motores/
+  pesos de transcrição sem alteração (só caminhos novos do Estúdio, que o Palco não usa).
 

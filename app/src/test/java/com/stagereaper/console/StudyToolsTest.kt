@@ -78,7 +78,8 @@ class StudyToolsTest {
         val down = StudyTools.moveString(e4, -1, standard, 24)
         assertEquals(StudyTools.Fingering(4, 9), down)
         assertNull(StudyTools.moveString(StudyTools.Fingering(6, 0), +1, standard, 24))      // não há corda acima
-        assertNull(StudyTools.moveString(StudyTools.Fingering(2, 0), -1, standard, 24))      // casa negativa
+        assertNull(StudyTools.moveString(StudyTools.Fingering(1, 0), +1, standard, 24))      // casa negativa (E2 na corda A)
+        assertEquals(StudyTools.Fingering(1, 5), StudyTools.moveString(StudyTools.Fingering(2, 0), -1, standard, 24))
         assertNull(StudyTools.moveString(e4, +1, standard, 24, occupied = setOf(6)))         // corda ocupada
         assertEquals(StudyTools.Fingering(5, 6), StudyTools.shiftFret(e4, +1, 24))
         assertNull(StudyTools.shiftFret(StudyTools.Fingering(1, 0), -1, 24))
