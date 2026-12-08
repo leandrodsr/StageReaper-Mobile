@@ -14,6 +14,7 @@
 #pragma once
 
 #include <complex>
+#include <cstdio>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -267,6 +268,14 @@ public:
     std::vector<float> sourceMono22k(int s) const;
     /** Fonte [s] em mono 44,1 kHz, banda cheia (bateria neural: pratos/chimbal acima de 11 kHz). */
     std::vector<float> sourceMono44k(int s) const;
+    /**
+     * v7.2.1: além da saída mono de sempre, grava cada fonte em ESTÉREO 44,1 kHz s16le em [paths] (uma por fonte),
+     * em fluxo, à medida que cada trecho fica definitivo (sem guardar a música inteira em estéreo na RAM).
+     * Chamar antes da 1ª janela. A saída mono (transcrição) não muda.
+     */
+    bool setStereoSink(const std::vector<std::string>& paths);
+    /** Fecha os arquivos estéreo (true = todos gravados sem erro). */
+    bool closeStereoSink();
 
 private:
     StereoPcm mix_;
@@ -282,9 +291,29 @@ private:
     // Resultado definitivo em 16 bits (mono 44,1 kHz) — 6 fontes × 4 min ≈ 130 MB
     std::vector<std::vector<int16_t>> final_;
     std::vector<float> scratch_;
+    // v7.2.1: saída estéreo em fluxo (vazia = desligada)
+    std::vector<std::vector<float>> winL_, winR_;
+    std::vector<std::FILE*> sink_;
+    std::vector<int16_t> sinkBuf_;
+    bool sinkOk_ = true;
 
     void flushUntil(int pos);
+
+public:
+    ~DemucsJob();
+    DemucsJob(const DemucsJob&) = delete;
+    DemucsJob& operator=(const DemucsJob&) = delete;
 };
+
+/**
+ * v7.2.1 — stems de REPRODUÇÃO do mixer do Estúdio a partir da saída estéreo 44,1 kHz do Demucs.
+ * Cada fonte vira s16le estéreo 48 kHz com exatamente os quadros do VS ([vsPath], s16le estéreo 48 kHz);
+ * a fonte [otherIdx] ("Outros") é escrita como VS − soma das demais, então a soma de todas é o VS amostra por amostra.
+ * [in44] e [out48] têm uma entrada por fonte (in44[otherIdx] não é lido). Devolve o nº de amostras saturadas
+ * em "Outros" (≥ 0) ou −1 em erro. Uma fonte por vez na memória; o resíduo é feito em blocos.
+ */
+int64_t buildPlaybackStems(const std::vector<std::string>& in44, const std::string& vsPath,
+                           const std::vector<std::string>& out48, int otherIdx);
 
 }  // namespace tx
 }  // namespace stagereaper

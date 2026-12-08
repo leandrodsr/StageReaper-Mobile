@@ -363,14 +363,21 @@ internal fun StudioTransport(
             }
         }
     }
+    // v7.2.3: trava contra toque duplo no Play/Pause (o motor recebe um comando por toque)
+    var lastPlayTap by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    val guardedPlay = {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (StageUi.tapAllowed(lastPlayTap, now, busy = false)) { lastPlayTap = now; onPlayPause() }
+    }
     val playButton: @Composable () -> Unit = {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(52.dp)
+                .size(StageUi.MAIN_ACTION_MIN_DP.dp)   // v7.2.3: Play/Pause ≥ 56 dp, estado ativo com borda
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (canPlay) AccentCyan else AccentCyan.copy(alpha = 0.3f))
-                .clickable(onClick = onPlayPause)
+                .border(if (isPlaying) 2.dp else 0.dp, if (isPlaying) Color.White else Color.Transparent, RoundedCornerShape(14.dp))
+                .clickable(onClick = guardedPlay)
         ) {
             Icon(
                 if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,

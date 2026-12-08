@@ -922,6 +922,11 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetRecordingReverb(
 // v7.0 Estúdio — StudioNativeBridge (funções novas; nenhuma assinatura existente foi alterada)
 // ============================================================================
 #include "StudioSynth.h"
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <memory>
 
 extern "C" {
 
@@ -1034,6 +1039,94 @@ Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetSilentTransport(J
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_StudioNativeBridge_nativeStudioIsSilentTransport(JNIEnv* /*env*/, jobject /*thiz*/) {
     return getEngine().isStudioSilentTransport() ? JNI_TRUE : JNI_FALSE;
+}
+
+// ---------------------------------------------------------------------------
+// v7.2.1 — mixer de stems do Estúdio (funções novas). Stems s16le estéreo 48 kHz mapeados fora do heap (mmap),
+// com MAP_POPULATE + MADV_WILLNEED para o callback não esperar o disco.
+// ---------------------------------------------------------------------------
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStemsLoad(JNIEnv* env, jobject /*thiz*/, jobjectArray paths,
+                                                                jint frames) {
+    auto& bus = studio::StudioRuntime::init().stems();
+    if (!paths || frames <= 0) return JNI_FALSE;
+    const jsize n = env->GetArrayLength(paths);
+    if (n < 1 || n > studio::kMaxStems) return JNI_FALSE;
+    auto set = std::make_unique<studio::StemSet>();
+    set->count = static_cast<int>(n);
+    set->frames = static_cast<int>(frames);
+    const size_t bytes = static_cast<size_t>(frames) * 4;
+    for (jsize i = 0; i < n; ++i) {
+        auto js = static_cast<jstring>(env->GetObjectArrayElement(paths, i));
+        if (!js) return JNI_FALSE;
+        const char* c = env->GetStringUTFChars(js, nullptr);
+        const std::string path = c ? c : "";
+        if (c) env->ReleaseStringUTFChars(js, c);
+        env->DeleteLocalRef(js);
+        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return JNI_FALSE;
+        struct stat st {};
+        if (::fstat(fd, &st) != 0 || static_cast<size_t>(st.st_size) != bytes) { ::close(fd); return JNI_FALSE; }
+        void* p = ::mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0);
+        ::close(fd);
+        if (p == MAP_FAILED) return JNI_FALSE;
+        ::madvise(p, bytes, MADV_WILLNEED);
+        set->data[i] = static_cast<const int16_t*>(p);
+        set->owners.push_back(std::shared_ptr<const void>(p, [bytes](const void* q) { ::munmap(const_cast<void*>(q), bytes); }));
+    }
+    bus.publish(std::move(set));
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStemsClear(JNIEnv* /*env*/, jobject /*thiz*/) {
+    auto& bus = studio::StudioRuntime::init().stems();
+    bus.setEnabled(false);
+    bus.clear();
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStemsSetEnabled(JNIEnv* /*env*/, jobject /*thiz*/, jboolean on) {
+    studio::StudioRuntime::init().stems().setEnabled(on == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStemsSetMix(JNIEnv* env, jobject /*thiz*/, jfloatArray gains,
+                                                                  jbooleanArray mute, jbooleanArray solo) {
+    auto& bus = studio::StudioRuntime::init().stems();
+    if (!gains || !mute || !solo) return;
+    const jsize n = std::min({env->GetArrayLength(gains), env->GetArrayLength(mute), env->GetArrayLength(solo),
+                              static_cast<jsize>(studio::kMaxStems)});
+    std::vector<jfloat> g(static_cast<size_t>(std::max<jsize>(n, 0)));
+    std::vector<jboolean> m(g.size()), so(g.size());
+    if (n <= 0) return;
+    env->GetFloatArrayRegion(gains, 0, n, g.data());
+    env->GetBooleanArrayRegion(mute, 0, n, m.data());
+    env->GetBooleanArrayRegion(solo, 0, n, so.data());
+    for (jsize i = 0; i < n; ++i) {
+        bus.setGain(static_cast<int>(i), static_cast<float>(g[static_cast<size_t>(i)]));
+        bus.setMute(static_cast<int>(i), m[static_cast<size_t>(i)] == JNI_TRUE);
+        bus.setSolo(static_cast<int>(i), so[static_cast<size_t>(i)] == JNI_TRUE);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v7.2.2 — ferramentas de estudo do Estúdio (funções novas)
+// ---------------------------------------------------------------------------
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetPitchSemitones(JNIEnv* /*env*/, jobject /*thiz*/, jint semis) {
+    studio::StudioRuntime::init().setPitchSemitones(static_cast<int>(semis));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioArmCountIn(JNIEnv* /*env*/, jobject /*thiz*/, jint beats,
+                                                                      jdouble beatSec) {
+    studio::StudioRuntime::init().armCountIn(static_cast<int>(beats), static_cast<double>(beatSec));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioCountInRemaining(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jint>(studio::StudioRuntime::init().countInBeatsRemaining());
 }
 
 }  // extern "C"

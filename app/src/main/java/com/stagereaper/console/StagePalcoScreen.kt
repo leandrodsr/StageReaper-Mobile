@@ -10,7 +10,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -24,7 +23,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -50,6 +48,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,6 +61,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -959,8 +959,10 @@ internal fun PalcoTab(
                     ),
                     shape = RoundedCornerShape(8.dp),
                     interactionSource = vsPlayInteraction,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.pressScale(vsPlayInteraction, 0.93f)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    // v7.2.3: Play/Stop do Palco ≥ 56 dp (a trava de 350 ms contra toque duplo já existia)
+                    border = if (isVsPlaying) BorderStroke(2.dp, Color.White.copy(alpha = 0.9f)) else null,
+                    modifier = Modifier.pressScale(vsPlayInteraction, 0.93f).heightIn(min = StageUi.MAIN_ACTION_MIN_DP.dp)
                 ) {
                     Text(
                         text = if (isVsPlaying) "PAUSAR VS" else "TOCAR VS",
@@ -1716,6 +1718,29 @@ internal fun GravarTab(
     var draftCustomTitle by remember { mutableStateOf("") }
     var draftNotes by remember { mutableStateOf("") }
     var draftLinkedSongId by remember { mutableStateOf<String?>(null) }
+    // v7.2.3: excluir gravação pede confirmação
+    var pendingDelete by remember { mutableStateOf<File?>(null) }
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Excluir gravação?", color = TextPrimary) },
+            text = { Text("${target.name} será apagado do aparelho. Não dá para desfazer.", color = TextSecondary, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (playingPath == target.absolutePath) {
+                        runCatching { player.stop() }
+                        playingPath = null
+                        playingTitle = null
+                        isPlayerPlaying = false
+                    }
+                    pendingDelete = null
+                    onDeleteRecording(target)
+                }) { Text("Excluir", color = AccentRed) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancelar", color = TextSecondary) } },
+            containerColor = CardDark
+        )
+    }
 
 
     DisposableEffect(Unit) {
@@ -1785,27 +1810,31 @@ internal fun GravarTab(
                     val isEditingThis = expandedEditFileName == file.name
 
                     ConsoleCard {
+                        // v7.2.3: nome inteiro numa linha própria (StageRec_AAAAMMDD_HHMMSS sem cortar a hora) e os
+                        // botões embaixo, com a lixeira afastada de Editar/Compartilhar
+                        Text(
+                            text = displayTitle,
+                            color = if (isThisFile) AccentGreen else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            maxLines = 2,
+                            softWrap = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (displayTitle != file.nameWithoutExtension) {
+                            Text(text = file.name, color = TextSecondary, fontSize = 11.sp, maxLines = 2, softWrap = true)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = displayTitle,
-                                    color = if (isThisFile) AccentGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val sizeMb = file.length() / (1024f * 1024f)
-                                Text(
-                                    text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
-                                    color = TextSecondary,
-                                    fontSize = 11.sp
-                                )
-                            }
+                            val sizeMb = file.length() / (1024f * 1024f)
+                            Text(
+                                text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
 
                             Row {
                                 IconButton(onClick = {
@@ -1845,17 +1874,16 @@ internal fun GravarTab(
                                     Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
                                 }
 
-                                IconButton(onClick = {
-                                    if (isThisFile) {
-                                        player.stop()
-                                        playingPath = null
-                                        playingTitle = null
-                                        isPlayerPlaying = false
-                                    }
-                                    onDeleteRecording(file)
-                                }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Excluir", tint = AccentRed)
-                                }
+                            }
+                            // v7.2.3: ação destrutiva afastada (24 dp + divisória), contorno vermelho e confirmação
+                            Spacer(modifier = Modifier.width(24.dp))
+                            Box(Modifier.width(1.dp).height(28.dp).background(BorderSubtle))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            IconButton(
+                                onClick = { pendingDelete = file },
+                                modifier = Modifier.border(1.5.dp, AccentRed, CircleShape)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Excluir gravação", tint = AccentRed)
                             }
                         }
 
@@ -2181,16 +2209,18 @@ internal fun SubmenuPill(
         animationSpec = tween(180),
         label = "pill_border"
     )
+    // v7.2.3: seta gira 180° em 160 ms (0 ms se o sistema pediu menos animação); borda mais grossa quando aberto
+    val animMs = StageUi.animMs(StageUi.ANIM_MS, rememberAnimScale())
     val arrowRotation by animateFloatAsState(
         targetValue = if (active) 180f else 0f,
-        animationSpec = tween(220),
+        animationSpec = tween(animMs),
         label = "pill_arrow"
     )
     Surface(
         onClick = onClick,
         shape = stageShape(6.dp),
         color = bg,
-        border = BorderStroke(1.dp, stroke),
+        border = BorderStroke(if (active) 2.dp else 1.dp, stroke),
         interactionSource = interaction,
         modifier = Modifier.pressScale(interaction, 0.94f)
     ) {
@@ -2240,10 +2270,12 @@ internal fun AdaptivePaneLayout(
     right: @Composable ColumnScope.() -> Unit,
     single: (@Composable ColumnScope.() -> Unit)? = null
 ) {
-    val configuration = LocalConfiguration.current
-    val isLandscapeConfig = landscapeHint ?: (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    // v7.2.3: classe da janela (LocalStageWindow) — tablet/dobrável aberto em pé também ganha duas colunas
+    val stageWindow = LocalStageWindow.current
+    val isLandscapeConfig = landscapeHint ?: stageWindow.landscape
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH && (isLandscapeConfig || maxWidth > maxHeight)
+        val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH &&
+            (isLandscapeConfig || maxWidth > maxHeight || stageWindow.width == StageSizeClass.EXPANDED)
         if (twoPane) {
             Row(
                 modifier = Modifier
@@ -2296,10 +2328,14 @@ internal fun StageSubmenuReveal(
     topSpacing: Dp = 8.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    // v7.2.3: 120–180 ms e nada de animação quando o sistema pede (Acessibilidade → remover animações)
+    val scale = rememberAnimScale()
+    val inMs = StageUi.animMs(180, scale)
+    val outMs = StageUi.animMs(StageUi.ANIM_FAST_MS, scale)
     AnimatedVisibility(
         visible = visible,
-        enter = expandVertically(animationSpec = tween(240), expandFrom = Alignment.Top) + fadeIn(tween(200)),
-        exit = shrinkVertically(animationSpec = tween(200), shrinkTowards = Alignment.Top) + fadeOut(tween(150))
+        enter = expandVertically(animationSpec = tween(inMs), expandFrom = Alignment.Top) + fadeIn(tween(inMs)),
+        exit = shrinkVertically(animationSpec = tween(outMs), shrinkTowards = Alignment.Top) + fadeOut(tween(outMs))
     ) {
         Column(
             modifier = Modifier
@@ -2323,24 +2359,24 @@ internal fun StageSectionToggle(
     val interaction = remember { MutableInteractionSource() }
     val bg by animateColorAsState(
         targetValue = if (expanded) accent.copy(alpha = 0.12f) else Color(0xFF0B1115),
-        animationSpec = tween(200),
+        animationSpec = tween(160),
         label = "section_bg"
     )
     val stroke by animateColorAsState(
         targetValue = if (expanded) accent.copy(alpha = 0.8f) else BorderSubtle,
-        animationSpec = tween(200),
+        animationSpec = tween(160),
         label = "section_border"
     )
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(240),
+        animationSpec = tween(StageUi.animMs(StageUi.ANIM_MS, rememberAnimScale())),
         label = "section_arrow"
     )
     Surface(
         onClick = onToggle,
         shape = stageShape(10.dp),
         color = bg,
-        border = BorderStroke(1.dp, stroke),
+        border = BorderStroke(if (expanded) 2.dp else 1.dp, stroke),
         interactionSource = interaction,
         modifier = Modifier
             .fillMaxWidth()

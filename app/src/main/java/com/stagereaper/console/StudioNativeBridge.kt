@@ -160,6 +160,42 @@ object StudioNativeBridge {
         return runCatching { nativeStudioSetSilentTransport(durationSec) }.getOrDefault(false)
     }
 
+    // ---------------- v7.2.1: mixer de stems (mmap no motor; Palco nunca toca stems) ----------------
+
+    /** Mapeia os stems (s16le estéreo 48 kHz, [frames] quadros cada) no motor. Não liga: ver [stemsSetEnabled]. */
+    fun stemsLoad(files: List<File>, frames: Int): Boolean {
+        if (!ready || !initialized || files.isEmpty()) return false
+        return runCatching { nativeStemsLoad(files.map { it.absolutePath }.toTypedArray(), frames) }.getOrDefault(false)
+    }
+
+    fun stemsClear() {
+        if (ready && initialized) runCatching { nativeStemsClear() }
+    }
+
+    fun stemsSetEnabled(on: Boolean) {
+        if (ready && initialized) runCatching { nativeStemsSetEnabled(on) }
+    }
+
+    /** Volume (0–1,5), Mute e Solo por stem, na ordem do carregamento. */
+    fun stemsSetMix(gains: FloatArray, mute: BooleanArray, solo: BooleanArray) {
+        if (ready && initialized) runCatching { nativeStemsSetMix(gains, mute, solo) }
+    }
+
+    // ---------------- v7.2.2: ferramentas de estudo ----------------
+
+    /** Transposição −6…+6 semitons (VS pelo Signalsmith + synth). O Palco volta a 0 em [resetToStage]. */
+    fun setPitchSemitones(semis: Int) {
+        if (ready && initialized) runCatching { nativeStudioSetPitchSemitones(StudyTools.clampSemis(semis)) }
+    }
+
+    /** Count-in: [beats] batidas de [beatSec] s antes do VS andar (o Play vem logo depois). 0 cancela. */
+    fun armCountIn(beats: Int, beatSec: Double) {
+        if (ready && initialized) runCatching { nativeStudioArmCountIn(beats, beatSec) }
+    }
+
+    fun countInRemaining(): Int =
+        if (ready && initialized) runCatching { nativeStudioCountInRemaining() }.getOrDefault(0) else 0
+
     fun isSilentTransport(): Boolean {
         if (!ready || !initialized) return false
         return runCatching { nativeStudioIsSilentTransport() }.getOrDefault(false)
@@ -230,6 +266,13 @@ object StudioNativeBridge {
     private external fun nativeStudioResetToStage()
     private external fun nativeStudioSetSilentTransport(durationSec: Float): Boolean
     private external fun nativeStudioIsSilentTransport(): Boolean
+    private external fun nativeStudioSetPitchSemitones(semis: Int)
+    private external fun nativeStudioArmCountIn(beats: Int, beatSec: Double)
+    private external fun nativeStudioCountInRemaining(): Int
+    private external fun nativeStemsLoad(paths: Array<String>, frames: Int): Boolean
+    private external fun nativeStemsClear()
+    private external fun nativeStemsSetEnabled(on: Boolean)
+    private external fun nativeStemsSetMix(gains: FloatArray, mute: BooleanArray, solo: BooleanArray)
 }
 
 /** Preferências GLOBAIS do Estúdio (valem para todas as músicas deste aparelho). */

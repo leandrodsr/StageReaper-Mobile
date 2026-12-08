@@ -15,6 +15,8 @@
 #include <vector>
 
 #include "signalsmith-stretch/signalsmith-stretch.h"
+#include "StemMix.h"
+#include "StudioStudy.h"
 
 namespace studio {
 
@@ -41,12 +43,22 @@ public:
      * [outRate] = taxa de saída do stream (ajusta o tom quando o aparelho não roda a 48 kHz).
      */
     void pull(const int16_t* data, int channels, int totalFrames, double playhead, double step, float outRate,
-              float& outL, float& outR) {
+              float& outL, float& outR, const StemBus* stems = nullptr, int semis = 0) {
+        // v7.2.1: a fonte pode ser o VS ou a mistura de stems; trocar de fonte refaz o seek (sem misturar as duas)
+        if (stems != mStems) {
+            mStems = stems;
+            mValid = false;
+        }
         if (outRate != mOutRate) {
             mOutRate = outRate;
             // Mantém a altura real (Hz) quando a saída não é 48 kHz: frequência por amostra × 48000/sr
-            mStretch.setTransposeFactor(48000.0f / std::max(8000.0f, outRate));
+            mStretch.setTransposeFactor(transposeFactor(mSemis, outRate));
             mValid = false;
+        }
+        if (semis != mSemis) {
+            // v7.2.2: transposição em semitons (o tempo não muda; sem reposicionar)
+            mSemis = semis;
+            mStretch.setTransposeFactor(transposeFactor(mSemis, mOutRate));
         }
         if (!mValid || std::fabs(playhead - mExpectedPlayhead) > 1.0 + step) {
             reseek(data, channels, totalFrames, playhead, step);
@@ -71,7 +83,9 @@ private:
         for (int i = 0; i < count; ++i) {
             const int64_t f = start + i;
             float l = 0.0f, r = 0.0f;
-            if (data && f >= 0 && f < totalFrames) {
+            if (mStems && f >= 0 && f < totalFrames) {
+                mStems->mixAt(f, l, r);
+            } else if (data && f >= 0 && f < totalFrames) {
                 const size_t idx = static_cast<size_t>(f) * static_cast<size_t>(ch);
                 l = data[idx] / 32768.0f;
                 r = (ch > 1) ? data[idx + 1] / 32768.0f : l;
@@ -123,6 +137,8 @@ private:
     double mExpectedPlayhead = -1.0e12;
     float mOutRate = 48000.0f;
     bool mValid = false;
+    const StemBus* mStems = nullptr;
+    int mSemis = 0;
 };
 
 }  // namespace studio

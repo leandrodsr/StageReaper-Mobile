@@ -107,7 +107,10 @@ internal fun RecordingBoothCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OnAirSign(isRecording = isRecording)
+            // v7.2.3: em altura compacta (celular deitado) o letreiro sai e o REC vem antes do visor — sempre à vista
+            val compact = StageLayout.recordCompact(LocalStageWindow.current)
+            if (compact) RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
+            else OnAirSign(isRecording = isRecording)
 
             StudioClockDisplay(
                 recElapsedSec = recElapsedSec,
@@ -116,6 +119,9 @@ internal fun RecordingBoothCard(
                 signalLive = signalLive,
                 badgeText = "$inputLabel • ${if (recStereo) "ESTÉREO" else "MONO"}"
             )
+
+            // v7.2.3: REC logo abaixo do visor — sempre à vista, mesmo com o painel do Áudio Mixado (Reverb/Sala) aberto
+            if (!compact) RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -180,7 +186,6 @@ internal fun RecordingBoothCard(
                 }
             }
 
-            RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
         }
     }
 }
