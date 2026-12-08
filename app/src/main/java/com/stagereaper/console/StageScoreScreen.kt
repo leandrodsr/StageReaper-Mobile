@@ -954,33 +954,6 @@ fun StudioTab(
         }
     }
 
-    val scoreView: @Composable (Modifier) -> Unit = { modifier ->
-        if (showCifra && cifra != null) {
-            StudioCifraView(cifra.orEmpty(), modifier, onDelete = {
-                scope.launch {
-                    withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
-                    cifra = null
-                    cifraSync = null
-                    showCifra = false
-                }
-            }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
-        } else {
-            AlphaTabScoreView(
-                modifier = modifier,
-                score = readyScore,
-                trackIndex = displayedTrack,
-                landscape = studioLayout.sidePanel,
-                vsDurSec = vsDurSec,
-                isVsPlaying = isVsPlaying,
-                syncRevision = syncRevision,
-                playbackSpeed = effectiveRate.toDouble(),
-                visualOffsetMs = visualOffsetMs,
-                editing = editing,
-                onBeatTapped = onBeatTapped
-            )
-        }
-    }
-
     val trackLabel = trackOf(readyScore, displayedTrack)?.name?.ifBlank { "Faixa ${displayedTrack + 1}" } ?: "-"
     val toggleEdit = {
         editing = !editing

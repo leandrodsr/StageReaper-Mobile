@@ -65,7 +65,7 @@ enum class StudioCategory(val title: String, val short: String) {
 enum class StudioViewMode(val label: String) { BOTH("Part.+TAB"), SCORE("Partitura"), TAB("TAB"), CIFRA("Cifra") }
 
 /** Retrato do que está ligado em cada categoria (só valores; o botão acende e resume). */
-class StudioControlsState(
+internal class StudioControlsState(
     val speedPct: Int,
     val trainerOn: Boolean,
     val trainerPct: Int,
@@ -82,7 +82,7 @@ class StudioControlsState(
     val syncWarning: Boolean
 )
 
-object StudioCategories {
+internal object StudioCategories {
     fun active(c: StudioCategory, s: StudioControlsState): Boolean = when (c) {
         StudioCategory.TEMPO -> s.speedPct != 100 || s.trainerOn || s.loop != StudioLoopState.OFF || s.countInOn
         StudioCategory.PITCH -> s.pitchSemis != 0 || s.stemsOn
