@@ -74,11 +74,12 @@ object WavFiles {
                 val actual = ((len - HEADER_BYTES) / block) * block
                 val declared = b.getInt(40).toLong() and 0xFFFFFFFFL
                 val riff = b.getInt(4).toLong() and 0xFFFFFFFFL
-                if (declared == actual && riff == 36L + actual) return Repair.OK
+                // Só cabeçalho (queda antes do 1º bloco de áudio): o app nunca fecha uma parte vazia, então é sobra
                 if (actual == 0L) {
                     raf.close()
                     return if (file.delete()) Repair.EMPTY_REMOVED else Repair.FAILED
                 }
+                if (declared == actual && riff == 36L + actual) return Repair.OK
                 raf.seek(0L)
                 raf.write(header(rate, channels, actual))
                 Repair.REPAIRED
