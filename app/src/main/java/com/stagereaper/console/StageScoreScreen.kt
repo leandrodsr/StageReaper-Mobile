@@ -286,7 +286,7 @@ fun StudioTab(
     var trainerCeil by remember { mutableIntStateOf(100) }
     var trainer by remember(songId) { mutableStateOf(StudyTools.SpeedTrainer(70, 100)) }
     var trainerPct by remember(songId) { mutableIntStateOf(70) }
-    var quickTabOn by remember { mutableStateOf(false) }
+    var quickTabOn by remember(songId) { mutableStateOf(false) }   // v7.3 (revisão): não vaza para a próxima música
     var quickTabRef by remember(songId) { mutableStateOf<StudioEditor.BeatRef?>(null) }
     var loopState by remember(songId) { mutableStateOf(StudioLoopState.OFF) }
     var loopA by remember(songId) { mutableIntStateOf(0) }
@@ -295,7 +295,9 @@ fun StudioTab(
     var visualOffsetMs by remember { mutableIntStateOf(StudioPrefs.visualOffsetMs(context)) }
     var synthVolume by remember { mutableFloatStateOf(StudioPrefs.synthVolume(context)) }
     // v7.3: uma gaveta de categoria aberta por vez; modo do visor (Partitura + TAB / só partitura / só TAB)
-    var openCategory by remember { mutableStateOf<StudioCategory?>(null) }
+    var openCategory by remember(songId) { mutableStateOf<StudioCategory?>(null) }
+    // v7.3: Banco de SoundFonts (abre pelo botão Timbres da Central)
+    var showSoundFontBank by remember { mutableStateOf(false) }
     var staveMode by remember { mutableStateOf(StudioViewMode.BOTH) }
     // Edição (7.3)
     var editing by remember(songId) { mutableStateOf(false) }
@@ -1198,7 +1200,7 @@ fun StudioTab(
             subtitle = if (studioLayout.sidePanel) "" else listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
             showAb = abAvailable && !studioLayout.sidePanel,
             ab = { StudioAbSwitch(abSide, { abSide = it }, Modifier.width(84.dp), compact = true) },
-            pill = if (studioLayout.sidePanel) null else ({ pill(Modifier, STUDIO_PILL_MAX_DP) }),
+            pill = if (studioLayout.sidePanel) null else ({ pill(Modifier, studioPillMaxDp(abAvailable)) }),
             editing = editing,
             onDoneEditing = toggleEdit,
             onOpenMenu = { showMenu = true }
@@ -1337,16 +1339,27 @@ fun StudioTab(
                 onStemsOn = { stemsOn = it },
                 onSeparate = { generateStems(it) },
                 onCancelSeparate = { TranscriptionJobs.cancel() },
-                onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
-                onDefaultSoundFont = {
-                    scope.launch {
-                        val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
-                        soundFontName = StudioNativeBridge.soundFontName
-                        onStatusMessage(if (ok) "SoundFont padrão (SONiVOX) carregada." else "Falha ao carregar a SoundFont padrão.")
-                    }
-                },
+                onOpenSoundFonts = { showSoundFontBank = true },
                 onDismiss = { showTrackSheet = false }
             )
+        )
+    }
+    if (showSoundFontBank) {
+        StudioSoundFontBankDialog(
+            soundFontName = soundFontName,
+            onSoundFontChanged = { name ->
+                soundFontName = name
+                onStatusMessage("Timbres ativos: $name")
+            },
+            onImport = { soundFontLauncher.launch(arrayOf("*/*")) },
+            onDefault = {
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
+                    soundFontName = StudioNativeBridge.soundFontName
+                    onStatusMessage(if (ok) "Timbres padrão (SONiVOX GM) restaurados." else "Falha ao carregar a SoundFont padrão.")
+                }
+            },
+            onDismiss = { showSoundFontBank = false }
         )
     }
     if (showDeleteConfirm) {

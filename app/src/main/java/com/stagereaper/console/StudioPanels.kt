@@ -562,7 +562,7 @@ internal enum class StudioLoopState { OFF, A_SET, ACTIVE }
 
 /** v7.4: SoundFonts opcionais (Release soundfonts-v1): baixar uma vez, usar, apagar. */
 @Composable
-private fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaultSoundFont: () -> Unit) {
+internal fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaultSoundFont: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }

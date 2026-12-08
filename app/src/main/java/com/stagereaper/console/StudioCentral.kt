@@ -79,6 +79,14 @@ internal object StudioCentralRules {
     /** Em MISTO a Central mostra as duas mesas (uma por vez); em VS só stems; em SYNTH só as faixas da partitura. */
     enum class Board { STEMS, SYNTH }
 
+    /** Mistura usada pelos faders: a salva, se tiver o mesmo número de stems; senão tudo a 100% (nunca estoura índice). */
+    fun safeMix(stems: Int, mix: StudioStems.Mix?): StudioStems.Mix =
+        mix?.takeIf { it.gains.size == stems && it.mute.size == stems && it.solo.size == stems } ?: StudioStems.Mix.unity(stems)
+
+    /** Largura da linha do topo em pé: título ≥ 56 dp ao lado da chave A/B (84), da pílula e do ⋮ (44), em [widthDp]. */
+    fun titleRoomDp(widthDp: Int, showAb: Boolean): Int =
+        widthDp - 20 - studioPillMaxDp(showAb) - (if (showAb) 84 + 6 else 0) - 44 - 12
+
     fun boards(mode: StudioAudioMode, hasStems: Boolean): List<Board> = when (mode) {
         StudioAudioMode.VS -> listOf(Board.STEMS)
         StudioAudioMode.SYNTH -> listOf(Board.SYNTH)
@@ -175,7 +183,7 @@ internal fun StageFader(
         val thumb = 22.dp
         Canvas(
             Modifier.fillMaxWidth().height(40.dp)
-                .pointerInput(enabled, max) {
+                .pointerInput(enabled, max, widthPx) {
                     if (!enabled) return@pointerInput
                     detectTapGestures(onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -183,7 +191,7 @@ internal fun StageFader(
                         commit(1f)
                     })
                 }
-                .pointerInput(enabled, max) {
+                .pointerInput(enabled, max, widthPx) {
                     if (!enabled) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragStart = { o ->
@@ -302,8 +310,8 @@ internal class StudioCentralActions(
     val onStemsOn: (Boolean) -> Unit,
     val onSeparate: (StudioModelStore.Pack) -> Unit,
     val onCancelSeparate: () -> Unit,
-    val onImportSoundFont: () -> Unit,
-    val onDefaultSoundFont: () -> Unit,
+    /** v7.3: abre o Banco de SoundFonts (pacotes oficiais do GitHub, .sf2 do aparelho, padrão SONiVOX). */
+    val onOpenSoundFonts: () -> Unit,
     val onDismiss: () -> Unit
 )
 
@@ -403,7 +411,8 @@ internal fun StudioCentralDialog(ui: StudioCentralUi, act: StudioCentralActions)
                 when (board) {
                     StudioCentralRules.Board.STEMS -> {
                         val names = ui.stemNames
-                        val mix = ui.stemsMix
+                        // v7.3 (revisão): mistura salva com outro número de stems não pode estourar o índice
+                        val mix = names?.let { StudioCentralRules.safeMix(it.size, ui.stemsMix) }
                         if (names == null || mix == null) {
                             Text("Sem stems nesta música: o VS toca inteiro.", color = TextSecondary, fontSize = 12.sp)
                         } else {
@@ -436,6 +445,7 @@ internal fun StudioCentralDialog(ui: StudioCentralUi, act: StudioCentralActions)
                                 modifier = Modifier.weight(1f))
                             Text(StudioMixer.percent(ui.synthVolume), color = TextPrimary, fontSize = 12.sp, modifier = Modifier.widthIn(min = 40.dp))
                         }
+                        if (ui.tracks.isEmpty()) Text("Esta partitura não tem faixas para o synth tocar.", color = TextSecondary, fontSize = 12.sp)
                         ui.tracks.forEach { t ->
                             MixerRow(
                                 icon = t.icon, name = t.name, value = t.volume, max = 1f, muted = t.muted, solo = t.solo,
@@ -445,12 +455,7 @@ internal fun StudioCentralDialog(ui: StudioCentralUi, act: StudioCentralActions)
                                 onMute = { act.onTrackMute(t.index) }, onSolo = { act.onTrackSolo(t.index) }
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("SoundFont: ${ui.soundFontName.ifBlank { "carregando…" }}", color = TextSecondary, fontSize = 11.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            TextButton(onClick = act.onImportSoundFont) { Text(".sf2", color = AccentCyan, fontSize = 12.sp) }
-                            TextButton(onClick = act.onDefaultSoundFont) { Text("Padrão", color = TextSecondary, fontSize = 12.sp) }
-                        }
+                        StudioTimbresButton(ui.soundFontName, act.onOpenSoundFonts)
                     }
                 }
                 Text("Toque duplo no fader volta a 100%. Sair do Estúdio devolve o Palco ao VS original.",
@@ -474,3 +479,79 @@ internal fun stemIcon(name: String): String = when (name) {
 
 /** Ponto de entrada usado por testes de layout (largura mínima da pílula + toque). */
 internal const val STUDIO_PILL_MAX_DP = 168
+
+/** v7.3: botão de console "Timbres (.sf2)" — ícone de teclado, LED ciano, nome do banco ativo. */
+@Composable
+internal fun StudioTimbresButton(soundFontName: String, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(stageShape(12.dp))
+            .background(AccentCyan.copy(alpha = 0.10f)).border(1.dp, AccentCyan.copy(alpha = 0.6f), stageShape(12.dp))
+            .stagePress(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text("🎹", fontSize = 18.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Timbres (.sf2)", color = AccentCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(soundFontName.ifBlank { "carregando…" }, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        StageLed(AccentCyan, on = soundFontName.isNotBlank())
+    }
+}
+
+/**
+ * v7.3: Banco de SoundFonts (.sf2) — os pacotes oficiais do Release `soundfonts` do GitHub (baixar com progresso e
+ * ativar em 1 toque, mesmo downloader de antes), importar um .sf2 do aparelho e restaurar o padrão SONiVOX GM.
+ */
+@Composable
+internal fun StudioSoundFontBankDialog(
+    soundFontName: String,
+    onSoundFontChanged: (String) -> Unit,
+    onImport: () -> Unit,
+    onDefault: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier.fillMaxWidth(0.95f).widthIn(max = 620.dp).heightIn(max = maxH)
+        ) {
+            Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Banco de SoundFonts (.sf2)", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Ativa agora: ${soundFontName.ifBlank { "carregando…" }}", color = AccentCyan, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Fechar", color = AccentCyan) }
+                }
+                Text("PACOTES OFICIAIS (GitHub · Release soundfonts)", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                StudioSoundFontPacks(onSoundFontChanged = onSoundFontChanged, onDefaultSoundFont = onDefault)
+                Text("DO APARELHO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                BankAction("📂", "Importar .sf2 do aparelho", "Até 256 MB · lido direto pelo motor, entra no Backup .ZIP", AccentCyan, onImport)
+                BankAction("↺", "Restaurar Padrão (SONiVOX GM)", "Banco embutido, leve (1,3 MB)", TextSecondary, onDefault)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BankAction(icon: String, title: String, hint: String, color: Color, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(stageShape(12.dp)).background(BgDark)
+            .border(1.dp, BorderSubtle, stageShape(12.dp)).stagePress(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Text(icon, fontSize = 16.sp, color = color)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(hint, color = TextSecondary, fontSize = 11.sp)
+        }
+    }
+}
+
+/** v7.3 (revisão): largura máxima da pílula conforme a linha do topo (com a chave A/B ela encolhe). */
+internal fun studioPillMaxDp(showAb: Boolean): Int = if (showAb) 132 else STUDIO_PILL_MAX_DP

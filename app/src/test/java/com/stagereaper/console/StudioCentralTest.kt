@@ -159,4 +159,20 @@ class StudioCentralTest {
         assertArrayEquals(booleanArrayOf(false, true), booleanArrayOf(
             OledRules.keepScreenOn(false, false, false, false, false), OledRules.keepScreenOn(true, false, false, false, false)))
     }
+
+    @Test
+    fun reviewEdgeCasesNeverCrash() {
+        // mistura salva com 4 stems e música agora com 6: faders voltam a 100% em vez de estourar índice
+        val m = StudioCentralRules.safeMix(6, StudioStems.Mix.unity(4))
+        assertEquals(6, m.gains.size); assertEquals(6, m.mute.size); assertEquals(6, m.solo.size)
+        assertEquals(0, StudioCentralRules.safeMix(0, null).gains.size)
+        // partitura sem faixas: nenhum canal muda
+        val g = StudioMixer.channelGains(emptyList(), meta())
+        assertTrue(g.all { it == 1f })
+        // linha do topo em pé: o título nunca some (≥ 56 dp), com ou sem a chave A/B, de 360 a 412 dp
+        for (w in listOf(360, 393, 412)) for (ab in listOf(false, true)) {
+            val room = StudioCentralRules.titleRoomDp(w, ab)
+            assertTrue("$w dp, A/B=$ab: título com $room dp", room >= 56)
+        }
+    }
 }

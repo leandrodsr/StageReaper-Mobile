@@ -1102,7 +1102,7 @@ Bancada, Manual v7.2 e Release **V7.2**.
 
 **Regras da fase**
 1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
-   - [ ] **1. Estúdio** (+ barra de navegação) — entregue para teste (branch `claude/v7.3-estudio`), aguardando os prints
+   - [x] **1. Estúdio** (+ barra de navegação) — **revisada** (3 entregas no PR #17; branch `claude/v7.3-estudio`)
    - [ ] 2. Palco
    - [ ] 3. Gravar
    - [ ] 4. Mixer
@@ -1219,4 +1219,24 @@ CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
 - `StageLayoutTest`: 3 categorias sem corte.
 - Testes nativos do `StemMix.h`: sem mudança, seguem no CI.
 
-**Status (2ª entrega):** aguardando os prints do S25 para aprovar a Aba 1 e seguir para a **Aba 2 — Palco**.
+**Status (2ª entrega):** aprovada nos prints do S25 ("Central de Faixas & Mixer ficou show").
+
+#### Aba 1 — 3ª entrega (fechamento): Timbres (.sf2) e revisão geral
+- **Timbres (.sf2):** o botão simples ".sf2" da Central virou um botão de console **Timbres (.sf2)** (🎹, LED ciano, nome do banco ativo, vibração). Ele abre o **Banco de SoundFonts (.sf2)**, com três partes:
+  - os **pacotes oficiais do GitHub** (Releases `soundfonts-v1`/`v2`: FluidR3 GM, GeneralUser GS, MuseScore General e FatBoy), religados ao mesmo downloader de antes da refatoração (progresso, SHA-256, ativação em 1 toque, Apagar, aviso de RAM no perfil Leve);
+  - **Importar .sf2 do aparelho**;
+  - **Restaurar Padrão (SONiVOX GM)**.
+- **Revisão estática da aba — corrigido:**
+  1. Mistura de stems salva com outro número de stems (ex.: separação Rápida de 4 e depois HD de 6) estourava o índice ao mexer no fader. Agora volta tudo a 100% (`StudioCentralRules.safeMix`).
+  2. O fader guardava a largura da primeira composição: depois de girar a tela, o dedo e o pegador desalinhavam. Os gestos agora reiniciam quando a largura muda.
+  3. O editor rápido TAB e a gaveta aberta passavam para a música seguinte. Agora valem por música.
+  4. Em pé, com a chave A/B, o título quase sumia. A pílula encolhe para 132 dp e o título fica com ≥ 56 dp de 360 a 412 dp.
+  5. Partitura sem faixas mostra um aviso na mesa do synth em vez de ficar vazia.
+- **Revisão estática da aba — conferido sem mudança:**
+  - sem música, sem `.beatmap` ou com partitura sem faixas: `trackOf`/`isPercussion`/`stringCount` protegidos, loop só com compassos, canais sem faixa ficam em 1;
+  - sair do Estúdio: `resetToStage` + VS do Palco de volta. Mute/Solo/volume por faixa são da partitura e só soam no synth do Estúdio; os stems ficam fora do Palco;
+  - wake lock devolvido no `finally` nos 3 caminhos (teste);
+  - serviço para sozinho quando o trabalho termina;
+  - Modo OLED devolve o brilho ao sair (o `onDispose` cobre toque duplo, Voltar e a saída automática 30 s depois de concluir) e a flag de tela segue a regra única.
+- **Testes:** `StudioCentralTest.reviewEdgeCasesNeverCrash` (mistura com tamanho errado, partitura sem faixas, título na linha do topo).
+- **Aba 1 (Estúdio) — REVISADA.** Próxima: **Aba 2 — Palco**.
