@@ -258,6 +258,12 @@ Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de 
 
 > Fontes e modo Estéreo/Mono ficam travados durante a gravação. Se o armazenamento encher, a gravação é encerrada com aviso e o WAV gravado até ali é preservado.
 
+### Proteções da gravação (v7.1.9)
+- **Cabo USB puxado gravando:** se a interface USB cair durante uma gravação que usa a entrada, a gravação **para e é salva** até o ponto da queda, com aviso vermelho. Religue a interface e grave de novo. Na aba **Vídeo**, a gravação de vídeo continua (com o microfone que sobrar) e aparece só o aviso vermelho.
+- **Gravações longas:** ao chegar perto de 2 GB (cerca de 3 h em estéreo 48 kHz), o WAV é dividido sozinho em `StageRec_…_parte2.wav`, `_parte3`… sem cortar a gravação nem perder áudio. O aviso final diz em quantas partes ficou.
+- **Queda do app ou do aparelho gravando:** o WAV interrompido é **reparado automaticamente** na próxima abertura (aviso "gravação(ões) interrompida(s) … reparadas e salvas").
+- Se o cabeçalho do WAV não puder ser fechado na hora (disco cheio, cartão removido), o app avisa e o reparo acontece na próxima abertura.
+
 ---
 
 ## 9. Aba Vídeo
@@ -421,7 +427,7 @@ Estilo de canto: **Arredondado Moderno** ou **Console Angular**. A escolha fica 
 ### Backup e restauração
 Em Perfil → **Backup Completo**:
 - **Exportar .ZIP:** configurações, bandas, setlists, VS, mapas `.beatmap`, ajustes do mixer, gravações WAV, vídeos, projetos do Estúdio (partituras, cifras, grade da transcrição) e a SoundFont `.sf2` importada.
-- **Restaurar .ZIP:** recupera tudo num aparelho novo.
+- **Restaurar .ZIP:** recupera tudo num aparelho novo. O arquivo é conferido inteiro (estrutura, espaço livre e integridade de cada item) **antes** de trocar qualquer coisa: um .ZIP incompleto ou corrompido é recusado e a biblioteca atual fica exatamente como estava.
 - **Exportar / Restaurar .JSON:** só as configurações (bandas, setlist, perfil), sem áudios.
 - Pacotes de modelos de IA e SoundFonts baixáveis **não** entram no backup (são baixados de novo no Estúdio).
 
@@ -431,6 +437,8 @@ Em Perfil → **Backup Completo**:
 O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
 - As tags são lidas sem diferenciar maiúsculas/minúsculas e comparadas pelos números: `V6.0`, `v6.0.0` e `V6.0.Final` valem **6.0**; `V5.0.video.on` vale **5.0**.
 - **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso, confere o arquivo (SHA-256 publicado no Release, mesmo app, versão mais nova e **mesma assinatura** do app instalado), para o VS/Click e fecha o motor de áudio, e instala pelo instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper). Durante uma gravação ou transcrição a atualização espera.
+- **Se o app fechar sozinho (v7.1.9):** o erro fica gravado no próprio aparelho (sem internet). Na abertura seguinte o app abre em modo seguro (sem abertura animada e sem o monitor de hardware nesta sessão) e mostra o aviso **"O app fechou inesperadamente"**, com **Compartilhar registro** para enviar o log a quem for ajudar.
+- **Cancelar a atualização:** o motor de áudio volta exatamente como estava (entrada e/ou saída); VS e Click não voltam a tocar sozinhos.
 - **Assinatura fixa (v7.1):** a partir da V7.1 todo APK sai assinado com a mesma chave, e as próximas versões atualizam por dentro do app. **Só desta vez**, quem está na V7.0 precisa instalar manualmente: (1) Perfil → **Exportar .ZIP** e copie o arquivo para fora do celular; (2) desinstale a V7.0 (trocar a chave exige isso, e o Android apaga os dados do app); (3) instale a V7.1; (4) **Restaurar .ZIP**. Se o app detectar um APK com outra assinatura, ele avisa e não tenta instalar.
 - **Release mais nova sem APK anexado:** o botão abre a página da Release no navegador.
 - **Repositório privado ou sem acesso à API:** o card mostra em âmbar *"Repositório privado ou sem acesso direto à API — toque para abrir Releases no navegador"* e o botão **Abrir Releases no navegador**. O app nunca diz "última versão" sem ter conseguido ler as Releases.

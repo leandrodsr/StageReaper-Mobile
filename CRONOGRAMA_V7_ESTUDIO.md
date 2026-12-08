@@ -878,6 +878,8 @@ detector de batida e gravação (somado ao VS/Click do barramento). Hoje não ex
 - [x] **7.1.6** Frente 6a — Recalibrar BPM / Tempo 1 com stems (aplica só após confirmação).
 - [x] **7.1.7** Frente 6b — Re-scan cirúrgico de solo (código + testes; **medição no S25 pendente**, ver abaixo).
 - [ ] **7.1.8** Fechamento — validação no aparelho, Manual v7.1 (atualizado), Release **V7.1** (sem `marco_final`).
+- [ ] **7.1.9** Blindagem antes de mesclar o PR #14 — A1–A7 + M5 (aprovados) e M1, M2, M7 (incluídos a pedido do
+  usuário). Código e testes no CI prontos; **validação de A1 e A7 no Galaxy S25 pendente** (cabo USB puxado gravando).
 
 ### Execução da v7.1 (07/12/2026)
 
@@ -952,3 +954,62 @@ quando o usuário marca compassos, nada muda para quem não usa.
 `StageWindow` (limites do Material 3: 600/840 dp de largura, 480 dp de altura), `LocalStageWindow` no `setContent`,
 `StageNavRail` (barra lateral de 84 dp com safe areas, alvos ≥ 48 dp) em paisagem e telas largas; barra inferior só
 no celular em pé (D4). `StageWindowTest`. Ajuste fino por tela: aguardando prints.
+
+### ETAPA 7.1.9 — Blindagem antes de mesclar o PR #14 (aprovada em 07/12/2026)
+
+Origem: auditoria somente-leitura da v7.1 (relatório entregue). Branch `claude/v7.1.9-blindagem`, criada a partir do
+PR #14. Nada do motor Oboe (4 relógios, `mRecLatencyTrimMs`, JNI existente) nem da cadeia de transcrição foi trocado:
+os itens abaixo são guardas em volta do que já funcionava.
+
+| Item | Prioridade | O que faz | Onde | Teste |
+|---|---|---|---|---|
+| **A1** | alta | Interface USB puxada durante a gravação: a gravação **para e salva** até o ponto da queda (aviso vermelho); a detecção é imediata no `onAudioDevicesRemoved` (entrada USB), e o reinício do motor saiu da thread principal | `MainActivity` (hot-plug) | S25 (roteiro) |
+| **A2** | alta | WAV órfão (app morto gravando): na abertura, o tamanho do cabeçalho é recalculado pelo arquivo; WAV vazio é apagado; WAV que não é do app não é tocado | `StageWavFiles.kt` (`WavFiles.repair/repairAll`) | `WavFilesTest` |
+| **A3** | alta | Restauração do Backup .ZIP em duas fases: valida diretório central, `workspace.json`, espaço livre e CRC numa pasta temporária; **só depois** troca os arquivos. ZIP truncado = nada alterado | `StageBackupRestore.kt` | `BackupRestoreTest` |
+| **A4** | alta | Importar VS bloqueado enquanto outro VS ainda está sendo importado (toque duplo não duplica nem corrompe) | `MainActivity` (`vsImportBusy`) | — |
+| **A5** | alta | Cancelar a atualização devolve exatamente o IN/OUT que estava aberto (VS/Click não voltam a tocar sozinhos) | `StageApkInstaller.kt` (`AudioQuiescer`) | `AudioQuiescerTest` |
+| **A6** | alta | Re-scan de solo usa a **mesma origem** da partitura, inclusive com acorde antes da 1ª nota (função única `TxScoreBuilder.originQuarter`) | `StudioTranscriber.kt`, `StudioSoloRescan.kt` | `A6OriginTest` |
+| **A7** | alta | Banner de vídeo/gravação na queda do USB + estado de entrada/saída recalculado após o reinício do motor | `MainActivity` | S25 (roteiro) |
+| **M5** | média | Fim do marcador duplo ("•   ·") no bloco "Motores executados" do relatório | `StudioTranscribePanel.kt` | — |
+| **M1** | média | Queda do app: `UncaughtExceptionHandler` grava `files/crash/last_crash.txt` (sem internet), fecha o motor; na abertura seguinte o app abre em modo seguro (sem splash e sem HUD nesta sessão) e mostra o aviso com "Compartilhar registro" | `StageCrashGuard.kt` | `CrashGuardTest` |
+| **M2** | média | WAV dividido automaticamente ao chegar a 2 GB − 1 MB: fecha a parte 1 e abre `_parte2.wav` sem cortar a gravação nem perder amostra | `WavSplitWriter` | `WavFilesTest` |
+| **M7** | média | Se o fechamento do cabeçalho falhar, aviso explícito ("será reparado automaticamente na próxima abertura") — o A2 conserta | `StageStudioExtensions.recordAudioLoop` | `WavFilesTest` (reparo) |
+| M4 | (junto do M2) | Um único buffer reaproveitado no laço de gravação (menos coleta de lixo) | `recordAudioLoop` | — |
+
+**Vídeo na queda do USB:** só o aviso vermelho (a câmera continua gravando com o microfone que sobrar); documentado no
+Manual.
+
+**Critério de aceite:** CI verde (testes nativos + JVM + APK assinado com o certificado fixo) **e** A1/A7 validados no
+Galaxy S25 pelo usuário (cabo USB puxado gravando). Depois: mesclar o PR #14 e publicar a Release **V7.1**.
+
+---
+
+## FASE v7.2 — ESTÚDIO DE ESTUDO (aprovada em 07/12/2026; começa depois da V7.1)
+
+### Descartes medidos (aprovados — não voltam sem fato novo)
+- **SwiftF0** e **ROSVOT** (voz): não superaram o decodificador atual na bancada.
+- **Pré-filtros** 4 kHz / 75 Hz / 35 Hz antes da transcrição: sem ganho medido.
+- **Trava de oitava ±12**: piorou mais do que corrigiu.
+- **Nova quantização do MuScriptor** (INT8/FP16): sem ganho que pague o risco.
+- **Detecção de Bend / Slide / Palm Muting**: fora (precisão insuficiente medida).
+
+### 7.2.1 — Mixer de stems no Estúdio
+- Stems mapeados fora do heap (memória mapeada), mixados no motor nativo.
+- **Pista residual** (mix − soma dos stems): com todos os faders em 0 dB, o resultado é o VS original.
+- Soft-limiter em −1,0 dBFS na soma.
+- **Geração sob demanda** dos stems em 48 kHz (só quando o usuário abre o mixer de stems daquela música).
+- **Limpar cache de stems** no Perfil (mostra o espaço ocupado).
+
+### 7.2.2 — Recursos de estudo
+- Count-in de 1 compasso.
+- Speed Trainer: +5% por volta até o teto escolhido.
+- Pitch Shift (Signalsmith Stretch) **só no Estúdio** (o Palco não muda).
+- Tocar na nota da TAB abre o seletor corda/casa.
+- Chave A/B: stem real × synth.
+
+### 7.2.3 — Layout universal tela a tela
+Depois do fechamento da v7.1, com os prints do usuário (continua a Frente 5).
+
+### 7.2.4 — Fechamento
+Bancada, Manual v7.2 e Release **V7.2**.
+

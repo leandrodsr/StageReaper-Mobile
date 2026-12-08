@@ -3,6 +3,7 @@ package com.stagereaper.console
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioDeviceCallback
@@ -125,7 +126,6 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.sin
@@ -150,6 +150,10 @@ class MainActivity : ComponentActivity() {
         ensurePermissions()
         // Etapa 5.2: skin e estilo de botão salvos no aparelho, aplicados antes do primeiro quadro.
         StageSkinState.load(this)
+        // v7.1.9 (M1): registro local de falha + modo seguro na abertura seguinte a uma queda
+        StageCrashGuard.install(this)
+        val startupCrash = runCatching { StageCrashGuard.consume(this) }.getOrNull()
+        if (startupCrash != null) HardwareTelemetryMonitor.suspendForSession()
 
         setContent {
             MaterialTheme(colorScheme = stageColorScheme()) {
@@ -157,7 +161,7 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.runtime.CompositionLocalProvider(LocalStageWindow provides rememberStageWindow()) {
                     StageReaperApp(onExitApp = {
                         performCompleteShutdown()
-                    })
+                    }, startupCrash = startupCrash)
                 }
             }
         }
@@ -391,63 +395,46 @@ private suspend fun importCompleteWorkspaceZip(
     srcUri: Uri
 ): Result<ZipRestoreSummary> = withContext(Dispatchers.IO) {
     runCatching {
-        val rawIn = context.contentResolver.openInputStream(srcUri)
-            ?: throw IllegalStateException("Não foi possível ler o arquivo selecionado")
-
-        var workspaceJsonRaw: String? = null
-        var mixerJsonRaw: String? = null
-        var restoredMedia = 0
-
         val vsCacheDir = File(context.filesDir, "vs_cache").apply { mkdirs() }
         val recDir = StageStudioExtensions.listRecordings(context).firstOrNull()?.parentFile
             ?: File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir, "StageReaper_Recordings").apply { mkdirs() }
         val moviesDir = (context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
             ?: File(context.filesDir, "videos")).apply { mkdirs() }
 
-        ZipInputStream(BufferedInputStream(rawIn)).use { zis ->
-            var entry = zis.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    val safeName = File(entry.name).name
-                    when {
-                        entry.name == "workspace.json" -> {
-                            workspaceJsonRaw = zis.readBytes().toString(Charsets.UTF_8)
-                        }
-                        entry.name == "mixer_prefs.json" -> {
-                            mixerJsonRaw = zis.readBytes().toString(Charsets.UTF_8)
-                        }
-                        entry.name.startsWith("vs_cache/") && safeName.isNotBlank() -> {
-                            val target = File(vsCacheDir, safeName)
-                            FileOutputStream(target).use { fos ->
-                                zis.copyTo(fos, bufferSize = 16 * 1024)
-                            }
-                            restoredMedia++
-                        }
-                        entry.name.startsWith("recordings/") && safeName.isNotBlank() -> {
-                            val target = File(recDir, safeName)
-                            FileOutputStream(target).use { fos ->
-                                zis.copyTo(fos, bufferSize = 16 * 1024)
-                            }
-                            restoredMedia++
-                        }
-                        entry.name == StudioNativeBridge.BACKUP_SF2_ENTRY -> {
-                            if (StudioNativeBridge.restoreSoundFont(context, zis)) restoredMedia++
-                        }
-                        entry.name.startsWith("${ScoreStorage.ROOT_DIR}/") && safeName.isNotBlank() -> {
-                            if (ScoreStorage.restoreBackupEntry(context, entry.name, zis)) restoredMedia++
-                        }
-                        entry.name.startsWith("videos/") && safeName.isNotBlank() -> {
-                            val target = File(moviesDir, safeName)
-                            FileOutputStream(target).use { fos ->
-                                zis.copyTo(fos, bufferSize = 16 * 1024)
-                            }
-                            restoredMedia++
-                        }
-                    }
+        // v7.1.9 (A3): restauração em duas fases — copia o .ZIP, valida (diretório central, workspace.json, CRC,
+        // espaço) numa pasta temporária e SÓ DEPOIS troca os arquivos. Backup truncado não apaga nada da biblioteca.
+        val staging = File(context.cacheDir, "restore_${System.currentTimeMillis()}").apply { mkdirs() }
+        val zipCopy = File(staging, "backup.zip")
+        try {
+            val rawIn = context.contentResolver.openInputStream(srcUri)
+                ?: throw IllegalStateException("Não foi possível ler o arquivo selecionado")
+            rawIn.use { input -> FileOutputStream(zipCopy).use { out -> input.copyTo(out, 64 * 1024) } }
+        } catch (e: java.io.IOException) {
+            staging.deleteRecursively()
+            throw IllegalStateException("Não foi possível copiar o Backup (espaço cheio ou arquivo ilegível). Nada foi alterado.", e)
+        }
+        val staged = try {
+            BackupRestore.stage(zipCopy, File(staging, "x")) { minOf(context.filesDir.usableSpace, recDir.usableSpace) }
+        } finally {
+            zipCopy.delete()
+        }
+        val workspaceJsonRaw: String? = staged.workspaceJson
+        val mixerJsonRaw: String? = staged.mixerJson
+        val restoredMedia = try {
+            BackupRestore.commit(staged) { name, file ->
+                val safeName = File(name).name
+                when {
+                    name.startsWith("vs_cache/") && safeName.isNotBlank() -> BackupRestore.place(file, File(vsCacheDir, safeName))
+                    name.startsWith("recordings/") && safeName.isNotBlank() -> BackupRestore.place(file, File(recDir, safeName))
+                    name == StudioNativeBridge.BACKUP_SF2_ENTRY -> file.inputStream().use { StudioNativeBridge.restoreSoundFont(context, it) }
+                    name.startsWith("${ScoreStorage.ROOT_DIR}/") && safeName.isNotBlank() ->
+                        file.inputStream().use { ScoreStorage.restoreBackupEntry(context, name, it) }
+                    name.startsWith("videos/") && safeName.isNotBlank() -> BackupRestore.place(file, File(moviesDir, safeName))
+                    else -> false
                 }
-                zis.closeEntry()
-                entry = zis.nextEntry
             }
+        } finally {
+            staging.deleteRecursively()
         }
 
         val rawWs = workspaceJsonRaw
@@ -889,7 +876,7 @@ internal object BeatMapReviewEditor {
 }
 
 @Composable
-fun StageReaperApp(onExitApp: () -> Unit) {
+fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInfo? = null) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -929,7 +916,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
 
     var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
-    var showSplashOverlay by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
+    // v7.1.9 (M1): depois de uma queda, abre direto (sem a abertura animada) e mostra o aviso do modo seguro
+    var showSplashOverlay by remember { mutableStateOf(startupCrash == null && isSplashEnabledInPrefs(context)) }
+    var crashNotice by remember { mutableStateOf(startupCrash) }
 
     val installedVersionName = remember { StageAutoUpdater.getInstalledVersionName(context) }
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -1334,6 +1323,8 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     var detectedPitchHz by remember { mutableFloatStateOf(0f) }
 
     var isRecording by remember { mutableStateOf(false) }
+    var usbLostWhileRecording by remember { mutableStateOf(false) } // v7.1.9 (A1)
+    val recordNote = remember { arrayOfNulls<String>(1) } // v7.1.9: nota da gravação (M2 partes / M7 cabeçalho)
     var recElapsedSec by remember { mutableIntStateOf(0) }
     var recIncludeInput by remember { mutableStateOf(true) }
     var recIncludeVs by remember { mutableStateOf(true) }
@@ -1411,6 +1402,17 @@ fun StageReaperApp(onExitApp: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        // v7.1.9 (A2): WAV que ficou aberto numa queda do app (cabeçalho com tamanho 0) é reparado na abertura
+        scope.launch {
+            val repaired = withContext(Dispatchers.IO) { StageStudioExtensions.repairOrphanRecordings(context) }
+            if (repaired > 0) {
+                recordingsList = StageStudioExtensions.listRecordings(context)
+                statusToastBanner = "$repaired gravação(ões) interrompida(s) por queda do app foram reparadas e salvas."
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
         inputEnabled = false
         val started = if (NativeAudioBridge.isLoaded) {
             val ok = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
@@ -1472,11 +1474,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val handler = Handler(Looper.getMainLooper())
         var pendingRunnable: Runnable? = null
+        // v7.1.9 (A7): um "removido" seguido de "adicionado" dentro da espera não se perde
+        var removedPending = false
 
         val callback = object : AudioDeviceCallback() {
-            private fun scheduleRefresh(wasRemoved: Boolean) {
+            private fun scheduleRefresh(wasRemovedNow: Boolean) {
                 pendingRunnable?.let { handler.removeCallbacks(it) }
+                if (wasRemovedNow) removedPending = true
                 val r = Runnable {
+                    val wasRemoved = removedPending
+                    removedPending = false
                     val prevUsb = hwStatus.isUsbConnected
                     val prevOutLabel = hwStatus.outputLabel
                     val nextStatus = StageStudioExtensions.inspectHardware(context)
@@ -1487,6 +1494,11 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         prevOutLabel != nextStatus.outputLabel &&
                         nextStatus.outputLabel.contains("Alto-falante", ignoreCase = true)
 
+                    // v7.1.9 (A1): interface USB caiu gravando a entrada — para e salva o WAV (nada de seguir pelo
+                    // microfone do aparelho sem aviso). Tratado no LaunchedEffect logo após stopAndSaveRecordingNow().
+                    if (usbDisconnected && isRecording && recIncludeInput) usbLostWhileRecording = true
+                    if (usbDisconnected && isVideoRecordingActive)
+                        statusToastBanner = "ATENÇÃO: interface USB desconectada durante o vídeo — o áudio agora vem do microfone do aparelho."
                     if (usbDisconnected || wiredDisconnected) {
                         countInJob?.cancel()
                         countInRemaining = 0
@@ -1510,12 +1522,20 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                     }
 
                     if (NativeAudioBridge.isLoaded) {
-                        runCatching {
-                            NativeAudioBridge.restartOnDeviceChange()
-                            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                            isInStreamActive = NativeAudioBridge.isInputStreamActive()
-                        }.onFailure {
-                            statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
+                        // v7.1.9 (A7): reabrir streams leva 100–300 ms — fora da thread da tela (o motor tem trava própria)
+                        scope.launch {
+                            val ok = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    NativeAudioBridge.restartOnDeviceChange()
+                                    NativeAudioBridge.isOutputStreamActive() to NativeAudioBridge.isInputStreamActive()
+                                }
+                            }
+                            ok.onSuccess { (outOn, inOn) ->
+                                isOutStreamActive = outOn
+                                isInStreamActive = inOn
+                            }.onFailure {
+                                statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
+                            }
                         }
                     }
                 }
@@ -1524,11 +1544,17 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             }
 
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                scheduleRefresh(wasRemoved = false)
+                scheduleRefresh(wasRemovedNow = false)
             }
 
             override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                scheduleRefresh(wasRemoved = true)
+                // v7.1.9 (A1): sem esperar os 350 ms — cada décimo de segundo seria microfone do aparelho no WAV
+                val usbGone = removedDevices.orEmpty().any {
+                    it.isSource && (it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
+                }
+                if (usbGone && isRecording && recIncludeInput) usbLostWhileRecording = true
+                scheduleRefresh(wasRemovedNow = true)
             }
         }
 
@@ -1739,7 +1765,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
-    fun stopAndSaveRecordingNow() {
+    fun stopAndSaveRecordingNow(savedMessage: String = "Gravação salva! VS e Click parados.") {
         if (!isRecording) return
         countInJob?.cancel()
         countInRemaining = 0
@@ -1754,7 +1780,16 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         scope.launch {
             recordingJob?.join()
             recordingsList = StageStudioExtensions.listRecordings(context)
-            statusToastBanner = "Gravação salva! VS e Click parados."
+            statusToastBanner = recordNote[0]?.let { "$savedMessage $it" } ?: savedMessage
+            recordNote[0] = null
+        }
+    }
+
+    // v7.1.9 (A1): interface USB caiu no meio da gravação → para e salva o que foi gravado pela interface
+    LaunchedEffect(usbLostWhileRecording) {
+        if (usbLostWhileRecording) {
+            usbLostWhileRecording = false
+            stopAndSaveRecordingNow("ATENÇÃO: interface USB desconectada — gravação PARADA e SALVA até o ponto da queda.")
         }
     }
 
@@ -2011,12 +2046,19 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         }
     }
 
+    // v7.1.9 (A4): uma importação de VS por vez — o motor tem UMA análise de .beatmap; duas importações juntas
+    // poderiam ler o mapa uma da outra
+    var vsImportBusy by remember { mutableStateOf(false) }
     val importVsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null && activeBand != null) {
+        if (uri != null && activeBand != null && vsImportBusy) {
+            statusToastBanner = "Aguarde: outro VS ainda está sendo convertido e analisado."
+        } else if (uri != null && activeBand != null) {
+            vsImportBusy = true
             statusToastBanner = "Convertendo e analisando áudio em 3 passadas..."
             scope.launch {
+              try {
                 when (val result = StageStudioExtensions.importAndConvertVs(context, uri)) {
                     is VsImportResult.Error -> {
                         statusToastBanner = result.message
@@ -2059,6 +2101,9 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                         statusToastBanner = "VS importado: ${imported.title} • $bpmLabel"
                     }
                 }
+              } finally {
+                vsImportBusy = false
+              }
             }
         }
     }
@@ -2657,7 +2702,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 }
                                 updateActiveBandSettings(debounce = true) { b -> b.copy(vsVolume = it) }
                             },
-                            onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
+                            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
                             onSelectVsFromLibrary = { chosenVs ->
                                 if (activeBand != null) {
                                     // Bloqueio de auto-vínculo: o VS clicado no Palco só é carregado/tocado no motor.
@@ -2897,7 +2942,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                 isCreatingNewSong = false
                                 editingSong = song
                             },
-                            onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) }
+                            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) }
                         )
 
                         3 -> AfinadorTab(
@@ -2967,12 +3012,21 @@ fun StageReaperApp(onExitApp: () -> Unit) {
                                         }
                                         recordingJob = scope.launch {
                                             try {
-                                                StageStudioExtensions.recordAudioLoop(
+                                                val rec = StageStudioExtensions.recordAudioLoop(
                                                     context = context,
                                                     stereo = recStereo,
                                                     sampleRate = safeRate,
                                                     onElapsedSec = { sec -> recElapsedSec = sec }
                                                 )
+                                                // M7: cabeçalho não fechou agora → avisa; o reparo da próxima abertura (A2) resolve
+                                                recordNote[0] = when {
+                                                    rec.headerRepairPending.isNotEmpty() ->
+                                                        "ATENÇÃO: o cabeçalho do WAV não pôde ser fechado agora; ele será reparado " +
+                                                            "automaticamente na próxima abertura do app."
+                                                    // M2: ensaio/show longo dividido em partes de até 2 GB, sem cortar a gravação
+                                                    rec.files.size > 1 -> "Arquivo dividido em ${rec.files.size} partes de até 2 GB."
+                                                    else -> null
+                                                }
                                             } catch (e: kotlinx.coroutines.CancellationException) {
                                                 throw e
                                             } catch (e: Exception) {
@@ -3137,6 +3191,33 @@ fun StageReaperApp(onExitApp: () -> Unit) {
         // v6.4: monitor de hardware — leitura única + cápsula solta (arrastável); a faixa fixa fica no topBar
         HardwareHudSampler()
         HardwareHudFloating()
+
+        // v7.1.9 (M1): aviso do modo seguro após uma queda (log local, nada enviado pela internet)
+        crashNotice?.let { crash ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { crashNotice = null },
+                title = { Text("O app fechou inesperadamente", color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "Quando: ${crash.whenText}\nErro: ${crash.summary}\n\nAbertura segura: sem abertura animada, monitor de " +
+                            "hardware desligado nesta sessão, nada tocando e gravações abertas reparadas. O registro fica só neste aparelho.",
+                        color = TextSecondary, fontSize = 13.sp
+                    )
+                },
+                confirmButton = { TextButton(onClick = { crashNotice = null }) { Text("OK", color = AccentCyan) } },
+                dismissButton = {
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_SUBJECT, "StageReaper — registro de falha")
+                                .putExtra(Intent.EXTRA_TEXT, crash.log), "Compartilhar registro").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        crashNotice = null
+                    }) { Text("Compartilhar registro", color = TextSecondary) }
+                },
+                containerColor = CardDark
+            )
+        }
     }
 
     if (availableUpdate != null) {
@@ -3394,7 +3475,7 @@ fun StageReaperApp(onExitApp: () -> Unit) {
             vsLibrary = activeBand.vsLibrary,
             recordings = recordingsList,
             recordingsMeta = workspace.recordingsMeta,
-            onImportVs = { importVsLauncher.launch(arrayOf("audio/*")) },
+            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
             onDismiss = { editingSong = null },
             onDelete = if (isCreatingNewSong) null else {
                 {

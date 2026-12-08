@@ -121,3 +121,9 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
 5. **Base responsiva**: classes de janela e barra lateral em paisagem/tablets; ajuste por tela com os prints.
 6. **Áudio**: "Recalibrar com stems" (BPM 121,46 × 121,39 e Tempo 1 no início do compasso no Kiss, aplicado só após
    confirmação) e re-scan de solo só nos compassos marcados (medição no aparelho pendente).
+7. **Blindagem 7.1.9** (antes de mesclar o PR #14): cabo USB puxado gravando → gravação parada e salva até a queda;
+   WAV interrompido por queda do app reparado na abertura; WAV dividido em partes de até 2 GB sem cortar a gravação;
+   aviso se o cabeçalho não fechar; Backup .ZIP restaurado em duas fases (ZIP truncado não altera nada); cancelar a
+   atualização devolve o IN/OUT de antes; re-scan de solo com a mesma origem da partitura; registro local de queda com
+   abertura em modo seguro. Testes: `WavFilesTest`, `BackupRestoreTest`, `AudioQuiescerTest`, `A6OriginTest`,
+   `CrashGuardTest`.
