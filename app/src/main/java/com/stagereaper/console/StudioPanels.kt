@@ -222,12 +222,14 @@ internal fun AlphaTabCredit() {
 
 /** Ganho por canal MIDI a partir do Solo/Mute das faixas (canal sem faixa fica em 1). */
 internal fun studioChannelGains(score: Score, meta: StudioScoreMeta): FloatArray {
-    val channels = score.tracks.map { track ->
+    val channels = ArrayList<List<Int>>()
+    score.tracks.forEachIndexed { _, track ->
         val info = track.playbackInfo
-        listOf(info.primaryChannel.toInt(), info.secondaryChannel.toInt())
+        channels.add(listOf(info.primaryChannel.toInt(), info.secondaryChannel.toInt()))
     }
     return StudioMixer.channelGains(channels, meta)
 }
+
 
 /** v7.3 — mixer por pista (Kotlin puro): canais MIDI de cada faixa + Mute/Solo/volume → ganho dos 16 canais do synth. */
 internal object StudioMixer {
