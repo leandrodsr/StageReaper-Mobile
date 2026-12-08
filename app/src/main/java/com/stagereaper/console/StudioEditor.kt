@@ -210,6 +210,24 @@ object StudioEditor {
         beat.addNote(note)
     }
 
+    /** v7.2.2: notas da batida como (corda, casa), corda 1 = a mais grave. */
+    fun fingeringsAt(score: Score, ref: BeatRef): List<StudyTools.Fingering> = runCatching {
+        val beat = beatAt(score, ref) ?: return emptyList()
+        beat.notes.toList().filter { it.string.toInt() > 0 }
+            .map { StudyTools.Fingering(it.string.toInt(), it.fret.toInt()) }.sortedBy { it.string }
+    }.getOrDefault(emptyList())
+
+    /** v7.2.2 (editor rápido na TAB): move a nota da corda [fromString] para [to]. false = nada mudou. */
+    fun moveNote(score: Score, ref: BeatRef, fromString: Int, to: StudyTools.Fingering): Boolean {
+        val beat = beatAt(score, ref) ?: return false
+        val note = beat.notes.firstOrNull { it.string.toInt() == fromString } ?: return false
+        if (to.string != fromString && beat.notes.any { it.string.toInt() == to.string }) return false
+        if (to.fret !in 0..MAX_FRET || to.string < 1) return false
+        note.string = to.string.toDouble()
+        note.fret = to.fret.toDouble()
+        return true
+    }
+
     /** Liga/desliga uma peça da bateria (número GM) na batida. */
     fun toggleDrum(score: Score, ref: BeatRef, gmKey: Int) {
         val beat = beatAt(score, ref) ?: return

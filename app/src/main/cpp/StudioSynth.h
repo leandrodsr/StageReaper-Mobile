@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "StemMix.h"
+#include "StudioStudy.h"
 
 struct tsf;
 
@@ -69,6 +70,11 @@ public:
     void setSynthVolume(float volume);
     void setVsGain(float gain);
     void setPreservePitch(bool enabled);
+    /** v7.2.2: transposição em semitons (−6…+6) do VS (Signalsmith) e do synth. 0 = desligada. */
+    void setPitchSemitones(int semis);
+    /** v7.2.2: count-in — [beats] batidas de [beatSec] s (já na velocidade de estudo) antes do VS andar. 0 cancela. */
+    void armCountIn(int beats, double beatSec);
+    int countInBeatsRemaining() const { return mCountInRemaining.load(std::memory_order_relaxed); }
     /** Volta ao comportamento da v6.1 (sem synth, VS com ganho 1, sem stretch). */
     void resetToStage();
 
@@ -77,6 +83,13 @@ public:
     float vsGain() const { return mBlockVsGain; }
     bool wantsStretch(float vsRate) const;
     bool synthActive() const { return mBlockSynthOn; }
+    /** v7.2.2: uma amostra do count-in; true = segurar o playhead (o VS ainda não anda). */
+    bool countInPull(float& click) {
+        const bool on = mCountIn.pull(click);
+        if (on) mCountInRemaining.store(mCountIn.beatsRemaining(), std::memory_order_relaxed);
+        else if (mCountInRemaining.load(std::memory_order_relaxed) != 0) mCountInRemaining.store(0, std::memory_order_relaxed);
+        return on;
+    }
     void pullVs(const int16_t* data, int channels, int totalFrames, double playhead, double step,
                 float& outL, float& outR, const StemBus* stems = nullptr);
     /** v7.2.1: mixer de stems do Estúdio (desligado e vazio fora dele). */
@@ -135,6 +148,15 @@ private:
     int mSynthFifoLen = 0;
     float mSynthRendered = 48000.0f;
     StemBus mStems;
+    // v7.2.2
+    std::atomic<int> mPitchSemis{0};
+    int mBlockSemis = 0;
+    std::atomic<uint32_t> mCountInSeq{0};
+    std::atomic<int> mCountInBeats{0};
+    std::atomic<double> mCountInBeatSec{0.5};
+    uint32_t mCountInSeen = 0;
+    CountInClick mCountIn;
+    std::atomic<int> mCountInRemaining{0};
 };
 
 }  // namespace studio

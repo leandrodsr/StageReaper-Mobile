@@ -1228,7 +1228,8 @@ fun VideoTabScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        val sideBySide = isLandscape && maxWidth >= STUDIO_SIDE_BY_SIDE_MIN_WIDTH
+        // v7.2.3: classe da janela (a câmera segue a orientação física; o arranjo da tela segue a largura útil)
+        val sideBySide = StageLayout.videoSideBySide(LocalStageWindow.current) && maxWidth >= STUDIO_SIDE_BY_SIDE_MIN_WIDTH
         val geo = computePreviewGeometry(maxWidth, maxHeight, sideBySide, previewRatio)
         // Altura total capturada aqui: dentro das Columns o receptor implícito do BoxWithConstraints não é acessível
         val popoverMaxHeight = (maxHeight - PORTRAIT_BOTTOM_RESERVED).coerceAtLeast(120.dp)

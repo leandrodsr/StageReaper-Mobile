@@ -1,6 +1,5 @@
 package com.stagereaper.console
 
-import android.content.res.Configuration
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.AnimatedContent
@@ -81,7 +80,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -628,7 +626,8 @@ private fun TunerGaugeCard(
     inputEnabled: Boolean,
     onEnableInput: () -> Unit
 ) {
-    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // v7.2.3: duas colunas pela largura útil (celular deitado, dobrável e tablet), não só por estar deitado
+    val isLandscape = StageLayout.mixerTwoColumns(LocalStageWindow.current)
     val cents = readout?.cents
     val stateColorTarget = when {
         cents == null -> TextSecondary

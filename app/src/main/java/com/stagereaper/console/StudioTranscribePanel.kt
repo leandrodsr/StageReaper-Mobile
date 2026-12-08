@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -479,16 +480,17 @@ internal fun StudioTranscribeDialog(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) { Text("Fechar", color = TextSecondary) }
-                    Button(
+                    // v7.2.3: ação principal ≥ 56 dp com trava contra toque duplo
+                    StagePrimaryButton(
+                        text = "Transcrever",
                         enabled = ready,
                         onClick = {
                             onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid,
                                 engines.toMap(), muChoice,
                                 if (source == StudioTranscriber.Source.NEURAL_HD) SoloRescan.parseBars(soloBarsText) else emptyList()))
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                        shape = stageShape(10.dp)
-                    ) { Text("Transcrever", fontWeight = FontWeight.Bold) }
+                        color = AccentCyan
+                    )
                 }
             }
         }
@@ -698,13 +700,23 @@ private fun StemBeatMapRow(
     } else {
         Text("Atual: " + describe(BeatMapPayload.parse(currentJson)), color = TextPrimary, fontSize = 12.sp)
         Text("Stems: " + describe(BeatMapPayload.parse(pending)), color = AccentGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("Aplicar ao .beatmap", active = true, color = AccentGreen) {
+        // v7.2.3: "Aplicar" é a ação principal (≥ 56 dp, trava); "Descartar" fica afastado, com contorno vermelho
+        StagePrimaryButton(
+            text = "Aplicar ao .beatmap",
+            onClick = {
                 message = onApply { frames -> pending.replace(Regex("\"trackFrames\": -?\\d+"), "\"trackFrames\": $frames") }
                 result = null
-            }
-            Chip("Descartar", active = false, color = LedRed) { result = null; message = "Mapa dos stems descartado." }
-        }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(10.dp))
+        StageDangerButton(
+            text = "Descartar mapa dos stems",
+            confirmTitle = "Descartar o mapa dos stems?",
+            confirmText = "O .beatmap atual continua como está.",
+            confirmLabel = "Descartar",
+            onConfirm = { result = null; message = "Mapa dos stems descartado." }
+        )
     }
     message?.let { Text(it, color = AccentAmber, fontSize = 11.sp) }
 }

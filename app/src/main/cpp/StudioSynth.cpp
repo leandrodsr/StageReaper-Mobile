@@ -168,10 +168,21 @@ void StudioRuntime::setVsGain(float gain) {
 }
 void StudioRuntime::setPreservePitch(bool enabled) { mPreservePitch.store(enabled, std::memory_order_relaxed); }
 
+void StudioRuntime::setPitchSemitones(int semis) { mPitchSemis.store(clampSemis(semis), std::memory_order_relaxed); }
+
+void StudioRuntime::armCountIn(int beats, double beatSec) {
+    mCountInBeats.store(std::max(0, beats), std::memory_order_relaxed);
+    mCountInBeatSec.store(std::max(0.05, std::min(beatSec, 4.0)), std::memory_order_relaxed);
+    mCountInSeq.fetch_add(1, std::memory_order_release);
+}
+
 void StudioRuntime::resetToStage() {
     setSynthEnabled(false);
     setVsGain(1.0f);
     setPreservePitch(false);
+    // v7.2.2: sem transposição e sem count-in pendente no Palco
+    setPitchSemitones(0);
+    armCountIn(0, 0.5);
     // v7.2.1: o Palco nunca toca stems — chave desligada, mistura padrão e mapas liberados (depois de 3 s)
     mStems.setEnabled(false);
     mStems.resetMix();
@@ -189,6 +200,20 @@ void StudioRuntime::beginBlock(float outputRate) {
     mBlockSynthVolume = mSynthVolume.load(std::memory_order_relaxed);
     mBlockSynthOn = mSynthEnabled.load(std::memory_order_relaxed) &&
                     mFont.load(std::memory_order_acquire) != nullptr;
+    // v7.2.2: transposição (troca = re-sincroniza o synth sem notas presas) e count-in armado pela UI
+    const int semis = mPitchSemis.load(std::memory_order_relaxed);
+    if (semis != mBlockSemis) {
+        mBlockSemis = semis;
+        mSynthValid = false;
+    }
+    mCountIn.setSampleRate(mOutputRate);
+    const uint32_t seq = mCountInSeq.load(std::memory_order_acquire);
+    if (seq != mCountInSeen) {
+        mCountInSeen = seq;
+        mCountIn.arm(mCountInBeats.load(std::memory_order_relaxed),
+                     mCountInBeatSec.load(std::memory_order_relaxed) * mOutputRate);
+        mCountInRemaining.store(mCountIn.beatsRemaining(), std::memory_order_relaxed);
+    }
 
     // Bloco sem leitura esticada/synth = transporte parado ou outro caminho: a próxima leitura re-sincroniza
     if (!mVsPulledThisBlock) mStretcher->invalidate();
@@ -198,13 +223,14 @@ void StudioRuntime::beginBlock(float outputRate) {
 }
 
 bool StudioRuntime::wantsStretch(float vsRate) const {
-    return mBlockPreservePitch && std::fabs(vsRate - 1.0f) > 1.0e-3f;
+    // v7.2.2: transposição também passa pelo Signalsmith (mesmo na velocidade 100%)
+    return mBlockPreservePitch && (std::fabs(vsRate - 1.0f) > 1.0e-3f || mBlockSemis != 0);
 }
 
 void StudioRuntime::pullVs(const int16_t* data, int channels, int totalFrames, double playhead, double step,
                            float& outL, float& outR, const StemBus* stems) {
     mVsPulledThisBlock = true;
-    mStretcher->pull(data, channels, totalFrames, playhead, step, mOutputRate, outL, outR, stems);
+    mStretcher->pull(data, channels, totalFrames, playhead, step, mOutputRate, outL, outR, stems, mBlockSemis);
 }
 
 void StudioRuntime::applyChannelVolume(tsf* f, int ch) {
@@ -218,11 +244,13 @@ void StudioRuntime::synthApply(tsf* f, const Event& e) {
     switch (e.type) {
         case EV_NOTE_ON:
             if (mAppliedChannelGain[ch] > 0.0f) {
-                tsf_channel_note_on(f, ch, e.d1, std::max(1, static_cast<int>(e.d2)) / 127.0f);
+                // v7.2.2: synth acompanha a transposição do VS (bateria, canal 10, nunca transpõe)
+                const int key = ch == 9 ? e.d1 : transposeKey(e.d1, mBlockSemis);
+                tsf_channel_note_on(f, ch, key, std::max(1, static_cast<int>(e.d2)) / 127.0f);
             }
             break;
         case EV_NOTE_OFF:
-            tsf_channel_note_off(f, ch, e.d1);
+            tsf_channel_note_off(f, ch, ch == 9 ? e.d1 : transposeKey(e.d1, mBlockSemis));
             break;
         case EV_PROGRAM:
             tsf_channel_set_presetnumber(f, ch, e.d1, ch == 9 ? 1 : 0);

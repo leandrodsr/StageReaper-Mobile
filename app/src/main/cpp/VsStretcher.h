@@ -16,6 +16,7 @@
 
 #include "signalsmith-stretch/signalsmith-stretch.h"
 #include "StemMix.h"
+#include "StudioStudy.h"
 
 namespace studio {
 
@@ -42,7 +43,7 @@ public:
      * [outRate] = taxa de saída do stream (ajusta o tom quando o aparelho não roda a 48 kHz).
      */
     void pull(const int16_t* data, int channels, int totalFrames, double playhead, double step, float outRate,
-              float& outL, float& outR, const StemBus* stems = nullptr) {
+              float& outL, float& outR, const StemBus* stems = nullptr, int semis = 0) {
         // v7.2.1: a fonte pode ser o VS ou a mistura de stems; trocar de fonte refaz o seek (sem misturar as duas)
         if (stems != mStems) {
             mStems = stems;
@@ -51,8 +52,13 @@ public:
         if (outRate != mOutRate) {
             mOutRate = outRate;
             // Mantém a altura real (Hz) quando a saída não é 48 kHz: frequência por amostra × 48000/sr
-            mStretch.setTransposeFactor(48000.0f / std::max(8000.0f, outRate));
+            mStretch.setTransposeFactor(transposeFactor(mSemis, outRate));
             mValid = false;
+        }
+        if (semis != mSemis) {
+            // v7.2.2: transposição em semitons (o tempo não muda; sem reposicionar)
+            mSemis = semis;
+            mStretch.setTransposeFactor(transposeFactor(mSemis, mOutRate));
         }
         if (!mValid || std::fabs(playhead - mExpectedPlayhead) > 1.0 + step) {
             reseek(data, channels, totalFrames, playhead, step);
@@ -132,6 +138,7 @@ private:
     float mOutRate = 48000.0f;
     bool mValid = false;
     const StemBus* mStems = nullptr;
+    int mSemis = 0;
 };
 
 }  // namespace studio

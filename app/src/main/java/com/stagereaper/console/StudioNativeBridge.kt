@@ -181,6 +181,21 @@ object StudioNativeBridge {
         if (ready && initialized) runCatching { nativeStemsSetMix(gains, mute, solo) }
     }
 
+    // ---------------- v7.2.2: ferramentas de estudo ----------------
+
+    /** Transposição −6…+6 semitons (VS pelo Signalsmith + synth). O Palco volta a 0 em [resetToStage]. */
+    fun setPitchSemitones(semis: Int) {
+        if (ready && initialized) runCatching { nativeStudioSetPitchSemitones(StudyTools.clampSemis(semis)) }
+    }
+
+    /** Count-in: [beats] batidas de [beatSec] s antes do VS andar (o Play vem logo depois). 0 cancela. */
+    fun armCountIn(beats: Int, beatSec: Double) {
+        if (ready && initialized) runCatching { nativeStudioArmCountIn(beats, beatSec) }
+    }
+
+    fun countInRemaining(): Int =
+        if (ready && initialized) runCatching { nativeStudioCountInRemaining() }.getOrDefault(0) else 0
+
     fun isSilentTransport(): Boolean {
         if (!ready || !initialized) return false
         return runCatching { nativeStudioIsSilentTransport() }.getOrDefault(false)
@@ -251,6 +266,9 @@ object StudioNativeBridge {
     private external fun nativeStudioResetToStage()
     private external fun nativeStudioSetSilentTransport(durationSec: Float): Boolean
     private external fun nativeStudioIsSilentTransport(): Boolean
+    private external fun nativeStudioSetPitchSemitones(semis: Int)
+    private external fun nativeStudioArmCountIn(beats: Int, beatSec: Double)
+    private external fun nativeStudioCountInRemaining(): Int
     private external fun nativeStemsLoad(paths: Array<String>, frames: Int): Boolean
     private external fun nativeStemsClear()
     private external fun nativeStemsSetEnabled(on: Boolean)

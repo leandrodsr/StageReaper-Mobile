@@ -1110,4 +1110,23 @@ Java_com_stagereaper_console_StudioNativeBridge_nativeStemsSetMix(JNIEnv* env, j
     }
 }
 
+// ---------------------------------------------------------------------------
+// v7.2.2 — ferramentas de estudo do Estúdio (funções novas)
+// ---------------------------------------------------------------------------
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioSetPitchSemitones(JNIEnv* /*env*/, jobject /*thiz*/, jint semis) {
+    studio::StudioRuntime::init().setPitchSemitones(static_cast<int>(semis));
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioArmCountIn(JNIEnv* /*env*/, jobject /*thiz*/, jint beats,
+                                                                      jdouble beatSec) {
+    studio::StudioRuntime::init().armCountIn(static_cast<int>(beats), static_cast<double>(beatSec));
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_StudioNativeBridge_nativeStudioCountInRemaining(JNIEnv* /*env*/, jobject /*thiz*/) {
+    return static_cast<jint>(studio::StudioRuntime::init().countInBeatsRemaining());
+}
+
 }  // extern "C"

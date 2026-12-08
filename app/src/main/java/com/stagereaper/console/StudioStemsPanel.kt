@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -65,7 +64,12 @@ fun StudioStemsDialog(
     onGenerate: (StudioModelStore.Pack) -> Unit,
     onCancelGenerate: () -> Unit,
     onDeleteSongStems: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** v7.2.2: chave A/B (stem da pista × synth da TAB). */
+    abSide: StudyTools.AbSide = StudyTools.AbSide.OFF,
+    abStemLabel: String? = null,
+    abAvailable: Boolean = false,
+    onAbSide: (StudyTools.AbSide) -> Unit = {}
 ) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
@@ -96,14 +100,13 @@ fun StudioStemsDialog(
                                 color = AccentAmber, fontSize = 12.sp)
                         }
                         ui.packs.forEach { pack ->
-                            Button(
+                            StagePrimaryButton(
+                                text = "Gerar ${pack.sources.size} stems · ~${ui.estimateMb(pack)} MB",
                                 onClick = { onGenerate(pack) },
-                                modifier = Modifier.fillMaxWidth().height(48.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                                shape = stageShape(10.dp)
-                            ) {
-                                Text("Gerar ${pack.sources.size} stems · ~${ui.estimateMb(pack)} MB", fontWeight = FontWeight.Bold)
-                            }
+                                modifier = Modifier.fillMaxWidth(),
+                                busy = ui.generating,
+                                color = AccentCyan
+                            )
                         }
                     }
                     else -> {
@@ -130,14 +133,37 @@ fun StudioStemsDialog(
                             else "Mistura alterada · limitador de segurança em −1,0 dBFS.",
                             color = TextSecondary, fontSize = 11.sp
                         )
-                        if (ui.clipped > 0) Text("Aviso: ${ui.clipped} amostras de \"Outros\" saturaram na montagem.",
-                            color = AccentAmber, fontSize = 11.sp)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = onDeleteSongStems) { Text("Apagar stems desta música", color = LedRed, fontSize = 12.sp) }
-                            TextButton(onClick = { onMix(StudioStems.Mix.unity(names.size)) }) {
-                                Text("Zerar (100%)", color = AccentCyan, fontSize = 12.sp)
+                        if (abAvailable) {
+                            Text("Comparar a transcrição (A/B)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                StudyTools.AbSide.entries.forEach { side ->
+                                    val on = side == abSide
+                                    val text = when (side) {
+                                        StudyTools.AbSide.OFF -> "Desl."
+                                        StudyTools.AbSide.STEM -> "A · ${abStemLabel ?: "Stem"}"
+                                        StudyTools.AbSide.SYNTH -> "B · Synth"
+                                    }
+                                    Box(
+                                        Modifier.weight(1f).height(48.dp).clip(stageShape(10.dp))
+                                            .background(if (on) AccentCyan else BgDark).clickable { onAbSide(side) },
+                                        contentAlignment = Alignment.Center
+                                    ) { Text(text, color = if (on) Color.Black else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                                }
                             }
                         }
+                        if (ui.clipped > 0) Text("Aviso: ${ui.clipped} amostras de \"Outros\" saturaram na montagem.",
+                            color = AccentAmber, fontSize = 11.sp)
+                        TextButton(onClick = { onMix(StudioStems.Mix.unity(names.size)) }, modifier = Modifier.align(Alignment.End)) {
+                            Text("Zerar (100%)", color = AccentCyan, fontSize = 12.sp)
+                        }
+                        // v7.2.3: ação destrutiva afastada das principais, contorno vermelho + confirmação
+                        Spacer(Modifier.height(8.dp))
+                        StageDangerButton(
+                            text = "Apagar stems desta música",
+                            confirmTitle = "Apagar os stems desta música?",
+                            confirmText = "O VS, a partitura e a mistura salva não mudam; os stems podem ser gerados de novo.",
+                            onConfirm = onDeleteSongStems
+                        )
                     }
                 }
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Fechar", color = TextSecondary) }
@@ -183,7 +209,6 @@ fun StemsCacheCard() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var bytes by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(-1L) }
-    var confirm by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         bytes = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StudioStems.cacheBytes(context) }
     }
@@ -199,30 +224,20 @@ fun StemsCacheCard() {
                 color = TextSecondary, fontSize = 11.sp
             )
             if (bytes > 0) {
-                TextButton(onClick = { confirm = true }) { Text("Limpar cache de stems", color = LedRed, fontSize = 12.sp) }
+                StageDangerButton(
+                    text = "Limpar cache de stems",
+                    confirmTitle = "Limpar cache de stems?",
+                    confirmText = "Apaga só os stems de reprodução (${bytes / 1_048_576} MB). VS, gravações, partituras e transcrições não mudam.",
+                    confirmLabel = "Limpar",
+                    onConfirm = {
+                        StudioNativeBridge.stemsClear()
+                        scope.launch {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StudioStems.clearAll(context) }
+                            bytes = 0L
+                        }
+                    }
+                )
             }
         }
-    }
-    if (confirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Limpar cache de stems?", color = TextPrimary) },
-            text = {
-                Text("Apaga só os stems de reprodução (${bytes / 1_048_576} MB). VS, gravações, partituras e transcrições não mudam.",
-                    color = TextSecondary, fontSize = 13.sp)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    StudioNativeBridge.stemsClear()
-                    scope.launch {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { StudioStems.clearAll(context) }
-                        bytes = 0L
-                    }
-                }) { Text("Limpar", color = LedRed) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar", color = TextSecondary) } },
-            containerColor = CardDark
-        )
     }
 }

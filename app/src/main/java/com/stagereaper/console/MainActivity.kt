@@ -46,6 +46,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -879,9 +885,10 @@ internal object BeatMapReviewEditor {
 fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInfo? = null) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     // v7.1 (Frente 5): classe da janela (Compacta/Média/Expandida) para todas as telas
     val stageWindow = rememberStageWindow()
+    // v7.2.3: orientação lida da mesma classe de janela (uma fonte só para todas as decisões de layout)
+    val isLandscape = stageWindow.landscape
     val scope = rememberCoroutineScope()
 
     var workspace by remember { mutableStateOf(loadWorkspaceFromPrefs(context)) }
@@ -919,6 +926,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     // v7.1.9 (M1): depois de uma queda, abre direto (sem a abertura animada) e mostra o aviso do modo seguro
     var showSplashOverlay by remember { mutableStateOf(startupCrash == null && isSplashEnabledInPrefs(context)) }
     var crashNotice by remember { mutableStateOf(startupCrash) }
+    // v7.2.3: confirmação única para ações destrutivas (excluir VS, remover banda)
+    var pendingConfirm by remember { mutableStateOf<StageConfirm?>(null) }
 
     val installedVersionName = remember { StageAutoUpdater.getInstalledVersionName(context) }
     var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -2225,7 +2234,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         .background(CardDark)
                         .statusBarsPadding()
                 ) {
-                    if (isLandscape) {
+                    // v7.2.3: cabeçalho compacto quando falta ALTURA (celular deitado); tablet deitado usa o completo
+                    if (StageLayout.compactHeader(stageWindow)) {
                         LandscapeCompactHeader(
                             activeBand = activeBand,
                             bandLogoBitmap = bandLogoBitmap,
@@ -2488,7 +2498,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 )
             }
         ) { innerPadding ->
-          Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+          // v7.2.3: margens seguras (recorte da câmera e barras do sistema nas laterais) sem somar duas vezes
+          Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)
+              .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (stageWindow.useNavRail) StageNavRail(currentTab, STAGE_TAB_LABELS) { currentTab = it }
             Box(
                 modifier = Modifier
@@ -2730,7 +2742,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     statusToastBanner = "VS renomeado para $clean"
                                 }
                             },
-                            onDeleteVsTrack = { track ->
+                            onDeleteVsTrack = { track -> pendingConfirm = StageConfirm(
+                                "Excluir o VS \"${track.title}\"?",
+                                "O arquivo do VS sai do aparelho e as músicas vinculadas a ele ficam sem VS. Não dá para desfazer."
+                            ) {
                                 if (activeBand != null) {
                                     StageStudioExtensions.deleteVsCacheFile(track)
                                     if (stageVsOverride?.second == track.id) stageVsOverride = null
@@ -2753,7 +2768,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     updateWorkspace(workspace.copy(bands = updatedBands))
                                     statusToastBanner = "VS removido do armazenamento"
                                 }
-                            },
+                            } },
                             onSaveSpotifyUrl = { newUrl ->
                                 if (activeBand != null) {
                                     val clean = newUrl.trim()
@@ -3145,7 +3160,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             }
                         )
                         6 -> StudioTab(
-                            isLandscape = isLandscape,
                             activeSong = activeSong,
                             activeVsTrack = activeVsTrack,
                             hasStageAudio = hasStageAudio,
@@ -3191,6 +3205,19 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         // v6.4: monitor de hardware — leitura única + cápsula solta (arrastável); a faixa fixa fica no topBar
         HardwareHudSampler()
         HardwareHudFloating()
+
+        pendingConfirm?.let { c ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingConfirm = null },
+                title = { Text(c.title, color = TextPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text(c.message, color = TextSecondary, fontSize = 13.sp) },
+                confirmButton = {
+                    TextButton(onClick = { pendingConfirm = null; c.onConfirm() }) { Text(c.confirmLabel, color = AccentRed) }
+                },
+                dismissButton = { TextButton(onClick = { pendingConfirm = null }) { Text("Cancelar", color = TextSecondary) } },
+                containerColor = CardDark
+            )
+        }
 
         // v7.1.9 (M1): aviso do modo seguro após uma queda (log local, nada enviado pela internet)
         crashNotice?.let { crash ->
@@ -3414,7 +3441,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     syncSpotifyPlaylistToBand(bandId, cleanUrl)
                 }
             },
-            onDeleteBand = { bandId ->
+            onDeleteBand = { bandId -> pendingConfirm = StageConfirm(
+                "Remover a banda \"${workspace.bands.firstOrNull { it.id == bandId }?.name ?: ""}\"?",
+                "Setlist, letras e vínculos desta banda saem do app. Faça um Backup .ZIP antes se tiver dúvida."
+            ) {
                 val remaining = workspace.bands.filterNot { it.id == bandId }
                 val nextActive = remaining.firstOrNull()
                 updateWorkspace(
@@ -3424,7 +3454,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         activeSongId = nextActive?.songs?.firstOrNull()?.id
                     )
                 )
-            }
+            } }
         )
     }
 
@@ -4159,21 +4189,17 @@ private fun UpdateAvailableDialog(
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Button(
+                    // v7.2.3: ação principal ≥ 56 dp, trava contra toque duplo e indicador enquanto baixa
+                    StagePrimaryButton(
+                        text = when {
+                            isDownloading -> "Baixando..."
+                            release.hasApk -> "Atualizar Agora"
+                            else -> "Abrir Release no navegador"
+                        },
                         onClick = if (release.hasApk) onStartDownload else onOpenReleasePage,
                         enabled = !isDownloading,
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                isDownloading -> "Baixando..."
-                                release.hasApk -> "Atualizar Agora"
-                                else -> "Abrir Release no navegador"
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                        busy = isDownloading
+                    )
                 }
             }
         }
@@ -4913,3 +4939,7 @@ private fun StageBottomNavBar(
         }
     }
 }
+
+/** v7.2.3: pedido de confirmação de uma ação destrutiva. */
+class StageConfirm(val title: String, val message: String, val confirmLabel: String = "Excluir", val onConfirm: () -> Unit)
+

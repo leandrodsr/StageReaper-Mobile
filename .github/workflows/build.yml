@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+# v7.2: actions: write só para apagar artifacts antigos deste repositório (Releases ficam fora: são outra API)
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,7 +43,7 @@ jobs:
       - name: Testes nativos (host)
         run: |
           for t in app/src/test/cpp/*_test.cpp; do
-            g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp "$t" -o /tmp/t && /tmp/t
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp -isystem app/src/main/cpp/third_party "$t" -o /tmp/t && /tmp/t
           done
       - name: Generate Gradle Wrapper & Build Debug APK
         env:
@@ -102,3 +107,17 @@ jobs:
         with:
           name: StageReaper-S25-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 2
+
+      # v7.2: cota gratuita de artifacts (0,5 GB). Mantém só o APK deste build; apaga os APKs de builds anteriores.
+      # Só toca em artifacts (Actions); Releases (V7.x, models-v1…v6, soundfonts) não são afetados.
+      - name: Limpar artifacts antigos
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.workflow_run.id != ${{ github.run_id }}) | .id' |
+          while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" >/dev/null && echo "apagado $id" || true
+          done

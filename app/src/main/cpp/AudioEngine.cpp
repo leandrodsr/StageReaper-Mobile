@@ -2960,7 +2960,14 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         }
 
         const bool hasVsData = vsView && mVsPlaying.load(std::memory_order_relaxed) && totalFrames > 0;
-        if (hasVsData) {
+        // v7.2.2 Estúdio: count-in — o VS fica parado no ponto de Play enquanto só o clique toca
+        float studioClick = 0.0f;
+        const bool studioCountIn = hasVsData && studioRt && studioRt->countInPull(studioClick);
+        if (studioCountIn) {
+            mixL += studioClick;
+            mixR += studioClick;
+        }
+        if (hasVsData && !studioCountIn) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
                 mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
