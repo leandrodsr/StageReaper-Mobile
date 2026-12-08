@@ -1,5 +1,14 @@
 package com.stagereaper.console
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import alphaTab.StaveProfile
 import alphaTab.AlphaTabView
 import alphaTab.LayoutMode
 import alphaTab.NotationElement
@@ -121,7 +130,7 @@ private class TouchStampFrameLayout(context: Context) : FrameLayout(context) {
     }
 }
 
-private fun buildAlphaTabSettings(landscape: Boolean): Settings = Settings().apply {
+private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode, scale: Double): Settings = Settings().apply {
     StudioAlphaTabCompat.ensure()
     core.engine = "skia"
     // O título/artista já estão no cabeçalho do Estúdio: o cabeçalho interno do alphaTab só roubava área da TAB
@@ -131,7 +140,15 @@ private fun buildAlphaTabSettings(landscape: Boolean): Settings = Settings().app
         NotationElement.ScoreWordsAndMusic, NotationElement.ScoreCopyright
     )) notation.elements.set(element, false)
     display.layoutMode = if (landscape) LayoutMode.Horizontal else LayoutMode.Page
-    display.scale = if (landscape) 0.95 else 0.9
+    // v7.3: deitado, a escala sai da altura livre do visor para partitura E TAB caberem inteiras (antes 0,95 fixo
+    // cortava a TAB no rodapé do S25); em pé segue 0,9
+    display.scale = scale
+    // v7.3: Partitura + TAB (padrão), só partitura ou só TAB
+    display.staveProfile = when (staveMode) {
+        StudioViewMode.SCORE -> StaveProfile.Score
+        StudioViewMode.TAB -> StaveProfile.Tab
+        else -> StaveProfile.Default
+    }
     // Folga no fim: o painel de transporte/sincronia nunca cobre a última linha da TAB
     display.lastSystemPaddingBottom = 180.0
     display.resources.mainGlyphColor = AtColor(236.0, 238.0, 242.0, 255.0)
@@ -278,7 +295,9 @@ fun StudioTab(
     var silentActive by remember(songId) { mutableStateOf(false) }
     var visualOffsetMs by remember { mutableIntStateOf(StudioPrefs.visualOffsetMs(context)) }
     var synthVolume by remember { mutableFloatStateOf(StudioPrefs.synthVolume(context)) }
-    var syncExpanded by remember { mutableStateOf(false) }
+    // v7.3: uma gaveta de categoria aberta por vez; modo do visor (Partitura + TAB / só partitura / só TAB)
+    var openCategory by remember { mutableStateOf<StudioCategory?>(null) }
+    var staveMode by remember { mutableStateOf(StudioViewMode.BOTH) }
     // Edição (7.3)
     var editing by remember(songId) { mutableStateOf(false) }
     var selection by remember(songId) { mutableStateOf<StudioEditor.BeatRef?>(null) }
@@ -674,11 +693,8 @@ fun StudioTab(
         if (cifraLines != null) {
             // Só cifra: cabeçalho + cifra + transporte simples do VS
             Column(Modifier.fillMaxSize()) {
-                StudioHeader(
-                    songTitle = activeSong.title, scoreTitle = "Cifra", trackName = null, onOpenTracks = {},
-                    viewToggleLabel = null, onToggleView = {}, editing = false, canEdit = false, onToggleEdit = {},
-                    onOpenMenu = { showMenu = true }
-                )
+                StudioTopRow(songTitle = activeSong.title, subtitle = "Cifra", ab = null, editing = false, canEdit = false,
+                    onToggleEdit = {}, onOpenMenu = { showMenu = true })
                 StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = {
                     scope.launch {
                         withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
@@ -688,13 +704,13 @@ fun StudioTab(
                 }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
                 Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                        StudioTransport(
-                            vertical = false, audioMode = StudioAudioMode.VS, onAudioMode = {},
-                            isPlaying = isVsPlaying, canPlay = hasStageAudio, posSec = vsPosSec, durSec = vsDurSec,
-                            onPlayPause = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StudioPlayButton(isVsPlaying, hasStageAudio) {
                                 if (hasStageAudio) onToggleVsPlay() else onStatusMessage("Vincule um VS a esta música no Setlist.")
                             }
-                        )
+                            Spacer(Modifier.width(10.dp))
+                            StudioClock(vsPosSec, vsDurSec, null, 100, onSpeedTap = {})
+                        }
                     }
                 }
             }
@@ -966,15 +982,15 @@ fun StudioTab(
     }
 
     val trackLabel = trackOf(readyScore, displayedTrack)?.name?.ifBlank { "Faixa ${displayedTrack + 1}" } ?: "-"
-    val viewToggleLabel = if (cifra != null) (if (showCifra) "Partitura" else "Cifra") else null
     val toggleEdit = {
         editing = !editing
-        if (editing) showCifra = false
+        if (editing) { showCifra = false; openCategory = null }
     }
+    val hasVs = hasStageAudio && activeVsTrack != null
     val syncPanel: @Composable () -> Unit = {
         StudioSyncPanel(
-            stacked = studioLayout.stackedPractice,
-            hasVs = hasStageAudio && activeVsTrack != null,
+            stacked = true,
+            hasVs = hasVs,
             gridOk = beatGrid != null,
             needsReview = beatPayload?.needsReview == true,
             syncPoints = syncPointCount,
@@ -1001,119 +1017,41 @@ fun StudioTab(
                 visualOffsetMs = next
                 StudioPrefs.setVisualOffsetMs(context, next)
             },
-            expanded = syncExpanded || studioLayout.sidePanel,
-            onToggleExpanded = { syncExpanded = !syncExpanded }
+            expanded = true,
+            onToggleExpanded = {}
         )
     }
     val canPlay = hasStageAudio || silentActive
-    val practice: @Composable () -> Unit = {
-        StudioPracticeBar(
-            stacked = studioLayout.stackedPractice,
-            speed = speed,
-            onSpeed = { speed = it },
-            loopState = loopState,
-            hasBars = bars.isNotEmpty(),
-            loopStartNumber = bars.getOrNull(loopA.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
-            loopEndNumber = bars.getOrNull(loopB.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
-            onToggleLoop = {
-                loopState = when (loopState) {
-                    StudioLoopState.OFF -> {
-                        loopA = currentBarIdx
-                        loopB = currentBarIdx
-                        StudioLoopState.A_SET
-                    }
-                    StudioLoopState.A_SET -> {
-                        if (currentBarIdx >= loopA) loopB = currentBarIdx
-                        else { loopB = loopA; loopA = currentBarIdx }
-                        StudioLoopState.ACTIVE
-                    }
-                    StudioLoopState.ACTIVE -> StudioLoopState.OFF
-                }
-            },
-            onLoopStart = { delta -> loopA = (loopA + delta).coerceIn(0, loopB) },
-            onLoopEnd = { delta -> loopB = (loopB + delta).coerceIn(loopA, maxOf(loopA, bars.lastIndex)) }
-        )
-        StudioStudyBar(
-            countInOn = countInOn,
-            countInLeft = countInLeft,
-            onCountIn = { countInOn = !countInOn },
-            trainerOn = trainerOn,
-            trainerRunning = trainerRunning,
-            trainerStart = trainerStart,
-            trainerCeil = trainerCeil,
-            trainerPct = trainerPct,
-            onTrainerOn = {
-                trainerOn = !trainerOn
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-                if (trainerOn && loopState != StudioLoopState.ACTIVE) onStatusMessage("Speed Trainer: marque o loop A–B para começar.")
-            },
-            onTrainerStart = { d ->
-                trainerStart = (trainerStart + d).coerceIn(StudyTools.SpeedTrainer.MIN_PCT, trainerCeil)
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-            },
-            onTrainerCeil = { d ->
-                trainerCeil = (trainerCeil + d).coerceIn(trainerStart, StudyTools.SpeedTrainer.MAX_PCT)
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-            },
-            pitchSemis = pitchSemis,
-            onPitch = { d -> pitchSemis = StudyTools.clampSemis(pitchSemis + d) },
-            quickTabOn = quickTabOn,
-            onQuickTab = { quickTabOn = !quickTabOn },
-            abSide = abSide,
-            abAvailable = stemsReady != null && abStemIdx >= 0,
-            onAb = {
-                abSide = when (abSide) {
-                    StudyTools.AbSide.OFF, StudyTools.AbSide.SYNTH -> StudyTools.AbSide.STEM
-                    StudyTools.AbSide.STEM -> StudyTools.AbSide.SYNTH
-                }
-            },
-            onAbOff = { abSide = StudyTools.AbSide.OFF },
-            onOpenStems = { showStems = true }
-        )
+    val onAudioMode: (StudioAudioMode) -> Unit = { mode ->
+        when {
+            mode.usesSynth && !synthReady -> onStatusMessage("Sintetizador indisponível neste aparelho.")
+            !mode.usesSynth && !hasStageAudio ->
+                onStatusMessage("Esta música não tem VS vinculado: use SYNTH ou vincule um VS no Setlist.")
+            else -> updateMeta { it.copy(audioMode = mode) }
+        }
     }
-    val transport: @Composable () -> Unit = {
-        StudioTransport(
-            vertical = studioLayout.sidePanel,
-            audioMode = audioMode,
-            onAudioMode = { mode ->
-                when {
-                    mode.usesSynth && !synthReady -> onStatusMessage("Sintetizador indisponível neste aparelho.")
-                    !mode.usesSynth && !hasStageAudio ->
-                        onStatusMessage("Esta música não tem VS vinculado: use SYNTH ou vincule um VS no Setlist.")
-                    else -> updateMeta { it.copy(audioMode = mode) }
-                }
-            },
-            isPlaying = isVsPlaying,
-            canPlay = canPlay,
-            posSec = vsPosSec,
-            durSec = vsDurSec,
-            onPlayPause = {
-                val canStart = hasStageAudio || silentActive
-                when {
-                    // v7.2.2: count-in de 1 compasso — o VS fica parado no ponto de Play enquanto o clique conta
-                    !isVsPlaying && countInOn && canStart -> {
-                        val q = StudyTools.quarterSecAt(beatGrid?.frames, beatGrid?.quarterPos, vsPosSec.toDouble(),
-                            (beatPayload?.bpm ?: 120f).toDouble())
-                        val plan = StudyTools.countInPlan(q, beatPayload?.timeSigNumerator ?: 4, beatPayload?.timeSigDenominator ?: 4,
-                            effectiveRate)
-                        StudioNativeBridge.armCountIn(plan.beats, plan.beatSec)
-                        countInLeft = plan.beats
-                        NativeAudioBridge.setVsPlaying(true)
-                    }
-                    isVsPlaying && countInLeft > 0 -> {
-                        StudioNativeBridge.armCountIn(0, 0.5)
-                        countInLeft = 0
-                        NativeAudioBridge.setVsPlaying(false)
-                    }
-                    hasStageAudio -> onToggleVsPlay()
-                    silentActive -> NativeAudioBridge.setVsPlaying(!isVsPlaying)
-                    else -> onStatusMessage("Sem VS vinculado: escolha SYNTH para tocar só a partitura.")
-                }
+    val onPlayPause: () -> Unit = {
+        val canStart = hasStageAudio || silentActive
+        when {
+            // v7.2.2: count-in de 1 compasso — o VS fica parado no ponto de Play enquanto o clique conta
+            !isVsPlaying && countInOn && canStart -> {
+                val q = StudyTools.quarterSecAt(beatGrid?.frames, beatGrid?.quarterPos, vsPosSec.toDouble(),
+                    (beatPayload?.bpm ?: 120f).toDouble())
+                val plan = StudyTools.countInPlan(q, beatPayload?.timeSigNumerator ?: 4, beatPayload?.timeSigDenominator ?: 4,
+                    effectiveRate)
+                StudioNativeBridge.armCountIn(plan.beats, plan.beatSec)
+                countInLeft = plan.beats
+                NativeAudioBridge.setVsPlaying(true)
             }
-        )
+            isVsPlaying && countInLeft > 0 -> {
+                StudioNativeBridge.armCountIn(0, 0.5)
+                countInLeft = 0
+                NativeAudioBridge.setVsPlaying(false)
+            }
+            hasStageAudio -> onToggleVsPlay()
+            silentActive -> NativeAudioBridge.setVsPlaying(!isVsPlaying)
+            else -> onStatusMessage("Sem VS vinculado: escolha SYNTH para tocar só a partitura.")
+        }
     }
     val editPanel: @Composable (Modifier) -> Unit = { modifier ->
         StudioEditPanel(
@@ -1129,11 +1067,197 @@ fun StudioTab(
         )
     }
 
+    // ---------------- v7.3: transporte enxuto + 4 categorias com gaveta única ----------------
+    val percussionTrack = StudioEditor.isPercussion(readyScore, displayedTrack)
+    val viewModes = StudioViewMode.entries.filter { it != StudioViewMode.CIFRA || cifra != null }
+    val viewMode = if (showCifra && cifra != null) StudioViewMode.CIFRA else staveMode
+    val speedPct = (effectiveRate * 100f).roundToInt()
+    val controls = StudioControlsState(
+        speedPct = speedPct, trainerOn = trainerOn, trainerPct = trainerPct, loop = loopState, countInOn = countInOn,
+        pitchSemis = pitchSemis, stemsOn = stemsOn, quickTabOn = quickTabOn, viewMode = viewMode, trackName = trackLabel,
+        barOffset = readyMeta.barOffset, fineMs = readyMeta.fineOffsetMs, visualMs = visualOffsetMs,
+        syncWarning = hasVs && (beatGrid == null || beatPayload?.needsReview == true)
+    )
+    val abAvailable = stemsReady != null && abStemIdx >= 0
+    val barLabel = if (countInLeft > 0) "Contagem $countInLeft"
+        else StudioCategories.currentBarLabel(bars.getOrNull(currentBarIdx)?.number)
+    val toggleCategory: (StudioCategory) -> Unit = { c -> openCategory = if (openCategory == c) null else c }
+    val modeSwitch: @Composable (Modifier) -> Unit = { m ->
+        StageSegmented(
+            options = StudioAudioMode.entries.map { it.label },
+            selected = StudioAudioMode.entries.indexOf(audioMode),
+            onSelect = { onAudioMode(StudioAudioMode.entries[it]) },
+            modifier = m, fontSize = 11
+        )
+    }
+    val abSwitch: @Composable (Modifier) -> Unit = { m -> StudioAbSwitch(abSide, { abSide = it }, m) }
+    val clock: @Composable (Modifier) -> Unit = { m ->
+        StudioClock(vsPosSec, vsDurSec, barLabel, speedPct, onSpeedTap = { openCategory = StudioCategory.TEMPO }, modifier = m)
+    }
+    val drawerContent: @Composable (StudioCategory) -> Unit = { c ->
+        when (c) {
+            StudioCategory.TEMPO -> {
+                StageSegmented(
+                    options = StudioSpeed.entries.map { it.label }, selected = StudioSpeed.entries.indexOf(speed),
+                    onSelect = { speed = StudioSpeed.entries[it] }, accent = LedGreen, modifier = Modifier.fillMaxWidth()
+                )
+                StudioPracticeBar(
+                    stacked = studioLayout.stackedPractice,
+                    showSpeed = false,
+                    speed = speed,
+                    onSpeed = { speed = it },
+                    loopState = loopState,
+                    hasBars = bars.isNotEmpty(),
+                    loopStartNumber = bars.getOrNull(loopA.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
+                    loopEndNumber = bars.getOrNull(loopB.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
+                    onToggleLoop = {
+                        loopState = when (loopState) {
+                            StudioLoopState.OFF -> {
+                                loopA = currentBarIdx
+                                loopB = currentBarIdx
+                                StudioLoopState.A_SET
+                            }
+                            StudioLoopState.A_SET -> {
+                                if (currentBarIdx >= loopA) loopB = currentBarIdx
+                                else { loopB = loopA; loopA = currentBarIdx }
+                                StudioLoopState.ACTIVE
+                            }
+                            StudioLoopState.ACTIVE -> StudioLoopState.OFF
+                        }
+                    },
+                    onLoopStart = { delta -> loopA = (loopA + delta).coerceIn(0, loopB) },
+                    onLoopEnd = { delta -> loopB = (loopB + delta).coerceIn(loopA, maxOf(loopA, bars.lastIndex)) }
+                )
+                StudioChipFlow {
+                    StudyChip(text = if (countInLeft > 0) "Contagem: $countInLeft" else "Count-in 1 comp.",
+                        on = countInOn, accent = LedAmber, onClick = { countInOn = !countInOn })
+                    StudyChip(text = if (trainerOn) "Speed Trainer ligado" else "Speed Trainer", on = trainerOn, accent = LedGreen,
+                        onClick = {
+                            trainerOn = !trainerOn
+                            trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
+                            trainerPct = trainer.pct
+                            if (trainerOn && loopState != StudioLoopState.ACTIVE) onStatusMessage("Speed Trainer: marque o loop A–B para começar.")
+                        })
+                }
+                if (trainerOn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StepperChip(label = "Início", value = "$trainerStart%", modifier = Modifier.weight(1f), onMinus = {
+                            trainerStart = (trainerStart - 5).coerceIn(StudyTools.SpeedTrainer.MIN_PCT, trainerCeil)
+                            trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil); trainerPct = trainer.pct
+                        }, onPlus = {
+                            trainerStart = (trainerStart + 5).coerceIn(StudyTools.SpeedTrainer.MIN_PCT, trainerCeil)
+                            trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil); trainerPct = trainer.pct
+                        })
+                        StepperChip(label = "Teto", value = "$trainerCeil%", modifier = Modifier.weight(1f), onMinus = {
+                            trainerCeil = (trainerCeil - 5).coerceIn(trainerStart, StudyTools.SpeedTrainer.MAX_PCT)
+                            trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil); trainerPct = trainer.pct
+                        }, onPlus = {
+                            trainerCeil = (trainerCeil + 5).coerceIn(trainerStart, StudyTools.SpeedTrainer.MAX_PCT)
+                            trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil); trainerPct = trainer.pct
+                        })
+                    }
+                    Text(
+                        if (trainerRunning) "Agora $trainerPct% · +5% a cada volta do loop A–B até $trainerCeil% (o tom não muda)."
+                        else "Marque o loop A–B: a cada volta a velocidade sobe 5% até o teto (o tom não muda).",
+                        color = TextSecondary, fontSize = 11.sp
+                    )
+                }
+            }
+            StudioCategory.PITCH -> {
+                StepperChip(label = "Tom (semitons, −6 a +6)", value = StudyTools.semisLabel(pitchSemis), modifier = Modifier.fillMaxWidth(),
+                    onMinus = { pitchSemis = StudyTools.clampSemis(pitchSemis - 1) },
+                    onPlus = { pitchSemis = StudyTools.clampSemis(pitchSemis + 1) })
+                StudioChipFlow {
+                    if (pitchSemis != 0) StudyChip(text = "Tom original", on = false, accent = LedAmber, onClick = { pitchSemis = 0 })
+                    StudyChip(text = if (stemsOn) "Mixer de stems (ligado)" else "Mixer de stems", on = stemsOn, accent = LedAmber,
+                        onClick = {
+                            if (hasStageAudio && vsPcmPathForStems != null) showStems = true
+                            else onStatusMessage("O mixer de stems precisa de um VS vinculado a esta música.")
+                        })
+                }
+                if (!abAvailable) Text("A chave A/B (stem × synth) aparece no topo quando esta música tem stems.",
+                    color = TextSecondary, fontSize = 11.sp)
+            }
+            StudioCategory.TAB -> {
+                StudioTrackChip(trackLabel, onOpenTracks = { showTrackSheet = true }, modifier = Modifier.fillMaxWidth())
+                StageSegmented(
+                    options = viewModes.map { it.label }, selected = viewModes.indexOf(viewMode), fontSize = 11,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabledAt = { i -> !(percussionTrack && viewModes[i] == StudioViewMode.TAB) },
+                    onSelect = { i ->
+                        when (val m = viewModes[i]) {
+                            StudioViewMode.CIFRA -> { showCifra = true; editing = false }
+                            else -> { showCifra = false; staveMode = m }
+                        }
+                    }
+                )
+                StudioChipFlow {
+                    StudyChip(text = if (quickTabOn) "✎ TAB: toque na nota" else "✎ Editor rápido TAB", on = quickTabOn,
+                        accent = AccentCyan, onClick = { quickTabOn = !quickTabOn })
+                    if (undoStack.isNotEmpty() && !editBusy) StudyChip(text = "↶ Desfazer", on = false, accent = AccentCyan,
+                        onClick = { restore(undoStack, redoStack) })
+                }
+                AlphaTabCredit()
+            }
+            StudioCategory.SYNC -> syncPanel()
+        }
+    }
+    val scoreArea: @Composable (Modifier) -> Unit = { modifier ->
+        // Tocar na partitura fecha a gaveta aberta (o toque segue para o alphaTab normalmente)
+        val closeOnTouch = Modifier.pointerInput(openCategory != null) {
+            if (openCategory == null) return@pointerInput
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                openCategory = null
+            }
+        }
+        BoxWithConstraints(modifier.then(closeOnTouch)) {
+            val h = maxHeight.value.toInt()
+            if (showCifra && cifra != null) {
+                StudioCifraView(cifra.orEmpty(), Modifier.fillMaxSize(), onDelete = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
+                        cifra = null
+                        cifraSync = null
+                        showCifra = false
+                    }
+                }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
+            } else {
+                AlphaTabScoreView(
+                    modifier = Modifier.fillMaxSize(),
+                    score = readyScore,
+                    trackIndex = displayedTrack,
+                    landscape = studioLayout.sidePanel,
+                    staveMode = if (percussionTrack) StudioViewMode.BOTH else staveMode,
+                    scale = StageLayout.alphaTabScale(studioLayout.sidePanel, h),
+                    vsDurSec = vsDurSec,
+                    isVsPlaying = isVsPlaying,
+                    syncRevision = syncRevision,
+                    playbackSpeed = effectiveRate.toDouble(),
+                    visualOffsetMs = visualOffsetMs,
+                    editing = editing,
+                    onBeatTapped = onBeatTapped
+                )
+            }
+        }
+    }
+    val topRow: @Composable () -> Unit = {
+        StudioTopRow(
+            songTitle = activeSong.title,
+            subtitle = if (studioLayout.sidePanel) "" else listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
+            ab = if (abAvailable && !editing && !studioLayout.sidePanel) ({ abSwitch(Modifier.width(150.dp)) }) else null,
+            editing = editing,
+            canEdit = !showCifra,
+            onToggleEdit = toggleEdit,
+            onOpenMenu = { showMenu = true }
+        )
+    }
+
     if (studioLayout.sidePanel) {
-        // Paisagem ou tela larga (v7.2.3: pela classe da janela): a partitura ocupa toda a altura; título, faixa,
-        // transporte e sincronia (ou edição) no painel, com largura que nunca come a partitura
+        // Paisagem ou tela larga: a partitura ocupa toda a altura; o painel (largura que nunca come a partitura) leva
+        // título, A/B, transporte, as 4 categorias em 2×2 e a gaveta aberta
         Row(Modifier.fillMaxSize()) {
-            scoreView(Modifier.weight(1f).fillMaxHeight())
+            scoreArea(Modifier.weight(1f).fillMaxHeight())
             Column(
                 modifier = Modifier
                     .width(if (editing) studioLayout.panelEditDp.dp else studioLayout.panelDp.dp)
@@ -1141,56 +1265,45 @@ fun StudioTab(
                     .background(CardDark)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StudioSidePanelHeader(
-                    songTitle = activeSong.title,
-                    trackName = if (showCifra) null else trackLabel,
-                    onOpenTracks = { showTrackSheet = true },
-                    viewToggleLabel = viewToggleLabel,
-                    onToggleView = { showCifra = !showCifra; if (showCifra) editing = false },
-                    editing = editing,
-                    canEdit = !showCifra,
-                    onToggleEdit = toggleEdit,
-                    onOpenMenu = { showMenu = true }
-                )
+                topRow()
                 if (editing) {
                     editPanel(Modifier)
                 } else {
-                    transport()
-                    practice()
-                    syncPanel()
+                    if (abAvailable) abSwitch(Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StudioPlayButton(isVsPlaying, canPlay, onPlayPause)
+                        Spacer(Modifier.width(10.dp))
+                        clock(Modifier.weight(1f))
+                    }
+                    modeSwitch(Modifier.fillMaxWidth())
+                    StudioCategoryBar(controls, openCategory, grid = true, onToggle = toggleCategory)
+                    StudioDrawer(openCategory) { drawerContent(it) }
                 }
-                AlphaTabCredit()
             }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
-            StudioHeader(
-                songTitle = activeSong.title,
-                scoreTitle = listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
-                trackName = if (showCifra) null else trackLabel,
-                onOpenTracks = { showTrackSheet = true },
-                viewToggleLabel = viewToggleLabel,
-                onToggleView = { showCifra = !showCifra; if (showCifra) editing = false },
-                editing = editing,
-                canEdit = !showCifra,
-                onToggleEdit = toggleEdit,
-                onOpenMenu = { showMenu = true }
-            )
-            scoreView(Modifier.weight(1f).fillMaxWidth())
+            topRow()
+            scoreArea(Modifier.weight(1f).fillMaxWidth())
             if (editing) {
                 editPanel(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
             } else {
                 Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
-                    // v7.2.3: a barra de baixo rola sozinha e nunca passa de 45% da altura (a partitura não some)
-                    Column(Modifier.fillMaxWidth().heightIn(max = (stageWindow.heightDp * 0.45f).dp)
+                    // v7.3: painel de controles com no máximo 30% da altura (a partitura fica com 65–75% em pé)
+                    Column(Modifier.fillMaxWidth().heightIn(max = StageLayout.studioPanelMaxDp(stageWindow).dp)
                         .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        transport()
-                        practice()
-                        syncPanel()
-                        AlphaTabCredit()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StudioPlayButton(isVsPlaying, canPlay, onPlayPause)
+                            Spacer(Modifier.width(10.dp))
+                            clock(Modifier.widthIn(min = 76.dp))
+                            Spacer(Modifier.width(8.dp))
+                            modeSwitch(Modifier.weight(1f))
+                        }
+                        StudioCategoryBar(controls, openCategory, grid = false, onToggle = toggleCategory)
+                        StudioDrawer(openCategory) { drawerContent(it) }
                     }
                 }
             }
@@ -1290,6 +1403,8 @@ private fun AlphaTabScoreView(
     score: Score,
     trackIndex: Int,
     landscape: Boolean,
+    staveMode: StudioViewMode,
+    scale: Double,
     vsDurSec: Float,
     isVsPlaying: Boolean,
     syncRevision: Int,
@@ -1357,9 +1472,9 @@ private fun AlphaTabScoreView(
     )
 
     // Orientação: só as configurações de layout mudam
-    LaunchedEffect(atView, landscape) {
+    LaunchedEffect(atView, landscape, staveMode, scale) {
         val view = atView ?: return@LaunchedEffect
-        runCatching { view.settings = buildAlphaTabSettings(landscape) }
+        runCatching { view.settings = buildAlphaTabSettings(landscape, staveMode, scale) }
     }
 
     // Partitura ou faixa nova: congela a imagem atual e redesenha já (renderTracks), sem passar por tela preta

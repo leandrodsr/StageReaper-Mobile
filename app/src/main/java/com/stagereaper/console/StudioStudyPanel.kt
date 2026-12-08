@@ -32,84 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
-/**
- * v7.2.2 — barra de estudo do Estúdio: Count-in, Speed Trainer (submenu), Pitch ±6, Editor rápido na TAB e A/B.
- * Só envia comandos; o motor nunca é lido a cada quadro daqui.
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StudioStudyBar(
-    countInOn: Boolean,
-    countInLeft: Int,
-    onCountIn: () -> Unit,
-    trainerOn: Boolean,
-    trainerRunning: Boolean,
-    trainerStart: Int,
-    trainerCeil: Int,
-    trainerPct: Int,
-    onTrainerOn: () -> Unit,
-    onTrainerStart: (Int) -> Unit,
-    onTrainerCeil: (Int) -> Unit,
-    pitchSemis: Int,
-    onPitch: (Int) -> Unit,
-    quickTabOn: Boolean,
-    onQuickTab: () -> Unit,
-    abSide: StudyTools.AbSide,
-    abAvailable: Boolean,
-    onAb: () -> Unit,
-    onAbOff: () -> Unit,
-    onOpenStems: () -> Unit
-) {
-    var trainerOpen by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            StudyChip(
-                text = if (countInLeft > 0) "Contagem: $countInLeft" else "Count-in 1 comp.",
-                on = countInOn, accent = LedAmber, onClick = onCountIn
-            )
-            StepperChip(label = "Tom (semitons)", value = StudyTools.semisLabel(pitchSemis),
-                onMinus = { onPitch(-1) }, onPlus = { onPitch(+1) })
-            StudyChip(text = if (quickTabOn) "✎ TAB: toque na nota" else "✎ Editor rápido TAB", on = quickTabOn,
-                accent = AccentCyan, onClick = onQuickTab)
-            if (abAvailable) {
-                StudyChip(
-                    text = when (abSide) {
-                        StudyTools.AbSide.OFF -> "A/B stem × synth"
-                        StudyTools.AbSide.STEM -> "A · Stem (toque p/ B)"
-                        StudyTools.AbSide.SYNTH -> "B · Synth (toque p/ A)"
-                    },
-                    on = abSide != StudyTools.AbSide.OFF, accent = AccentCyan, onClick = onAb
-                )
-                if (abSide != StudyTools.AbSide.OFF) StudyChip(text = "A/B desl.", on = false, accent = AccentCyan, onClick = onAbOff)
-            } else {
-                StudyChip(text = "Mixer de stems", on = false, accent = AccentCyan, onClick = onOpenStems)
-            }
-        }
-        StageDisclosure(
-            label = "Speed Trainer",
-            summary = when {
-                !trainerOn -> "desligado"
-                trainerRunning -> "$trainerPct% → teto $trainerCeil% (+5%/volta)"
-                else -> "$trainerStart% → $trainerCeil% · marque o loop A–B"
-            },
-            expanded = trainerOpen,
-            onToggle = { trainerOpen = !trainerOpen },
-            accent = LedGreen
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                StepperChip(label = "Início", value = "$trainerStart%", onMinus = { onTrainerStart(-5) }, onPlus = { onTrainerStart(+5) })
-                StepperChip(label = "Teto", value = "$trainerCeil%", onMinus = { onTrainerCeil(-5) }, onPlus = { onTrainerCeil(+5) })
-            }
-            StudyChip(text = if (trainerOn) "Speed Trainer ligado" else "Ligar Speed Trainer", on = trainerOn,
-                accent = LedGreen, onClick = onTrainerOn)
-            Text("A cada volta completa do loop A–B a velocidade sobe 5% até o teto (o tom não muda).",
-                color = TextSecondary, fontSize = 11.sp)
-        }
-    }
-}
-
-@Composable
-private fun StudyChip(text: String, on: Boolean, accent: Color, onClick: () -> Unit) {
+internal fun StudyChip(text: String, on: Boolean, accent: Color, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -117,7 +41,7 @@ private fun StudyChip(text: String, on: Boolean, accent: Color, onClick: () -> U
             .clip(stageShape(10.dp))
             .background(if (on) accent else BgDark)
             .border(if (on) 2.dp else 1.dp, if (on) Color.White.copy(alpha = 0.85f) else BorderSubtle, stageShape(10.dp))
-            .clickable(onClick = onClick)
+            .stagePress(onClick = onClick)
             .padding(horizontal = 12.dp)
     ) {
         Text(text, color = if (on) Color.Black else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)

@@ -24,6 +24,23 @@ object StageLayout {
     const val MIN_SCORE_WIDTH_DP = 300
     const val MIN_SCORE_HEIGHT_DP = 200
 
+    // ---------------- v7.3: Estúdio em modo foco ----------------
+    /** Linha fina que substitui banda + IN/OUT/Tela + HUD no Estúdio. */
+    const val FOCUS_BAR_DP = 40
+    /** Linha do título do Estúdio (título, A/B, editar, menu). */
+    const val STUDIO_TOP_ROW_DP = 52
+    /** Painel de baixo (em pé) com a gaveta fechada: transporte 56 + categorias 48 + espaços. */
+    const val STUDIO_PANEL_CLOSED_DP = 8 + 56 + 6 + 48 + 8
+    /** O painel de controles em pé nunca passa disto da altura da janela. */
+    const val STUDIO_PANEL_MAX_FRACTION = 0.30f
+    /** Faixa de partitura pedida (fração da altura livre) com as gavetas fechadas. */
+    const val STUDIO_SCORE_MIN_SHARE = 0.65f
+    /** Altura de um sistema "partitura + TAB" do alphaTab em escala 1 (cifras, tempo, pauta, TAB e respiro). */
+    const val ALPHATAB_SYSTEM_DP = 380
+    /** Barra lateral: alvo mínimo por aba e respiro em cima/embaixo. */
+    const val RAIL_ITEM_MIN_DP = 44
+    const val RAIL_PAD_DP = 6
+
     data class Rect(val x: Int, val y: Int, val w: Int, val h: Int) {
         val right: Int get() = x + w
         val bottom: Int get() = y + h
@@ -65,6 +82,33 @@ object StageLayout {
 
     fun dialogMaxWidthDp(w: StageWindow): Int = min(560, w.widthDp - 32)
 
+    /** v7.3: altura de cada aba na barra lateral (que agora ocupa a altura inteira da tela, sem o cabeçalho em cima). */
+    fun railItemDp(heightDp: Int, items: Int): Int = ((heightDp - 2 * RAIL_PAD_DP) / items.coerceAtLeast(1)).coerceAtMost(64)
+
+    /** Altura útil da barra lateral numa janela (fora da barra de status; em paisagem a navegação fica de lado). */
+    fun railHeightDp(w: StageWindow): Int = w.heightDp - STATUS_DP - (if (w.landscape) 0 else NAV_BAR_DP)
+
+    /** v7.3: teto do painel de controles do Estúdio em pé (30% da altura da janela). */
+    fun studioPanelMaxDp(w: StageWindow): Int = (w.heightDp * STUDIO_PANEL_MAX_FRACTION).toInt()
+
+    /**
+     * v7.3: escala do alphaTab. Em pé (página) segue 0,9. Deitado (um sistema na horizontal), a escala sai da altura
+     * livre do visor para partitura E TAB caberem inteiras, em degraus de 0,05 (não redesenha a cada pixel).
+     */
+    fun alphaTabScale(sidePanel: Boolean, scoreHeightDp: Int): Double {
+        if (!sidePanel) return 0.9
+        val raw = (scoreHeightDp - 8).toDouble() / ALPHATAB_SYSTEM_DP
+        val stepped = kotlin.math.floor(raw / 0.05) * 0.05
+        return stepped.coerceIn(0.6, 0.95)
+    }
+
+    /** v7.3: fração da altura livre (modo foco) que a partitura ganha em pé com as gavetas fechadas. */
+    fun studioScoreShare(w: StageWindow): Float {
+        val c = content(w, focus = true)
+        if (studio(w).sidePanel) return 1f
+        return (c.h - STUDIO_TOP_ROW_DP - STUDIO_PANEL_CLOSED_DP).toFloat() / c.h
+    }
+
     // ---------------- Geometria (área útil e peças essenciais) ----------------
 
     fun contentWidth(w: StageWindow): Int {
@@ -73,9 +117,14 @@ object StageLayout {
         return w.widthDp - side - rail
     }
 
-    /** Área útil abaixo do cabeçalho, fora da barra de abas e das margens do sistema. */
-    fun content(w: StageWindow): Rect {
-        val top = (if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP) + (if (compactHeader(w)) HEADER_COMPACT_DP else HEADER_DP)
+    /** Área útil abaixo do cabeçalho, fora da barra de abas e das margens do sistema. [focus] = Estúdio em modo foco. */
+    fun content(w: StageWindow, focus: Boolean = false): Rect {
+        val header = when {
+            focus -> FOCUS_BAR_DP
+            compactHeader(w) -> HEADER_COMPACT_DP
+            else -> HEADER_DP
+        }
+        val top = (if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP) + header
         val bottomInset = if (w.landscape) 0 else NAV_BAR_DP
         val bottomBar = if (w.useNavRail) 0 else BOTTOM_BAR_DP
         val left = (if (w.landscape) CUTOUT_DP else 0) + (if (w.useNavRail) NAV_RAIL_DP else 0)
@@ -99,22 +148,26 @@ object StageLayout {
                 out
             }
             "estudio" -> {
+                // v7.3: modo foco (linha fina no lugar das barras globais), transporte enxuto + 4 categorias
+                val f = content(w, focus = true)
                 val s = studio(w)
                 if (s.sidePanel) {
-                    val scoreW = c.w - s.panelDp
+                    val scoreW = f.w - s.panelDp
                     listOf(
-                        Slot("partitura", Rect(c.x, c.y, scoreW, c.h)),
-                        Slot("cabecalho", Rect(c.x + scoreW, c.y, s.panelDp, 56)),
-                        Slot("play", Rect(c.x + scoreW + 10, c.y + 64, StageUi.MAIN_ACTION_MIN_DP, StageUi.MAIN_ACTION_MIN_DP),
-                            StageUi.MAIN_ACTION_MIN_DP)
+                        Slot("partitura", Rect(f.x, f.y, scoreW, f.h)),
+                        Slot("cabecalho", Rect(f.x + scoreW, f.y, s.panelDp, STUDIO_TOP_ROW_DP)),
+                        Slot("play", Rect(f.x + scoreW + 10, f.y + STUDIO_TOP_ROW_DP + 8, StageUi.MAIN_ACTION_MIN_DP,
+                            StageUi.MAIN_ACTION_MIN_DP), StageUi.MAIN_ACTION_MIN_DP)
                     )
                 } else {
-                    val bottom = 72 + 8
+                    val panel = STUDIO_PANEL_CLOSED_DP
                     listOf(
-                        Slot("cabecalho", Rect(c.x, c.y, c.w, 56)),
-                        Slot("partitura", Rect(c.x, c.y + 56, c.w, c.h - 56 - bottom)),
-                        Slot("play", Rect(c.x + 10, c.bottom - bottom + 8, StageUi.MAIN_ACTION_MIN_DP, StageUi.MAIN_ACTION_MIN_DP),
-                            StageUi.MAIN_ACTION_MIN_DP)
+                        Slot("cabecalho", Rect(f.x, f.y, f.w, STUDIO_TOP_ROW_DP)),
+                        Slot("partitura", Rect(f.x, f.y + STUDIO_TOP_ROW_DP, f.w, f.h - STUDIO_TOP_ROW_DP - panel)),
+                        Slot("play", Rect(f.x + 10, f.bottom - panel + 8, StageUi.MAIN_ACTION_MIN_DP, StageUi.MAIN_ACTION_MIN_DP),
+                            StageUi.MAIN_ACTION_MIN_DP),
+                        Slot("categorias", Rect(f.x + 10, f.bottom - 8 - StageUi.TOUCH_MIN_DP, f.w - 20, StageUi.TOUCH_MIN_DP),
+                            StageUi.TOUCH_MIN_DP)
                     )
                 }
             }
@@ -140,7 +193,11 @@ object StageLayout {
 
     /** Problemas de encaixe (vazio = ok): fora da área útil, sobreposição entre peças, alvo de toque pequeno. */
     fun problems(screen: String, w: StageWindow): List<String> {
-        val area = if (screen == "dialogo") Rect(0, 0, w.widthDp, w.heightDp) else content(w)
+        val area = when (screen) {
+            "dialogo" -> Rect(0, 0, w.widthDp, w.heightDp)
+            "estudio" -> content(w, focus = true)
+            else -> content(w)
+        }
         val slots = essentials(screen, w)
         val out = ArrayList<String>()
         for (s in slots) {
@@ -149,7 +206,8 @@ object StageLayout {
             if (s.minTouchDp > 0 && min(s.rect.w, s.rect.h) < s.minTouchDp) out += "${s.id}: alvo < ${s.minTouchDp} dp"
         }
         // play/ações ficam DENTRO do seu painel no Estúdio (não contam como sobreposição com o painel)
-        val independent = slots.filterNot { screen == "estudio" && it.id == "play" || screen == "dialogo" && it.id == "acao" }
+        val independent = slots.filterNot { screen == "estudio" && it.id in setOf("play", "categorias") ||
+            screen == "dialogo" && it.id == "acao" }
         for (i in independent.indices) for (j in i + 1 until independent.size)
             if (independent[i].rect.overlaps(independent[j].rect)) out += "${independent[i].id} × ${independent[j].id}: sobrepostos"
         if (screen == "estudio") {

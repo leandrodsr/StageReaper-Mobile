@@ -99,128 +99,6 @@ import alphaTab.model.Color as AtColor
 
 
 @Composable
-internal fun StudioHeader(
-    songTitle: String,
-    scoreTitle: String,
-    trackName: String?,
-    onOpenTracks: () -> Unit,
-    viewToggleLabel: String?,
-    onToggleView: () -> Unit,
-    editing: Boolean,
-    canEdit: Boolean,
-    onToggleEdit: () -> Unit,
-    onOpenMenu: () -> Unit
-) {
-    Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (scoreTitle.isNotBlank()) {
-                    Text(scoreTitle, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (trackName != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(stageShape(10.dp))
-                        .background(AccentCyan.copy(alpha = 0.14f))
-                        .clickable(onClick = onOpenTracks)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.LibraryMusic, contentDescription = "Mixer e faixas", tint = AccentCyan, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(trackName, color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
-                }
-            }
-            if (viewToggleLabel != null) {
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    viewToggleLabel, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(stageShape(8.dp)).background(BgDark).clickable(onClick = onToggleView)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-            }
-            if (canEdit) {
-                Icon(
-                    Icons.Default.Edit, contentDescription = if (editing) "Sair da edição" else "Editar partitura",
-                    tint = if (editing) Color.Black else TextSecondary,
-                    modifier = Modifier.padding(start = 4.dp).clip(CircleShape)
-                        .background(if (editing) LedAmber else Color.Transparent)
-                        .clickable(onClick = onToggleEdit).padding(8.dp).size(20.dp)
-                )
-            }
-            Icon(
-                Icons.Default.MoreVert, contentDescription = "Importar, buscar e exportar", tint = TextSecondary,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenMenu).padding(8.dp).size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-internal fun StudioSidePanelHeader(
-    songTitle: String,
-    trackName: String?,
-    onOpenTracks: () -> Unit,
-    viewToggleLabel: String?,
-    onToggleView: () -> Unit,
-    editing: Boolean,
-    canEdit: Boolean,
-    onToggleEdit: () -> Unit,
-    onOpenMenu: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (canEdit) {
-                Icon(
-                    Icons.Default.Edit, contentDescription = if (editing) "Sair da edição" else "Editar partitura",
-                    tint = if (editing) Color.Black else TextSecondary,
-                    modifier = Modifier.clip(CircleShape).background(if (editing) LedAmber else Color.Transparent)
-                        .clickable(onClick = onToggleEdit).padding(6.dp).size(20.dp)
-                )
-            }
-            Icon(
-                Icons.Default.MoreVert, contentDescription = "Importar, buscar e exportar", tint = TextSecondary,
-                modifier = Modifier.clip(CircleShape).clickable(onClick = onOpenMenu).padding(6.dp).size(20.dp)
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (trackName != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(stageShape(10.dp))
-                        .background(AccentCyan.copy(alpha = 0.14f))
-                        .clickable(onClick = onOpenTracks)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.LibraryMusic, contentDescription = "Mixer e faixas", tint = AccentCyan, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(trackName, color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            if (viewToggleLabel != null) {
-                Text(
-                    viewToggleLabel, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(stageShape(8.dp)).background(BgDark).clickable(onClick = onToggleView)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
 internal fun StudioSyncPanel(
     stacked: Boolean,
     hasVs: Boolean,
@@ -260,7 +138,8 @@ internal fun StudioSyncPanel(
             }
         }
         if (!expanded) return@Column
-        val barValue = if (barOffset > 0) "+$barOffset" else "$barOffset"
+        // v7.3: é o DESLOCAMENTO da partitura em relação ao VS (a transcrição ajusta sozinha), não o compasso atual
+        val barValue = StudioCategories.barOffsetLabel(barOffset)
         val reset: @Composable () -> Unit = {
             if (barOffset != 0 || fineOffsetMs != 0) {
                 Text("Zerar", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold,
@@ -272,12 +151,14 @@ internal fun StudioSyncPanel(
         val visualValue = if (visualOffsetMs > 0) "+$visualOffsetMs" else "$visualOffsetMs"
         // "Tela (ms)" = atraso visual deste aparelho (vale para todas as músicas); não confundir com o botão "Tela" do topo
         if (stacked) {
-            StepperChip(label = "Compasso", value = barValue, modifier = Modifier.fillMaxWidth(),
+            StepperChip(label = "Deslocamento da partitura (compassos)", value = barValue, modifier = Modifier.fillMaxWidth(),
                 onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
             StepperChip(label = "Ajuste da música (ms)", value = fineValue, modifier = Modifier.fillMaxWidth(),
                 onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
             StepperChip(label = "Tela do aparelho (ms)", value = visualValue, modifier = Modifier.fillMaxWidth(),
                 onMinus = { onVisualOffset(-5) }, onPlus = { onVisualOffset(+5) })
+            Text("Deslocamento: quantos compassos a partitura começa antes (−) ou depois (+) do VS. O compasso atual " +
+                "aparece no transporte, ao lado do tempo.", color = TextSecondary, fontSize = 10.sp)
             reset()
         } else {
             Row(
@@ -285,7 +166,7 @@ internal fun StudioSyncPanel(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                StepperChip(label = "Compasso", value = barValue, modifier = Modifier.weight(1f),
+                StepperChip(label = "Desloc. (comp.)", value = barValue, modifier = Modifier.weight(1f),
                     onMinus = { onBarOffset(-1) }, onPlus = { onBarOffset(+1) })
                 StepperChip(label = "Ajuste (ms)", value = fineValue, modifier = Modifier.weight(1f),
                     onMinus = { onFineOffset(-10) }, onPlus = { onFineOffset(+10) })
@@ -317,7 +198,7 @@ internal fun StepperChip(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp, 34.dp).clip(stageShape(8.dp)).clickable(onClick = onMinus)
+                modifier = Modifier.size(40.dp, 34.dp).clip(stageShape(8.dp)).stagePress(onClick = onMinus)
             ) { Text("−", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
             Text(
                 value, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
@@ -325,87 +206,8 @@ internal fun StepperChip(
             )
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(40.dp, 34.dp).clip(stageShape(8.dp)).clickable(onClick = onPlus)
+                modifier = Modifier.size(40.dp, 34.dp).clip(stageShape(8.dp)).stagePress(onClick = onPlus)
             ) { Text("+", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
-        }
-    }
-}
-
-@Composable
-internal fun StudioTransport(
-    vertical: Boolean,
-    audioMode: StudioAudioMode,
-    onAudioMode: (StudioAudioMode) -> Unit,
-    isPlaying: Boolean,
-    canPlay: Boolean,
-    posSec: Float,
-    durSec: Float,
-    onPlayPause: () -> Unit
-) {
-    val modeSwitch: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.clip(stageShape(12.dp)).background(BgDark).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            StudioAudioMode.entries.forEach { mode ->
-                val selected = mode == audioMode
-                Text(
-                    text = mode.label,
-                    color = if (selected) Color.Black else TextPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(stageShape(10.dp))
-                        .background(if (selected) AccentCyan else Color.Transparent)
-                        .clickable { onAudioMode(mode) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-    }
-    // v7.2.3: trava contra toque duplo no Play/Pause (o motor recebe um comando por toque)
-    var lastPlayTap by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
-    val guardedPlay = {
-        val now = android.os.SystemClock.uptimeMillis()
-        if (StageUi.tapAllowed(lastPlayTap, now, busy = false)) { lastPlayTap = now; onPlayPause() }
-    }
-    val playButton: @Composable () -> Unit = {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(StageUi.MAIN_ACTION_MIN_DP.dp)   // v7.2.3: Play/Pause ≥ 56 dp, estado ativo com borda
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (canPlay) AccentCyan else AccentCyan.copy(alpha = 0.3f))
-                .border(if (isPlaying) 2.dp else 0.dp, if (isPlaying) Color.White else Color.Transparent, RoundedCornerShape(14.dp))
-                .clickable(onClick = guardedPlay)
-        ) {
-            Icon(
-                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) "Pausar VS" else "Tocar VS",
-                tint = Color.Black,
-                modifier = Modifier.size(30.dp)
-            )
-        }
-    }
-    val clock: @Composable () -> Unit = {
-        Text(
-            "${formatClock(posSec)} / ${formatClock(durSec)}",
-            color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium
-        )
-    }
-    if (vertical) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()) {
-            playButton()
-            clock()
-            modeSwitch()
-        }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            playButton()
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) { clock() }
-            modeSwitch()
         }
     }
 }
@@ -457,6 +259,8 @@ internal fun instrumentOf(track: Track): InstrumentLabel {
 @Composable
 internal fun StudioPracticeBar(
     stacked: Boolean,
+    /** v7.3: a velocidade vai numa chave deslizante própria na gaveta Tempo & Loop. */
+    showSpeed: Boolean = true,
     speed: StudioSpeed,
     onSpeed: (StudioSpeed) -> Unit,
     loopState: StudioLoopState,
@@ -520,8 +324,8 @@ internal fun StudioPracticeBar(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (stacked) {
-            speedRow()
+        if (stacked || !showSpeed) {
+            if (showSpeed) speedRow()
             loopToggle()
             if (loopState == StudioLoopState.ACTIVE) loopRange()
         } else {

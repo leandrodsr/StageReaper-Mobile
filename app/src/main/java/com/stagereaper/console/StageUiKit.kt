@@ -66,6 +66,14 @@ object StageUi {
     fun tapAllowed(lastTapMs: Long, nowMs: Long, busy: Boolean): Boolean =
         !busy && (lastTapMs <= 0L || nowMs - lastTapMs >= DOUBLE_TAP_LOCK_MS)
 
+    /** v7.3: toque nos botões principais (escala 0,96 em 100 ms), pílula das chaves segmentadas (150 ms). */
+    const val PRESS_MS = 100
+    const val PRESS_SCALE = 0.96f
+    const val SEGMENT_MS = 150
+
+    /** v7.3: duração exata pedida, ou 0 com "remover animações" do Android (escala 0). */
+    fun motionMs(baseMs: Int, systemScale: Float): Int = if (systemScale <= 0f) 0 else baseMs
+
     /** Duração efetiva da animação: 0 quando o sistema desligou/escalou as animações para 0. */
     fun animMs(baseMs: Int, systemScale: Float): Int = if (systemScale <= 0f) 0 else baseMs.coerceIn(ANIM_FAST_MS, 180)
 }
