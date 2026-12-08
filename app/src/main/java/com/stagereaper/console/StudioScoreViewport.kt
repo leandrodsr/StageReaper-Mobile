@@ -120,11 +120,10 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
             m.openCategory = null
         }
     }
-    val cifraLines = m.cifra
-    val showCifra = m.showCifra && cifraLines != null
+    val cifraLines = if (m.showCifra) m.cifra else null
     BoxWithConstraints(modifier.then(closeOnTouch)) {
         val h = maxHeight.value.toInt()
-        if (showCifra && cifraLines != null) {
+        if (cifraLines != null) {
             StudioCifraView(cifraLines, Modifier.fillMaxSize(), onDelete = { m.deleteCifra() },
                 sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying)
         } else {
