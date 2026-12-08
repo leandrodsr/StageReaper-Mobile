@@ -1171,4 +1171,52 @@ Sem mudança no núcleo C++, nos relógios, no `.beatmap` v5 nem nos motores de 
 
 CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
 
-**Status:** aguardando os prints do S25 com o APK dos *artifacts* para aprovar a Aba 1 e seguir para a **Aba 2 — Palco**.
+**Status (1ª entrega):** prints do S25 de 08/12 14:34 aprovaram o modo foco (linha de 40 dp, partitura ~74% em pé, escala inteira deitado), a barra lateral com as 7 abas e o ícone de Perfil. Pendências vistas nos prints: o botão "TAB • I…" cortado embaixo e o lápis ocupando o cabeçalho → 2ª entrega abaixo.
+
+#### Aba 1 — 2ª entrega: Central de Faixas & Mixer, faders por instrumento, OLED e trabalho pesado em segundo plano
+
+**Etapa 1 — Conferência no código (antes de mexer)**
+
+| Área | Como estava | Consequência para o plano |
+|---|---|---|
+| alphaTab | Só desenha: `PlayerMode.EnabledExternalMedia`; o som do Estúdio é o **synth nativo** (TinySoundFont por canal MIDI) | `changeTrackVolume/Mute/Solo` do alphaTab não mudariam o som. O mixer do SYNTH usa o caminho real: `StudioScoreMeta` (Mute/Solo + **volume novo por faixa**) → `StudioMixer.channelGains` → `setChannelGains` (o C++ já aceita 0–2 por canal; **sem mudança no C++**) |
+| `StemMix.h` | 6 stems, 0–150%, Mute/Solo atômicos, rampa de 10 ms, limiter −1 dBFS, caminho bit-exato com tudo a 100% | Os faders do modo VS mandam a mesma mistura de antes (`stemsSetMix`); nada novo no motor |
+| Transcrição | Já em processo (`TranscriptionJobs` + `TranscriptionService` dataSync), com wake lock preso ao serviço | Generalizado para fila única de trabalho pesado; wake lock passou para o trabalho, devolvido no `finally` |
+| Geração de stems | Presa ao `scope` da tela (`stemsJob`): trocar de aba cancelava | Foi para o gerenciador de processo (mesma fila e notificação da transcrição) |
+| `FLAG_KEEP_SCREEN_ON` | O Estúdio ligava a flag durante a transcrição e os stems, e a `MainActivity` também mexia na mesma flag | Uma regra só (`OledRules.keepScreenOn`): processando com o player parado → flag solta |
+| Exportação .gp/.mid | `scope.launch` da tela | Escopo do processo (`TranscriptionJobs.launchIo`); o projeto no disco já grava atômico (`.tmp` → nome final) |
+
+**Etapa 1 — Pesquisa (prints Songsterr, Moises e Spotify de 08/12)**
+- **Cabeçalho:** o Songsterr põe faixa, velocidade e loop num dock; o Moises, os instrumentos numa mesa de faders; o Spotify, o player numa pílula com estado. → O lápis sai do cabeçalho (vai para ⋮) e entra a **pílula Faixa & Áudio** (instrumento + faixa + LED/estado dos stems), que abre a Central. Ela também acaba com o "TAB • I…" cortado.
+- **Knob × fader:** faders horizontais limpos, como os do Moises (trilha ciano, pegador redondo), são precisos no dedo e não brigam com a rolagem vertical. Knobs pequenos exigem gesto circular e erram no toque.
+- **Trabalho preso à tela × gerenciador de processo:** só o de processo sobrevive a troca de aba, de app e a tela apagada. Ele usa o wake lock só durante o trabalho e roda **um trabalho pesado por vez**.
+
+**Etapa 2 — Mantido × descartado**
+- **Mantido sem mudança:** núcleo Oboe, os 4 relógios, `mRecLatencyTrimMs`, `.beatmap` v5, motores/pesos de transcrição, modo foco, barra lateral, ícone de Perfil, Count-in, Speed Trainer, Tom −6…+6, editor rápido TAB e chave A/B.
+- **Descartado (registrado):**
+  1. lápis solto no cabeçalho (virou "Editar partitura" no ⋮; editando, aparece "✓ Concluir");
+  2. knobs giratórios pequenos;
+  3. sliders todos abertos fora das gavetas;
+  4. canais falsos no SYNTH (a Central lista só as faixas reais da partitura);
+  5. APIs privadas do AOD da Samsung e wake lock depois do trabalho;
+  6. duas tarefas pesadas ao mesmo tempo (transcrição + stems);
+  7. `changeTrackVolume/Mute/Solo` do alphaTab, porque o player dele não toca no app (o synth é o nativo).
+
+**Etapa 3 — Feito**
+
+| Item | O que entrou | Onde |
+|---|---|---|
+| Pílula Faixa & Áudio | Instrumento + faixa exibida + LED (verde: stems ligados; ciano: prontos; âmbar: separando; cinza: sem stems) no lugar do lápis | `StudioAudioPill`, `StudioTopRow` |
+| Central de Faixas & Mixer | Faixas com LED e barrinhas de atividade; Part.+TAB / Partitura / TAB / Cifra; editor rápido TAB com LED; **Separar Instrumentos (HD / Rápido)** com progresso; mixer por instrumento | `StudioCentral.kt` |
+| Faders | Trilha ciano luminosa, pegador ●, %, **M** (LED vermelho), **S** (LED âmbar), trava magnética em 100% com vibração, toque duplo = 100%, envio a cada 40 ms no arrasto e salvamento ao soltar | `StageFader`, `MixerRow`, `FaderThrottle` |
+| Mesas | VS: stems 0–150% (limiter −1 dBFS no motor); SYNTH: só faixas reais 0–100% + Synth geral + SoundFont; MISTO: chave `[Pistas Stems | Pistas Synth]` | `StudioCentralRules.boards` |
+| Rodapé | 3 botões largos — **Tempo & Loop**, **Tom**, **Sincronia** — com ícone, LED e resumo na 2ª linha (sem corte) | `StudioCategoryButton` |
+| Segundo plano | Fila única (`HeavyQueue`) para transcrição **e** stems, ForegroundService dataSync com `startForeground`/notify em `try`, `setProgress` + Cancelar, wake lock só durante o trabalho (`finally`) | `StudioTranscriptionService.kt` |
+| Tela | Processando com o player parado → `FLAG_KEEP_SCREEN_ON` solta; **Modo OLED** (#000000, brilho 0,01, % grande, etapa, barra fina, muda de lugar a cada 45 s, toque duplo sai e devolve o brilho; automático opcional após 15 s sem toque; sai sozinho 30 s depois de concluir) | `StageOledMode.kt`, `MainActivity` |
+
+**Etapa 4 — Testes:**
+- `StudioCentralTest` (8): faders do synth só nas faixas reais e com Solo/Mute; volume por faixa salvo no meta (com compatibilidade de arquivo antigo); trava em 100% e teto de 150%; throttle de 40 ms; mesas por modo; fila única com o wake lock devolvido no sucesso, no erro e no cancelamento; textos da notificação; regras do OLED e da flag de tela.
+- `StageLayoutTest`: 3 categorias sem corte.
+- Testes nativos do `StemMix.h`: sem mudança, seguem no CI.
+
+**Status (2ª entrega):** aguardando os prints do S25 para aprovar a Aba 1 e seguir para a **Aba 2 — Palco**.
