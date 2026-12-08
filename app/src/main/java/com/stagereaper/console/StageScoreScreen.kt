@@ -492,6 +492,13 @@ fun StudioTab(
     val vsPcmPath = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
     // v7.3: a tela do Estúdio não segura mais FLAG_KEEP_SCREEN_ON durante transcrição/stems — quem decide é a
     // MainActivity (OledRules.keepScreenOn): com o player parado a tela apaga no tempo normal do S25.
+    // ---------------- v7.2.1: Mixer de stems ----------------
+    var stemsReady by remember(songId, vsPcmPath) { mutableStateOf<StudioStems.Ready?>(null) }
+    var stemsOn by remember(songId) { mutableStateOf(false) }
+    var stemsMix by remember(songId) { mutableStateOf(StudioStems.Mix.unity(0)) }
+    var stemsProgress by remember { mutableStateOf(0f) }
+    var stemsPhase by remember { mutableStateOf("") }
+    var stemsError by remember(songId) { mutableStateOf<String?>(null) }
     val bgJob by TranscriptionJobs.state.collectAsState()
     val stemsGenerating = bgJob?.let { it.kind == TranscriptionJobs.Kind.STEMS && it.running && it.songId == songId } == true
     var consumedResult by remember(songId) { mutableStateOf(0L) }
