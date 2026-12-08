@@ -102,6 +102,17 @@ jobs:
           grep -c " -> " $M | xargs echo "classes/membros no mapping:"
           grep -E "^com\.stagereaper\.console\.(NativeAudioBridge|StudioNativeBridge|StudioTranscribeNative) -> " $M
 
+      - name: Guarda do DEX (dexdump) — VerifyError do ART
+        # v7.3: o verificador do ART rejeitou StageScoreScreenKt.StudioTab no S25 (método gigante). Testes JVM não
+        # passam por ele; aqui o dexdump confere a estrutura de todos os .dex e mede registradores/instruções por método.
+        run: |
+          DEXDUMP=$(ls $ANDROID_HOME/build-tools/*/dexdump | tail -1)
+          REL=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          python3 tools/ci/dex_guard.py "$DEXDUMP" app/build/outputs/apk/debug/app-debug.apk ${DEX_GUARD_FLAGS} | tee -a $GITHUB_STEP_SUMMARY
+          python3 tools/ci/dex_guard.py "$DEXDUMP" "$REL" ${DEX_GUARD_FLAGS} | tee -a $GITHUB_STEP_SUMMARY
+        env:
+          DEX_GUARD_FLAGS: --report-only
+
       - name: Upload StageReaper APK
         uses: actions/upload-artifact@v4
         with:
