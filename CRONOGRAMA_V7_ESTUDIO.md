@@ -1102,7 +1102,7 @@ Bancada, Manual v7.2 e Release **V7.2**.
 
 **Regras da fase**
 1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
-   - [x] **1. Estúdio** (+ barra de navegação) — **revisada** (3 entregas no PR #17; branch `claude/v7.3-estudio`)
+   - [ ] **1. Estúdio** (+ barra de navegação) — 4 entregas no PR #17 (branch `claude/v7.3-estudio`). A 3ª entrega travou no S25 (VerifyError). A 4ª corrige a falha e **aguarda novos prints** para ser aprovada.
    - [ ] 2. Palco
    - [ ] 3. Gravar
    - [ ] 4. Mixer
@@ -1239,4 +1239,46 @@ CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
   - serviço para sozinho quando o trabalho termina;
   - Modo OLED devolve o brilho ao sair (o `onDispose` cobre toque duplo, Voltar e a saída automática 30 s depois de concluir) e a flag de tela segue a regra única.
 - **Testes:** `StudioCentralTest.reviewEdgeCasesNeverCrash` (mistura com tamanho errado, partitura sem faixas, título na linha do topo).
-- **Aba 1 (Estúdio) — REVISADA.** Próxima: **Aba 2 — Palco**.
+- ~~**Aba 1 (Estúdio) — REVISADA.**~~ O APK desta entrega (run 48148008548) travou ao abrir o Estúdio no S25. A correção está na 4ª entrega, abaixo.
+
+#### Aba 1 — 4ª entrega: correção do VerifyError, guarda do DEX no CI e auditoria funcional
+- **Falha:** `java.lang.VerifyError: Verifier rejected class StageScoreScreenKt: void …StudioTab(...)`.
+  - O `StudioTab` tinha cerca de 1.200 linhas num único método.
+  - O `dexdump` mediu **272 registradores e 18.975 instruções** nele. Era o único método do app acima de 255 registradores. Os maiores que funcionam no S25 têm 241 e 244.
+  - Os testes JVM não passam pelo verificador do ART, por isso o problema só apareceu no aparelho.
+- **Correção (fatiamento):**
+  - O `StudioTab` virou um despachante de cerca de 40 linhas.
+  - O estado foi para `StudioSession`, que sobrevive à troca de música, e `StudioSongModel`, que é por música. As ações viraram funções comuns.
+  - A tela foi dividida em composables pequenos, em arquivos próprios:
+    - `StudioTabModel.kt`, `StudioTabEffects.kt`, `StudioScoreViewport.kt`;
+    - `StudioTransportAndDrawers.kt`, `StudioTrackCentralSheet.kt`, `StudioTabDialogs.kt`.
+  - As expressões `if/when` que estavam dentro de `Modifier` e parâmetros viraram `val` locais.
+  - Com o strong skipping, a posição do VS (cerca de 60 Hz) recompõe só o relógio, a cifra e os efeitos. Antes recompunha o Estúdio inteiro.
+  - Também foram fatiados o `StudioSoundFontPacks` (123 registradores) e removido o `StudioMixerSheet` (código morto, 169).
+- **Resultado (run 48168949558, APK debug):**
+  - O maior método do Estúdio agora é o `StudioSyncPanel`, com **118 registradores**, seguido do `SoundFontPackRow`, também com 118. O `StudioTab` ficou abaixo de 54.
+  - O release R8 tem no máximo 31 registradores.
+- **Guarda do DEX (obrigatória no CI):** `tools/ci/dex_guard.py`, executado depois de `assembleDebug`/`assembleRelease`.
+  - O `dexdump` confere a estrutura de todos os `classes*.dex` e mede `registers_size`/`insns_size` de cada método `com.stagereaper.console.*`.
+  - **Limites:**
+    - 120 registradores / 3.500 instruções para todo método novo ou não listado;
+    - teto absoluto de **250 registradores** para qualquer método.
+  - A dívida antiga de outras abas está congelada em `tools/ci/dex_baseline.txt`, com 32 métodos medidos. É uma catraca: nenhum pode crescer, e cada aba zera os seus na própria fase.
+  - O step roda com `pipefail`: qualquer violação ou falha do `dexdump` derruba o build.
+- **Auditoria funcional — corrigido:**
+  1. VerifyError do `StudioTab` (fatiamento + guarda no CI).
+  2. O editor rápido da TAB ficava aberto ou com referência velha depois de importar, remover a partitura, trocar de pista, entrar na edição ou desligar o modo. Agora ele é limpo em todos esses casos. O host também escrevia estado no meio da composição; agora usa `LaunchedEffect`.
+  3. Desfazer/Refazer perdia um passo da pilha quando a partitura ainda não estava pronta e podia correr junto com uma edição. Agora há trava por `editBusy`, o passo é devolvido à pilha, e uma falha avisa o usuário.
+  4. Remover a partitura deixava a seleção de batida antiga. Agora ela é limpa.
+  5. A barra de progresso do Banco de SoundFonts podia virar NaN/∞ com servidor sem `Content-Length`. Agora é limitada a 0…1.
+  6. O teste `isFile` do VS rodava a cada quadro, duas vezes. Agora é lembrado pelo caminho do arquivo.
+- **Auditoria funcional — conferido sem mudança:**
+  - faders: stems 0–150 % e pistas 0–100 % com ímã em 100 % e toque duplo que volta a 100 %; synth mestre 0–150 %; M/S; mistura salva com outro número de stems (`safeMix`); Central isolada do Palco;
+  - Banco de SoundFonts: download com retomada e SHA-256, falha offline com mensagem, importação local e restauração SONiVOX;
+  - estudo: Play/Pause, Count-in, Speed Trainer, Loop A–B, Tom ±6, Undo/Redo, modos do visor e deslocamentos de sincronia;
+  - segundo plano: fila única, ForegroundService dataSync e wake lock devolvido no `finally`.
+- **Testes:**
+  - `StudioCentralTest`: a chave A/B roteia só stem ou só synth em todos os modos; o progresso nunca é NaN.
+  - `StageLayoutTest.studioTabStaysAThinDispatcher`: o corpo do `StudioTab` tem no máximo 70 linhas e nenhuma lambda `@Composable` inline.
+  - Os testes nativos continuam iguais, já que o núcleo C++ não mudou, e passaram no CI.
+- **Sem Release.** O APK de teste é o artifact `StageReaper-S25-APK` do run 48168949558. Próximo passo: prints do S25 para aprovar a Aba 1.
