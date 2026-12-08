@@ -320,7 +320,8 @@ internal fun StudioChipFlow(content: @Composable () -> Unit) {
 internal fun StudioTopRow(
     songTitle: String,
     subtitle: String,
-    ab: (@Composable () -> Unit)?,
+    showAb: Boolean,
+    ab: @Composable () -> Unit,
     editing: Boolean,
     canEdit: Boolean,
     onToggleEdit: () -> Unit,
@@ -337,7 +338,7 @@ internal fun StudioTopRow(
             if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
-        ab?.invoke()
+        if (showAb) ab()
         if (canEdit) {
             Icon(
                 Icons.Default.Edit, contentDescription = if (editing) "Sair da edição" else "Editar partitura",

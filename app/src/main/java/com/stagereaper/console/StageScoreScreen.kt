@@ -693,7 +693,7 @@ fun StudioTab(
         if (cifraLines != null) {
             // Só cifra: cabeçalho + cifra + transporte simples do VS
             Column(Modifier.fillMaxSize()) {
-                StudioTopRow(songTitle = activeSong.title, subtitle = "Cifra", ab = null, editing = false, canEdit = false,
+                StudioTopRow(songTitle = activeSong.title, subtitle = "Cifra", showAb = false, ab = {}, editing = false, canEdit = false,
                     onToggleEdit = {}, onOpenMenu = { showMenu = true })
                 StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = {
                     scope.launch {
@@ -1218,7 +1218,8 @@ fun StudioTab(
         StudioTopRow(
             songTitle = activeSong.title,
             subtitle = if (studioLayout.sidePanel) "" else listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
-            ab = if (abAvailable && !editing && !studioLayout.sidePanel) ({ abSwitch(Modifier.width(150.dp)) }) else null,
+            showAb = abAvailable && !editing && !studioLayout.sidePanel,
+            ab = { abSwitch(Modifier.width(150.dp)) },
             editing = editing,
             canEdit = !showCifra,
             onToggleEdit = toggleEdit,
