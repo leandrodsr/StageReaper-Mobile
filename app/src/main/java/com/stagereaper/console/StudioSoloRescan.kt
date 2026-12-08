@@ -1,6 +1,5 @@
 package com.stagereaper.console
 
-import kotlin.math.floor
 
 /**
  * v7.1 (Frente 6b) — re-scan cirúrgico de solo. O MuScriptor roda de novo SÓ nos compassos que o usuário marcou como
@@ -53,14 +52,11 @@ object SoloRescan {
     }
 
     /** Origem da partitura (semínimas): início do compasso da primeira nota — igual ao [TxScoreBuilder.build]. */
-    fun firstBarQuarter(grid: TxGrid, parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>): Double {
-        var minQ = Double.MAX_VALUE
-        for ((_, notes) in parts) for (n in notes) minQ = minOf(minQ, grid.quarterAt(n.start))
-        if (minQ == Double.MAX_VALUE) minQ = 0.0
-        val barQ = grid.barQuarters
-        val firstBar = floor(minQ / barQ + 1e-6).toInt().coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, 0)
-        return firstBar * barQ
-    }
+    fun firstBarQuarter(
+        grid: TxGrid,
+        parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
+        chordBeats: List<String?>? = null
+    ): Double = TxScoreBuilder.originQuarter(grid, parts, chordBeats)
 
     /** Janela (s) dos compassos [bars] (1 = primeiro compasso da partitura), com [marginBars] de contexto de cada lado. */
     fun window(grid: TxGrid, q0: Double, bars: IntRange, marginBars: Int = 0): Pair<Double, Double> {

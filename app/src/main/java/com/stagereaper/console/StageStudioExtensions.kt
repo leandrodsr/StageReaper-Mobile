@@ -1505,117 +1505,65 @@ object StageStudioExtensions {
         }?.sortedByDescending { it.lastModified() } ?: emptyList()
     }
 
+    /** v7.1.9: o que a gravação deixou — partes (M2) e cabeçalhos a reparar na próxima abertura (M7). */
+    class RecordResult(val files: List<File>, val headerRepairPending: List<File>)
+
+    /** Pasta das gravações da cabine (a mesma de [listRecordings]). */
+    fun recordingsDir(context: Context): File = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings")
+
+    /** v7.1.9 (A2): repara cabeçalhos de WAV que ficaram abertos numa queda do app. Seguro chamar em qualquer abertura. */
+    fun repairOrphanRecordings(context: Context): Int = runCatching { WavFiles.repairAll(recordingsDir(context)) }.getOrDefault(0)
+
     suspend fun recordAudioLoop(
         context: Context,
         stereo: Boolean,
         sampleRate: Int,
         onElapsedSec: (Int) -> Unit,
         onStorageLowWarning: (() -> Unit)? = null
-    ) = withContext(Dispatchers.IO) {
-        val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
+    ): RecordResult = withContext(Dispatchers.IO) {
+        val dir = recordingsDir(context).apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val outFile = File(dir, "StageRec_$stamp.wav")
         val channels = if (stereo) 2 else 1
         val safeRate = sampleRate.coerceIn(8000, 96000)
 
-        var totalDataBytes = 0L
         val drainBuf = ShortArray(4096)
+        val byteBuf = ByteBuffer.allocate(drainBuf.size * 2).order(ByteOrder.LITTLE_ENDIAN) // M4: um buffer só
         val startMs = System.currentTimeMillis()
         var lastReportedSec = -1
         var warnedLowSpace = false
 
+        // M2: ao chegar perto de 2 GB abre StageRec_<data>_parte2.wav sem cortar a gravação
+        val writer = WavSplitWriter(dir, "StageRec_$stamp", safeRate, channels)
         try {
-            FileOutputStream(outFile).use { fos ->
-                writeWavHeader(fos, safeRate, channels, 0L)
+            while (isActive) {
+                val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
+                if (pulled > 0) {
+                    byteBuf.clear()
+                    for (i in 0 until pulled) byteBuf.putShort(drainBuf[i])
+                    writer.write(byteBuf.array(), 0, pulled * 2)
+                } else {
+                    if (!NativeAudioBridge.isRecording()) break
+                    delay(15L)
+                }
 
-                while (isActive) {
-                    val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
-                    if (pulled > 0) {
-                        val byteBuf = ByteBuffer.allocate(pulled * 2).order(ByteOrder.LITTLE_ENDIAN)
-                        for (i in 0 until pulled) {
-                            byteBuf.putShort(drainBuf[i])
-                        }
-                        fos.write(byteBuf.array())
-                        totalDataBytes += pulled * 2L
-                    } else {
-                        if (!NativeAudioBridge.isRecording()) break
-                        delay(15L)
-                    }
-
-                    val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
-                    if (elapsedSec != lastReportedSec) {
-                        lastReportedSec = elapsedSec
-                        if (!warnedLowSpace && elapsedSec % 15 == 0 && !hasEnoughStorage(context, 30L * 1024L * 1024L)) {
-                            warnedLowSpace = true
-                            withContext(Dispatchers.Main) {
-                                onStorageLowWarning?.invoke()
-                            }
-                        }
+                val elapsedSec = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
+                if (elapsedSec != lastReportedSec) {
+                    lastReportedSec = elapsedSec
+                    if (!warnedLowSpace && elapsedSec % 15 == 0 && !hasEnoughStorage(context, 30L * 1024L * 1024L)) {
+                        warnedLowSpace = true
                         withContext(Dispatchers.Main) {
-                            onElapsedSec(elapsedSec)
+                            onStorageLowWarning?.invoke()
                         }
+                    }
+                    withContext(Dispatchers.Main) {
+                        onElapsedSec(elapsedSec)
                     }
                 }
-                fos.flush()
             }
         } finally {
-            withContext(NonCancellable) {
-                finalizeWavHeaderSafe(outFile, safeRate, channels, totalDataBytes)
-            }
+            withContext(NonCancellable) { writer.close() }
         }
-    }
-
-    private fun finalizeWavHeaderSafe(outFile: File, sampleRate: Int, channels: Int, totalDataBytes: Long) {
-        if (!outFile.exists()) return
-        if (totalDataBytes <= 0L) {
-            runCatching { outFile.delete() }
-            return
-        }
-        try {
-            RandomAccessFile(outFile, "rw").use { raf ->
-                val byteRate = sampleRate.toLong() * channels * 2L
-                val blockAlign = (channels * 2).toShort()
-                val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                    put("RIFF".toByteArray(Charsets.US_ASCII))
-                    putInt((36L + totalDataBytes).toInt())
-                    put("WAVE".toByteArray(Charsets.US_ASCII))
-                    put("fmt ".toByteArray(Charsets.US_ASCII))
-                    putInt(16)
-                    putShort(1)
-                    putShort(channels.toShort())
-                    putInt(sampleRate)
-                    putInt(byteRate.toInt())
-                    putShort(blockAlign)
-                    putShort(16)
-                    put("data".toByteArray(Charsets.US_ASCII))
-                    putInt(totalDataBytes.toInt())
-                }
-                raf.seek(0L)
-                raf.write(header.array())
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun writeWavHeader(fos: FileOutputStream, sampleRate: Int, channels: Int, dataLen: Long) {
-        val byteRate = sampleRate.toLong() * channels * 2L
-        val blockAlign = (channels * 2).toShort()
-        val buf = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt((36L + dataLen).toInt())
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16)
-            putShort(1)
-            putShort(channels.toShort())
-            putInt(sampleRate)
-            putInt(byteRate.toInt())
-            putShort(blockAlign)
-            putShort(16)
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(dataLen.toInt())
-        }
-        fos.write(buf.array())
+        RecordResult(writer.files.toList(), writer.headerRepairPending.toList())
     }
 
     // v7.0 (auditoria 7.5): o Backup .ZIP antigo daqui (sem os projetos do Estúdio) não tinha chamadas e foi removido.

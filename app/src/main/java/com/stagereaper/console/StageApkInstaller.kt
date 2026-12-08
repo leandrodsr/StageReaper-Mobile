@@ -65,6 +65,43 @@ object ApkCheck {
 }
 
 /**
+ * v7.1.9 (A5) — para o motor antes do instalador e, se a instalação não acontecer (cancelada, erro), devolve
+ * EXATAMENTE o estado de antes: saída e entrada como estavam (na v7.1 só a saída voltava e o IN ficava apagado).
+ * VS e Click não voltam a tocar sozinhos. Kotlin puro sobre [Control] (testado em `AudioQuiescerTest`).
+ */
+class AudioQuiescer(private val control: Control) {
+    interface Control {
+        val loaded: Boolean
+        fun outputActive(): Boolean
+        fun inputActive(): Boolean
+        fun stopPlayback()
+        fun stopEngine()
+        fun startEngine(enableInput: Boolean, enableOutput: Boolean): Boolean
+    }
+
+    class Snapshot(val output: Boolean, val input: Boolean)
+
+    @Volatile var saved: Snapshot? = null
+        private set
+
+    fun quiesce() {
+        if (!control.loaded) return
+        if (saved == null) saved = Snapshot(runCatching { control.outputActive() }.getOrDefault(true),
+            runCatching { control.inputActive() }.getOrDefault(false))
+        runCatching { control.stopPlayback() }
+        runCatching { control.stopEngine() }
+    }
+
+    /** Devolve o estado salvo (uma vez). false = nada a devolver ou o motor não reabriu. */
+    fun resume(): Boolean {
+        val s = saved ?: return false
+        saved = null
+        if (!control.loaded || (!s.output && !s.input)) return false
+        return runCatching { control.startEngine(enableInput = s.input, enableOutput = s.output) }.getOrDefault(false)
+    }
+}
+
+/**
  * v7.1 (Frente 2) — instalação por `PackageInstaller.Session` (o `ACTION_INSTALL_PACKAGE` é obsoleto desde a API 29).
  * Antes do commit: confere o APK ([ApkCheck]), recusa durante gravação/transcrição e fecha o motor Oboe com segurança.
  */
@@ -118,21 +155,27 @@ object StageApkInstaller {
         else -> null
     }
 
+    private val quiescer = AudioQuiescer(object : AudioQuiescer.Control {
+        override val loaded: Boolean get() = NativeAudioBridge.isLoaded
+        override fun outputActive() = NativeAudioBridge.isOutputStreamActive()
+        override fun inputActive() = NativeAudioBridge.isInputStreamActive()
+        override fun stopPlayback() {
+            NativeAudioBridge.setMetronomePlaying(false)
+            NativeAudioBridge.setVsPlaying(false)
+        }
+        override fun stopEngine() = NativeAudioBridge.stopEngine()
+        override fun startEngine(enableInput: Boolean, enableOutput: Boolean) = NativeAudioBridge.startEngine(enableInput, enableOutput)
+    })
+
     /** Para VS/Click e fecha os streams Oboe antes de o sistema substituir o app (sem estalo, sem stream preso). */
     private fun quiesceAudio(context: Context) {
-        runCatching {
-            if (NativeAudioBridge.isLoaded) {
-                NativeAudioBridge.setMetronomePlaying(false)
-                NativeAudioBridge.setVsPlaying(false)
-                NativeAudioBridge.stopEngine()
-            }
-        }
+        quiescer.quiesce()
         runCatching { StageAudioService.shutdownService(context) }
     }
 
-    /** Reabre o motor se a instalação não aconteceu (mesma chamada da abertura do app). */
+    /** A5: a instalação não aconteceu — devolve saída E entrada como estavam antes de tocar em Atualizar. */
     internal fun resumeAudio() {
-        runCatching { if (NativeAudioBridge.isLoaded) NativeAudioBridge.startEngine(enableInput = false, enableOutput = true) }
+        quiescer.resume()
     }
 
     /**

@@ -869,6 +869,45 @@ object StudioTranscriber {
                 "(caixa nos tempos 1 e 3 da grade do .beatmap).")
         }
 
+        // v7.1.9 (A6): a cifra virou uma passada reutilizável. Antes do re-scan de solo ela roda calada (log=false) só para
+        // a origem do re-scan bater com a do TxScoreBuilder (acorde antes da 1ª nota); a passada final (log=true) é a de sempre.
+        fun chordPass(log: Boolean): Pair<List<String?>?, CifraSync?> {
+            // v7.1: Cifra pelo motor escolhido — "Notas transcritas" (piano-roll das notas já transcritas, 0 modelo extra)
+            // ou "Basic Pitch" (piano-roll dos stems). O decodificador de acordes (C++) é o mesmo nos dois.
+            val chordInput: Pair<FloatArray, Int>? = when {
+                plan.chordsByNotes -> {
+                    val harmonic = parts.filter { it.first in NoteChords.HARMONIC_PARTS }.flatMap { it.second }
+                    if (harmonic.isEmpty()) { if (log) report.add("Cifra: sem notas de guitarra/baixo/teclado transcritas — cifra não gerada."); null }
+                    else NoteChords.pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
+                        .also { if (log) ledger.ran(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "${harmonic.size} notas") }
+                        .let { it to NoteChords.frames(it) }
+                }
+                plan.chordsByBasicPitch -> chordPaths.mapNotNull { bpOut[it] }.takeIf { it.isNotEmpty() }
+                    ?.let { outs -> outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) } }?.let { it.note to it.frames }
+                else -> null
+            }
+            if (chordInput == null || chordInput.second <= 0 || grid.frames.size < 2) return null to null
+            val shiftForChords = if (plan.chordsByNotes) 0.0 else chordShift
+            val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + shiftForChords }
+            val pairs = StudioTranscribeNative.chords(chordInput.first, chordInput.second, beatSec)
+            if (pairs.isEmpty()) { if (log) report.add("Cifra: decodificador de acordes indisponível."); return null to null }
+            val nb = grid.frames.size
+            val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
+            val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
+            val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
+            // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
+            val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
+            val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
+            val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
+            val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
+            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
+                "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
+            val barQ = grid.barQuarters
+            val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
+            val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
+            return cb to CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
+        }
+
         // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
         val soloVariant = muUsed
         val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
@@ -881,7 +920,8 @@ object StudioTranscriber {
             runCatching {
                 check(gFile.isFile && oFile.isFile) { "stems Guitarra/Outros ausentes" }
                 val t0 = SystemClock.elapsedRealtime()
-                val q0 = SoloRescan.firstBarQuarter(grid, parts)
+                // A6: mesma origem do TxScoreBuilder, inclusive quando a cifra começa antes da 1ª nota
+                val q0 = SoloRescan.firstBarQuarter(grid, parts, chordPass(false).first)
                 val soloSec = req.soloBars.map { SoloRescan.window(grid, q0, it) }
                 val g = readF32(gFile.absolutePath)
                 val o = readF32(oFile.absolutePath)
@@ -920,46 +960,7 @@ object StudioTranscriber {
             }
         }
 
-        var chordBeats: List<String?>? = null
-        var cifraSync: CifraSync? = null
-        // v7.1: Cifra pelo motor escolhido — "Notas transcritas" (piano-roll das notas já transcritas, 0 modelo extra)
-        // ou "Basic Pitch" (piano-roll dos stems). O decodificador de acordes (C++) é o mesmo nos dois.
-        val chordInput: Pair<FloatArray, Int>? = when {
-            plan.chordsByNotes -> {
-                val harmonic = parts.filter { it.first in NoteChords.HARMONIC_PARTS }.flatMap { it.second }
-                if (harmonic.isEmpty()) { report.add("Cifra: sem notas de guitarra/baixo/teclado transcritas — cifra não gerada."); null }
-                else NoteChords.pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
-                    .also { ledger.ran(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "${harmonic.size} notas") }
-                    .let { it to NoteChords.frames(it) }
-            }
-            plan.chordsByBasicPitch -> chordPaths.mapNotNull { bpOut[it] }.takeIf { it.isNotEmpty() }
-                ?.let { outs -> outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) } }?.let { it.note to it.frames }
-            else -> null
-        }
-        if (chordInput != null && chordInput.second > 0 && grid.frames.size >= 2) {
-            run {
-                val shiftForChords = if (plan.chordsByNotes) 0.0 else chordShift
-                val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + shiftForChords }
-                val pairs = StudioTranscribeNative.chords(chordInput.first, chordInput.second, beatSec)
-                if (pairs.isEmpty()) { report.add("Cifra: decodificador de acordes indisponível."); return@run }
-                val nb = grid.frames.size
-                val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
-                val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
-                val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
-                // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
-                val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
-                val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
-                val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
-                chordBeats = cb
-                val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
-                report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
-                    "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
-                val barQ = grid.barQuarters
-                val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
-                val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
-                cifraSync = CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
-            }
-        }
+        val (chordBeats, cifraSync) = chordPass(true)
         check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
 
         val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
@@ -1236,14 +1237,16 @@ object TxScoreBuilder {
 
     class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
 
-    fun build(
-        title: String,
-        artist: String,
+    /**
+     * Origem (em semínimas) = início do compasso que contém a primeira nota OU o primeiro acorde (anacruse vira
+     * deslocamento negativo). v7.1.9 (A6): função única, usada também pelo re-scan de solo — as duas origens não
+     * podem divergir.
+     */
+    fun originQuarter(
         grid: TxGrid,
         parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
         chordBeats: List<String?>?
-    ): Built {
-        // Origem = início do compasso que contém a primeira nota (anacruse vira deslocamento negativo)
+    ): Double {
         var minQ = Double.MAX_VALUE
         for ((_, notes) in parts) for (n in notes) minQ = minOf(minQ, grid.quarterAt(n.start))
         if (chordBeats != null) chordBeats.indexOfFirst { it != null }.takeIf { it >= 0 }?.let { minQ = minOf(minQ, grid.quarterPos[it]) }
@@ -1251,7 +1254,19 @@ object TxScoreBuilder {
         val barQ = grid.barQuarters
         val limit = StudioScoreMeta.BAR_OFFSET_LIMIT
         val firstBar = floor(minQ / barQ + 1e-6).toInt().coerceIn(-limit, 0)
-        val q0 = firstBar * barQ
+        return firstBar * barQ
+    }
+
+    fun build(
+        title: String,
+        artist: String,
+        grid: TxGrid,
+        parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
+        chordBeats: List<String?>?
+    ): Built {
+        val barQ = grid.barQuarters
+        val q0 = originQuarter(grid, parts, chordBeats)
+        val firstBar = Math.round(q0 / barQ).toInt()
         fun tick(sec: Double): Long = ((grid.quarterAt(sec) - q0) * TPQ).let { if (it < 0) -1L else it.toLong() }
 
         val notes = ArrayList<StudioMidiImport.MidiNote>()

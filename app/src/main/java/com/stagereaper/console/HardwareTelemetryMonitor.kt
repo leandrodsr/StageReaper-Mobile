@@ -106,6 +106,12 @@ object HardwareTelemetryMonitor {
         if (!on) _sample.value = null
     }
 
+    /** v7.1.9 (M1): modo seguro depois de uma queda — desliga só nesta sessão, sem mudar a preferência salva. */
+    fun suspendForSession() {
+        _enabled.value = false
+        _sample.value = null
+    }
+
     // ---------- parsers puros (testados na JVM) ----------
 
     /** `/proc/self/statm`: "size resident shared …" em páginas → RSS em bytes. */

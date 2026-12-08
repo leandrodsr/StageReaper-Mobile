@@ -518,7 +518,11 @@ private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOp
                         modifier = Modifier.padding(8.dp))
                 }
             }
-            parsed.filter { it.first == null }.forEach { Text("• ${it.second}", color = TextSecondary, fontSize = 12.sp) }
+            // v7.1.9 (M5): itens do bloco "Motores executados" já vêm com "  · " — sem o "•" por cima (marcador duplo)
+            parsed.filter { it.first == null }.forEach { (_, line) ->
+                val sub = line.trimStart().startsWith("·")
+                Text(if (sub) "    ${line.trimStart()}" else "• $line", color = TextSecondary, fontSize = 12.sp)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onBack) { Text("Voltar", color = TextSecondary) }
                 if (state.finished) {
