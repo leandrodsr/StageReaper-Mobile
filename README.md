@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v7.0 — marco final**).
+  .1, .2, .3… (atual: **v7.1**; último marco: v7.0).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -100,9 +100,9 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Auditoria 7.5:** vazamentos de codec/arquivo no vídeo corrigidos, `.sf2` do usuário no Backup .ZIP, backup duplicado
   removido, `-Wall -Wextra -Werror` no C++ e `allWarningsAsErrors` no Kotlin, R8 no release (33,8 MB × 93,4 MB do debug).
 - **Manual Oficial v7.0** com o capítulo da Aba Estúdio, também no leitor offline do Perfil.
-- Próximos passos: ver **v7.1 — em planejamento** abaixo.
+- Próximos passos: ver **v7.1** abaixo e a FASE v7.2 no cronograma.
 
-## v7.1 — em validação (Frentes 1–4 e 6 no CI; Frente 5 aguardando prints)
+## v7.1 — publicada (08/12/2026; Frente 5 continua na 7.2.3 com os prints)
 Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "Execução da v7.1").
 
 1. **Só roda o motor escolhido.** `TxPlan` monta o plano do "Motor por pista" e o transcritor só o executa (motor fora do

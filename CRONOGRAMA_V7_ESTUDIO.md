@@ -877,9 +877,10 @@ detector de batida e gravação (somado ao VS/Click do barramento). Hoje não ex
 - [ ] **7.1.5** Frente 5 — base pronta (`StageWindow`, `LocalStageWindow`, barra lateral); ajuste tela a tela aguardando prints.
 - [x] **7.1.6** Frente 6a — Recalibrar BPM / Tempo 1 com stems (aplica só após confirmação).
 - [x] **7.1.7** Frente 6b — Re-scan cirúrgico de solo (código + testes; **medição no S25 pendente**, ver abaixo).
-- [ ] **7.1.8** Fechamento — validação no aparelho, Manual v7.1 (atualizado), Release **V7.1** (sem `marco_final`).
-- [ ] **7.1.9** Blindagem antes de mesclar o PR #14 — A1–A7 + M5 (aprovados) e M1, M2, M7 (incluídos a pedido do
-  usuário). Código e testes no CI prontos; **validação de A1 e A7 no Galaxy S25 pendente** (cabo USB puxado gravando).
+- [x] **7.1.8** Fechamento — Manual v7.1, `versionName=7.1` (`versionCode` 701), PRs #15 → #14 → `main` e Release **V7.1** (sem `marco_final`) em 08/12/2026, com OK do usuário.
+- [x] **7.1.9** Blindagem antes de mesclar o PR #14 — A1–A7 + M5 (aprovados) e M1, M2, M7 (incluídos a pedido do
+  usuário). Código e testes no CI verdes (PR #15). **Pendente pós-release:** teste físico de A1 e A7 no Galaxy S25 com a
+  interface USB (cabo puxado gravando), quando o usuário estiver com ela.
 
 ### Execução da v7.1 (07/12/2026)
 
@@ -979,8 +980,9 @@ os itens abaixo são guardas em volta do que já funcionava.
 **Vídeo na queda do USB:** só o aviso vermelho (a câmera continua gravando com o microfone que sobrar); documentado no
 Manual.
 
-**Critério de aceite:** CI verde (testes nativos + JVM + APK assinado com o certificado fixo) **e** A1/A7 validados no
-Galaxy S25 pelo usuário (cabo USB puxado gravando). Depois: mesclar o PR #14 e publicar a Release **V7.1**.
+**Critério de aceite:** CI verde (testes nativos + JVM + APK assinado com o certificado fixo) — cumprido. Por decisão do
+usuário (08/12/2026), a V7.1 foi publicada antes do teste físico; A1/A7 com a interface USB no Galaxy S25 ficam
+anotados para conferência assim que ele estiver com ela (roteiro entregue no chat).
 
 ---
 
@@ -1007,8 +1009,12 @@ Galaxy S25 pelo usuário (cabo USB puxado gravando). Depois: mesclar o PR #14 e 
 - Tocar na nota da TAB abre o seletor corda/casa.
 - Chave A/B: stem real × synth.
 
-### 7.2.3 — Layout universal tela a tela
-Depois do fechamento da v7.1, com os prints do usuário (continua a Frente 5).
+### 7.2.3 — Layout universal + botões e animações tela a tela
+Depois do fechamento da v7.1, com os prints do usuário em pé e deitado (continua a Frente 5). Já anotados pelos prints
+da aba **Gravar**:
+- **REC sempre visível**, mesmo com o painel `Áudio Mixado` aberto.
+- Nome completo do `StageRec_AAAAMMDD_HHMMSS.wav` sem cortar a hora.
+- Mais espaço entre a lixeira e os botões de editar/compartilhar.
 
 ### 7.2.4 — Fechamento
 Bancada, Manual v7.2 e Release **V7.2**.

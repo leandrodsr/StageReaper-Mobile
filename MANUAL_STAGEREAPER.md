@@ -434,7 +434,7 @@ Em Perfil → **Backup Completo**:
 > Faça um backup .ZIP antes de cada turnê e guarde fora do celular.
 
 ### Atualizações
-O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.0**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
+O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.1**). **Verificar** consulta todas as Releases do GitHub (`leandrodsr/StageReaper-Mobile`):
 - As tags são lidas sem diferenciar maiúsculas/minúsculas e comparadas pelos números: `V6.0`, `v6.0.0` e `V6.0.Final` valem **6.0**; `V5.0.video.on` vale **5.0**.
 - **Release mais nova com APK:** o app baixa o `app-debug.apk` com barra de progresso, confere o arquivo (SHA-256 publicado no Release, mesmo app, versão mais nova e **mesma assinatura** do app instalado), para o VS/Click e fecha o motor de áudio, e instala pelo instalador do Android (na primeira vez, permita "instalar apps desconhecidos" para o StageReaper). Durante uma gravação ou transcrição a atualização espera.
 - **Se o app fechar sozinho (v7.1.9):** o erro fica gravado no próprio aparelho (sem internet). Na abertura seguinte o app abre em modo seguro (sem abertura animada e sem o monitor de hardware nesta sessão) e mostra o aviso **"O app fechou inesperadamente"**, com **Compartilhar registro** para enviar o log a quem for ajudar.
