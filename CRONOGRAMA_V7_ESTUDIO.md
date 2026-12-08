@@ -1002,6 +1002,26 @@ anotados para conferência assim que ele estiver com ela (roteiro entregue no ch
 - **Geração sob demanda** dos stems em 48 kHz (só quando o usuário abre o mixer de stems daquela música).
 - **Limpar cache de stems** no Perfil (mostra o espaço ocupado).
 
+#### Execução da 7.2.1 (08/12/2026, branch `claude/v7.2-estudio`)
+- **Geração sob demanda** (`StudioStems.generate`): HTDemucs do pacote instalado (Rápido 4 stems ou HD 6 stems) com
+  saída **estéreo em fluxo** (`DemucsJob::setStereoSink` — trecho definitivo direto para o arquivo, sem a música
+  inteira em estéreo na RAM; a saída mono da transcrição não muda) → 44,1 → 48 kHz com os quadros exatos do VS
+  (`buildPlaybackStems`, uma fonte por vez) → **"Outros" = VS − soma dos demais**, em blocos. A mesma separação
+  preenche o cache da transcrição (a próxima transcrição com "reaproveitar stems" não separa de novo).
+- **Motor** (`StemMix.h`, `StemBus` dentro do `StudioRuntime`): stems s16le estéreo 48 kHz mapeados com `mmap`
+  (`MAP_POPULATE` + `MADV_WILLNEED`), publicados por ponteiro atômico e liberados 3 s depois, fora do áudio.
+  Mesmo playhead e mesma interpolação do VS; na velocidade de estudo os stems entram no mesmo Signalsmith Stretch.
+  Volume 0–150%, Mute e Solo atômicos com rampa de 10 ms; limiter de pico −1,0 dBFS sem latência só na mistura.
+- **Bit-exato:** com tudo a 100% (sem Mute/Solo) o callback toca o próprio VS — mesmo caminho da v7.1, sem limiter.
+  Fora do Estúdio (`resetToStage`) a chave desliga e os mapas são liberados: o Palco nunca toca stems.
+- **Tela:** Estúdio → menu → **Mixer de stems** (gerar, chave Stems × VS original, faixas com Volume/M/S, "Zerar
+  (100%)", apagar os stems da música); mistura salva por música. Perfil → **Limpar cache de stems** (mostra os MB).
+- **Testes no CI:** `stemmix_test` (soma = VS em todas as amostras, caminho bit-exato, rampa de 10 ms, Solo, teto de
+  150%, limiter ≤ −1 dBFS, troca de conjunto sem liberar cedo), `stembuild_test` (saída estéreo do Demucs em fluxo
+  reconstrói a fonte e não muda a mono; 44,1 → 48 kHz com soma = VS e stems alinhados), `StudioStemsTest` (cache
+  inválido se o VS mudar ou um stem estiver cortado; mistura salva; ímã em 100%).
+- **Pendente no aparelho:** tempo de geração no S25 (HD × Rápido) e audição Mute/Solo com o VS tocando.
+
 ### 7.2.2 — Recursos de estudo
 - Count-in de 1 compasso.
 - Speed Trainer: +5% por volta até o teto escolhido.

@@ -12,6 +12,8 @@
 #include <mutex>
 #include <vector>
 
+#include "StemMix.h"
+
 struct tsf;
 
 namespace studio {
@@ -76,7 +78,9 @@ public:
     bool wantsStretch(float vsRate) const;
     bool synthActive() const { return mBlockSynthOn; }
     void pullVs(const int16_t* data, int channels, int totalFrames, double playhead, double step,
-                float& outL, float& outR);
+                float& outL, float& outR, const StemBus* stems = nullptr);
+    /** v7.2.1: mixer de stems do Estúdio (desligado e vazio fora dele). */
+    StemBus& stems() { return mStems; }
     void pullSynth(double playhead, double step, float& outL, float& outR);
 
 private:
@@ -130,6 +134,7 @@ private:
     int mSynthFifoPos = 0;
     int mSynthFifoLen = 0;
     float mSynthRendered = 48000.0f;
+    StemBus mStems;
 };
 
 }  // namespace studio

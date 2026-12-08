@@ -127,6 +127,17 @@ object StudioTranscribeNative {
         if (handle != 0L) nativeDemucsFree(handle)
     }
 
+    /** v7.2.1: grava também cada fonte em estéreo 44,1 kHz s16le (uma por fonte), em fluxo. */
+    fun demucsSetStereoSink(handle: Long, paths: List<String>): Boolean =
+        handle != 0L && runCatching { nativeDemucsSetStereoSink(handle, paths.toTypedArray()) }.getOrDefault(false)
+    fun demucsCloseStereoSink(handle: Long): Boolean =
+        handle != 0L && runCatching { nativeDemucsCloseStereoSink(handle) }.getOrDefault(false)
+    /** v7.2.1: stems 48 kHz com os quadros do VS e o resíduo em "Outros". Amostras saturadas (≥ 0) ou −1 em erro. */
+    fun buildPlaybackStems(in44: List<String>, vsPath: String, out48: List<String>, otherIdx: Int): Long =
+        if (!ready) -1L else runCatching {
+            nativeBuildPlaybackStems(in44.toTypedArray(), vsPath, out48.toTypedArray(), otherIdx)
+        }.getOrDefault(-1L)
+
     /**
      * V6.8: buffer direto ZERADO em memória nativa (calloc + NewDirectByteBuffer). No Android o
      * `ByteBuffer.allocateDirect` mora no heap gerenciado (limite 512 MB com largeHeap) — foi ele que derrubou o
@@ -190,6 +201,9 @@ object StudioTranscribeNative {
                                          minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray
     private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
     private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
+    private external fun nativeDemucsSetStereoSink(handle: Long, paths: Array<String>): Boolean
+    private external fun nativeDemucsCloseStereoSink(handle: Long): Boolean
+    private external fun nativeBuildPlaybackStems(in44: Array<String>, vsPath: String, out48: Array<String>, otherIdx: Int): Long
     private external fun nativeTxTranskunFeatures(audio: FloatArray, freq2mels: FloatArray, windows: FloatArray): FloatArray
     private external fun nativeTxDrumVelocities(path44k: String, times: FloatArray, keys: IntArray): IntArray
 }

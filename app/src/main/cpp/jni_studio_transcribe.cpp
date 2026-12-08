@@ -21,6 +21,18 @@ std::string toString(JNIEnv* env, jstring s) {
     return out;
 }
 
+std::vector<std::string> toStrings(JNIEnv* env, jobjectArray a) {
+    std::vector<std::string> out;
+    if (a == nullptr) return out;
+    const jsize n = env->GetArrayLength(a);
+    for (jsize i = 0; i < n; ++i) {
+        auto js = static_cast<jstring>(env->GetObjectArrayElement(a, i));
+        out.push_back(toString(env, js));
+        if (js) env->DeleteLocalRef(js);
+    }
+    return out;
+}
+
 std::vector<float> toVector(JNIEnv* env, jfloatArray a) {
     std::vector<float> v;
     if (a == nullptr) return v;
@@ -396,6 +408,32 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsWriteSource44k(J
     auto* job = reinterpret_cast<DemucsJob*>(handle);
     if (job == nullptr || source < 0 || source >= job->sources()) return JNI_FALSE;
     return writeF32(toString(env, outPath), job->sourceMono44k(source)) ? JNI_TRUE : JNI_FALSE;
+}
+
+// v7.2.1 — stems de reprodução do mixer do Estúdio (funções novas)
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsSetStereoSink(JNIEnv* env, jobject /*thiz*/, jlong handle,
+                                                                              jobjectArray paths) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    if (job == nullptr) return JNI_FALSE;
+    return job->setStereoSink(toStrings(env, paths)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsCloseStereoSink(JNIEnv* /*env*/, jobject /*thiz*/, jlong handle) {
+    auto* job = reinterpret_cast<DemucsJob*>(handle);
+    return (job != nullptr && job->closeStereoSink()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeBuildPlaybackStems(JNIEnv* env, jobject /*thiz*/, jobjectArray in44,
+                                                                             jstring vsPath, jobjectArray out48, jint otherIdx) {
+    try {
+        return static_cast<jlong>(buildPlaybackStems(toStrings(env, in44), toString(env, vsPath), toStrings(env, out48),
+                                                     static_cast<int>(otherIdx)));
+    } catch (...) {
+        return -1;
+    }
 }
 
 JNIEXPORT void JNICALL

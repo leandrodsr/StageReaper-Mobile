@@ -1508,6 +1508,36 @@ DemucsJob::DemucsJob(StereoPcm&& mix44k, int sources) : mix_(std::move(mix44k)),
     scratch_.resize(static_cast<size_t>(seg) * 2);
 }
 
+DemucsJob::~DemucsJob() { closeStereoSink(); }
+
+bool DemucsJob::setStereoSink(const std::vector<std::string>& paths) {
+    closeStereoSink();
+    if (static_cast<int>(paths.size()) != sources_ || winStart_ != 0) return false;
+    sinkOk_ = true;
+    for (const auto& p : paths) {
+        std::FILE* f = std::fopen(p.c_str(), "wb");
+        if (!f) { closeStereoSink(); return false; }
+        sink_.push_back(f);
+    }
+    const size_t seg = static_cast<size_t>(demucs::kSegment);
+    winL_.assign(static_cast<size_t>(sources_), std::vector<float>(seg, 0.f));
+    winR_.assign(static_cast<size_t>(sources_), std::vector<float>(seg, 0.f));
+    sinkBuf_.assign(seg * 2, 0);
+    return true;
+}
+
+bool DemucsJob::closeStereoSink() {
+    bool ok = sinkOk_;
+    for (std::FILE* f : sink_) if (f && std::fclose(f) != 0) ok = false;
+    const bool had = !sink_.empty();
+    sink_.clear();
+    winL_.clear();
+    winR_.clear();
+    sinkBuf_.clear();
+    sinkBuf_.shrink_to_fit();
+    return had && ok;
+}
+
 void DemucsJob::prepare(int k, float* mixOut, float* specOut) const {
     const int n = static_cast<int>(mix_.frames());
     const int off = offsets_[static_cast<size_t>(k)];
@@ -1530,6 +1560,41 @@ void DemucsJob::flushUntil(int pos) {
     pos = std::min(pos, n);
     const int count = pos - winStart_;
     if (count <= 0) return;
+    if (!sink_.empty()) {
+        // v7.2.1: trecho definitivo em estéreo direto para o arquivo (quadros além da janela = silêncio)
+        for (int s = 0; s < sources_; ++s) {
+            std::vector<float>& wl = winL_[static_cast<size_t>(s)];
+            std::vector<float>& wr = winR_[static_cast<size_t>(s)];
+            int done = 0;
+            while (done < count) {
+                const int n = std::min(count - done, seg);
+                for (int j = 0; j < n; ++j) {
+                    const int i = done + j;
+                    float l = 0.f, r = 0.f;
+                    if (i < seg) {
+                        const float wt = winWeight_[static_cast<size_t>(i)];
+                        if (wt > 0.f) {
+                            l = (wl[static_cast<size_t>(i)] / wt) * std_ + mean_;
+                            r = (wr[static_cast<size_t>(i)] / wt) * std_ + mean_;
+                        }
+                    }
+                    sinkBuf_[static_cast<size_t>(j) * 2] = static_cast<int16_t>(std::lrint(std::max(-1.f, std::min(1.f, l)) * 32767.f));
+                    sinkBuf_[static_cast<size_t>(j) * 2 + 1] = static_cast<int16_t>(std::lrint(std::max(-1.f, std::min(1.f, r)) * 32767.f));
+                }
+                if (std::fwrite(sinkBuf_.data(), sizeof(int16_t), static_cast<size_t>(n) * 2, sink_[static_cast<size_t>(s)]) !=
+                    static_cast<size_t>(n) * 2) sinkOk_ = false;
+                done += n;
+            }
+            for (std::vector<float>* w : {&wl, &wr}) {
+                if (count < seg) {
+                    std::memmove(w->data(), w->data() + count, static_cast<size_t>(seg - count) * sizeof(float));
+                    std::fill(w->begin() + (seg - count), w->end(), 0.f);
+                } else {
+                    std::fill(w->begin(), w->end(), 0.f);
+                }
+            }
+        }
+    }
     for (int s = 0; s < sources_; ++s) {
         std::vector<float>& w = win_[static_cast<size_t>(s)];
         std::vector<int16_t>& fin = final_[static_cast<size_t>(s)];
@@ -1578,6 +1643,17 @@ void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
             const int dst = rel + j;
             if (dst >= 0 && dst < seg) w[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * mono;
         }
+        if (!sink_.empty()) {
+            std::vector<float>& wl = winL_[static_cast<size_t>(s)];
+            std::vector<float>& wr = winR_[static_cast<size_t>(s)];
+            for (int j = 0; j < chunkLen; ++j) {
+                const int src = j + trim;
+                const int dst = rel + j;
+                if (dst < 0 || dst >= seg) continue;
+                wl[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (outL[src] + xtL[src]);
+                wr[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (outR[src] + xtR[src]);
+            }
+        }
     }
     for (int j = 0; j < chunkLen; ++j) {
         const int dst = rel + j;
@@ -1597,6 +1673,98 @@ std::vector<float> DemucsJob::sourceMono22k(int s) const {
     const std::vector<float> f = sourceMono44k(s);
     const Resampler rs(demucs::kSampleRate, 22050);
     return rs.process(f.data(), f.size());
+}
+
+// ============================================================================================
+// v7.2.1 — stems de reprodução (48 kHz estéreo, resíduo em "Outros")
+// ============================================================================================
+namespace {
+int64_t fileBytes(const std::string& path) {
+    std::FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return -1;
+    std::fseek(f, 0, SEEK_END);
+    const long n = std::ftell(f);
+    std::fclose(f);
+    return n;
+}
+
+int16_t f2s16(float v) {
+    const float c = std::max(-1.f, std::min(1.f, v));
+    return static_cast<int16_t>(std::lrint(c * 32767.f));
+}
+}  // namespace
+
+int64_t buildPlaybackStems(const std::vector<std::string>& in44, const std::string& vsPath,
+                           const std::vector<std::string>& out48, int otherIdx) {
+    const int n = static_cast<int>(out48.size());
+    if (n < 2 || static_cast<int>(in44.size()) != n || otherIdx < 0 || otherIdx >= n) return -1;
+    const int64_t vsBytes = fileBytes(vsPath);
+    if (vsBytes < 4) return -1;
+    const size_t frames = static_cast<size_t>(vsBytes / 4);
+    const Resampler rs(demucs::kSampleRate, 48000);
+    // 1) Cada fonte (menos "Outros"): 44,1 → 48 kHz, cortada/completada para os quadros do VS
+    std::vector<int16_t> buf;
+    for (int k = 0; k < n; ++k) {
+        if (k == otherIdx) continue;
+        StereoPcm src;
+        if (!readPcmS16(in44[static_cast<size_t>(k)], 2, src)) return -1;
+        std::vector<float> l = rs.process(src.left.data(), src.left.size());
+        src.left.clear(); src.left.shrink_to_fit();
+        std::vector<float> r = rs.process(src.right.data(), src.right.size());
+        src.right.clear(); src.right.shrink_to_fit();
+        std::FILE* out = std::fopen(out48[static_cast<size_t>(k)].c_str(), "wb");
+        if (!out) return -1;
+        constexpr size_t kChunk = 65536;
+        buf.resize(kChunk * 2);
+        bool ok = true;
+        for (size_t base = 0; base < frames && ok; base += kChunk) {
+            const size_t m = std::min(kChunk, frames - base);
+            for (size_t j = 0; j < m; ++j) {
+                const size_t i = base + j;
+                buf[j * 2] = i < l.size() ? f2s16(l[i]) : 0;
+                buf[j * 2 + 1] = i < r.size() ? f2s16(r[i]) : 0;
+            }
+            ok = std::fwrite(buf.data(), sizeof(int16_t), m * 2, out) == m * 2;
+        }
+        if (std::fclose(out) != 0) ok = false;
+        if (!ok) return -1;
+    }
+    // 2) "Outros" = VS − soma das demais, em blocos (soma de tudo = VS)
+    std::FILE* vs = std::fopen(vsPath.c_str(), "rb");
+    std::FILE* other = std::fopen(out48[static_cast<size_t>(otherIdx)].c_str(), "wb");
+    std::vector<std::FILE*> ins;
+    bool ok = vs && other;
+    for (int k = 0; k < n && ok; ++k) {
+        if (k == otherIdx) continue;
+        std::FILE* f = std::fopen(out48[static_cast<size_t>(k)].c_str(), "rb");
+        if (!f) ok = false; else ins.push_back(f);
+    }
+    int64_t clipped = 0;
+    constexpr size_t kChunk = 65536;
+    std::vector<int16_t> vsBuf(kChunk * 2), sumBuf(kChunk * 2), tmp(kChunk * 2);
+    std::vector<int32_t> acc(kChunk * 2);
+    for (size_t base = 0; base < frames && ok; base += kChunk) {
+        const size_t m = std::min(kChunk, frames - base);
+        const size_t samples = m * 2;
+        if (std::fread(vsBuf.data(), sizeof(int16_t), samples, vs) != samples) { ok = false; break; }
+        std::fill(acc.begin(), acc.begin() + static_cast<long>(samples), 0);
+        for (std::FILE* f : ins) {
+            if (std::fread(tmp.data(), sizeof(int16_t), samples, f) != samples) { ok = false; break; }
+            for (size_t i = 0; i < samples; ++i) acc[i] += tmp[i];
+        }
+        if (!ok) break;
+        for (size_t i = 0; i < samples; ++i) {
+            int32_t v = static_cast<int32_t>(vsBuf[i]) - acc[i];
+            if (v > 32767) { v = 32767; ++clipped; }
+            if (v < -32768) { v = -32768; ++clipped; }
+            sumBuf[i] = static_cast<int16_t>(v);
+        }
+        ok = std::fwrite(sumBuf.data(), sizeof(int16_t), samples, other) == samples;
+    }
+    for (std::FILE* f : ins) std::fclose(f);
+    if (vs) std::fclose(vs);
+    if (other && std::fclose(other) != 0) ok = false;
+    return ok ? clipped : -1;
 }
 
 }  // namespace tx

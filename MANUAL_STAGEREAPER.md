@@ -349,6 +349,13 @@ A partitura é desenhada pelo **alphaTab** (MPL-2.0). Os botões **Ritmo, Braço
 - **Ajustes de sincronia** (recolhíveis): deslocamento da música e da tela em ms e compasso inicial.
 - **Loop A–B:** toque em A, depois em B, para repetir um trecho.
 
+### Mixer de stems (v7.2)
+- Menu do Estúdio → **Mixer de stems**. Na primeira vez, toque em **Gerar stems** (usa o separador neural instalado: 4 stems no Pacote Rápido, 6 no Estúdio HD). Leva alguns minutos; mantenha o Estúdio aberto.
+- Cada stem tem **Volume (0–150%)**, **M** (mudo) e **S** (solo). Eles tocam no mesmo tempo do VS, com loop e velocidade de estudo.
+- Com tudo a **100%** o som é exatamente o VS original. Ao mexer, um limitador de segurança segura os picos em −1 dBFS.
+- A chave no topo alterna entre **stems** e **VS original** na hora. A mistura fica salva por música; **Zerar (100%)** volta ao original.
+- Os stems ocupam espaço (cerca de 4–6× o VS). Apague os de uma música no próprio mixer ou todos em Perfil → **Limpar cache de stems**. O Palco nunca toca stems.
+
 ### Edição, letra e cifra
 - **Editar partitura:** toque numa nota e use as setas de batida, Ponto, Tercina, Pausa, Apagar, Desfazer/Refazer; **Concluir edição** grava.
 - **Letra:** distribui sílabas (`can- tar`) a partir da nota tocada, ou usa a letra do Setlist.

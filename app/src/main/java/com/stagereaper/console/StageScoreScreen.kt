@@ -250,6 +250,8 @@ fun StudioTab(
     var showTrackSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showStems by remember { mutableStateOf(false) }
+    var stemsJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }   // v7.2.1: geração dos stems
     var showBrowser by remember { mutableStateOf(false) }
     var showTranscribe by remember { mutableStateOf(false) }
     val txState = remember(songId) { StudioTranscribeState() }
@@ -430,6 +432,7 @@ fun StudioTab(
             )
         }
     }
+    val vsPcmPathForStems = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
     val menuDialog: @Composable () -> Unit = {
         if (showMenu) {
             StudioActionsMenu(
@@ -441,7 +444,8 @@ fun StudioTab(
                 onExportGp = { export("gp") },
                 onExportMidi = { export("mid") },
                 onDeleteScore = { showDeleteConfirm = true },
-                onDismiss = { showMenu = false }
+                onDismiss = { showMenu = false },
+                onStems = if (hasStageAudio && vsPcmPathForStems != null) ({ showStems = true }) else null
             )
         }
     }
@@ -514,7 +518,11 @@ fun StudioTab(
                 gridTrusted = beatGrid != null,
                 hasScore = score != null,
                 state = txState,
-                onStart = { startTranscription(it) },
+                onStart = {
+                    // v7.2.1: separador ocupado gerando stems — uma separação por vez (memória)
+                    if (stemsJob?.isActive == true) onStatusMessage("Aguarde a geração dos stems terminar.")
+                    else startTranscription(it)
+                },
                 onCancelJob = { TranscriptionJobs.cancel() },
                 onOpenResult = {
                     showTranscribe = false
@@ -527,6 +535,103 @@ fun StudioTab(
                 },
                 currentBeatMapJson = activeVsTrack?.beatMapPayload,
                 onApplyStemBeatMap = onApplyStemBeatMap
+            )
+        }
+    }
+
+    // ---------------- v7.2.1: Mixer de stems ----------------
+    var stemsReady by remember(songId, vsPcmPath) { mutableStateOf<StudioStems.Ready?>(null) }
+    var stemsOn by remember(songId) { mutableStateOf(false) }
+    var stemsMix by remember(songId) { mutableStateOf(StudioStems.Mix.unity(0)) }
+    var stemsProgress by remember { mutableStateOf(0f) }
+    var stemsPhase by remember { mutableStateOf("") }
+    var stemsError by remember(songId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(songId, vsPcmPath) {
+        val r = withContext(Dispatchers.IO) { StudioStems.ready(context, songId, vsPcmPath) }
+        stemsReady = r
+        if (r != null) stemsMix = StudioStems.loadMix(context, songId, r.names.size)
+    }
+    // Arquivos mapeados no motor só enquanto há stems prontos (o Palco limpa tudo ao sair do Estúdio)
+    LaunchedEffect(stemsReady, synthReady) {
+        if (!synthReady) return@LaunchedEffect
+        val r = stemsReady
+        val ok = r != null && withContext(Dispatchers.IO) { StudioNativeBridge.stemsLoad(r.files, r.frames) }
+        if (!ok) StudioNativeBridge.stemsClear()
+        if (r != null && !ok) { stemsOn = false; onStatusMessage("Não foi possível abrir os stems desta música.") }
+    }
+    LaunchedEffect(stemsOn, stemsReady, synthReady) {
+        if (synthReady) StudioNativeBridge.stemsSetEnabled(stemsOn && stemsReady != null)
+    }
+    LaunchedEffect(stemsMix, synthReady) {
+        if (synthReady && stemsMix.gains.isNotEmpty()) StudioNativeBridge.stemsSetMix(stemsMix.gains, stemsMix.mute, stemsMix.solo)
+    }
+    fun generateStems(pack: StudioModelStore.Pack) {
+        val pcm = vsPcmPath ?: return
+        if (stemsJob?.isActive == true) return
+        if (TranscriptionJobs.isRunning || txState.running) {
+            onStatusMessage("Aguarde a transcrição terminar para gerar os stems.")
+            return
+        }
+        stemsError = null
+        stemsProgress = 0f
+        stemsPhase = "Preparando…"
+        keepScreenOn(true)
+        stemsJob = scope.launch {
+            try {
+                val r = withContext(Dispatchers.Default) {
+                    StudioStems.generate(context, songId, pcm, pack, StudioAccel.AUTO) { p, phase ->
+                        scope.launch { stemsProgress = p; stemsPhase = phase }
+                    }
+                }
+                stemsMix = StudioStems.Mix.unity(r.names.size)
+                StudioStems.saveMix(context, songId, stemsMix)
+                stemsReady = r
+                stemsOn = true
+                onStatusMessage("Stems prontos: ${r.names.joinToString { StudioStems.label(it) }}.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                stemsError = "Geração cancelada."
+                throw e
+            } catch (e: Throwable) {
+                stemsError = e.message ?: e.javaClass.simpleName
+            } finally {
+                keepScreenOn(false)
+                stemsJob = null
+            }
+        }
+    }
+    val stemsDialog: @Composable () -> Unit = {
+        if (showStems) {
+            val installed = remember(showStems) {
+                listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).filter { StudioModelStore.isInstalled(context, it) }
+            }
+            val ready = stemsReady
+            StudioStemsDialog(
+                ui = StudioStemsUi(
+                    names = ready?.names,
+                    generating = stemsJob?.isActive == true,
+                    progress = stemsProgress,
+                    phase = stemsPhase,
+                    error = stemsError,
+                    packs = installed,
+                    estimateMb = { p -> vsPcmPath?.let { StudioStems.estimateBytes(it, p.sources.size) / 1_048_576 } ?: 0L },
+                    clipped = ready?.clipped ?: 0L
+                ),
+                enabled = stemsOn,
+                onEnabled = { stemsOn = it },
+                mix = stemsMix,
+                onMix = { m ->
+                    stemsMix = m
+                    StudioStems.saveMix(context, songId, m)
+                },
+                onGenerate = { generateStems(it) },
+                onCancelGenerate = { stemsJob?.cancel() },
+                onDeleteSongStems = {
+                    stemsOn = false
+                    stemsReady = null
+                    StudioNativeBridge.stemsClear()
+                    scope.launch { withContext(Dispatchers.IO) { StudioStems.dir(context, songId).deleteRecursively() } }
+                },
+                onDismiss = { showStems = false }
             )
         }
     }
@@ -585,6 +690,7 @@ fun StudioTab(
         menuDialog()
         browserDialog()
         transcribeDialog()
+        stemsDialog()
         return
     }
 
@@ -1016,6 +1122,7 @@ fun StudioTab(
     menuDialog()
     browserDialog()
     transcribeDialog()
+    stemsDialog()
 }
 
 /**

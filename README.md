@@ -127,3 +127,10 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
    atualização devolve o IN/OUT de antes; re-scan de solo com a mesma origem da partitura; registro local de queda com
    abertura em modo seguro. Testes: `WavFilesTest`, `BackupRestoreTest`, `AudioQuiescerTest`, `A6OriginTest`,
    `CrashGuardTest`.
+
+## v7.2 — Estúdio de estudo (em andamento)
+- **7.2.1 Mixer de stems:** stems de reprodução gerados sob demanda pelo HTDemucs (estéreo 48 kHz, quadros exatos
+  do VS, resíduo em "Outros"), mapeados com `mmap` no motor; Volume 0–150%, Mute e Solo por stem; tudo a 100% =
+  VS bit-exato; limiter −1 dBFS na mistura; "Limpar cache de stems" no Perfil. Testes: `stemmix_test`,
+  `stembuild_test`, `StudioStemsTest`. Detalhes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.2").
+

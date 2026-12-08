@@ -240,7 +240,9 @@ object StudioTranscriber {
 
     private suspend fun runDemucs(
         context: Context, pack: StudioModelStore.Pack, vsPcm: String, outDir: File, accel: StudioAccel,
-        report: MutableList<String>, progress: (Float, String) -> Unit
+        report: MutableList<String>, progress: (Float, String) -> Unit,
+        /** v7.2.1: arquivos estéreo 44,1 kHz (um por fonte) para o mixer de stems; null = só a saída de sempre. */
+        stereoSink: List<File>? = null
     ) {
         val sources = pack.sources.size
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
@@ -252,6 +254,9 @@ object StudioTranscriber {
         val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources)
         check(handle != 0L) { "Memória insuficiente para separar esta música." }
         try {
+            if (stereoSink != null) check(StudioTranscribeNative.demucsSetStereoSink(handle, stereoSink.map { it.absolutePath })) {
+                "Não foi possível criar os arquivos dos stems."
+            }
             val model = StudioModelStore.file(context, pack).absolutePath
             StudioOnnx.open(null, model, accel, lowMemory = true).use { s ->
                 val env = StudioOnnx.env
@@ -294,6 +299,9 @@ object StudioTranscriber {
                     buffers.forEach { StudioTranscribeNative.directFree(it) }
                 }
             }
+            if (stereoSink != null) check(StudioTranscribeNative.demucsCloseStereoSink(handle)) {
+                "Falha ao gravar os stems (espaço cheio?)."
+            }
             outDir.mkdirs()
             pack.sources.forEachIndexed { i, name ->
                 check(StudioTranscribeNative.demucsWriteSource(handle, i, File(outDir, "$name.f32").absolutePath)) {
@@ -332,6 +340,23 @@ object StudioTranscriber {
     // ------------------------------------------------------------------------------------------------
     // Pipeline
     // ------------------------------------------------------------------------------------------------
+
+    /**
+     * v7.2.1: separação para o mixer de stems. Usa a MESMA pasta/carimbo da transcrição (a próxima transcrição com
+     * "reaproveitar stems" não separa de novo) e grava também a saída estéreo 44,1 kHz em [stereoSink].
+     */
+    internal suspend fun separateForStems(
+        context: Context, songId: String, pack: StudioModelStore.Pack, vsPcm: String, accel: StudioAccel,
+        stereoSink: List<File>, report: MutableList<String>, progress: (Float, String) -> Unit
+    ) {
+        val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
+        dir.deleteRecursively()
+        runDemucs(context, pack, vsPcm, dir, accel, report, progress, stereoSink)
+        val vs = File(vsPcm)
+        File(dir, "stamp.json").writeText(JSONObject().apply {
+            put("vs", vs.name); put("bytes", vs.length()); put("sha", pack.sha256)
+        }.toString())
+    }
 
     /** Pasta de trabalho (cache: o Android pode limpar; nada aqui entra no Backup). */
     fun workDir(context: Context, songId: String): File = File(File(context.cacheDir, "studio_tx"), songId)

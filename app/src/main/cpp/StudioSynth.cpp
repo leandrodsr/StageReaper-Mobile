@@ -172,6 +172,10 @@ void StudioRuntime::resetToStage() {
     setSynthEnabled(false);
     setVsGain(1.0f);
     setPreservePitch(false);
+    // v7.2.1: o Palco nunca toca stems — chave desligada, mistura padrão e mapas liberados (depois de 3 s)
+    mStems.setEnabled(false);
+    mStems.resetMix();
+    mStems.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -198,9 +202,9 @@ bool StudioRuntime::wantsStretch(float vsRate) const {
 }
 
 void StudioRuntime::pullVs(const int16_t* data, int channels, int totalFrames, double playhead, double step,
-                           float& outL, float& outR) {
+                           float& outL, float& outR, const StemBus* stems) {
     mVsPulledThisBlock = true;
-    mStretcher->pull(data, channels, totalFrames, playhead, step, mOutputRate, outL, outR);
+    mStretcher->pull(data, channels, totalFrames, playhead, step, mOutputRate, outL, outR, stems);
 }
 
 void StudioRuntime::applyChannelVolume(tsf* f, int ch) {

@@ -2576,6 +2576,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     // Quantos frames 48 kHz do VS avancam por sample de saida (ja inclui a taxa de reproducao)
     const double vsStep = (48000.0 / static_cast<double>(sr)) * static_cast<double>(vsRate);
     const int totalFrames = vsView ? vsView->frames : 0;
+    // v7.2.1 Estúdio: mixer de stems. Fora do Estúdio, sem stems ou com tudo a 100% = VS original (mesmo caminho de antes)
+    studio::StemBus* stemBus = studioRt ? &studioRt->stems() : nullptr;
+    if (stemBus) stemBus->beginBlock(sr, (vsView && vsView->data) ? totalFrames : -1);
+    const bool stemMix = stemBus && stemBus->active() && !stemBus->bitExact();
 
     const bool recording = mIsRecording.load(std::memory_order_relaxed);
     const bool recVs = mRecIncludeVs.load(std::memory_order_relaxed);
@@ -2981,7 +2985,18 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 float rawR = 0.0f;
                 if (buf && studioStretch) {
                     // Estúdio: velocidade de estudo sem alterar o tom, alinhada ao playhead (leitura à frente)
-                    studioRt->pullVs(buf, vsView->channels, totalFrames, playhead, vsStep, rawL, rawR);
+                    studioRt->pullVs(buf, vsView->channels, totalFrames, playhead, vsStep, rawL, rawR,
+                                     stemMix ? stemBus : nullptr);
+                } else if (buf && stemMix) {
+                    // v7.2.1: mistura de stems no mesmo playhead (mesma interpolação do VS)
+                    const int idx0 = static_cast<int>(playhead);
+                    const int idx1 = std::min(idx0 + 1, totalFrames - 1);
+                    const float frac = static_cast<float>(playhead - static_cast<double>(idx0));
+                    float l0, r0, l1, r1;
+                    stemBus->mixAt(idx0, l0, r0);
+                    stemBus->mixAt(idx1, l1, r1);
+                    rawL = l0 + (l1 - l0) * frac;
+                    rawR = r0 + (r1 - r0) * frac;
                 } else if (buf) {
                     const int idx0 = static_cast<int>(playhead);
                     const int idx1 = std::min(idx0 + 1, totalFrames - 1);
@@ -2995,6 +3010,11 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     const float r1 = (ch > 1) ? buf[i1 + 1] / 32768.0f : l1;
                     rawL = l0 + (l1 - l0) * frac;
                     rawR = r0 + (r1 - r0) * frac;
+                }
+
+                if (buf && stemMix) {
+                    stemBus->advance();
+                    stemBus->limit(rawL, rawR);   // soft-limiter master −1,0 dBFS só na mistura
                 }
 
                 feedBeatDetectorSample(0.5f * (rawL + rawR), sr, true);

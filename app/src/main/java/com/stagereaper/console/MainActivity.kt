@@ -4565,6 +4565,9 @@ private fun ProfileAndBackupDialog(
                     }
                 }
 
+                // v7.2.1: cache dos stems de reprodução do Estúdio (fora do Backup .ZIP; gerados de novo sob demanda)
+                StemsCacheCard()
+
                 HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
 
                 Text(
