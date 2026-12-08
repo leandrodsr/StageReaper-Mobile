@@ -64,6 +64,11 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- v7.1: resultado da sessão do PackageInstaller (atualização por dentro do app) -->
+        <receiver
+            android:name=".InstallStatusReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

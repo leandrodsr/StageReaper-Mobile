@@ -458,7 +458,7 @@ internal fun ManualEntryCard(onOpen: () -> Unit) {
     }
 }
 
-private val ManualQuickSearches = listOf("XR12", "Momix", "Click", "Auto-Sync", "WAV", "Latência", "In-Ear", "Tempo 1", "Gaveta de Palco", "Token")
+private val ManualQuickSearches = listOf("Interface USB", "Mesa", "Click", "Auto-Sync", "WAV", "Latência", "In-Ear", "Tempo 1", "Gaveta de Palco", "Token")
 
 /** Leitor do manual em tela cheia: busca rápida, capítulos recolhíveis e cores da skin ativa. */
 @Composable
@@ -536,7 +536,7 @@ internal fun StageManualDialog(onDismiss: () -> Unit) {
                         onValueChange = { query = it },
                         singleLine = true,
                         placeholder = {
-                            Text("Buscar no manual (ex.: XR12, Click, WAV)", color = TextSecondary.copy(alpha = 0.7f), fontSize = 13.sp)
+                            Text("Buscar no manual (ex.: Interface USB, Click, WAV)", color = TextSecondary.copy(alpha = 0.7f), fontSize = 13.sp)
                         },
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = AccentCyan) },
                         trailingIcon = {

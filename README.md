@@ -7,7 +7,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v7.0 — marco final**).
+  .1, .2, .3… (atual: **v7.1**; último marco: v7.0).
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -100,4 +100,30 @@ motor embutido. Diagnóstico nos 3 recortes de 20 s e o que foi descartado em `C
 - **Auditoria 7.5:** vazamentos de codec/arquivo no vídeo corrigidos, `.sf2` do usuário no Backup .ZIP, backup duplicado
   removido, `-Wall -Wextra -Werror` no C++ e `allWarningsAsErrors` no Kotlin, R8 no release (33,8 MB × 93,4 MB do debug).
 - **Manual Oficial v7.0** com o capítulo da Aba Estúdio, também no leitor offline do Perfil.
-- Próximos passos (v7.1+): "Recalibrar BPM / Tempo 1 com stems" e "Re-scan cirúrgico de solo (Guitarra + Outros)".
+- Próximos passos: ver **v7.1** abaixo e a FASE v7.2 no cronograma.
+
+## v7.1 — publicada (08/12/2026; Frente 5 continua na 7.2.3 com os prints)
+Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "Execução da v7.1").
+
+1. **Só roda o motor escolhido.** `TxPlan` monta o plano do "Motor por pista" e o transcritor só o executa (motor fora do
+   plano lança erro). Na V7.0 o HPSS rodava em toda guitarra isolada antes de olhar o motor e a Cifra chamava o Basic
+   Pitch escondido (as "2 faixas"). Agora a **Cifra** tem motor próprio: **Notas transcritas** (padrão, 0 modelo extra;
+   raiz certa em 98% × 93–95% do Basic Pitch no Kiss) ou **Basic Pitch**. PESTO só como reserva depois do MuScriptor;
+   reservas em âmbar no topo do relatório + bloco "Motores executados". Cartões de pacote: `Instalado` + `Apagar`.
+2. **Atualizador assinado.** Chave fixa dos Secrets no CI (Release bloqueado sem ela, certificado conferido com
+   `apksigner`, `.sha256` publicado) e instalação por `PackageInstaller.Session` com validação de SHA-256, pacote, versão
+   e assinatura, parando o motor de áudio antes. **V7.0 → V7.1: uma última instalação manual** (Backup .ZIP →
+   desinstalar → instalar → restaurar).
+3. **Gravação `Áudio Puro` (padrão, bit-exato) × `Áudio Mixado`** (EQ do Mixer + Reverb/Sala + Limiter −1 dB, só no
+   WAV/vídeo; o fone não muda).
+4. **Setup genérico**: sem marcas fixas na UI, nome real da interface USB, "Meu Equipamento / Setup" no Perfil (backup),
+   presets `Direto (Interface USB)` e `Mic do Aparelho` com migração dos backups da V7.0.
+5. **Base responsiva**: classes de janela e barra lateral em paisagem/tablets; ajuste por tela com os prints.
+6. **Áudio**: "Recalibrar com stems" (BPM 121,46 × 121,39 e Tempo 1 no início do compasso no Kiss, aplicado só após
+   confirmação) e re-scan de solo só nos compassos marcados (medição no aparelho pendente).
+7. **Blindagem 7.1.9** (antes de mesclar o PR #14): cabo USB puxado gravando → gravação parada e salva até a queda;
+   WAV interrompido por queda do app reparado na abertura; WAV dividido em partes de até 2 GB sem cortar a gravação;
+   aviso se o cabeçalho não fechar; Backup .ZIP restaurado em duas fases (ZIP truncado não altera nada); cancelar a
+   atualização devolve o IN/OUT de antes; re-scan de solo com a mesma origem da partitura; registro local de queda com
+   abertura em modo seguro. Testes: `WavFilesTest`, `BackupRestoreTest`, `AudioQuiescerTest`, `A6OriginTest`,
+   `CrashGuardTest`.

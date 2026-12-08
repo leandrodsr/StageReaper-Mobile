@@ -22,13 +22,45 @@ jobs:
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
 
+      # v7.1: mesma chave fixa do Release (quando os Secrets existem — PRs de fork compilam com chave temporária)
+      - name: Chave de assinatura (Secrets, opcional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then echo "Sem KEYSTORE_BASE64: build com chave temporária (não publicável)"; exit 0; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          FP=$(keytool -exportcert -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+          echo "EXPECTED_CERT_SHA256=$FP" >> $GITHUB_ENV
+      # v7.1: testes nativos no host (mesmos cabeçalhos do app, -Werror): cadeia da gravação Puro/Mixado
+      - name: Testes nativos (host)
+        run: |
+          for t in app/src/test/cpp/*_test.cpp; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp "$t" -o /tmp/t && /tmp/t
+          done
       - name: Generate Gradle Wrapper & Build Debug APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          RELEASE_READ_TOKEN: ${{ secrets.RELEASE_READ_TOKEN }}
         run: |
           gradle wrapper --gradle-version 8.13
           chmod +x gradlew
           ./gradlew assembleDebug testDebugUnitTest assembleRelease --warning-mode=summary
-        env:
-          RELEASE_READ_TOKEN: ${{ secrets.RELEASE_READ_TOKEN }}
+
+      - name: Conferir assinatura (chave fixa)
+        if: env.EXPECTED_CERT_SHA256 != ''
+        run: |
+          SIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          for APK in app/build/outputs/apk/debug/app-debug.apk $(ls app/build/outputs/apk/release/*.apk | head -1); do
+            GOT=$($SIGNER verify --print-certs $APK | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            echo "$APK → $GOT" | tee -a $GITHUB_STEP_SUMMARY
+            [[ "$GOT" == "$EXPECTED_CERT_SHA256" ]] || { echo "::error::$APK não está assinado com a chave fixa"; exit 1; }
+          done
+          rm -f "$KEYSTORE_PATH"
 
       - name: Verify offline manual inside APK
         run: |

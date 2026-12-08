@@ -10,11 +10,13 @@ enum class TxEngine(val label: String) {
     ENERGY("Energia (embutido)"),
     MUSCRIPTOR("MuScriptor"),
     /** v6.5: piano (Transkun V2), só na pista de Teclado. */
-    TRANSKUN("Transkun (piano)");
+    TRANSKUN("Transkun (piano)"),
+    /** v7.1: Cifra tirada das notas já transcritas (sem modelo extra). Só na pista Cifra. */
+    NOTES("Notas transcritas");
 
     /** Precisa de pacote baixado? (Basic Pitch e o detector por energia vêm no APK.) */
     fun available(context: Context): Boolean = when (this) {
-        BASIC_PITCH, ENERGY -> true
+        BASIC_PITCH, ENERGY, NOTES -> true
         PESTO -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)
         ADTOF -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         MUSCRIPTOR -> StudioMuScriptorStore.installed(context).isNotEmpty()
@@ -30,6 +32,8 @@ object StudioEngines {
         StudioTranscriber.Part.VOCALS -> listOf(TxEngine.PESTO, TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH)
         StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS -> listOf(TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH)
         StudioTranscriber.Part.KEYS -> listOf(TxEngine.MUSCRIPTOR, TxEngine.BASIC_PITCH, TxEngine.TRANSKUN)
+        // v7.1 (D1): Cifra pelas notas transcritas (padrão, 0 modelo extra) ou pelo Basic Pitch (opção manual)
+        StudioTranscriber.Part.CHORDS -> listOf(TxEngine.NOTES, TxEngine.BASIC_PITCH)
         else -> listOf(TxEngine.BASIC_PITCH)
     }
 
@@ -46,6 +50,7 @@ object StudioEngines {
             // não ouve voz. A troca da v6.4 (PESTO direto no Estúdio HD) tirou a voz do compasso.
             StudioTranscriber.Part.VOCALS -> if (wantMu) TxEngine.MUSCRIPTOR else TxEngine.PESTO
             StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS -> if (wantMu) TxEngine.MUSCRIPTOR else TxEngine.BASIC_PITCH
+            StudioTranscriber.Part.CHORDS -> TxEngine.NOTES
             // Teclado: HPSS + Basic Pitch ganhou do MuScriptor na bancada (Spring 0,261 × 0,190)
             else -> TxEngine.BASIC_PITCH
         }
@@ -55,6 +60,7 @@ object StudioEngines {
     fun fallback(context: Context, part: StudioTranscriber.Part): TxEngine = when (part) {
         StudioTranscriber.Part.DRUMS -> if (TxEngine.ADTOF.available(context)) TxEngine.ADTOF else TxEngine.ENERGY
         StudioTranscriber.Part.VOCALS -> if (TxEngine.PESTO.available(context)) TxEngine.PESTO else TxEngine.BASIC_PITCH
+        StudioTranscriber.Part.CHORDS -> TxEngine.NOTES
         else -> TxEngine.BASIC_PITCH
     }
 }

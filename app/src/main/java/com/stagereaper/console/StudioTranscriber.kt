@@ -84,14 +84,12 @@ object StudioTranscriber {
         val reuseSeparatedStems: Boolean,
         /** v7.4: usar a grade neural (Beat This!) quando ela encaixar melhor nos ataques do que o .beatmap. */
         val neuralGrid: Boolean = true,
-        /** v7.4.11: bateria pela rede ADTOF (quando o pacote estiver baixado) em vez do detector por energia. */
-        val neuralDrums: Boolean = true,
-        /** v6.1: voz/melodia pelo PESTO (quando o pacote estiver baixado) em vez do Basic Pitch. */
-        val neuralVoice: Boolean = true,
-        /** v6.2: motor escolhido por pista (vazio = regras antigas acima). */
+        /** v6.2: motor escolhido por pista; v7.1: é a ÚNICA fonte (pista sem motor = motor embutido, ver [TxPlan]). */
         val engines: Map<Part, TxEngine> = emptyMap(),
         /** v6.2: variante do MuScriptor escolhida (null = a do perfil). */
-        val muVariant: StudioMuScriptorStore.Variant? = null
+        val muVariant: StudioMuScriptorStore.Variant? = null,
+        /** v7.1 (6b): compassos (1 = primeiro da partitura) marcados como solo para o re-scan cirúrgico. */
+        val soloBars: List<IntRange> = emptyList()
     )
 
     /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
@@ -339,6 +337,23 @@ object StudioTranscriber {
     fun workDir(context: Context, songId: String): File = File(File(context.cacheDir, "studio_tx"), songId)
 
     /** Stems separados pela IA ainda válidos para este VS? */
+    /** v7.1 (Frente 6a): há stems da IA em cache para este VS (HD ou Rápido)? */
+    fun stemsForBeatMap(context: Context, songId: String, vsPcmPath: String?): File? =
+        listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).firstOrNull { cachedNeuralStems(context, songId, it, vsPcmPath) }
+            ?.let { File(workDir(context, songId), "neural_${it.name.lowercase(Locale.ROOT)}") }
+
+    /**
+     * v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems" — reaproveita bateria (44,1 kHz) + baixo (22,05 kHz) já
+     * separados, sem nova separação. Devolve o .beatmap v5 ou null (sem stems / mapa não utilizável).
+     */
+    fun stemBeatMap(context: Context, songId: String, vsPcmPath: String?): String? {
+        val dir = stemsForBeatMap(context, songId, vsPcmPath) ?: return null
+        val drums = File(dir, DRUMS_44K).takeIf { it.isFile && it.length() > 0 } ?: return null
+        val bass = File(dir, "bass.f32").takeIf { it.isFile && it.length() > 0 }
+        val vsFrames = vsPcmPath?.let { File(it).length() / 4 } ?: -1L // s16le estéreo 48 kHz = 4 bytes por quadro
+        return StudioTranscribeNative.stemBeatMap(drums.absolutePath, 44100, bass?.absolutePath, 22050, vsFrames).takeIf { it.isNotBlank() }
+    }
+
     fun cachedNeuralStems(context: Context, songId: String, pack: StudioModelStore.Pack, vsPcmPath: String?): Boolean {
         if (vsPcmPath == null) return false
         val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
@@ -361,12 +376,17 @@ object StudioTranscriber {
         val vsPcm = req.vsPcmPath?.takeIf { File(it).isFile }
         if (req.source.needsVs) checkNotNull(vsPcm) { "Esta música não tem VS vinculado no Setlist." }
 
+        // v7.1 (Frente 1): plano de motores montado antes de qualquer áudio — só roda o que está no "Motor por pista"
+        val plan = TxPlan.build(req.source, req.parts, req.engines, { it.available(context) }, hasVs = vsPcm != null,
+            neuralGrid = req.neuralGrid, beatThisInstalled = StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS),
+            soloRescan = req.soloBars.isNotEmpty())
+        val ledger = plan.ledger()
+        for (s in plan.substitutions) ledger.fallbacks.add(s)
+
         // 1) Áudio por instrumento (mono 22,05 kHz) + deslocamento em relação ao VS
         /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). */
         class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
-        val drumsEngine = req.engines[Part.DRUMS]
-        val adtofOn = (drumsEngine?.let { it == TxEngine.ADTOF } ?: req.neuralDrums) && Part.DRUMS in req.parts &&
-            StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
+        val adtofOn = plan.allows(TxPlan.Kind.ADTOF, Part.DRUMS) && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         val tracks = ArrayList<Track>()
         var chordPaths = listOf<String>()
         var chordShift = 0.0
@@ -438,9 +458,12 @@ object StudioTranscriber {
                 val dir = File(work, "neural_${pack.name.lowercase(Locale.ROOT)}")
                 if (req.reuseSeparatedStems && cachedNeuralStems(context, req.songId, pack, vsPcm)) {
                     report.add("Stems da IA reaproveitados (mesmo VS, mesmo pacote).")
+                    ledger.ran(TxPlan.Kind.DEMUCS, null, "stems reaproveitados do cache (sem nova separação)")
                 } else {
                     dir.deleteRecursively()
+                    val t0 = SystemClock.elapsedRealtime()
                     runDemucs(context, pack, vsPcm!!, dir, req.accel, report, progress)
+                    ledger.ran(TxPlan.Kind.DEMUCS, null, String.format(Locale.US, "%.0f s", (SystemClock.elapsedRealtime() - t0) / 1000.0))
                     val vs = File(vsPcm)
                     File(dir, "stamp.json").writeText(JSONObject().apply {
                         put("vs", vs.name); put("bytes", vs.length()); put("sha", pack.sha256)
@@ -486,7 +509,7 @@ object StudioTranscriber {
         }
 
         // 1c) Grade rítmica: .beatmap do Setlist × grade neural (Beat This!), escolhida pelos ataques reais
-        if (req.neuralGrid && vsPcm != null && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS)) {
+        if (plan.allows(TxPlan.Kind.BEAT_THIS, null) && vsPcm != null) {
             progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
             val mid = File(work, "mid.f32")
             if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
@@ -494,7 +517,8 @@ object StudioTranscriber {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
                     StudioBeatGrid.detect(s.session, mid.absolutePath, grid.bpm.takeIf { !grid.fallback && it > 0.0 })
                 }
-            }.getOrNull()
+            }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
+            ledger.ran(TxPlan.Kind.BEAT_THIS, null, if (neural == null) "falhou — grade do .beatmap mantida" else "")
             // v6.3: trava de oitava (±15% do .beatmap): meio-tempo/dobro corrigidos; outra razão = grade rejeitada
             neural?.octave?.let { o ->
                 if (o.fold != BpmOctaveLock.Fold.SAME) report.add(String.format(Locale.US,
@@ -504,6 +528,7 @@ object StudioTranscriber {
                 val drumsTrack = tracks.firstOrNull { it.part == Part.DRUMS }
                 val onsetPath = drumsTrack?.path ?: mid.absolutePath
                 val raw = StudioTranscribeNative.drums(onsetPath, drumsTrack != null, 1f)
+                ledger.ran(TxPlan.Kind.GRID_ONSETS, null)
                 val shift = drumsTrack?.shiftSec ?: 0.0
                 val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
                 val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
@@ -523,40 +548,11 @@ object StudioTranscriber {
         if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
         val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
 
-        // 2a) v6.1: guitarra/teclado isolados → parte harmônica (HPSS) antes do Basic Pitch; ataques seguem no original
-        val bpPathOf = HashMap<Track, String>()
-        for (t in tracks.filter { it.isolated && it.part in setOf(Part.GUITAR, Part.KEYS) }) {
-            coroutineContext.ensureActive()
-            val out = File(work, File(t.path).nameWithoutExtension + "_harm.f32")
-            if (out.isFile || StudioTranscribeNative.hpss(t.path, out.absolutePath)) bpPathOf[t] = out.absolutePath
-        }
-        if (bpPathOf.isNotEmpty()) report.add("HPSS: parte harmônica de ${bpPathOf.keys.joinToString { it.part.label }} antes do Basic Pitch.")
-
-        // 2b) v6.1: voz/melodia pelo PESTO
-        val voiceNotes = HashMap<Track, FloatArray>()
-        val voiceEngine = req.engines[Part.VOCALS]
-        if ((voiceEngine?.let { it == TxEngine.PESTO || it == TxEngine.MUSCRIPTOR } ?: req.neuralVoice) &&
-            StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
-            val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
-            if (voices.isNotEmpty()) runCatching {
-                val t0 = SystemClock.elapsedRealtime()
-                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, req.accel).use { s ->
-                    for (t in voices) {
-                        StudioPitchNet.transcribeVoice(s.session, t.path) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
-                            ?.let { voiceNotes[t] = it }
-                    }
-                    report.add(String.format(Locale.US, "Voz neural PESTO em %.1f s · %s", (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator))
-                }
-            }.onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                report.add("Voz neural indisponível (${e.message ?: e.javaClass.simpleName}) — Basic Pitch.")
-            }
-        }
-
         // 2c) v6.2: MuScriptor no VS completo (multi-instrumento, uma passada para todas as pistas que o usam)
-        val muParts = req.parts.filter { req.engines[it] == TxEngine.MUSCRIPTOR }.toSet()
+        val muParts = plan.muParts
         val muNotes = HashMap<Part, MutableList<TxNote>>()
         var muVoiceFound = false
+        var muUsed: StudioMuScriptorStore.Variant? = null
         if (muParts.isNotEmpty()) {
             val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
             if (variant == null || vsPcm == null) {
@@ -608,7 +604,9 @@ object StudioTranscriber {
                         // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                     }
                 }
+                muUsed = used
                 if (used == null) muNotes.clear()
+                else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)
                 when (MuBudget.alert(variant, used)) {
                     MuBudget.Alert.AMBER -> report.add(0, TxAlert.tag(MuBudget.Alert.AMBER,
                         "${variant.label} não coube/falhou neste aparelho — a transcrição usou o ${used!!.label}."))
@@ -651,29 +649,108 @@ object StudioTranscriber {
         val muDone = (muParts.takeIf { muNotes.isNotEmpty() || it.isEmpty() } ?: emptySet())
             .filter { it != Part.VOCALS || muHeardVoice }
             .filter { it != Part.KEYS || muNotes[it]?.isNotEmpty() == true }.toSet()
-        if (muNotes.isNotEmpty() && Part.KEYS in muParts && Part.KEYS !in muDone)
-            report.add("Teclado: MuScriptor sem notas — motor embutido (HPSS/Basic Pitch).")
-        if (Part.VOCALS in muParts && Part.VOCALS !in muDone && muNotes.isNotEmpty()) report.add("MuScriptor não ouviu voz: Voz/melodia pelo PESTO/Basic Pitch.")
+        // v7.1: fallback registrado (âmbar no topo) só depois do fato
+        for (p in muParts - muDone) {
+            val why = when {
+                muNotes.isEmpty() -> "MuScriptor não rodou/devolveu 0 notas"
+                p == Part.VOCALS -> "MuScriptor devolveu 0 notas de voz"
+                else -> "MuScriptor devolveu 0 notas"
+            }
+            val next = when {
+                p == Part.DRUMS -> if (plan.allows(TxPlan.Kind.ENERGY_DRUMS, p)) "detector por energia" else null
+                p == Part.VOCALS && plan.allows(TxPlan.Kind.PESTO, p) && tracks.any { it.part == Part.VOCALS && it.isolated } -> "PESTO"
+                plan.allows(TxPlan.Kind.BASIC_PITCH, p) -> "Basic Pitch"
+                else -> null
+            }
+            if (next != null && tracks.any { it.part == p }) ledger.fellBack(p, TxEngine.MUSCRIPTOR, next, why)
+        }
 
-        // 2) Basic Pitch (uma vez por arquivo de áudio) + bateria
-        val needBp = tracks.filter { it.part != Part.DRUMS && it !in voiceNotes && it.part !in muDone }
-            .map { bpPathOf[it] ?: it.path }.toMutableSet()
-        if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)
-        val guitarSide = sideForGuitar?.takeIf { req.source == Source.MIX && tracks.any { it.part == Part.GUITAR } }
+        // 2a) Voz/melodia pelo PESTO: principal (Voz = PESTO) ou fallback DEPOIS do MuScriptor (só se ele não ouviu voz)
+        val voiceNotes = HashMap<Track, FloatArray>()
+        val pestoRole = plan.pestoRole()
+        val pestoNeeded = when (pestoRole) {
+            TxPlan.Role.PRIMARY -> true
+            TxPlan.Role.FALLBACK -> Part.VOCALS !in muDone
+            else -> false
+        }
+        if (pestoNeeded && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
+            val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
+            if (voices.isNotEmpty()) runCatching {
+                val t0 = SystemClock.elapsedRealtime()
+                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, req.accel).use { s ->
+                    for (t in voices) {
+                        coroutineContext.ensureActive()
+                        StudioPitchNet.transcribeVoice(s.session, t.path) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
+                            ?.let { voiceNotes[t] = it }
+                    }
+                    val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                    report.add(String.format(Locale.US, "Voz neural PESTO em %.1f s · %s", secs, s.accelerator))
+                    ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "%.1f s", secs))
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Voz neural indisponível (${e.message ?: e.javaClass.simpleName}).")
+            }
+        }
+        val voiceDone = voiceNotes.isNotEmpty()
+        if (pestoRole == TxPlan.Role.PRIMARY && !voiceDone && tracks.any { it.part == Part.VOCALS } && plan.allows(TxPlan.Kind.BASIC_PITCH, Part.VOCALS))
+            ledger.fellBack(Part.VOCALS, TxEngine.PESTO, "Basic Pitch",
+                if (tracks.none { it.part == Part.VOCALS && it.isolated }) "PESTO só lê stem isolado" else "PESTO falhou/0 notas")
+        if (pestoRole == TxPlan.Role.FALLBACK && Part.VOCALS !in muDone && !voiceDone && tracks.any { it.part == Part.VOCALS })
+            ledger.fellBack(Part.VOCALS, TxEngine.PESTO, "Basic Pitch", "PESTO de reserva sem stem isolado/0 notas")
+
+        // 2b) Teclado pelo Transkun V2 (piano) — antes do Basic Pitch, que só entra se ele falhar
+        var keysByTranskun: List<TxNote>? = null
+        val keysTrack = tracks.firstOrNull { it.part == Part.KEYS }
+        if (keysTrack != null && plan.roleOf(TxPlan.Kind.TRANSKUN, Part.KEYS) == TxPlan.Role.PRIMARY) {
+            val t0 = SystemClock.elapsedRealtime()
+            val tk = runCatching {
+                StudioTranskun.transcribe(context, req.accel, keysTrack.path) { f -> progress(0.67f, "Piano (Transkun V2): ${(100 * f).roundToInt()}%") }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Transkun indisponível (${e.message ?: e.javaClass.simpleName}).")
+            }.getOrNull()
+            ledger.ran(TxPlan.Kind.TRANSKUN, Part.KEYS, if (tk == null) "falhou" else String.format(Locale.US, "%.0f s", (SystemClock.elapsedRealtime() - t0) / 1000.0))
+            if (tk != null) {
+                keysByTranskun = tk.map { TxNote(it.start - keysTrack.shiftSec, it.end - keysTrack.shiftSec, it.pitch, 80) }
+            } else ledger.fellBack(Part.KEYS, TxEngine.TRANSKUN, "Basic Pitch", "Transkun falhou")
+        }
+
+        // 2c) Basic Pitch: só nas pistas em que ele é o motor (ou o fallback declarado e o principal falhou)
+        val bpParts = plan.basicPitchParts(tracks.map { it.part }, muDone, voiceDone, keysByTranskun != null)
+        val bpPathOf = HashMap<Track, String>()
+        for (part in plan.hpssParts(bpParts) { p -> tracks.any { it.part == p && it.isolated } }) {
+            val t = tracks.first { it.part == part && it.isolated }
+            coroutineContext.ensureActive()
+            val out = File(work, File(t.path).nameWithoutExtension + "_harm.f32")
+            if (out.isFile || StudioTranscribeNative.hpss(t.path, out.absolutePath)) {
+                bpPathOf[t] = out.absolutePath
+                ledger.ran(TxPlan.Kind.HPSS, part)
+            }
+        }
+        if (bpPathOf.isNotEmpty()) report.add("HPSS: parte harmônica de ${bpPathOf.keys.joinToString { it.part.label }} antes do Basic Pitch.")
+        val needBp = LinkedHashSet<String>()
+        for (t in tracks) if (t.part in bpParts) needBp.add(bpPathOf[t] ?: t.path)
+        if (plan.chordsByBasicPitch) needBp.addAll(chordPaths)
+        val guitarSide = sideForGuitar?.takeIf { plan.guitarSideForBp(bpParts) }
         if (guitarSide != null) needBp.add(guitarSide)
         val bpOut = HashMap<String, BpOut>()
         if (needBp.isNotEmpty()) {
             val t0 = SystemClock.elapsedRealtime()
             StudioOnnx.open(StudioOnnx.basicPitchBytes(context), null, req.accel).use { s ->
                 needBp.forEachIndexed { i, path ->
+                    coroutineContext.ensureActive()
                     val audio = readF32(path)
                     bpOut[path] = runBasicPitch(s.session, audio) { done, total ->
                         progress(0.68f + 0.22f * (i + done.toFloat() / total) / needBp.size,
                             "Basic Pitch: faixa ${i + 1} de ${needBp.size} (${100 * done / total}%)")
                     }
                 }
-                report.add(String.format(Locale.US, "Basic Pitch: %d faixa(s) em %.1f s · %s",
-                    needBp.size, (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator))
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                report.add(String.format(Locale.US, "Basic Pitch: %d faixa(s) em %.1f s · %s", needBp.size, secs, s.accelerator))
+                for (p in bpParts) ledger.ran(TxPlan.Kind.BASIC_PITCH, p)
+                if (plan.chordsByBasicPitch && chordPaths.isNotEmpty())
+                    ledger.ran(TxPlan.Kind.BASIC_PITCH, Part.CHORDS, "${chordPaths.size} stem(s) de acordes")
             }
         }
 
@@ -701,7 +778,16 @@ object StudioTranscriber {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         report.add("Bateria neural indisponível (${e.message ?: e.javaClass.simpleName}) — detector por energia.")
                     }.getOrNull()
-                }?.also { neural = true } ?: StudioTranscribeNative.drums(t.path, t.isolated, 1f)
+                }?.also { neural = true }
+                    ?: run {
+                        // v7.1: detector por energia só como motor escolhido ou como fallback declarado (ADTOF falhou)
+                        if (adtofOn) ledger.fellBack(Part.DRUMS, TxEngine.ADTOF, "detector por energia", "ADTOF falhou/0 golpes")
+                        if (!plan.allows(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)) return@run FloatArray(0)
+                        StudioTranscribeNative.drums(t.path, t.isolated, 1f).also {
+                            ledger.ran(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)
+                        }
+                    }
+                if (neural) ledger.ran(TxPlan.Kind.ADTOF, Part.DRUMS)
                 // v6.3: velocity real (45–127) pelo pico RMS do áudio da bateria em volta de cada golpe (ADTOF)
                 val n3 = raw.size / 3
                 val realVel = if (neural && n3 > 0) t.path44?.let { p44 ->
@@ -720,22 +806,11 @@ object StudioTranscriber {
                     "prato ${hits.count { it.key == 49 }})")
                 continue
             }
-            // v6.5: Teclado pelo Transkun V2 (piano), quando escolhido na pista e baixado
-            if (t.part == Part.KEYS && req.engines[Part.KEYS] == TxEngine.TRANSKUN && TxEngine.TRANSKUN.available(context)) {
-                val t0 = SystemClock.elapsedRealtime()
-                val tk = runCatching {
-                    StudioTranskun.transcribe(context, req.accel, t.path) { f -> progress(0.9f, "Piano (Transkun V2): ${(100 * f).roundToInt()}%") }
-                }.onFailure { e ->
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    report.add("Transkun indisponível (${e.message ?: e.javaClass.simpleName}) — Basic Pitch no Teclado.")
-                }.getOrNull()
-                if (tk != null) {
-                    val notes = tk.map { TxNote(it.start - t.shiftSec, it.end - t.shiftSec, it.pitch, 80) }
-                    parts.add(Part.KEYS to notes)
-                    report.add(String.format(Locale.US, "Teclado (Transkun V2): %d notas em %.0f s.", notes.size,
-                        (SystemClock.elapsedRealtime() - t0) / 1000.0))
-                    continue
-                }
+            // v6.5: Teclado pelo Transkun V2 (piano) — já rodou antes do Basic Pitch (v7.1)
+            if (t.part == Part.KEYS && keysByTranskun != null) {
+                parts.add(Part.KEYS to keysByTranskun)
+                report.add("Teclado (Transkun V2): ${keysByTranskun.size} notas.")
+                continue
             }
             val pitched = voiceNotes[t]
             if (pitched != null) {
@@ -794,37 +869,108 @@ object StudioTranscriber {
                 "(caixa nos tempos 1 e 3 da grade do .beatmap).")
         }
 
-        var chordBeats: List<String?>? = null
-        var cifraSync: CifraSync? = null
-        if (Part.CHORDS in req.parts && chordPaths.isNotEmpty()) {
-            val outs = chordPaths.mapNotNull { bpOut[it] }
-            if (outs.isNotEmpty()) {
-                val fused = outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) }
-                val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + chordShift }
-                val pairs = StudioTranscribeNative.chords(fused.note, fused.frames, beatSec)
-                val nb = grid.frames.size
-                val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
-                val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
-                val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
-                // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
-                val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
-                val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
-                chordBeats = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
-                val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
-                report.add("Cifra: ${chordBeats.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(chordBeats)} " +
-                    "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
-                val barQ = grid.barQuarters
-                val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
-                val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
-                cifraSync = CifraSync(CifraHarmony.changes(vsBeat, chordBeats), bars, CifraSync.vocalBlocks(voice))
+        // v7.1.9 (A6): a cifra virou uma passada reutilizável. Antes do re-scan de solo ela roda calada (log=false) só para
+        // a origem do re-scan bater com a do TxScoreBuilder (acorde antes da 1ª nota); a passada final (log=true) é a de sempre.
+        fun chordPass(log: Boolean): Pair<List<String?>?, CifraSync?> {
+            // v7.1: Cifra pelo motor escolhido — "Notas transcritas" (piano-roll das notas já transcritas, 0 modelo extra)
+            // ou "Basic Pitch" (piano-roll dos stems). O decodificador de acordes (C++) é o mesmo nos dois.
+            val chordInput: Pair<FloatArray, Int>? = when {
+                plan.chordsByNotes -> {
+                    val harmonic = parts.filter { it.first in NoteChords.HARMONIC_PARTS }.flatMap { it.second }
+                    if (harmonic.isEmpty()) { if (log) report.add("Cifra: sem notas de guitarra/baixo/teclado transcritas — cifra não gerada."); null }
+                    else NoteChords.pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
+                        .also { if (log) ledger.ran(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "${harmonic.size} notas") }
+                        .let { it to NoteChords.frames(it) }
+                }
+                plan.chordsByBasicPitch -> chordPaths.mapNotNull { bpOut[it] }.takeIf { it.isNotEmpty() }
+                    ?.let { outs -> outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) } }?.let { it.note to it.frames }
+                else -> null
+            }
+            if (chordInput == null || chordInput.second <= 0 || grid.frames.size < 2) return null to null
+            val shiftForChords = if (plan.chordsByNotes) 0.0 else chordShift
+            val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + shiftForChords }
+            val pairs = StudioTranscribeNative.chords(chordInput.first, chordInput.second, beatSec)
+            if (pairs.isEmpty()) { if (log) report.add("Cifra: decodificador de acordes indisponível."); return null to null }
+            val nb = grid.frames.size
+            val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
+            val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
+            val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
+            // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
+            val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
+            val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
+            val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
+            val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
+            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
+                "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
+            val barQ = grid.barQuarters
+            val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
+            val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
+            return cb to CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
+        }
+
+        // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
+        val soloVariant = muUsed
+        val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
+        val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated }
+        if (req.soloBars.isNotEmpty() && plan.allows(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR) && Part.GUITAR in muDone &&
+            soloVariant != null && gIdx >= 0 && gTrack != null) {
+            val dir = File(gTrack.path).parentFile
+            val gFile = File(dir, "guitar.f32")
+            val oFile = File(dir, "other.f32")
+            runCatching {
+                check(gFile.isFile && oFile.isFile) { "stems Guitarra/Outros ausentes" }
+                val t0 = SystemClock.elapsedRealtime()
+                // A6: mesma origem do TxScoreBuilder, inclusive quando a cifra começa antes da 1ª nota
+                val q0 = SoloRescan.firstBarQuarter(grid, parts, chordPass(false).first)
+                val soloSec = req.soloBars.map { SoloRescan.window(grid, q0, it) }
+                val g = readF32(gFile.absolutePath)
+                val o = readF32(oFile.absolutePath)
+                val fresh = ArrayList<TxNote>()
+                StudioMuScriptor(StudioMuScriptorStore.dir(context), soloVariant.prefix, req.accel,
+                    MuThreads.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active)).use { mu ->
+                    req.soloBars.forEachIndexed { k, bars ->
+                        coroutineContext.ensureActive()
+                        val (s, e) = SoloRescan.window(grid, q0, bars, marginBars = 1)
+                        val a = (s * 22050).toInt().coerceIn(0, g.size)
+                        val b = (e * 22050).toInt().coerceIn(a, minOf(g.size, o.size))
+                        if (b - a < 22050) return@forEachIndexed
+                        val sum = FloatArray(b - a) { g[a + it] + o[a + it] }
+                        val audio16 = StudioTranscribeNative.resample(sum, 22050, 16000)
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }) { i, n ->
+                            progress(0.92f, "Re-scan de solo ${k + 1}/${req.soloBars.size}: bloco $i de $n")
+                        }
+                        val off = a / 22050.0
+                        for (n in notes) {
+                            if (StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
+                            fresh.add(TxNote(n.start + off, n.end + off, n.pitch, 90))
+                        }
+                    }
+                }
+                val before = parts[gIdx].second
+                val merged = SoloRescan.merge(before, fresh, soloSec)
+                parts[gIdx] = Part.GUITAR to merged
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                ledger.ran(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR, String.format(Locale.US, "%.0f s", secs))
+                report.add(String.format(Locale.US, "Re-scan de solo (compassos %s, Guitarra + Outros): %d notas novas nos solos em %.0f s; fora deles nada mudou.",
+                    req.soloBars.joinToString { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" },
+                    fresh.count { f -> soloSec.any { (x, y) -> f.start >= x && f.start < y } }, secs))
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Re-scan de solo não rodou (${e.message ?: e.javaClass.simpleName}) — guitarra original mantida.")
             }
         }
+
+        val (chordBeats, cifraSync) = chordPass(true)
         check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
 
         val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
             grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (deslocamento ${built.barOffset})" else "",
             (SystemClock.elapsedRealtime() - started) / 1000.0))
+        // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
+        val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
+        val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
+        report.addAll(topEnd, fb + ledger.reportBlock())
         Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
     }
 
@@ -1091,14 +1237,16 @@ object TxScoreBuilder {
 
     class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
 
-    fun build(
-        title: String,
-        artist: String,
+    /**
+     * Origem (em semínimas) = início do compasso que contém a primeira nota OU o primeiro acorde (anacruse vira
+     * deslocamento negativo). v7.1.9 (A6): função única, usada também pelo re-scan de solo — as duas origens não
+     * podem divergir.
+     */
+    fun originQuarter(
         grid: TxGrid,
         parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
         chordBeats: List<String?>?
-    ): Built {
-        // Origem = início do compasso que contém a primeira nota (anacruse vira deslocamento negativo)
+    ): Double {
         var minQ = Double.MAX_VALUE
         for ((_, notes) in parts) for (n in notes) minQ = minOf(minQ, grid.quarterAt(n.start))
         if (chordBeats != null) chordBeats.indexOfFirst { it != null }.takeIf { it >= 0 }?.let { minQ = minOf(minQ, grid.quarterPos[it]) }
@@ -1106,7 +1254,19 @@ object TxScoreBuilder {
         val barQ = grid.barQuarters
         val limit = StudioScoreMeta.BAR_OFFSET_LIMIT
         val firstBar = floor(minQ / barQ + 1e-6).toInt().coerceIn(-limit, 0)
-        val q0 = firstBar * barQ
+        return firstBar * barQ
+    }
+
+    fun build(
+        title: String,
+        artist: String,
+        grid: TxGrid,
+        parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
+        chordBeats: List<String?>?
+    ): Built {
+        val barQ = grid.barQuarters
+        val q0 = originQuarter(grid, parts, chordBeats)
+        val firstBar = Math.round(q0 / barQ).toInt()
         fun tick(sec: Double): Long = ((grid.quarterAt(sec) - q0) * TPQ).let { if (it < 0) -1L else it.toLong() }
 
         val notes = ArrayList<StudioMidiImport.MidiNote>()

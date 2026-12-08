@@ -38,6 +38,13 @@ object StudioTranscribeNative {
     fun onsets(path22k: String, k: Float): FloatArray =
         if (!ready) FloatArray(0) else runCatching { nativeTxOnsets(path22k, k) }.getOrDefault(FloatArray(0))
 
+    /**
+     * v7.1 (Frente 6a): .beatmap v5 do MESMO analisador do Palco (SmartBeatFlywheel) rodado no stem de bateria
+     * (+ baixo) da IA. "" = mapa não utilizável. Não toca no motor nem na faixa carregada.
+     */
+    fun stemBeatMap(drumsPath: String, drumsRate: Int, bassPath: String?, bassRate: Int, trackFrames: Long, sixEightPref: Int = 0): String =
+        if (!ready) "" else runCatching { nativeTxStemBeatMap(drumsPath, drumsRate, bassPath, bassRate, trackFrames, sixEightPref) }.getOrDefault("")
+
     /** Pares (raiz 0–11 ou -1, qualidade 0 = "5", 1 = maior, 2 = menor) por batida. */
     fun chords(note: FloatArray, frames: Int, beatSec: DoubleArray): IntArray =
         if (!ready) IntArray(0) else runCatching { nativeTxChords(note, frames, beatSec) }.getOrDefault(IntArray(0))
@@ -161,6 +168,8 @@ object StudioTranscribeNative {
     private external fun nativeTxBeatThisPeaks(logits: FloatArray): DoubleArray
     private external fun nativeTxOnsets(path22k: String, k: Float): FloatArray
     private external fun nativeTxChords(note: FloatArray, nFrames: Int, beatSec: DoubleArray): IntArray
+    private external fun nativeTxStemBeatMap(drumsPath: String, drumsRate: Int, bassPath: String?, bassRate: Int,
+                                             trackFrames: Long, sixEightPref: Int): String
     private external fun nativeTxDrums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray
     private external fun nativeTxAlign(pathA: String, pathB: String, maxLagSec: Double): DoubleArray
     private external fun nativeDemucsCreate(pcmPath: String, channels: Int, sources: Int): Long

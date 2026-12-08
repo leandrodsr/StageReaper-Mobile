@@ -278,7 +278,7 @@ fun VideoTabScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Libere o acesso à câmera para gravar vídeos usando o áudio processado da Joyo Momix / XR12 e o VS do StageReaper.",
+                    text = "Libere o acesso à câmera para gravar vídeos usando o áudio da sua interface USB ou mesa e o VS do StageReaper.",
                     color = VidTextSecondary,
                     fontSize = 13.sp
                 )
@@ -2094,6 +2094,22 @@ private fun RenderActiveSubmenus(
                 enabled = !isRecording,
                 onClick = onCycleAudioGain
             )
+            // v7.1 (Frente 3): mesma chave da aba Gravar (Puro = bypass total; Mixado = Mixer + Reverb + Limiter −1 dB)
+            run {
+                val ctx = LocalContext.current
+                var recMode by remember { mutableIntStateOf(StageRecPrefs.load(ctx).mode) }
+                HudTextPill(
+                    text = if (recMode == StageRecPrefs.MODE_MIXED) "Áudio Mixado" else "Áudio Puro",
+                    active = recMode == StageRecPrefs.MODE_MIXED,
+                    activeColor = VidAmber,
+                    enabled = !isRecording,
+                    onClick = {
+                        val cur = StageRecPrefs.load(ctx)
+                        recMode = if (recMode == StageRecPrefs.MODE_MIXED) StageRecPrefs.MODE_PURE else StageRecPrefs.MODE_MIXED
+                        StageRecPrefs.save(ctx, StageRecPrefs.Settings(recMode, cur.reverbMix, cur.roomSize))
+                    }
+                )
+            }
             HudTextPill(
                 text = if (stereoAudio) "Estéreo" else "Mono",
                 active = stereoAudio,

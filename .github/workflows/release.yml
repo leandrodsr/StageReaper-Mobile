@@ -55,9 +55,32 @@ jobs:
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+      # v7.1 (Frente 2): chave FIXA de assinatura (Secrets). Sem ela o Release NÃO é publicado: cada runner geraria
+      # uma chave de debug nova e o Android recusaria a atualização ("App não instalado").
+      - name: Chave de assinatura (Secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [[ -n "${!v}" ]] || { echo "::error::Secret $v ausente — Release bloqueado (nunca publica com chave temporária)"; exit 1; }
+          done
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null \
+            || { echo "::error::Keystore/alias/senha não conferem"; exit 1; }
+          # Impressão digital SHA-256 do certificado da chave (pública) — referência para conferir o APK
+          FP=$(keytool -exportcert -keystore "$RUNNER_TEMP/release.jks" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> $GITHUB_ENV
+          echo "EXPECTED_CERT_SHA256=$FP" >> $GITHUB_ENV
+          echo "Certificado de assinatura (SHA-256): $FP" | tee -a $GITHUB_STEP_SUMMARY
       - name: Build
         env:
           RELEASE_READ_TOKEN: ${{ secrets.RELEASE_READ_TOKEN }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           gradle wrapper --gradle-version 8.13
           chmod +x gradlew
@@ -65,6 +88,19 @@ jobs:
           # O APK tem de carregar exatamente a versão da tag
           AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt2 | tail -1)
           $AAPT dump badging app/build/outputs/apk/debug/app-debug.apk | grep -o "versionName='[^']*'" | grep -q "versionName='${{ steps.v.outputs.ver }}'"
+      - name: Conferir assinatura do APK (chave fixa)
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          SIGNER=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          $SIGNER verify --verbose $APK
+          GOT=$($SIGNER verify --print-certs $APK | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+          echo "APK assinado com: $GOT" | tee -a $GITHUB_STEP_SUMMARY
+          [[ "$GOT" == "$EXPECTED_CERT_SHA256" ]] || { echo "::error::APK NÃO está assinado com a chave fixa ($GOT ≠ $EXPECTED_CERT_SHA256)"; exit 1; }
+          if [[ -n "${{ vars.SIGNING_CERT_SHA256 }}" && "${{ vars.SIGNING_CERT_SHA256 }}" != "$GOT" ]]; then
+            echo "::error::Certificado diferente da variável SIGNING_CERT_SHA256 (chave trocada?)"; exit 1
+          fi
+          (cd app/build/outputs/apk/debug && sha256sum app-debug.apk > app-debug.apk.sha256 && cat app-debug.apk.sha256)
+          rm -f "$KEYSTORE_PATH"
       - name: Publicar
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,4 +108,4 @@ jobs:
           TAG="${EXIST:-${{ steps.v.outputs.tag }}}"
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "StageReaper V${{ steps.v.outputs.ver }}" \
             --notes "StageReaper V${{ steps.v.outputs.ver }} (versionCode gerado do versionName). Veja CRONOGRAMA_V7_ESTUDIO.md." --target "${{ github.sha }}"
-          gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+          gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-debug.apk.sha256 --clobber

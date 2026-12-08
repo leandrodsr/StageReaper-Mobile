@@ -51,8 +51,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /** Estado da transcrição em andamento (vive no StudioTab: fechar o diálogo não interrompe o trabalho). */
@@ -78,10 +80,11 @@ class StudioTranscribeChoice(
     val accel: StudioAccel,
     val reuseStems: Boolean,
     val neuralGrid: Boolean = true,
-    val neuralDrums: Boolean = true,
-    val neuralVoice: Boolean = true,
+    /** v7.1: única fonte de verdade dos motores (os antigos interruptores neuralDrums/neuralVoice eram controles mortos). */
     val engines: Map<StudioTranscriber.Part, TxEngine> = emptyMap(),
-    val muVariant: StudioMuScriptorStore.Variant? = null
+    val muVariant: StudioMuScriptorStore.Variant? = null,
+    /** v7.1 (6b): compassos de solo para o re-scan cirúrgico (vazio = desligado). */
+    val soloBars: List<IntRange> = emptyList()
 )
 
 private class StemRow(val uri: Uri, val name: String, role: StudioTranscriber.Part?) {
@@ -102,7 +105,11 @@ internal fun StudioTranscribeDialog(
     onStart: (StudioTranscribeChoice) -> Unit,
     onCancelJob: () -> Unit,
     onOpenResult: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** v7.1 (6a): .beatmap atual da música (para o antes × depois). */
+    currentBeatMapJson: String? = null,
+    /** v7.1 (6a): aplica o mapa dos stems pelo caminho de edição manual (motor confere a faixa); devolve a mensagem. */
+    onApplyStemBeatMap: (((Long) -> String?) -> String)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -118,8 +125,7 @@ internal fun StudioTranscribeDialog(
     var accel by remember { mutableStateOf(StudioAccel.AUTO) }
     var reuse by remember { mutableStateOf(true) }
     var neuralGrid by remember { mutableStateOf(true) }
-    var neuralDrums by remember { mutableStateOf(true) }
-    var neuralVoice by remember { mutableStateOf(true) }
+    var soloBarsText by remember { mutableStateOf("") }
     var perfStamp by remember { mutableStateOf(0) }
     // v6.2: motor por pista (pré-seleção do perfil, trocável) e variante do MuScriptor
     val engines = remember { mutableStateMapOf<StudioTranscriber.Part, TxEngine>() }
@@ -131,6 +137,10 @@ internal fun StudioTranscribeDialog(
         muChoice = StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
     }
     LaunchedEffect(Unit) { applyPreset() }
+    /** v7.1: apagar um pacote em uso devolve a pista ao pré-ajuste (que já cai para o motor disponível). */
+    fun resetIfGone() {
+        for ((p, e) in engines.toMap()) if (!e.available(context)) engines[p] = StudioEngines.preset(context, p, DevicePerformanceProfile.active)
+    }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
     var downloadMessage by remember { mutableStateOf<String?>(null) }
@@ -185,7 +195,7 @@ internal fun StudioTranscribeDialog(
                     val subtitle = when (s) {
                         StudioTranscriber.Source.MIX -> if (hasVs) "Sem download · Centro/Lados + Basic Pitch. Rascunho rápido e editável." else "Vincule um VS a esta música no Setlist."
                         StudioTranscriber.Source.STEMS -> "WAV/MP3 já separados por instrumento (ex.: stems do Suno). Melhor precisão, 0 MB."
-                        else -> pack!!.description + " · " + pack.sizeLabel + if (installed) " · baixado ✓" else ""
+                        else -> pack!!.description + " · " + pack.sizeLabel + if (installed) " · instalado" else ""
                     }
                     SourceRow(
                         label = s.label, subtitle = subtitle, selected = source == s,
@@ -304,11 +314,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.ADTOF,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF),
                         progress = downloadProgress[StudioModelStore.Pack.ADTOF],
-                        enabled = neuralDrums,
-                        onLabel = "Rede neural ADTOF ✓",
-                        offLabel = "Detector por energia",
-                        onToggle = { neuralDrums = !neuralDrums },
-                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.ADTOF); packVersion++ },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.ADTOF); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.ADTOF) }
                     )
                 }
@@ -318,11 +324,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.PESTO,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO),
                         progress = downloadProgress[StudioModelStore.Pack.PESTO],
-                        enabled = neuralVoice,
-                        onLabel = "Rede neural PESTO ✓",
-                        offLabel = "Basic Pitch",
-                        onToggle = { neuralVoice = !neuralVoice },
-                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++ },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.PESTO) }
                     )
                 }
@@ -333,18 +335,7 @@ internal fun StudioTranscribeDialog(
                         pack = StudioModelStore.Pack.TRANSKUN,
                         installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.TRANSKUN),
                         progress = downloadProgress[StudioModelStore.Pack.TRANSKUN],
-                        enabled = engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN,
-                        onLabel = "Transkun (piano) ✓",
-                        offLabel = "Motor do pré-ajuste",
-                        onToggle = {
-                            val k = StudioTranscriber.Part.KEYS
-                            engines[k] = if (engines[k] == TxEngine.TRANSKUN) StudioEngines.preset(context, k, DevicePerformanceProfile.active) else TxEngine.TRANSKUN
-                        },
-                        onDelete = {
-                            StudioModelStore.delete(context, StudioModelStore.Pack.TRANSKUN); packVersion++
-                            if (engines[StudioTranscriber.Part.KEYS] == TxEngine.TRANSKUN)
-                                engines[StudioTranscriber.Part.KEYS] = StudioEngines.preset(context, StudioTranscriber.Part.KEYS, DevicePerformanceProfile.active)
-                        },
+                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.TRANSKUN); packVersion++; resetIfGone() },
                         onDownload = { download(StudioModelStore.Pack.TRANSKUN) }
                     )
                 }
@@ -381,7 +372,7 @@ internal fun StudioTranscribeDialog(
                             // v7.0: rótulo pelo resultado medido no S25 (Kiss, gabarito GP3): large × medium
                             if (v == StudioMuScriptorStore.Variant.MEDIUM) Text("Padrão recomendado do Estúdio HD.",
                                 color = AccentGreen, fontSize = 11.sp)
-                            if (v.experimental) Text("⚠ Ultra / Experimental — só para uso offline, sem pressa. No teste do S25 levou " +
+                            if (v.experimental) Text("⚠ Ultra / Experimental — só para uso offline, sem pressa. No teste de referência levou " +
                                 "3,7× o tempo do medium e acertou MENOS notas de guitarra (80% × 91%) e baixo (84% × 94%); " +
                                 "o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM." +
                                 (if (hwRam < 11.0) " Este aparelho tem ${"%.1f".format(Locale.US, hwRam)} GB." else "") +
@@ -411,7 +402,10 @@ internal fun StudioTranscribeDialog(
 
                 // ---------- v6.2: motor por pista ----------
                 SectionTitle("Motor por pista")
-                StudioTranscriber.Part.entries.filter { parts[it] == true && StudioEngines.options(it).size > 1 }.forEach { p ->
+                Text("Só roda o motor marcado com ✓ em cada pista ligada. Reserva (fallback) só se ele devolver 0 notas, e aparece em âmbar no relatório.",
+                    color = TextSecondary, fontSize = 11.sp)
+                // v7.1: toda pista ligada aparece (antes, pistas de 1 motor — Cifra, Outros — sumiam e rodavam escondidas)
+                StudioTranscriber.Part.entries.filter { parts[it] == true }.forEach { p ->
                     Text(p.label, color = TextPrimary, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         StudioEngines.options(p).forEach { e ->
@@ -424,18 +418,39 @@ internal fun StudioTranscribeDialog(
                 }
                 Chip("Restaurar sugestão do perfil", active = false, color = AccentGreen) { applyPreset() }
 
+                // v7.1 (Frente 6b): re-scan cirúrgico só nos compassos de solo marcados (Guitarra + Outros, Estúdio HD)
+                if (source == StudioTranscriber.Source.NEURAL_HD && parts[StudioTranscriber.Part.GUITAR] == true &&
+                    engines[StudioTranscriber.Part.GUITAR] == TxEngine.MUSCRIPTOR) {
+                    SectionTitle("Re-scan de solo (opcional)")
+                    Text("Compassos de solo da partitura (ex.: 34-36, 51). O MuScriptor relê só esses compassos sobre Guitarra + Outros " +
+                        "e troca só as notas deles; o resto da guitarra não muda. Vazio = desligado.", color = TextSecondary, fontSize = 11.sp)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = soloBarsText, onValueChange = { soloBarsText = it.take(80) }, singleLine = true,
+                        placeholder = { Text("Ex.: 34-36", color = TextSecondary) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val parsedSolo = SoloRescan.parseBars(soloBarsText)
+                    if (soloBarsText.isNotBlank()) Text(
+                        if (parsedSolo.isEmpty()) "Não entendi os compassos — use números e traço (34-36)."
+                        else "Solo: " + parsedSolo.joinToString { if (it.first == it.last) "c. ${it.first}" else "c. ${it.first}–${it.last}" },
+                        color = if (parsedSolo.isEmpty()) LedRed else AccentGreen, fontSize = 11.sp)
+                }
+
                 SectionTitle("Grade rítmica")
                 OptionalModelPack(
                     pack = StudioModelStore.Pack.BEAT_THIS,
                     installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS),
                     progress = downloadProgress[StudioModelStore.Pack.BEAT_THIS],
-                    enabled = neuralGrid,
-                    onLabel = "Recalibrar com IA: automático ✓",
-                    offLabel = "Usar só o .beatmap",
-                    onToggle = { neuralGrid = !neuralGrid },
                     onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.BEAT_THIS); packVersion++ },
                     onDownload = { download(StudioModelStore.Pack.BEAT_THIS) }
                 )
+                if (packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.BEAT_THIS)) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip("Recalibrar com IA: automático" + if (neuralGrid) " ✓" else "", active = neuralGrid, color = AccentCyan) { neuralGrid = true }
+                    Chip("Usar só o .beatmap" + if (!neuralGrid) " ✓" else "", active = !neuralGrid, color = AccentCyan) { neuralGrid = false }
+                }
+                // v7.1 (Frente 6a): recalibrar o .beatmap da música com os stems já separados (sem separar de novo)
+                if (onApplyStemBeatMap != null && packVersion >= 0 && StudioTranscriber.stemsForBeatMap(context, songId, vsPcmPath) != null)
+                    StemBeatMapRow(context, songId, vsPcmPath, currentBeatMapJson, onApplyStemBeatMap)
 
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -468,9 +483,8 @@ internal fun StudioTranscribeDialog(
                         enabled = ready,
                         onClick = {
                             onStart(StudioTranscribeChoice(source, chosen, stems.map { StudioTranscriber.StemInput(it.uri, it.name, it.role) }, accel, reuse, neuralGrid,
-                    engines[StudioTranscriber.Part.DRUMS]?.let { it == TxEngine.ADTOF } ?: neuralDrums,
-                    engines[StudioTranscriber.Part.VOCALS]?.let { it == TxEngine.PESTO } ?: neuralVoice,
-                    engines.toMap(), muChoice))
+                                engines.toMap(), muChoice,
+                                if (source == StudioTranscriber.Source.NEURAL_HD) SoloRescan.parseBars(soloBarsText) else emptyList()))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
                         shape = stageShape(10.dp)
@@ -504,7 +518,11 @@ private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOp
                         modifier = Modifier.padding(8.dp))
                 }
             }
-            parsed.filter { it.first == null }.forEach { Text("• ${it.second}", color = TextSecondary, fontSize = 12.sp) }
+            // v7.1.9 (M5): itens do bloco "Motores executados" já vêm com "  · " — sem o "•" por cima (marcador duplo)
+            parsed.filter { it.first == null }.forEach { (_, line) ->
+                val sub = line.trimStart().startsWith("·")
+                Text(if (sub) "    ${line.trimStart()}" else "• $line", color = TextSecondary, fontSize = 12.sp)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onBack) { Text("Voltar", color = TextSecondary) }
                 if (state.finished) {
@@ -569,26 +587,26 @@ private fun Chip(label: String, active: Boolean, color: Color, enabled: Boolean 
     )
 }
 
-/** Pacote de modelo opcional (download único do Release, com verificação SHA-256) e o interruptor de uso. */
+/**
+ * Pacote de modelo opcional (download único do Release, com verificação SHA-256).
+ * v7.1: o cartão só mostra INSTALAÇÃO ("Instalado" + "Apagar"); a escolha do motor fica só no "Motor por pista"
+ * (antes o chip verde "Rede neural … ✓" parecia seleção ativa e não mudava nada).
+ */
 @Composable
 private fun OptionalModelPack(
     pack: StudioModelStore.Pack,
     installed: Boolean,
     progress: Float?,
-    enabled: Boolean,
-    onLabel: String,
-    offLabel: String,
-    onToggle: () -> Unit,
     onDelete: () -> Unit,
     onDownload: () -> Unit
 ) {
-    Text(pack.label + " · " + pack.sizeLabel + (if (installed) " · baixado ✓" else ""), color = TextPrimary,
-        fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Text(pack.label + " · " + pack.sizeLabel, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
     Text(pack.description, color = TextSecondary, fontSize = 11.sp)
     if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (installed) {
-            Chip(if (enabled) onLabel else offLabel, active = enabled, color = AccentGreen, onClick = onToggle)
+            Text("Instalado", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.border(1.dp, TextSecondary.copy(alpha = 0.5f), stageShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
             Chip("Apagar", active = false, color = LedRed, onClick = onDelete)
         } else if (progress == null) {
             Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)
@@ -643,4 +661,50 @@ fun PerformanceProfileCard() {
                 (active.suggestedSoundFont?.label ?: "Padrão"), color = TextSecondary, fontSize = 11.sp)
         }
     }
+}
+
+
+/**
+ * v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems". Mostra antes × depois e só grava depois do "Aplicar"
+ * (edição manual do .beatmap, vinculada ao fingerprint do VS; o motor recusa se a faixa não for a mesma).
+ */
+@Composable
+private fun StemBeatMapRow(
+    context: android.content.Context,
+    songId: String,
+    vsPcmPath: String?,
+    currentJson: String?,
+    onApply: ((Long) -> String?) -> String
+) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    fun describe(p: BeatMapPayload?): String = if (p == null) "sem mapa" else
+        String.format(Locale.US, "%.1f BPM · %d/%d · Tempo 1 em %.2f s", p.bpm, p.timeSigNumerator, p.timeSigDenominator,
+            p.downbeatSample / BeatMapPayload.SAMPLE_RATE_48K.toDouble())
+    Text("Recalibrar BPM / Tempo 1 com os stems da IA (já separados, sem nova separação).", color = TextSecondary, fontSize = 11.sp)
+    val pending = result
+    if (pending == null) {
+        Chip(if (busy) "Analisando a bateria…" else "Recalibrar com stems", active = false, color = AccentCyan, enabled = !busy) {
+            busy = true; message = null
+            scope.launch {
+                val json = withContext(Dispatchers.Default) { runCatching { StudioTranscriber.stemBeatMap(context, songId, vsPcmPath) }.getOrNull() }
+                busy = false
+                if (json == null || BeatMapPayload.parse(json) == null) message = "Os stems não deram um mapa utilizável — nada foi alterado."
+                else result = json
+            }
+        }
+    } else {
+        Text("Atual: " + describe(BeatMapPayload.parse(currentJson)), color = TextPrimary, fontSize = 12.sp)
+        Text("Stems: " + describe(BeatMapPayload.parse(pending)), color = AccentGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Aplicar ao .beatmap", active = true, color = AccentGreen) {
+                message = onApply { frames -> pending.replace(Regex("\"trackFrames\": -?\\d+"), "\"trackFrames\": $frames") }
+                result = null
+            }
+            Chip("Descartar", active = false, color = LedRed) { result = null; message = "Mapa dos stems descartado." }
+        }
+    }
+    message?.let { Text(it, color = AccentAmber, fontSize = 11.sp) }
 }

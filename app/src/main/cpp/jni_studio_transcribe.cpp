@@ -8,6 +8,7 @@
 
 #include "MuKvCache.h"
 #include "StudioTranscribe.h"
+#include "StemBeatMap.h"
 
 using namespace stagereaper::tx;
 
@@ -451,3 +452,26 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDirectStats(JNIEnv* en
 }
 
 }  // extern "C"
+
+// v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems" — função NOVA; reaproveita os stems da IA em cache
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxStemBeatMap(JNIEnv* env, jobject /*thiz*/, jstring drumsPath,
+                                                                       jint drumsRate, jstring bassPath, jint bassRate,
+                                                                       jlong trackFrames, jint sixEightPref) {
+    try {
+        std::vector<float> d, bsrc;
+        if (!readF32(toString(env, drumsPath), d) || d.empty() || drumsRate < 8000) return env->NewStringUTF("");
+        std::vector<float> d48 = drumsRate == 48000 ? d : Resampler(drumsRate, 48000).process(d.data(), d.size());
+        d.clear();
+        d.shrink_to_fit();
+        std::vector<float> b48;
+        const std::string bp = toString(env, bassPath);
+        if (!bp.empty() && bassRate >= 8000 && readF32(bp, bsrc) && !bsrc.empty())
+            b48 = bassRate == 48000 ? bsrc : Resampler(bassRate, 48000).process(bsrc.data(), bsrc.size());
+        const std::string json = stagereaper::stemBeatMapJson(d48, b48, static_cast<int64_t>(trackFrames), static_cast<int>(sixEightPref));
+        return env->NewStringUTF(json.c_str());
+    } catch (...) {
+        // falta de memória ou arquivo corrompido: nada de derrubar o app
+        return env->NewStringUTF("");
+    }
+}

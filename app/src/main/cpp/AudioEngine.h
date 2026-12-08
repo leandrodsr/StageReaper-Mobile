@@ -10,6 +10,7 @@
 #include <vector>
 #include <oboe/Oboe.h>
 #include "SmartBeatFlywheel.hpp"
+#include "RecFx.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -184,6 +185,10 @@ public:
     // Ajuste fino manual da latencia de interface USB (ms, +-250). Positivo = a entrada chega mais tarde
     // do que o Android informa (o VS/Click da gravacao e pareado com quadros mais antigos).
     void setRecordingLatencyTrimMs(float trimMs);
+    // v7.1 (Frente 3): o que vai para o arquivo — 0 = Áudio Puro (bypass total), 1 = Áudio Mixado (Mixer + Reverb + Limiter −1 dB)
+    void setRecordingMode(int mode);
+    int getRecordingMode() const { return mRecMode.load(std::memory_order_relaxed); }
+    void setRecordingReverb(float mix, float roomSize);
     float getRecordingLatencyTrimMs() const { return mRecLatencyTrimMs.load(std::memory_order_relaxed); }
     // Servico (fora do callback): le os timestamps do Oboe e atualiza o pareamento entrada <-> saida.
     void serviceStreamClocks();
@@ -441,6 +446,10 @@ private:
     std::atomic<double> mInToOutB{1.0};
     std::atomic<bool> mInToOutValid{false};
     std::atomic<float> mRecLatencyTrimMs{0.0f};
+    std::atomic<int> mRecMode{stagereaper::REC_MODE_PURE};
+    std::atomic<float> mRecReverbMix{0.20f};
+    std::atomic<float> mRecRoomSize{0.50f};
+    stagereaper::RecChain mRecChain;  // só o callback de entrada toca nisto (pré-alocado)
     std::atomic<float> mOutLatencyMs{-1.0f};
     std::atomic<float> mInLatencyMs{-1.0f};
     std::atomic<float> mRoundTripMs{-1.0f};

@@ -829,6 +829,20 @@ object NativeAudioBridge {
     }
 
     /** Ajuste fino manual (ms, ±250) da latência da interface USB na gravação com entrada. */
+    /** v7.1 (Frente 3): 0 = Áudio Puro (bypass total, padrão), 1 = Áudio Mixado. Ignorado durante a gravação. */
+    fun setRecordingMode(mode: Int) {
+        if (!isLoaded) return
+        runCatching { nativeSetRecordingMode(mode) }
+    }
+
+    fun getRecordingMode(): Int = if (!isLoaded) 0 else runCatching { nativeGetRecordingMode() }.getOrDefault(0)
+
+    /** v7.1: reverb/sala do Áudio Mixado ([mix] e [roomSize] de 0 a 1). */
+    fun setRecordingReverb(mix: Float, roomSize: Float) {
+        if (!isLoaded) return
+        runCatching { nativeSetRecordingReverb(mix.coerceIn(0f, 1f), roomSize.coerceIn(0f, 1f)) }
+    }
+
     fun setRecordingLatencyTrimMs(trimMs: Float) {
         if (!isLoaded) return
         val safe = if (trimMs.isFinite()) trimMs.coerceIn(-250f, 250f) else 0f
@@ -956,6 +970,9 @@ object NativeAudioBridge {
     private external fun nativeGetRecordingStartTimeNanos(): Long
     private external fun nativeGetAudioClockInfo(): FloatArray
     private external fun nativeSetRecordingLatencyTrimMs(trimMs: Float)
+    private external fun nativeSetRecordingMode(mode: Int)
+    private external fun nativeGetRecordingMode(): Int
+    private external fun nativeSetRecordingReverb(mix: Float, roomSize: Float)
 }
 
 /** Etapa 4 — leitura dos relógios do Oboe (valores negativos = ainda não medido). */

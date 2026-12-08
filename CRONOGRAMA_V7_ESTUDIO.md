@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída).  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). **v7.1 em planejamento** — ver "FASE v7.1" no fim deste arquivo.  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -584,7 +584,7 @@ Desce na hora; sobe sozinho — de HOT para WARM abaixo de 45,5 °C em primeiro 
 #### 4. Descartes mantidos
 `largeHeap` intacto; folga de +384 do cache mantida; modelo não re-exportado; sem PESTO na guitarra; sem pós-filtro de fusão de re-ataques; voz sem mudança enquanto não houver gabarito vocal (a melodia do karaokê serve só de referência).
 
-### Backlog v7.1+ (registrado, fora da v7.0)
+### Backlog v7.1+ (registrado, fora da v7.0 — agora planejado na Frente 6 da FASE v7.1)
 
 #### "Recalibrar BPM / Tempo 1 com stems"
 Viável e útil nas músicas difíceis, mas **não entrou na 7.4** para não mexer no motor de importação: exige (1) uma função JNI nova que rode o `SmartBeatFlywheel::analyzeVsPcm` sobre o stem de bateria (ou bateria+baixo) sem trocar a faixa carregada no motor, (2) serializar o `VsBeatMap` no mesmo JSON v5 do `exportVsBeatMapJson` (hoje acoplado ao `AudioEngine`) e (3) gravar o resultado como edição manual com o fingerprint do VS. Os stems da IA já ficam em `cache/studio_tx/<songId>/` — o botão "Recalibrar com stems" pode reaproveitá-los sem nova separação.
@@ -597,3 +597,425 @@ Os solos são o pior trecho em todas as variantes (c. 34 do Kiss: 0 de 16 notas)
 - [x] **7.5.2 Otimização de APK:** R8 + encolhimento de recursos no `assembleRelease` com `proguard-rules.pro` (JNI, ONNX Runtime, alphaTab); debug publicado sem mudança.
 - [x] **7.5.3 Manual Oficial v7.0** (`MANUAL_STAGEREAPER.md` com o capítulo 10 — Aba Estúdio; o leitor offline do Perfil lê o mesmo arquivo).
 - [x] **7.5.4 Fechamento na `main`:** `testDebugUnitTest`, `assembleDebug` e `assembleRelease` no CI com 0 avisos de Kotlin e C++ (`-Werror`); release **V7.0** com `marco_final: true`.
+
+---
+
+## FASE v7.1 — BLINDAGEM DE MOTORES, ATUALIZADOR, CAPTURA MIXADA, SETUP GENÉRICO, LAYOUT UNIVERSAL E EVOLUÇÕES DE ÁUDIO
+
+> **Status (07/12/2026): Frentes 1, 2, 3, 4 e 6 implementadas e verdes no CI; Frente 5 com a base pronta (classes de
+> janela + barra lateral), aguardando os prints para o ajuste tela a tela.** Aprovações do usuário: D1 (Cifra por notas
+> transcritas se empatar/ganhar), D2 (Secrets já cadastrados), D3 (EQ do Mixer no Áudio Mixado), D4 (barra lateral em
+> paisagem e telas largas). Resultados medidos em "Execução da v7.1" no fim desta seção.
+> **Base:** `main` em `d17c8e8` (merge do PR #13, release **V7.0** `marco_final`).
+> **Versão:** `stagereaper.versionName=7.1` só no fechamento (regra: X.0 = marco; rodadas = .1, .2…).
+> **Restrições mantidas:** 4 relógios de áudio, `mRecLatencyTrimMs`, assinaturas JNI existentes (só funções novas),
+> payload `.beatmap` v5, clique em semínima (1x) por padrão, 0 MB de modelos no Git.
+
+### Ordem de execução proposta
+1. **Frente 1** (prioridade #1 — corrige resultado e tempo da transcrição).
+2. **Frente 2** (atualizador — precisa estar pronta antes de qualquer APK de teste das frentes seguintes, para que os
+   testes no aparelho já atualizem por dentro do app).
+3. **Frente 4** → **Frente 3** (o rótulo genérico da interface USB entra antes da chave Puro/Mixado na Gravação).
+4. **Frente 5** (tela por tela, com prints).
+5. **Frente 6** (a, depois b — ambas exigem bancada contra os gabaritos).
+
+---
+
+### FRENTE 1 (PRIORIDADE #1) — Blindagem estrita de motores & UI de seleção
+
+#### 1.1 Diagnóstico (log real da v7.0 no S25)
+**Configuração na tela:** Estúdio HD (6 stems), Teclado e Outros **desligados**, Cifra **ligada**, MuScriptor medium,
+Guitarra/Baixo/Voz = MuScriptor, Bateria = ADTOF, Grade = Beat This! automático, Aceleração = CPU.
+**Relatório:** `HPSS: parte harmônica de Guitarra antes do Basic Pitch.` e `Basic Pitch: 2 faixa(s) em 9.1 s · CPU (6 threads)`.
+
+| # | Onde (arquivo : linha, `main` d17c8e8) | O que acontece | Efeito no log do S25 |
+|---|---|---|---|
+| A | `StudioTranscriber.kt:526–533` | O laço do HPSS roda para **toda** pista isolada de Guitarra/Teclado, **antes** de olhar o motor escolhido (`req.engines`). Só depende de `isolated` e da pista. | `HPSS: … Guitarra` com a guitarra no MuScriptor. O `guitar_harm.f32` gerado **não é usado por ninguém**: a guitarra está em `muDone` (pulada na linha 689) e a cifra lê o stem cru (linha 463, não passa por `bpPathOf`). CPU 100% desperdiçada. |
+| B | `StudioTranscriber.kt:661` (`if (Part.CHORDS in req.parts) needBp.addAll(chordPaths)`) + `:463` (`chordPaths` do HD = guitarra, piano, baixo) + `:485` (filtro de stem vazio) | A **Cifra** usa o Basic Pitch por baixo dos panos para tirar o "piano-roll" dos acordes. O piano do Kiss é stem quase vazio e cai no filtro de −18 dB → sobram **guitarra + baixo = as 2 faixas**. | `Basic Pitch: 2 faixa(s) em 9.1 s`. É a origem das 2 faixas. |
+| C | `StudioEngines.kt:33` (`else -> listOf(BASIC_PITCH)`) + `:50` (pré-ajuste da Cifra = Basic Pitch) + `StudioTranscribePanel.kt:414` (`filter { … options(it).size > 1 }`) | A Cifra (e Outros) recebe Basic Pitch no pré-ajuste, mas a linha **some** do "Motor por pista" porque tem só 1 opção. O motor está atribuído, porém **invisível** ao usuário. | Nenhuma pista visível em Basic Pitch, mas ele roda. |
+| D | `StudioTranscriber.kt:662–663` (`guitarSide`) | Na fonte **VS completo** (MIX), o canal Lados (L−R) entra no Basic Pitch sempre que existe pista de Guitarra — sem checar se a guitarra está no MuScriptor. | Não ocorreu neste log (fonte HD), mas é o mesmo defeito na fonte MIX. |
+| E | `StudioTranscriber.kt:536–554` | Com Voz = MuScriptor, o **PESTO roda antes** do MuScriptor, de forma especulativa (condição `it == PESTO \|\| it == MUSCRIPTOR`). Se o MuScriptor ouvir voz, os 22,5 s do PESTO são jogados fora. | Neste log o fallback era necessário (MuScriptor: Voz 0), mas a ordem está errada e o aviso de fallback não vai para o topo. |
+| F | `StudioTranscribePanel.kt:301–327` + `:470–472` | Os chips verdes `Rede neural ADTOF ✓` / `Rede neural PESTO ✓` (e `Transkun (piano) ✓`, `:330–346`) alternam `neuralDrums`/`neuralVoice`, mas esses valores só são usados quando `engines[...]` é nulo — e o `applyPreset()` (`:129–131`) preenche **todas** as pistas na abertura. São **controles mortos** que parecem seleção ativa. Desligar "PESTO" no cartão não impede o PESTO de rodar. | Confusão relatada no print: ✓ de instalação × ✓ de seleção. |
+| G | `StudioTranscriber.kt:503–507` (grade) | Para comparar `.beatmap` × Beat This!, o detector de ataques por energia (`StudioTranscribeNative.drums`) roda no stem de bateria. É medição da **Grade** (escolhida em "Grade rítmica"), não transcrição de pista. | Legítimo; passa a ser listado no relatório como parte da Grade. |
+
+**Sobre "interferir nas notas":** a auditoria mostra que as 2 faixas do Basic Pitch alimentaram **só a cifra**
+(`:799–819`); as notas de guitarra/baixo vieram 100% do MuScriptor e não foram tocadas pelo HPSS. O custo real foi
+CPU/tempo (HPSS + 9,1 s de Basic Pitch) e um motor rodando sem o usuário ter escolhido — o que a v7.1 proíbe.
+
+#### 1.2 Regra da v7.1 (trava absoluta)
+1. **Só roda o que está no "Motor por pista".** Nenhum modelo/DSP de transcrição (Basic Pitch, HPSS, PESTO, ADTOF,
+   Transkun, MuScriptor, detector por energia) é invocado para uma pista que não o tenha explicitamente atribuído.
+2. **Cifra vira pista de verdade no "Motor por pista"**, com opções explícitas:
+   - `Notas transcritas` — acordes tirados das notas já transcritas (guitarra + baixo + teclado, do motor que cada
+     pista usou): **0 modelo extra**. Pré-ajuste proposto só se ganhar ou empatar na bancada (abaixo).
+   - `Basic Pitch` — caminho atual (piano-roll dos stems). Fica como opção visível; se escolhido, aparece no relatório.
+   - Linha da Cifra sempre visível quando a Cifra estiver ligada em "Gerar" (o filtro `size > 1` deixa de esconder
+     pistas ligadas; pistas de 1 motor mostram o motor como chip único, sem esconder).
+3. **HPSS** passa a ser etapa do motor Basic Pitch na Guitarra/Teclado isolados: só roda se aquela pista estiver em
+   `Basic Pitch` (e o arquivo `_harm` só é gerado para quem vai consumi-lo).
+4. **Lados (L−R) da fonte MIX** só entram no Basic Pitch se a Guitarra estiver em `Basic Pitch`.
+5. **Fallback só depois do fato e só se o motor escolhido devolver 0 notas** (ou falhar/não couber):
+   - Voz = MuScriptor → o PESTO roda **depois** do MuScriptor, só se a voz voltar vazia (hoje roda antes).
+   - Teclado = MuScriptor vazio → Basic Pitch (regra da v6.3), agora registrado no topo.
+   - MuScriptor que não coube → cadeia âmbar/vermelha da v6.8 (inalterada).
+   - Todo fallback vira **linha marcada no topo do relatório** (`TxAlert`, âmbar), com pista, motor escolhido, motor
+     usado e motivo — ex.: `Voz: MuScriptor devolveu 0 notas → PESTO (fallback)`.
+6. **Relatório com bloco "Motores executados"** logo abaixo dos avisos: lista exata do que rodou, por pista, com tempo
+   (inclui a medição de ataques da Grade). Fica fácil auditar o próximo log.
+
+#### 1.3 Arquitetura da correção
+- **`TxPlan` (novo, Kotlin puro, sem `Context`/JNI):** recebe pistas ligadas, fonte, motores por pista, pacotes
+  instalados e devolve o plano imutável de execução (`List<Step>`: `Hpss(part)`, `BasicPitch(paths, purpose)`,
+  `Pesto(part, mode = PRIMARY|FALLBACK)`, `Adtof`, `Energy`, `MuScriptor(parts)`, `Transkun`, `GridOnsets`).
+- `StudioTranscriber.run` passa a **só executar o `TxPlan`**; os blocos 2a/2b/2) deixam de decidir sozinhos.
+  Cada executor confere `plan.allows(step)` e lança `IllegalStateException` em violação (falha alta no debug).
+- **UI:** `OptionalModelPack` separa **instalação** de **seleção**:
+  - cartões de pacote (ADTOF, PESTO, Transkun, Beat This!, HTDemucs, MuScriptor): `Instalado · 9 MB` (texto/selo
+    neutro, sem ✓ e sem cor de botão ativo) + `Apagar`; não instalado → `Baixar`.
+  - os chips mortos `Rede neural ADTOF ✓` / `Rede neural PESTO ✓` / `Transkun (piano) ✓` são **removidos**;
+    `neuralDrums`/`neuralVoice` saem do `StudioTranscribeChoice` (fonte única = `engines`).
+  - o ✓ de seleção fica **só** nos chips do "Motor por pista" (e nas opções de fato: "Reaproveitar stems",
+    "Recalibrar com IA", Aceleração, variante do MuScriptor).
+  - apagar um pacote em uso troca o motor daquela pista pelo pré-ajuste e mostra aviso (hoje só o Transkun faz isso).
+
+#### 1.4 Testes no CI (`TxPlanTest`, JVM, sem aparelho)
+- Matriz: 4 fontes (MIX, STEMS, FAST, HD) × combinações de pistas ligadas × motores por pista → asserção de que o plano
+  **não contém** nenhum passo de motor não atribuído (ex.: Guitarra/Baixo/Voz = MuScriptor + Cifra = Notas transcritas
+  ⇒ zero `BasicPitch`, zero `Hpss`).
+- Caso do log do S25 reproduzido literalmente (HD, Teclado/Outros off, Cifra on) ⇒ plano = HTDemucs(reuso), GridOnsets,
+  MuScriptor{GUITAR,BASS,VOCALS}, Adtof, Pesto(FALLBACK) e nada mais.
+- Fallback: PESTO aparece só como `FALLBACK` e só quando Voz = MuScriptor; Basic Pitch do Teclado só como `FALLBACK`.
+- Executor com "espião": um `TxRuntime` falso registra chamadas; rodar o plano e conferir que cada chamada estava no plano.
+- `TranscriptionChainTest` (gabaritos Kiss/Spring) continua verde — a saída de notas não pode mudar.
+
+#### 1.5 Bancada (antes de escolher o pré-ajuste da Cifra)
+Cifra `Notas transcritas` × `Basic Pitch` no Kiss e no Spring (acorde certo por meio-compasso contra a harmonia do
+`.gp3`/`.mid`) e tempo no S25. Se `Notas transcritas` empatar ou ganhar ⇒ vira o pré-ajuste do Equilibrado/Estúdio HD;
+se perder ⇒ o pré-ajuste segue Basic Pitch, **visível** no "Motor por pista".
+
+#### 1.6 Critérios de aceite
+- [ ] Com a configuração do print, o relatório **não** contém `HPSS` nem `Basic Pitch`; o bloco "Motores executados"
+      lista só HTDemucs (reuso), Grade, MuScriptor medium, ADTOF e PESTO (fallback, em âmbar no topo).
+- [ ] Tempo total menor que os 537 s da v7.0 no mesmo VS (HPSS + 9,1 s a menos) e notas de guitarra/baixo idênticas.
+- [ ] Nenhum ✓ nos cartões de pacote; ✓ só no "Motor por pista" e nas opções reais.
+- [ ] `TxPlanTest` + `TranscriptionChainTest` verdes no CI; 0 avisos Kotlin/C++.
+
+#### 1.7 Descartes
+- Manter o HPSS "para o caso de precisar": descartado (gera arquivo que ninguém lê).
+- Rodar PESTO em paralelo ao MuScriptor para ganhar tempo: descartado (concorre por CPU/RAM com o MuScriptor e roda sem
+  ser necessário quando ele ouve voz).
+- Esconder a Cifra do relatório: descartado — o objetivo é transparência, não silêncio.
+
+---
+
+### FRENTE 2 — Atualizador automático funcional (sem conflito de assinatura)
+
+#### 2.1 Diagnóstico
+- `app/build.gradle.kts:48–58` **já** lê `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` do ambiente e
+  assina o debug/release com eles — mas **nenhum workflow** (`build.yml`, `release.yml`) cria esse arquivo. Cada runner
+  gera um `~/.android/debug.keystore` novo ⇒ cada APK publicado tem outra chave ⇒ o Android recusa a atualização
+  ("App não instalado").
+- `StageAutoUpdater.kt:330–370` instala por `Intent.ACTION_INSTALL_PACKAGE` (obsoleto desde a API 29) com fallback
+  `ACTION_VIEW`; não confere integridade, pacote, versão nem certificado do APK baixado; o motor Oboe continua aberto
+  quando o instalador assume.
+
+#### 2.2 Plano
+1. **Chave fixa (uma vez, fora do repositório):** gerar `stagereaper-release.jks` (RSA 4096, validade 30 anos), guardar
+   cópia offline, cadastrar os Secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` e a Variable
+   `SIGNING_CERT_SHA256` (impressão digital pública).
+2. **Workflows (`build.yml`, `release.yml`):** passo que decodifica `KEYSTORE_BASE64` em `$RUNNER_TEMP/release.jks` e
+   exporta `KEYSTORE_PATH`; o `release.yml` **falha** se o segredo faltar (nunca publica com chave temporária). Depois do
+   build: `apksigner verify --print-certs` e comparação com `SIGNING_CERT_SHA256`; publica junto `app-debug.apk.sha256`.
+   PRs de fork (sem segredos) seguem compilando com chave temporária, sem publicar.
+3. **`build.gradle.kts`:** manter os nomes de variável existentes; `KEYSTORE_PATH` continua sendo a entrada (o workflow
+   o gera a partir do `KEYSTORE_BASE64`). Nada de senha no Git.
+4. **`StageAutoUpdater` → `PackageInstaller.Session`:**
+   - antes de instalar: SHA-256 do arquivo = `.sha256` do Release; `getPackageArchiveInfo(GET_SIGNING_CERTIFICATES)`
+     ⇒ `packageName` igual, `versionCode` maior que o instalado e certificado igual ao do app instalado (senão: mensagem
+     clara e nada é instalado);
+   - bloqueia a atualização durante gravação (WAV/Vídeo) e transcrição em andamento;
+   - fecha com segurança o motor de áudio (para VS/Click/gravação, `stop`/`close` dos streams Oboe pelo
+     `NativeAudioBridge`, sem mudar assinaturas JNI) e só então `session.commit()`;
+   - `PendingIntent` de status: `STATUS_PENDING_USER_ACTION` abre a confirmação do sistema; sucesso/erro aparecem no
+     card "Versão Instalada"; `setRequireUserAction(USER_ACTION_NOT_REQUIRED)` (API 31+) quando o app já for o
+     instalador de origem.
+5. **Transição v7.0 → v7.1 (documentada no Manual e no Release):** a V7.0 foi assinada com chave temporária, então a
+   **v7.1 exige uma última instalação manual**: (1) Perfil → **Exportar Backup .ZIP** e copiar para fora do app;
+   (2) desinstalar a V7.0 (o Android apaga os dados do app ao trocar de chave); (3) instalar a V7.1; (4) **Restaurar
+   .ZIP**. A partir da V7.1, todas as atualizações passam por dentro do app.
+
+#### 2.3 Critérios de aceite
+- [ ] Dois builds consecutivos do CI com o mesmo `SIGNING_CERT_SHA256`.
+- [ ] No aparelho: V7.1 → V7.1.x (build de teste) atualiza por dentro do app, sem "App não instalado", com dados mantidos.
+- [ ] APK corrompido/trocado/de outra chave é recusado com mensagem, sem abrir o instalador.
+- [ ] Atualizar com VS tocando: o áudio para limpo (sem estalo/travamento) antes do instalador.
+
+#### 2.4 Descartes
+- Commitar o `.jks` (mesmo cifrado): descartado.
+- Instalação silenciosa sem confirmação do usuário: impossível fora de Device Owner; não entra.
+
+---
+
+### FRENTE 3 — Captura da interface USB: `Áudio Puro` × `Áudio Mixado`
+
+#### 3.1 Diagnóstico
+`AudioEngine.cpp:3233–3305` (callback de entrada): a entrada passa por Ganho → HPF → EQ de 3 bandas (100 Hz / 1 kHz /
+8 kHz) → Gate → Compressor → Limiter (clamp a −1,5 dBFS) e **esse mesmo sinal** alimenta monitor do app, afinador,
+detector de batida e gravação (somado ao VS/Click do barramento). Hoje não existe gravação "crua" nem reverb.
+
+#### 3.2 Plano
+- **Chave rápida na Gravar** (e no popover Áudio/Sync do Vídeo): `Áudio Puro` (**padrão**) | `Áudio Mixado`, travada
+  durante a gravação, persistida e no backup.
+- **Áudio Puro = bypass total na gravação:** o WAV/vídeo recebe a entrada da interface sem ganho, EQ, dinâmica, reverb ou
+  limiter (só a conversão para 16 bits, como hoje). Monitor do app, afinador e detector seguem usando a cadeia do Mixer.
+- **Áudio Mixado = cadeia exclusiva da gravação** (instância própria, estado separado, nada volta ao fone):
+  EQ de 3 bandas (Grave / Médio / Agudo) → **Reverb/Sala** (estilo Freeverb: 8 combs + 4 allpass por canal, buffers
+  alocados fora do callback, sem alocação/lock no áudio; controles Mix e Tamanho da sala) → soma com VS/Click (se
+  ligados) → **Limiter de segurança −1 dB** com envelope (ataque ~1 ms, release ~80 ms, não o clamp atual).
+- **Decisão pendente (D3):** a EQ do Mixado reaproveita os valores da EQ do Mixer (um lugar só para ajustar —
+  **recomendado**) ou tem EQ própria na Gravar (independente do monitor)?
+- O alinhamento de latência (`recPaired`, `mRecLatencyTrimMs`) não muda: o processamento entra antes da soma e não
+  acrescenta atraso (reverb sem pré-delay obrigatório; limiter sem lookahead).
+- CPU: medir o callback no S25 (orçamento < 15% do período do buffer) com o HUD.
+
+#### 3.3 Critérios de aceite
+- [ ] `Áudio Puro`: WAV bit-a-bit igual à entrada (teste nativo com sinal sintético: senoide/impulso).
+- [ ] `Áudio Mixado`: pico ≤ −1 dBFS com entrada a +6 dB; cauda de reverb no WAV e no áudio do vídeo.
+- [ ] Nenhuma mudança no que sai no fone/interface durante a gravação; sem xruns novos no S25.
+- [ ] Sincronia VS/Click × entrada igual à v7.0 (mesma medição de latência).
+
+#### 3.4 Descartes
+- **Reverb de volta no fone da interface durante a gravação:** descartado — somaria latência e eco por cima do
+  monitoramento direto analógico da interface.
+- Reverb por convolução (IR): descartado na v7.1 (custo de CPU e memória no callback).
+
+---
+
+### FRENTE 4 — Setup genérico + editável no Perfil
+
+#### 4.1 Diagnóstico (nomes fixos de hardware pessoal no app)
+`MainActivity.kt:217/232/460/2783/2791/3718/3901/4518`, `StageMixerToolsScreen.kt:247`, `VideoTabScreen.kt:281`,
+`StageStudioExtensions.kt:447`, `StageManualScreen.kt:461` e o Manual (seções 2 e 5): "Direto Momix", "Mic S25",
+"Modo Celular S25", "Joyo Momix / XR12"… Os nomes dos presets do Mixer são **chaves persistidas** (prefs e backup JSON).
+
+#### 4.2 Plano
+- Rótulos funcionais: **Aparelho** (nome de `Build.MODEL`), **Interface USB** (nome real por
+  `AudioDeviceInfo.productName`, já lido em `StageStudioExtensions.kt:441`), **Saída Principal / Mesa L-R**, **In-Ear**.
+- Presets renomeados com migração: `Direto Momix → Direto (Interface USB)`, `Mic S25 → Mic do Aparelho`
+  (`Show In-Ear` e `Bateria Kit` ficam). Mapa de compatibilidade na leitura de prefs **e** na restauração de backups
+  antigos (.ZIP/.JSON da v7.0 continuam restaurando).
+- **Perfil → "Meu Equipamento / Setup"** (campos editáveis): apelido do aparelho, interface USB (nome detectado +
+  apelido), mesa/saída principal, monitoramento (in-ear/fone/caixa), instrumento/função na banda, observações. Cada
+  integrante configura o próprio celular; vai no `.JSON` e no `.ZIP` (`setup` com versão de esquema).
+- Os rótulos da UI usam o apelido quando existir; sem apelido, o nome detectado; sem nada, o rótulo funcional.
+- Manual: exemplos de hardware viram "ex.: interface USB de 2 canais / mesa digital", sem marcas como padrão.
+
+#### 4.3 Critérios de aceite
+- [ ] `grep` sem "Momix", "S25", "X12/XR12" em textos de UI (números de bancada no Cronograma continuam citando o S25).
+- [ ] Backup da v7.0 restaura com o preset certo; backup da v7.1 leva o Setup.
+- [ ] Interface conectada mostra o `productName` real.
+
+---
+
+### FRENTE 5 — Layout universal (celulares e tablets, retrato e paisagem)
+
+#### 5.1 Plano
+- Classes de janela pelo `material3-adaptive` (`currentWindowAdaptiveInfo()` → `Compact` / `Medium` / `Expanded`, largura
+  e altura), expostas por um `CompositionLocal` único (`LocalStageWindow`) — funciona com `configChanges` na Activity,
+  pois recalcula a cada mudança de configuração.
+- `enableEdgeToEdge()` + `WindowInsets.safeDrawing`/`displayCutout` em cada tela (câmera frontal, barra de gestos,
+  barra de status em paisagem).
+- Navegação: barra inferior em Compact; `NavigationRail` lateral em Medium/Expanded e em paisagem de celular (libera
+  altura); diálogos grandes (Transcrever, Editar) em painel lateral/duas colunas no Expanded.
+- Sem `dp` fixo calibrado para o S25: larguras máximas de conteúdo, grades adaptativas, texto com `sp`.
+- **Tela por tela, com prints reais** (ordem): Palco → Mixer → Setlist → Afinador → Gravar → Vídeo → Estúdio →
+  Perfil/Manual → diálogos. Cada tela só fecha com os prints aprovados.
+- Sem reestruturar o `MainActivity.kt` (4.767 linhas): mudanças locais por tela.
+
+#### 5.2 Critérios de aceite
+- [ ] Matriz: celular retrato, celular paisagem, tablet 7–8" (Medium) e tablet 10–12" (Expanded) em retrato e paisagem —
+      nada cortado, nada sob a câmera/barras, alvos de toque ≥ 48 dp.
+- [ ] Emulador de tablet no CI (screenshot com Paparazzi/Roborazzi das telas principais) — avaliar custo antes.
+
+---
+
+### FRENTE 6 — Evoluções cirúrgicas de áudio
+
+#### 6a) Recalibrar BPM / Tempo 1 com stems
+- Função JNI **nova** (sem tocar nas existentes): `analyzeStemsBeatMap(drumsPath, bassPath?, sampleRate, forceVariable,
+  sixEightPref) → String` que lê os `.f32` já salvos em `cache/studio_tx/<songId>/neural_*` (bateria 44,1 kHz
+  `drums_44k.f32` + baixo opcional), chama `SmartBeatFlywheel::analyzeVsPcm` (já aceita `sampleRate`) e serializa no
+  **mesmo JSON v5** (extrair o serializador de `AudioEngine::exportVsBeatMapJson` para função livre, sem mudar saída).
+- Não troca a faixa carregada no motor; o resultado é gravado como **edição manual** com o fingerprint do VS e só
+  substitui o `.beatmap` depois da confirmação do usuário (mostrar antes × depois: BPM, compasso, Tempo 1).
+- Botão `Recalibrar com stems` no Setlist/Estúdio só aparece quando há stems em cache para aquele VS (sem separar de novo).
+- Aceite: músicas da bancada (Kiss, Spring, A Vila, 3/4, 6/8) — BPM e Tempo 1 iguais ou melhores que o `.beatmap`
+  atual; teste JVM do serializador (JSON v5 byte-a-byte igual ao do motor para o mesmo mapa).
+
+#### 6b) Re-scan cirúrgico de solo (Guitarra + Outros)
+- Usuário marca compassos de solo no Estúdio (faixa de compassos); só esses trechos (+ 1 compasso de margem, janelas
+  alinhadas ao compasso) passam de novo pelo MuScriptor sobre a soma **Guitarra + Outros** do HTDemucs HD.
+- Troca só as notas de guitarra dentro dos compassos marcados; fora deles nada muda (teste de igualdade).
+- Aceite: solo c. 34 do Kiss (0/16 hoje) e solos do Spring melhoram na bancada; restante da guitarra idêntico.
+- **Descarte mantido:** segunda passada na música inteira (v6.4: F1 0,852 → 0,307).
+
+---
+
+### Decisões que precisam do OK do usuário
+- **D1 (Frente 1):** Cifra com motor `Notas transcritas` (0 modelo extra) como pré-ajuste, condicionado à bancada 1.5?
+- **D2 (Frente 2):** gerar a chave fora do repositório e cadastrar os 4 Secrets + `SIGNING_CERT_SHA256`
+  (passo a passo será entregue; a chave nunca passa pelo chat).
+- **D3 (Frente 3):** EQ do `Áudio Mixado` = EQ do Mixer (recomendado) ou EQ própria da Gravação?
+- **D4 (Frente 5):** NavigationRail em paisagem de celular, ou manter barra inferior em todos os celulares?
+
+### Checklist da v7.1
+- [x] **7.1.0** Auditoria de código (Frente 1: causa raiz por arquivo e linha) e plano das 6 frentes registrados.
+- [x] **7.1.1** Frente 1 — `TxPlan`, trava de motores, Cifra no "Motor por pista", UI Instalado/Apagar, `TxPlanTest`.
+- [x] **7.1.2** Frente 2 — chave fixa no CI, `PackageInstaller.Session`, validação do APK, parada segura do Oboe.
+- [x] **7.1.3** Frente 4 — rótulos genéricos, migração de presets, "Meu Equipamento / Setup" no Perfil e no backup.
+- [x] **7.1.4** Frente 3 — `Áudio Puro` / `Áudio Mixado` (EQ do Mixer + Reverb + Limiter −1 dB só na gravação).
+- [ ] **7.1.5** Frente 5 — base pronta (`StageWindow`, `LocalStageWindow`, barra lateral); ajuste tela a tela aguardando prints.
+- [x] **7.1.6** Frente 6a — Recalibrar BPM / Tempo 1 com stems (aplica só após confirmação).
+- [x] **7.1.7** Frente 6b — Re-scan cirúrgico de solo (código + testes; **medição no S25 pendente**, ver abaixo).
+- [x] **7.1.8** Fechamento — Manual v7.1, `versionName=7.1` (`versionCode` 701), PRs #15 → #14 → `main` e Release **V7.1** (sem `marco_final`) em 08/12/2026, com OK do usuário.
+- [x] **7.1.9** Blindagem antes de mesclar o PR #14 — A1–A7 + M5 (aprovados) e M1, M2, M7 (incluídos a pedido do
+  usuário). Código e testes no CI verdes (PR #15). **Pendente pós-release:** teste físico de A1 e A7 no Galaxy S25 com a
+  interface USB (cabo puxado gravando), quando o usuário estiver com ela.
+
+### Execução da v7.1 (07/12/2026)
+
+#### Frente 1 — o que mudou
+- `StudioTxPlan.kt` (`TxPlan`): plano imutável montado do "Motor por pista" antes de ler qualquer áudio; o
+  `StudioTranscriber` consulta o plano antes de cada motor e registra o que rodou (`Ledger.ran` lança se o passo não
+  estiver no plano). HPSS e Basic Pitch só nas pistas em que o Basic Pitch é o motor (ou reserva declarada após falha);
+  Lados (L−R) só com Guitarra no Basic Pitch; PESTO depois do MuScriptor; Transkun antes do Basic Pitch.
+- Cifra no seletor: `Notas transcritas` (padrão) | `Basic Pitch`. `NoteChords.pianoRoll` monta o mesmo piano-roll
+  [quadros × 88] no relógio do Basic Pitch e usa o mesmo decodificador C++ (`chordsPerBeat`) + `CifraHarmony.stabilize`.
+- Relatório: reservas usadas em âmbar no topo + bloco "Motores executados". Cartões de pacote: `Instalado` + `Apagar`.
+- CI: `TxPlanTest` (matriz das 4 fontes × 5 conjuntos de pistas × todas as combinações de motor × pacotes disponíveis
+  ou não × com/sem VS; caso exato do S25), `NoteChordsTest`.
+
+#### D1 — bancada da Cifra (VS "Creatures of the Night" enviado pelo usuário, `tools/transcribe-lab/v71/`)
+VS → HTDemucs HD (Release `models-v1`, mesma cadeia C++ do app) → Basic Pitch do próprio APK V7.0 (SHA-256 conferido) nos
+stems de guitarra + baixo (piano vazio descartado, como no app). Notas transcritas = notas do MuScriptor medium salvas
+na bancada (fixtures do CI). Referência = a mesma cadeia de acordes sobre as notas do gabarito `.gp3` (guitarra + baixo).
+Alinhamento MP3 × VS: −14 ms (87% dos golpes de bateria a < 25 ms). 480 batidas com acorde no gabarito.
+
+| Fonte da cifra | Raiz certa | Acorde exato | Acorde (power = maior) | Custo |
+|---|---|---|---|---|
+| **Notas transcritas (guitarra + baixo)** | **97,9–98,3%** | **95,9–96,3%** | **97,9–98,3%** | 0 modelo extra |
+| Notas transcritas (só guitarra) | 91,7–95,9% | 90,4–95,0% | 91,7–95,9% | 0 |
+| Basic Pitch (stems HD) | 92,9–95,4% | 2,1–2,9% | 83,3–83,4% | 2 faixas, 6,3 s (S25: 9,1 s) |
+
+(intervalo = as duas fases possíveis do meio-compasso). O Basic Pitch acerta a raiz, mas marca os power chords como
+maior/menor (terça fantasma dos harmônicos da distorção). **Decisão (D1): `Notas transcritas` vira o padrão**;
+`Basic Pitch` fica como opção manual. Limite: 1 música com gabarito de guitarra; a referência passa pela mesma cadeia
+de acordes (favorece quem entrega notas limpas) — reavaliar com outra música com cifra conferida.
+
+#### Frente 2 — atualizador
+- `build.yml`/`release.yml`: `KEYSTORE_BASE64` decodificado em `$RUNNER_TEMP`, `keytool` confere alias/senha, impressão
+  digital SHA-256 do certificado vira a referência; `apksigner verify --print-certs` tem de bater (debug e release
+  R8). O Release **falha** sem os Secrets e publica `app-debug.apk.sha256`. Variável opcional `SIGNING_CERT_SHA256`
+  trava contra troca acidental da chave.
+- `StageApkInstaller.kt`: `ApkCheck` (SHA-256 do Release, pacote, versionCode maior, certificado igual ao instalado) →
+  `PackageInstaller.Session` com `InstallStatusReceiver` (confirmação do sistema, erros legíveis, motor reaberto se
+  falhar). Bloqueia durante gravação/transcrição; para VS/Click e fecha o Oboe antes do commit. `ApkCheckTest`.
+- Transição: V7.0 (chave temporária) → V7.1 exige Backup .ZIP → desinstalar → instalar → restaurar (Manual, cap. 11).
+
+#### Frente 3 — Áudio Puro × Áudio Mixado
+`RecFx.h` (callback de entrada, tudo pré-alocado): Puro = amostra da interface sem processamento (bit-exato: 0 de
+9.363 amostras de teste diferentes); Mixado = saída da cadeia do Mixer → Reverb (Freeverb 8 combs + 4 allpass, até
+96 kHz) → soma VS/Click → Limiter −1 dBFS com envelope (ataque 1 ms, release 80 ms) e teto garantido (+6 dBFS de
+entrada → pico 0,8913 = −1,0 dBFS). NaN/Inf viram silêncio antes do estado do reverb. Monitor/afinador continuam na
+cadeia do Mixer. Chave na Gravar e no Vídeo, travada durante a gravação, no backup. Teste nativo no CI (`app/src/test/cpp`).
+
+#### Frente 4 — setup genérico
+`GearSetup` dentro do perfil (backup .JSON/.ZIP), `GearLabels` (nome real da interface via `productName`, apelido do
+Setup, "INTERNO" no lugar de "S25"), presets `Direto (Interface USB)` / `Mic do Aparelho` com migração dos nomes da
+V7.0 (`SetupMigrationTest`, inclusive um `workspace.json` v12 da V7.0). Manual sem marcas como padrão.
+
+#### Frente 6a — Recalibrar BPM / Tempo 1 com stems
+`StemBeatMap.h` + `nativeTxStemBeatMap` (função JNI nova): bateria 44,1 kHz (+ baixo a −6 dB) → 48 kHz →
+`SmartBeatFlywheel::analyzeVsPcm` → `.beatmap` v5 (`lastAction: "stems"`). Aplicado só após "Aplicar ao .beatmap", pelo
+mesmo caminho da revisão manual (o motor recusa mapa de outra faixa).
+
+| Kiss (MP3 do usuário) | BPM | Tempo 1 | Batidas do `.beatmap` a < 30 ms |
+|---|---|---|---|
+| `.beatmap` do Palco | 121,393 | 1,520 s (cai no tempo 4 — o erro que a v6.7 corrige na transcrição) | — |
+| **Stems (bateria HD)** | **121,460** | **0,086 s** (início de compasso: 1ª nota do gabarito em 2,023 s = 4 tempos depois) | **97,3%** (mediana 12,9 ms) |
+
+#### Frente 6b — re-scan cirúrgico de solo
+`StudioSoloRescan.kt` + passo `MUSCRIPTOR_SOLO` no plano (só com compassos marcados, Guitarra = MuScriptor e fonte
+Estúdio HD): MuScriptor de novo só nas janelas dos compassos (+1 compasso de contexto) sobre Guitarra + Outros; troca só
+as notas que começam dentro dos compassos marcados (`SoloRescanTest`). **Pendente:** medição do ganho no solo c. 34 do
+Kiss no S25 (a bancada do MuScriptor em Python depende do pacote externo do modelo, fora deste ambiente). Como só roda
+quando o usuário marca compassos, nada muda para quem não usa.
+
+#### Frente 5 — base responsiva
+`StageWindow` (limites do Material 3: 600/840 dp de largura, 480 dp de altura), `LocalStageWindow` no `setContent`,
+`StageNavRail` (barra lateral de 84 dp com safe areas, alvos ≥ 48 dp) em paisagem e telas largas; barra inferior só
+no celular em pé (D4). `StageWindowTest`. Ajuste fino por tela: aguardando prints.
+
+### ETAPA 7.1.9 — Blindagem antes de mesclar o PR #14 (aprovada em 07/12/2026)
+
+Origem: auditoria somente-leitura da v7.1 (relatório entregue). Branch `claude/v7.1.9-blindagem`, criada a partir do
+PR #14. Nada do motor Oboe (4 relógios, `mRecLatencyTrimMs`, JNI existente) nem da cadeia de transcrição foi trocado:
+os itens abaixo são guardas em volta do que já funcionava.
+
+| Item | Prioridade | O que faz | Onde | Teste |
+|---|---|---|---|---|
+| **A1** | alta | Interface USB puxada durante a gravação: a gravação **para e salva** até o ponto da queda (aviso vermelho); a detecção é imediata no `onAudioDevicesRemoved` (entrada USB), e o reinício do motor saiu da thread principal | `MainActivity` (hot-plug) | S25 (roteiro) |
+| **A2** | alta | WAV órfão (app morto gravando): na abertura, o tamanho do cabeçalho é recalculado pelo arquivo; WAV vazio é apagado; WAV que não é do app não é tocado | `StageWavFiles.kt` (`WavFiles.repair/repairAll`) | `WavFilesTest` |
+| **A3** | alta | Restauração do Backup .ZIP em duas fases: valida diretório central, `workspace.json`, espaço livre e CRC numa pasta temporária; **só depois** troca os arquivos. ZIP truncado = nada alterado | `StageBackupRestore.kt` | `BackupRestoreTest` |
+| **A4** | alta | Importar VS bloqueado enquanto outro VS ainda está sendo importado (toque duplo não duplica nem corrompe) | `MainActivity` (`vsImportBusy`) | — |
+| **A5** | alta | Cancelar a atualização devolve exatamente o IN/OUT que estava aberto (VS/Click não voltam a tocar sozinhos) | `StageApkInstaller.kt` (`AudioQuiescer`) | `AudioQuiescerTest` |
+| **A6** | alta | Re-scan de solo usa a **mesma origem** da partitura, inclusive com acorde antes da 1ª nota (função única `TxScoreBuilder.originQuarter`) | `StudioTranscriber.kt`, `StudioSoloRescan.kt` | `A6OriginTest` |
+| **A7** | alta | Banner de vídeo/gravação na queda do USB + estado de entrada/saída recalculado após o reinício do motor | `MainActivity` | S25 (roteiro) |
+| **M5** | média | Fim do marcador duplo ("•   ·") no bloco "Motores executados" do relatório | `StudioTranscribePanel.kt` | — |
+| **M1** | média | Queda do app: `UncaughtExceptionHandler` grava `files/crash/last_crash.txt` (sem internet), fecha o motor; na abertura seguinte o app abre em modo seguro (sem splash e sem HUD nesta sessão) e mostra o aviso com "Compartilhar registro" | `StageCrashGuard.kt` | `CrashGuardTest` |
+| **M2** | média | WAV dividido automaticamente ao chegar a 2 GB − 1 MB: fecha a parte 1 e abre `_parte2.wav` sem cortar a gravação nem perder amostra | `WavSplitWriter` | `WavFilesTest` |
+| **M7** | média | Se o fechamento do cabeçalho falhar, aviso explícito ("será reparado automaticamente na próxima abertura") — o A2 conserta | `StageStudioExtensions.recordAudioLoop` | `WavFilesTest` (reparo) |
+| M4 | (junto do M2) | Um único buffer reaproveitado no laço de gravação (menos coleta de lixo) | `recordAudioLoop` | — |
+
+**Vídeo na queda do USB:** só o aviso vermelho (a câmera continua gravando com o microfone que sobrar); documentado no
+Manual.
+
+**Critério de aceite:** CI verde (testes nativos + JVM + APK assinado com o certificado fixo) — cumprido. Por decisão do
+usuário (08/12/2026), a V7.1 foi publicada antes do teste físico; A1/A7 com a interface USB no Galaxy S25 ficam
+anotados para conferência assim que ele estiver com ela (roteiro entregue no chat).
+
+---
+
+## FASE v7.2 — ESTÚDIO DE ESTUDO (aprovada em 07/12/2026; começa depois da V7.1)
+
+### Descartes medidos (aprovados — não voltam sem fato novo)
+- **SwiftF0** e **ROSVOT** (voz): não superaram o decodificador atual na bancada.
+- **Pré-filtros** 4 kHz / 75 Hz / 35 Hz antes da transcrição: sem ganho medido.
+- **Trava de oitava ±12**: piorou mais do que corrigiu.
+- **Nova quantização do MuScriptor** (INT8/FP16): sem ganho que pague o risco.
+- **Detecção de Bend / Slide / Palm Muting**: fora (precisão insuficiente medida).
+
+### 7.2.1 — Mixer de stems no Estúdio
+- Stems mapeados fora do heap (memória mapeada), mixados no motor nativo.
+- **Pista residual** (mix − soma dos stems): com todos os faders em 0 dB, o resultado é o VS original.
+- Soft-limiter em −1,0 dBFS na soma.
+- **Geração sob demanda** dos stems em 48 kHz (só quando o usuário abre o mixer de stems daquela música).
+- **Limpar cache de stems** no Perfil (mostra o espaço ocupado).
+
+### 7.2.2 — Recursos de estudo
+- Count-in de 1 compasso.
+- Speed Trainer: +5% por volta até o teto escolhido.
+- Pitch Shift (Signalsmith Stretch) **só no Estúdio** (o Palco não muda).
+- Tocar na nota da TAB abre o seletor corda/casa.
+- Chave A/B: stem real × synth.
+
+### 7.2.3 — Layout universal + botões e animações tela a tela
+Depois do fechamento da v7.1, com os prints do usuário em pé e deitado (continua a Frente 5). Já anotados pelos prints
+da aba **Gravar**:
+- **REC sempre visível**, mesmo com o painel `Áudio Mixado` aberto.
+- Nome completo do `StageRec_AAAAMMDD_HHMMSS.wav` sem cortar a hora.
+- Mais espaço entre a lixeira e os botões de editar/compartilhar.
+
+### 7.2.4 — Fechamento
+Bancada, Manual v7.2 e Release **V7.2**.
+

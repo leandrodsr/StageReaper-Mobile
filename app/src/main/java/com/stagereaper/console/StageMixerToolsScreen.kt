@@ -244,7 +244,7 @@ internal fun MixerTab(
                         when (section) {
                             0 -> {
                                 // Grade simétrica 2 × 2 (colunas de largura igual)
-                                listOf("Direto Momix", "Show In-Ear", "Mic S25", "Bateria Kit")
+                                MixerPresetNames.ALL
                                     .chunked(2)
                                     .forEach { rowPresets ->
                                         Row(
