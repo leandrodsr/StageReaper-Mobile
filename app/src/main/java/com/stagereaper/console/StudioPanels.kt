@@ -358,143 +358,6 @@ internal fun StudioPracticeBar(
 }
 
 @Composable
-internal fun StudioMixerSheet(
-    score: Score,
-    meta: StudioScoreMeta,
-    synthVolume: Float,
-    soundFontName: String,
-    onSelectDisplayed: (Int) -> Unit,
-    onToggleSolo: (Int) -> Unit,
-    onToggleMute: (Int) -> Unit,
-    onSynthVolume: (Float) -> Unit,
-    onImportSoundFont: () -> Unit,
-    onDefaultSoundFont: () -> Unit,
-    onSoundFontChanged: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val tracks = remember(score) { score.tracks.toList() }
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle)) {
-            Column(Modifier.padding(14.dp).verticalScroll(rememberScrollState())) {
-                Text("Mixer", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp,
-                    modifier = Modifier.align(Alignment.CenterHorizontally))
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Synth", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(44.dp))
-                    Slider(
-                        value = synthVolume,
-                        onValueChange = onSynthVolume,
-                        valueRange = 0f..1.5f,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(thumbColor = AccentCyan, activeTrackColor = AccentCyan)
-                    )
-                    Text("${(synthVolume * 100).roundToInt()}", color = TextPrimary, fontSize = 12.sp,
-                        modifier = Modifier.width(34.dp))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "SoundFont: ${soundFontName.ifBlank { "carregando…" }}",
-                        color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onImportSoundFont) { Text(".sf2", color = AccentCyan, fontSize = 12.sp) }
-                    TextButton(onClick = onDefaultSoundFont) { Text("Padrão", color = TextSecondary, fontSize = 12.sp) }
-                }
-                StudioSoundFontPacks(onSoundFontChanged = onSoundFontChanged, onDefaultSoundFont = onDefaultSoundFont)
-                Spacer(Modifier.height(6.dp))
-                Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tracks.forEachIndexed { idx, track ->
-                        val displayed = idx == meta.displayedTrackIndex
-                        val audible = meta.isTrackAudible(idx)
-                        val solo = idx in meta.soloTracks
-                        val muted = idx in meta.mutedTracks
-                        val instrument = instrumentOf(track)
-                        val fg = if (displayed) Color.Black else TextPrimary
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(stageShape(12.dp))
-                                .background(if (displayed) AccentCyan.copy(alpha = 0.9f) else BgDark)
-                                .clickable { onSelectDisplayed(idx) }
-                                .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 8.dp)
-                        ) {
-                            Box(Modifier.size(8.dp).clip(CircleShape)
-                                .background(if (audible) AccentGreen else TextSecondary.copy(alpha = 0.3f)))
-                            Spacer(Modifier.width(8.dp))
-                            Text(instrument.icon, fontSize = 18.sp)
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(track.name.ifBlank { "Faixa ${idx + 1}" }, color = fg, fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    listOf(instrument.name, track.shortName.takeIf { it.isNotBlank() && it != track.name })
-                                        .filterNotNull().joinToString(" · "),
-                                    color = if (displayed) Color.Black.copy(alpha = 0.7f) else TextSecondary,
-                                    fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            MixerToggle(
-                                active = solo,
-                                activeColor = LedAmber,
-                                label = "SOLO",
-                                onClick = { onToggleSolo(idx) }
-                            ) { tint ->
-                                Icon(Icons.Default.Headphones, contentDescription = "Solo", tint = tint, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            MixerToggle(
-                                active = muted,
-                                activeColor = LedRed,
-                                label = "MUTE",
-                                onClick = { onToggleMute(idx) }
-                            ) { tint ->
-                                Icon(Icons.AutoMirrored.Filled.VolumeOff, contentDescription = "Mute", tint = tint,
-                                    modifier = Modifier.size(20.dp))
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("Toque na faixa para exibi-la. Solo tem prioridade sobre Mute.", color = TextSecondary, fontSize = 10.sp)
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                    Text("Fechar", color = TextSecondary)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MixerToggle(
-    active: Boolean,
-    activeColor: Color,
-    label: String,
-    onClick: () -> Unit,
-    content: @Composable (Color) -> Unit
-) {
-    // Botão "aceso": fundo na cor viva + borda clara + LED no canto + rótulo; apagado = contorno discreto
-    Box(
-        modifier = Modifier
-            .size(48.dp, 46.dp)
-            .clip(stageShape(10.dp))
-            .background(if (active) activeColor else CardDark)
-            .border(if (active) 2.dp else 1.dp, if (active) Color.White.copy(alpha = 0.85f) else BorderSubtle, stageShape(10.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.align(Alignment.Center)) {
-            content(if (active) Color.Black else TextSecondary)
-            Text(label, color = if (active) Color.Black else TextSecondary, fontSize = 8.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        }
-        Box(
-            Modifier.align(Alignment.TopEnd).padding(4.dp).size(7.dp).clip(CircleShape)
-                .background(if (active) Color.White else Color.Black.copy(alpha = 0.35f))
-        )
-    }
-}
-
-@Composable
 internal fun StudioEmptyState(
     title: String,
     message: String,
@@ -560,84 +423,110 @@ internal val LedGreen = Color(0xFF30D158)
 /** Loop A–B em três toques: marca A no compasso atual, marca B, desliga. */
 internal enum class StudioLoopState { OFF, A_SET, ACTIVE }
 
-/** v7.4: SoundFonts opcionais (Release soundfonts-v1): baixar uma vez, usar, apagar. */
+/** v7.4: SoundFonts opcionais (Release soundfonts-v1/v2): baixar uma vez, usar, apagar. */
 @Composable
 internal fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaultSoundFont: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var version by remember { mutableIntStateOf(0) }
-    var busy by remember { mutableStateOf<StudioSoundFontStore.Pack?>(null) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var perfStamp by remember { mutableIntStateOf(0) }
+    val st = remember { SoundFontPacksState() }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // v6.1: selo do perfil de desempenho com o SoundFont sugerido; toque alterna o perfil
-        val tier = if (perfStamp >= 0) DevicePerformanceProfile.active else PerfTier.ESTUDIO_HD
+        val tier = if (st.perfStamp >= 0) DevicePerformanceProfile.active else PerfTier.ESTUDIO_HD
         PerfBadge(
             text = "Perfil: " + DevicePerformanceProfile.badge(context),
             hint = "SoundFont sugerido: " + (tier.suggestedSoundFont?.label ?: "Padrão") + " · toque para alternar",
-            onClick = { DevicePerformanceProfile.cycle(context); perfStamp++ }
+            onClick = { DevicePerformanceProfile.cycle(context); st.perfStamp++ }
         )
         StudioSoundFontStore.Pack.entries.forEach { pack ->
-            val installed = version >= 0 && StudioSoundFontStore.isInstalled(context, pack)
-            val suggested = pack == tier.suggestedSoundFont
-            val active = installed && StudioSoundFontStore.selected(context) == pack
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(BgDark).padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(pack.label + (if (active) " ✓" else "") + (if (suggested) " · sugerido" else ""), color = if (active) AccentGreen else TextPrimary,
-                        fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(pack.sizeLabel + " · " + pack.description, color = TextSecondary, fontSize = 10.sp, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                    // v6.4: bancos grandes (MuseScore General, FatBoy) avisam no perfil Leve
-                    if (pack.ramMb > 400 && tier == PerfTier.LEVE) {
-                        Text("Pesado para o perfil Leve (~${pack.ramMb} MB de RAM)", color = LedRed, fontSize = 10.sp, maxLines = 1)
-                    }
-                    if (busy == pack) {
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
-                    }
+            SoundFontPackRow(pack, tier, st, onDownload = {
+                st.begin(pack)
+                scope.launch {
+                    val r = StudioSoundFontStore.download(context, pack) { done, total -> st.progress = SoundFontPacksState.fraction(done, total) }
+                    val failure = r.exceptionOrNull()
+                    val loaded = if (failure != null) Result.failure(failure)
+                    else withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
+                    loaded.onSuccess(onSoundFontChanged)
+                    st.end(loaded.exceptionOrNull()?.message)
                 }
-                when {
-                    busy != null -> Unit
-                    !installed -> TextButton(onClick = {
-                        busy = pack
-                        message = null
-                        progress = 0f
-                        scope.launch {
-                            val r = StudioSoundFontStore.download(context, pack) { done, total -> progress = (done.toDouble() / total).toFloat() }
-                            val failure = r.exceptionOrNull()
-                            val loaded = if (failure != null) Result.failure(failure)
-                            else withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
-                            loaded.onSuccess(onSoundFontChanged)
-                            message = loaded.exceptionOrNull()?.message
-                            busy = null
-                            version++
-                        }
-                    }) { Text("Baixar", color = AccentCyan, fontSize = 12.sp) }
-                    !active -> TextButton(onClick = {
-                        busy = pack
-                        progress = 0f
-                        scope.launch {
-                            val r = withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
-                            r.onSuccess(onSoundFontChanged)
-                            message = r.exceptionOrNull()?.message
-                            busy = null
-                            version++
-                        }
-                    }) { Text("Usar", color = AccentGreen, fontSize = 12.sp) }
-                    else -> Unit
+            }, onUse = {
+                st.begin(pack)
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { StudioNativeBridge.useSoundFontPack(context, pack) }
+                    r.onSuccess(onSoundFontChanged)
+                    st.end(r.exceptionOrNull()?.message)
                 }
-                if (installed && busy == null) {
-                    TextButton(onClick = {
-                        StudioSoundFontStore.delete(context, pack)
-                        if (active) onDefaultSoundFont()
-                        version++
-                    }) { Text("Apagar", color = LedRed, fontSize = 12.sp) }
-                }
-            }
+            }, onDelete = { active ->
+                StudioSoundFontStore.delete(context, pack)
+                if (active) onDefaultSoundFont()
+                st.version++
+            })
         }
-        message?.let { Text(it, color = LedRed, fontSize = 11.sp) }
+        st.message?.let { Text(it, color = LedRed, fontSize = 11.sp) }
+    }
+}
+
+/** v7.3: estado do Banco de SoundFonts (fora do composable — método curto no DEX). */
+internal class SoundFontPacksState {
+    var version by mutableIntStateOf(0)
+    var busy by mutableStateOf<StudioSoundFontStore.Pack?>(null)
+    var progress by mutableFloatStateOf(0f)
+    var message by mutableStateOf<String?>(null)
+    var perfStamp by mutableIntStateOf(0)
+
+    fun begin(pack: StudioSoundFontStore.Pack) {
+        busy = pack
+        message = null
+        progress = 0f
+    }
+
+    fun end(error: String?) {
+        message = error
+        busy = null
+        version++
+    }
+
+    companion object {
+        /** v7.3 (auditoria): servidor sem Content-Length (total ≤ 0) não vira NaN/∞ na barra. */
+        fun fraction(done: Long, total: Long): Float =
+            if (total <= 0L) 0f else (done.toDouble() / total).toFloat().coerceIn(0f, 1f)
+    }
+}
+
+@Composable
+private fun SoundFontPackRow(
+    pack: StudioSoundFontStore.Pack,
+    tier: PerfTier,
+    st: SoundFontPacksState,
+    onDownload: () -> Unit,
+    onUse: () -> Unit,
+    onDelete: (active: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val installed = st.version >= 0 && StudioSoundFontStore.isInstalled(context, pack)
+    val suggested = pack == tier.suggestedSoundFont
+    val active = installed && StudioSoundFontStore.selected(context) == pack
+    val busy = st.busy
+    val title = pack.label + (if (active) " ✓" else "") + (if (suggested) " · sugerido" else "")
+    val titleColor = if (active) AccentGreen else TextPrimary
+    val heavy = pack.ramMb > 400 && tier == PerfTier.LEVE
+    val rowModifier = Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(BgDark).padding(horizontal = 8.dp, vertical = 4.dp)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = rowModifier) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = titleColor, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(pack.sizeLabel + " · " + pack.description, color = TextSecondary, fontSize = 10.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            // v6.4: bancos grandes (MuseScore General, FatBoy) avisam no perfil Leve
+            if (heavy) Text("Pesado para o perfil Leve (~${pack.ramMb} MB de RAM)", color = LedRed, fontSize = 10.sp, maxLines = 1)
+            if (busy == pack) LinearProgressIndicator(progress = { st.progress }, modifier = Modifier.fillMaxWidth(), color = AccentCyan)
+        }
+        when {
+            busy != null -> Unit
+            !installed -> TextButton(onClick = onDownload) { Text("Baixar", color = AccentCyan, fontSize = 12.sp) }
+            !active -> TextButton(onClick = onUse) { Text("Usar", color = AccentGreen, fontSize = 12.sp) }
+            else -> Unit
+        }
+        if (installed && busy == null) {
+            TextButton(onClick = { onDelete(active) }) { Text("Apagar", color = LedRed, fontSize = 12.sp) }
+        }
     }
 }

@@ -175,4 +175,27 @@ class StudioCentralTest {
             assertTrue("$w dp, A/B=$ab: título com $room dp", room >= 56)
         }
     }
+
+    @Test
+    fun abSwitchRoutesStemOrSynthExclusively() {
+        // v7.3 (auditoria, regra antes embutida no StudioTab): A = só o stem (synth mudo, VS pelos stems a 100%);
+        // B = só a pista da TAB no synth (VS mudo); OFF = segue a chave SYNTH|VS|MISTO
+        for (mode in StudioAudioMode.entries) {
+            assertFalse(StudioAudioRules.synthEnabled(StudyTools.AbSide.STEM, mode))
+            assertEquals(1f, StudioAudioRules.vsGain(StudyTools.AbSide.STEM, mode), 0f)
+            assertTrue(StudioAudioRules.synthEnabled(StudyTools.AbSide.SYNTH, mode))
+            assertEquals(0f, StudioAudioRules.vsGain(StudyTools.AbSide.SYNTH, mode), 0f)
+            assertEquals(mode.usesSynth, StudioAudioRules.synthEnabled(StudyTools.AbSide.OFF, mode))
+            assertEquals(if (mode.usesVs) 1f else 0f, StudioAudioRules.vsGain(StudyTools.AbSide.OFF, mode), 0f)
+        }
+    }
+
+    @Test
+    fun soundFontProgressNeverNaN() {
+        // download sem Content-Length (total 0/−1) ou com bytes a mais não pode virar NaN/∞ na barra do Banco
+        assertEquals(0f, SoundFontPacksState.fraction(10, 0), 0f)
+        assertEquals(0f, SoundFontPacksState.fraction(10, -1), 0f)
+        assertEquals(0.5f, SoundFontPacksState.fraction(50, 100), 1e-6f)
+        assertEquals(1f, SoundFontPacksState.fraction(150, 100), 0f)
+    }
 }

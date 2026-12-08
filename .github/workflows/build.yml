@@ -103,15 +103,22 @@ jobs:
           grep -E "^com\.stagereaper\.console\.(NativeAudioBridge|StudioNativeBridge|StudioTranscribeNative) -> " $M
 
       - name: Guarda do DEX (dexdump) — VerifyError do ART
-        # v7.3: o verificador do ART rejeitou StageScoreScreenKt.StudioTab no S25 (método gigante). Testes JVM não
-        # passam por ele; aqui o dexdump confere a estrutura de todos os .dex e mede registradores/instruções por método.
+        # v7.3: o verificador do ART rejeitou StageScoreScreenKt.StudioTab no S25 (272 registradores num método só).
+        # Testes JVM não passam por ele; aqui o dexdump confere a estrutura de todos os .dex e mede registradores e
+        # instruções por método. OBRIGATÓRIO: falha o CI se um método passar de 120 registradores / 3500 instruções
+        # (fora da dívida congelada em tools/ci/dex_baseline.txt) ou de 250 registradores em qualquer caso.
+        shell: bash
         run: |
-          DEXDUMP=$(ls $ANDROID_HOME/build-tools/*/dexdump | tail -1)
+          set -euo pipefail
+          DEXDUMP=$(ls $ANDROID_HOME/build-tools/*/dexdump | sort -V | tail -1)
           REL=$(ls app/build/outputs/apk/release/*.apk | head -1)
-          python3 tools/ci/dex_guard.py "$DEXDUMP" app/build/outputs/apk/debug/app-debug.apk ${DEX_GUARD_FLAGS} | tee -a $GITHUB_STEP_SUMMARY
-          python3 tools/ci/dex_guard.py "$DEXDUMP" "$REL" ${DEX_GUARD_FLAGS} | tee -a $GITHUB_STEP_SUMMARY
-        env:
-          DEX_GUARD_FLAGS: --report-only
+          FOCUS='(StageScoreScreenKt|StudioTab|StudioScoreViewport|StudioTransportAndDrawers|StudioTrackCentralSheet|StudioPanelsKt)'
+          python3 tools/ci/dex_guard.py "$DEXDUMP" app/build/outputs/apk/debug/app-debug.apk \
+            --max-registers 120 --max-insns 3500 --hard-max-registers 250 \
+            --baseline tools/ci/dex_baseline.txt --focus "$FOCUS" | tee -a $GITHUB_STEP_SUMMARY
+          # release (R8): nomes ofuscados — confere estrutura + limites do que ainda leva o pacote do app
+          python3 tools/ci/dex_guard.py "$DEXDUMP" "$REL" --max-registers 120 --max-insns 3500 \
+            --hard-max-registers 250 | tee -a $GITHUB_STEP_SUMMARY
 
       - name: Upload StageReaper APK
         uses: actions/upload-artifact@v4

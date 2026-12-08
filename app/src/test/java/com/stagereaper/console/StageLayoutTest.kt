@@ -172,4 +172,24 @@ class StageLayoutTest {
         assertEquals(0, StageUi.motionMs(StageUi.SEGMENT_MS, 0f))
         assertEquals(0.96f, StageUi.PRESS_SCALE, 1e-6f)
     }
+
+    @Test
+    fun studioTabStaysAThinDispatcher() {
+        // v7.3 (VerifyError no S25): o StudioTab tinha ~1.200 linhas num método só (272 registradores no DEX).
+        // Agora ele só monta sessão/música e despacha para composables pequenos; o CI mede o DEX (dex_guard.py)
+        // e este teste pega na JVM, antes do build, a volta de um corpo gigante ou de lambdas @Composable inline.
+        val src = java.io.File("src/main/java/com/stagereaper/console/StageScoreScreen.kt").readText()
+        val start = src.indexOf("fun StudioTab(")
+        assertTrue(start >= 0)
+        val bodyStart = src.indexOf(") {\n", start)
+        val bodyEnd = src.indexOf("\n}\n", bodyStart)
+        val lines = src.substring(bodyStart, bodyEnd).lines().size
+        assertTrue("StudioTab com $lines linhas (máx. 70)", lines <= 70)
+        val body = src.substring(bodyStart, bodyEnd)
+        assertFalse("lambda @Composable inline no StudioTab", body.contains("@Composable"))
+        for (f in listOf("StudioTabModel.kt", "StudioTabEffects.kt", "StudioScoreViewport.kt", "StudioTransportAndDrawers.kt",
+            "StudioTrackCentralSheet.kt", "StudioTabDialogs.kt")) {
+            assertTrue("$f faltando", java.io.File("src/main/java/com/stagereaper/console/$f").isFile)
+        }
+    }
 }
