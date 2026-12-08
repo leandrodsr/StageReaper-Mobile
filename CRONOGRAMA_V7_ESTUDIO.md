@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). **v7.1 em planejamento** — ver "FASE v7.1" no fim deste arquivo.  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1 e v7.2 publicadas; **FASE v7.3 (polimento aba por aba) em andamento** — ver o fim deste arquivo.  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -1096,3 +1096,79 @@ Bancada, Manual v7.2 e Release **V7.2**.
 - Descartes medidos de 07/12 mantidos fora; núcleo Oboe, 4 relógios, `mRecLatencyTrimMs`, `.beatmap` v5 e motores/
   pesos de transcrição sem alteração (só caminhos novos do Estúdio, que o Palco não usa).
 
+---
+
+## FASE v7.3 — POLIMENTO PROFISSIONAL & LAYOUT ABA POR ABA (aberta em 08/12/2026)
+
+**Regras da fase**
+1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
+   - [ ] **1. Estúdio** (+ barra de navegação) — entregue para teste (branch `claude/v7.3-estudio`), aguardando os prints
+   - [ ] 2. Palco
+   - [ ] 3. Gravar
+   - [ ] 4. Mixer
+   - [ ] 5. Setlist
+   - [ ] 6. Afinador
+   - [ ] 7. Vídeo
+   - [ ] 8. Perfil/Manual
+2. **Sem Release oficial** até todas as abas estarem aprovadas nos prints: cada aba sai em branch/PR com o CI verde e o
+   APK de teste nos *artifacts* do Actions. A `Release V7.3` só no fim.
+3. **Zero regressão:** núcleo C++ Oboe, os 4 relógios, `.beatmap` v5 e motores/pesos de transcrição não mudam.
+
+### Aba 1 — Estúdio (e barra de navegação)
+
+#### Passo 1 — Estudo de caso
+Padrões dos apps de referência, comparados com o uso real (palco e estudo no S25, em pé e deitado):
+
+| App | O que fazem bem | O que adotamos |
+|---|---|---|
+| **Songsterr** | A TAB ocupa quase a tela toda; uma barra de transporte fina embaixo (play, velocidade, loop); o resto em menus | Partitura como protagonista; transporte de uma linha; ajustes em gavetas |
+| **Guitar Pro (mobile)** | Barra de ferramentas mínima; mixer, afinação e faixas em painéis que abrem e fecham | Faixa, modo de visualização e editor em "TAB & Faixa"; mixer de stems num atalho |
+| **Moises** | Player fixo embaixo com poucos controles; velocidade, tom e stems abrem *bottom sheets* uma de cada vez; o botão mostra o valor atual | 4 categorias com **uma gaveta por vez** e resumo no botão ("Tempo • 85%") |
+| **forScore** | Tela cheia na partitura; as barras somem/encolhem e voltam com um toque | **Modo foco**: as 3 barras globais viram uma linha fina; tocar na partitura fecha a gaveta |
+
+#### Diagnóstico nos prints do S25 (08/12, 12:05)
+- **Bom:** alphaTab nítido (cifras F5/G5 acima da pauta, números de compasso verdes); Play grande; SYNTH|VS|MISTO claro; sincronia verde "123 compassos"; HUD legível.
+- **Ruim:**
+  1. **Partitura + TAB sufocadas.** Em pé sobravam menos de 150 dp de partitura: 3 barras globais (~174 dp), cabeçalho da música e painel de baixo de até 45% da altura. Deitado, a TAB saía cortada no rodapé (só a pontinha do "6"): a escala fixa 0,95 do alphaTab não cabia na altura que sobrava.
+  2. **14 botões e cartões soltos empilhados.** Em pé era uma rolagem longa; deitado, a coluna da direita pedia 5 telas de rolagem.
+  3. **Barra lateral cortada deitado.** Ela ficava abaixo das barras globais, e os 7 itens de texto não cabiam: Palco e Mixer saíam pelo topo.
+  4. **Ícone "+" no lugar de Perfil em pé.** Sem nome no perfil, as iniciais caíam para "+".
+  5. **Controles imprecisos.** "A/B desl." ficava sozinho em meia linha. O "Compasso −1" era o **deslocamento** da partitura em relação ao VS (a transcrição grava −1), mas parecia um contador de compasso.
+
+#### Passo 2 — Plano (arquitetura visual da aba)
+- **Modo foco:** no Estúdio, banda + IN/OUT/Tela + HUD viram **uma linha de 40 dp**, com IN/OUT reais, HUD, Perfil e a seta para abrir as barras completas (que mostram "Modo foco na partitura" para recolher). Em pé, o painel de controles tem no máximo **30% da altura**.
+- **Transporte enxuto, sempre visível:** Play/Pause; tempo `3:20 / 4:03` com o compasso atual (`c. 87`) e a velocidade (`100%`, toque abre Tempo); chave deslizante `[SYNTH | VS | MISTO]`; chave única `[A · Stem | B · Synth]` no topo quando há stems (tocar no lado aceso desliga — fim do "A/B desl.").
+- **4 categorias, uma gaveta por vez**, que fecha ao tocar na partitura. O botão acende com resumo quando algo está ligado:
+  1. **Tempo & Loop:** velocidade 50/75/85/100% (chave deslizante), Loop A–B (+ início/fim), Count-in 1 comp., Speed Trainer (início → teto).
+  2. **Afinação & Stems:** Tom −6…+6 (+ "Tom original") e atalho do Mixer de stems.
+  3. **TAB & Faixa:** faixa exibida (folha de faixas/mixer do synth); modo **Part.+TAB | Partitura | TAB | Cifra**; editor rápido TAB + Desfazer.
+  4. **Sincronia:** "Deslocamento da partitura (compassos)" (`−1 comp.`, com explicação), ajuste da música (ms), tela do aparelho (ms), Zerar.
+- **Toque e animação (só Compose):** vibração curta + escala 0,96 em 100 ms nos botões principais; pílula deslizante de 150 ms nas chaves; gaveta abrindo em 160 ms com a seta girando 180°. Com "remover animações" do Android, tudo fica instantâneo. Nada lê o motor por quadro.
+- **Navegação:** a barra lateral passa a ocupar a **altura inteira** (ao lado do cabeçalho), com ícone + nome e a altura dividida pelas 7 abas, sem rolagem. O botão Perfil em pé mostra o ícone de pessoa.
+
+#### Passo 3 — Feito
+| Problema | Correção | Onde |
+|---|---|---|
+| Partitura sufocada em pé | Modo foco (linha de 40 dp) + transporte e categorias em ~126 dp (gaveta aberta ≤ 30%) → partitura com **74% da altura livre no S25** (513 dp; antes ~150 dp com o painel no limite) | `StageFocusBar.kt`, `StageScoreScreen.kt`, `StageLayout` |
+| TAB cortada deitado | Escala do alphaTab calculada da altura do visor (degraus de 0,05): S25 deitado 0,85 → sistema de 323 dp num visor de 348 dp | `StageLayout.alphaTabScale` |
+| 14 botões soltos | Transporte + 4 categorias com gaveta única e resumo | `StudioControls.kt` |
+| Barra lateral cortada | Altura inteira + ícones; S25 deitado = **53 dp por aba**, sem rolagem | `StageWindow.kt` (`StageNavRail`), `MainActivity.kt` |
+| "+" no Perfil | Ícone de pessoa quando o perfil não tem nome nem foto | `MainActivity.kt` |
+| "A/B desl." órfão | Chave única `[A · Stem | B · Synth]` | `StudioAbSwitch` |
+| "Compasso −1" | Renomeado para **Deslocamento da partitura** (`−1 comp.` + explicação); compasso atual no transporte, nunca abaixo de `c. 1` | `StudioCategories` |
+| Modo do visor | **Part.+TAB / Partitura / TAB / Cifra** (perfil de pauta do alphaTab; bateria fica sempre na pauta) | `buildAlphaTabSettings` |
+
+Sem mudança no núcleo C++, nos relógios, no `.beatmap` v5 nem nos motores de transcrição: só a interface do Estúdio, o cabeçalho e a navegação.
+
+#### Passo 4 — Testes
+`StageLayoutTest` (novos):
+- partitura ≥ 65% da altura livre em pé (360×800, 393×852 e 412×915) e painel ≤ 30%;
+- escala deitado com partitura + TAB inteiras em todas as janelas de referência;
+- 7 abas na barra lateral sem rolagem (≥ 48 dp no S25);
+- resumo e "aceso" das 4 categorias;
+- rótulos de deslocamento e de compasso sem `−1`;
+- durações de animação respeitando o "remover animações".
+
+CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
+
+**Status:** aguardando os prints do S25 com o APK dos *artifacts* para aprovar a Aba 1 e seguir para a **Aba 2 — Palco**.
