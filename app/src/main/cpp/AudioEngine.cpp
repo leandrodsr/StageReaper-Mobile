@@ -1,4 +1,5 @@
 #include "AudioEngine.h"
+#include "AvClockMap.h"
 #include "StudioSynth.h"
 #include <algorithm>
 #include <atomic>
@@ -2262,6 +2263,7 @@ void AudioEngine::startRecording(bool includeInput, bool includeVs, bool include
     // Sem entrada ativa agora, a gravacao segue o relogio da saida (VS/Click exatos) do inicio ao fim.
     mRecDriverInput.store(includeInput && isInputStreamActive(), std::memory_order_relaxed);
     mRecStartFrame.store(-1, std::memory_order_relaxed);
+    mRecDroppedSamples.store(0, std::memory_order_relaxed);
     mIsRecording.store(true, std::memory_order_release);
 }
 
@@ -2285,6 +2287,20 @@ int64_t AudioEngine::getRecordingStartTimeNanos() const {
     // Instante em que o quadro de saida soou no conversor (DAC): o que o musico ouviu
     return c.outNs + static_cast<int64_t>(std::llround(
         static_cast<double>(startFrame - c.outPos) * 1e9 / static_cast<double>(c.outSr)));
+}
+
+int64_t AudioEngine::getRecordingFrameTimeNanos(int64_t offset) const {
+    const int64_t startFrame = mRecStartFrame.load(std::memory_order_acquire);
+    if (startFrame < 0 || offset < 0) return -1;
+    const bool driverInput = mRecDriverInput.load(std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(mClockMutex);
+    const StreamClockSnapshot& c = mClockSnap;
+    if (driverInput) {
+        if (!c.inOk) return -1;
+        return stagereaper::frameTimeNs(startFrame + offset, c.inPos, c.inNs, c.inSr);
+    }
+    if (!c.outOk) return -1;
+    return stagereaper::frameTimeNs(startFrame + offset, c.outPos, c.outNs, c.outSr);
 }
 
 void AudioEngine::setRecordingLatencyTrimMs(float trimMs) {
@@ -2389,6 +2405,7 @@ void AudioEngine::pushRecordSamples(const int16_t* samples, int count) {
     size_t readIdx = mRecReadIdx.load(std::memory_order_acquire);
     size_t freeSpace = kRecordRingSize - (writeIdx - readIdx);
     int toWrite = std::min(count, static_cast<int>(freeSpace));
+    if (toWrite < count) mRecDroppedSamples.fetch_add(count - toWrite, std::memory_order_relaxed);
     for (int i = 0; i < toWrite; ++i) {
         mRecordRing[(writeIdx + i) % kRecordRingSize] = samples[i];
     }

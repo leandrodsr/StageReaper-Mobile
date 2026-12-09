@@ -13,6 +13,8 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
@@ -53,6 +55,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -303,11 +306,22 @@ class StageVideoController(private val context: Context) {
     private val videoClockReady = AtomicBoolean(false)
     private val firstFrameNotified = AtomicBoolean(false)
     private val firstVideoFrameNano = AtomicLong(0L)
-    // Etapa 4 — alinhamento A/V por relógio: instante de captura do 1º quadro (base System.nanoTime)
-    // e base do segmento atual (µs desde o 1º quadro) para a troca de bloco de 15 min.
-    private val firstVideoPtsMonoNs = AtomicLong(Long.MIN_VALUE)
+    // v7.3 (A/V do MP4): 1º quadro de vídeo (PTS do sensor + chegada) publicado pelo dreno do vídeo; o áudio decide o
+    // alinhamento com ele. Base do segmento atual (µs desde o 1º quadro) para a troca de bloco de 15 min.
+    private val firstVideoFrame = AtomicReference<AvFirstVideoFrame?>(null)
     private val segmentVideoBaseRelUs = AtomicLong(0L)
-    @Volatile private var sensorClockToMonoOffsetNs: Long = 0L
+    @Volatile private var halSaysRealtime: Boolean = false
+    @Volatile private var activeAvTrimMs: Int = 0
+    @Volatile private var activeAvRoute: AvRoute = AvRoute.INTERNAL
+    @Volatile private var activeFps: Int = 30
+    private val frameCenters = AvFrameCenterLog()
+    // Amostras que saíram dos encoders antes do muxer iniciar (o 1º quadro IDR não pode ser perdido)
+    private val pendingSamples = ArrayList<AvPendingSample>()
+    private var pendingBytes = 0L
+    private val videoPtsGuard = MonotonicPts()
+    private val audioPtsGuard = MonotonicPts()
+    private var videoSamplesWritten = 0L
+    private var audioSamplesWritten = 0L
     @Volatile private var lastAvAlignInfo: String = ""
     private val segmentRotateRequested = AtomicBoolean(false)
     private val segmentIndex = AtomicInteger(1)
@@ -781,6 +795,15 @@ class StageVideoController(private val context: Context) {
         }
     }
 
+    private val recordCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+            val ts = result.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+            val exposure = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+            val skew = result.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L
+            frameCenters.put(ts, (exposure + skew) / 2L)
+        }
+    }
+
     private fun updateRepeatingRequest(recordSurface: Surface? = encoderInputSurface) {
         val device = cameraDevice ?: return
         val session = captureSession ?: return
@@ -804,7 +827,8 @@ class StageVideoController(private val context: Context) {
                 applyCommonRequestParams(this, activelyRecording)
             }
 
-            session.setRepeatingRequest(builder.build(), null, cameraHandler)
+            // v7.3: gravando, guarda exposição + rolling shutter de cada quadro (centro do quadro para a sincronia A/V)
+            session.setRepeatingRequest(builder.build(), if (activelyRecording) recordCaptureCallback else null, cameraHandler)
         } catch (_: Exception) {
         }
     }
@@ -898,13 +922,24 @@ class StageVideoController(private val context: Context) {
     }
 
     private fun finalizeCurrentMuxerOnly(discardBrokenFile: Boolean) {
+        // v7.3: arquivo só é publicado se o muxer iniciou, recebeu vídeo e fechou sem erro (gravação < 1 s, sem
+        // quadro ou stop com falha = arquivo descartado, nunca um MP4 quebrado na Galeria)
+        var complete = false
         try {
             if (muxerStarted.get()) {
                 mediaMuxer?.stop()
+                complete = videoSamplesWritten > 0L
             }
+        } catch (_: Exception) {
+            complete = false
+        }
+        try {
             mediaMuxer?.release()
         } catch (_: Exception) {
         }
+        val discard = discardBrokenFile || !complete
+        pendingSamples.clear()
+        pendingBytes = 0L
         mediaMuxer = null
         muxerStarted.set(false)
         videoTrackIndex = -1
@@ -920,7 +955,7 @@ class StageVideoController(private val context: Context) {
         activeMediaStoreUri = null
         if (uri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                if (discardBrokenFile) {
+                if (discard) {
                     context.contentResolver.delete(uri, null, null)
                 } else {
                     val values = ContentValues().apply {
@@ -934,7 +969,7 @@ class StageVideoController(private val context: Context) {
 
         val fallback = activeFallbackFile
         activeFallbackFile = null
-        if (fallback != null && discardBrokenFile && fallback.exists()) {
+        if (fallback != null && discard && fallback.exists()) {
             fallback.delete()
         }
     }
@@ -1007,7 +1042,9 @@ class StageVideoController(private val context: Context) {
                 start()
             }
 
-            val rawRate = if (config.includeInput) {
+            // v7.3: a taxa do AAC segue quem CONDUZ a gravação (mesma regra do motor: entrada só se estiver ativa);
+            // antes, "Entrada" ligada sem stream de entrada gravava amostras da saída rotuladas com a taxa da entrada
+            val rawRate = if (config.includeInput && NativeAudioBridge.isInputStreamActive()) {
                 NativeAudioBridge.getInputSampleRate()
             } else {
                 NativeAudioBridge.getOutputSampleRate()
@@ -1034,18 +1071,19 @@ class StageVideoController(private val context: Context) {
             videoClockReady.set(false)
             firstFrameNotified.set(false)
             firstVideoFrameNano.set(0L)
-            firstVideoPtsMonoNs.set(Long.MIN_VALUE)
+            firstVideoFrame.set(null)
             segmentVideoBaseRelUs.set(0L)
             lastAvAlignInfo = ""
-            // Timestamp do sensor: REALTIME = elapsedRealtime (conta o sono); senão já é monotônico.
+            resetMuxerGuards()
+            frameCenters.clear()
+            // v7.3: a fonte declarada pela câmera só desempata; a base real é detectada no 1º quadro (AvClock)
             val tsSource = runCatching {
                 cachedCharacteristics?.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
             }.getOrNull()
-            sensorClockToMonoOffsetNs = if (tsSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
-                SystemClock.elapsedRealtimeNanos() - System.nanoTime()
-            } else {
-                0L
-            }
+            halSaysRealtime = tsSource == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
+            activeFps = config.fps
+            activeAvRoute = AvSyncPrefs.currentRoute(context)
+            activeAvTrimMs = AvSyncPrefs.load(context, activeAvRoute, config.fps)
             isRecordingFlag.set(true)
 
             NativeAudioBridge.startRecording(
@@ -1143,108 +1181,141 @@ class StageVideoController(private val context: Context) {
 
     private fun startVideoDrainThread() {
         videoDrainThread = Thread({
-          try {
-            val bufferInfo = MediaCodec.BufferInfo()
-            val encoder = videoEncoder ?: return@Thread
-            var firstVideoPtsUs = -1L
-            var originVideoPtsUs = -1L
-            var lastVideoPtsUs = -1L
-
-            while (true) {
-                val outIdx = try {
-                    encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
-                } catch (_: Exception) {
-                    break
-                }
-
-                if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    synchronized(muxerLock) {
-                        cachedVideoOutputFormat = encoder.outputFormat
-                        if (!muxerStarted.get()) {
-                            videoTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
-                            tryStartMuxerLocked()
-                        }
-                    }
-                } else if (outIdx >= 0) {
-                    val encodedData = encoder.getOutputBuffer(outIdx)
-                    if (encodedData != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
-                        val isKeyFrame = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
-
-                        if (isKeyFrame && segmentRotateRequested.getAndSet(false) && isRecordingFlag.get()) {
-                            synchronized(muxerLock) {
-                                val vFmt = cachedVideoOutputFormat
-                                val aFmt = cachedAudioOutputFormat
-                                if (vFmt != null && aFmt != null) {
-                                    try {
-                                        finalizeCurrentMuxerOnly(discardBrokenFile = false)
-                                        // Base do bloco novo publicada ANTES do índice: o áudio (mesma trava)
-                                        // recorta exatamente no mesmo instante do quadro-chave.
-                                        if (originVideoPtsUs >= 0L) {
-                                            segmentVideoBaseRelUs.set((bufferInfo.presentationTimeUs - originVideoPtsUs).coerceAtLeast(0L))
-                                        }
-                                        val nextPart = segmentIndex.incrementAndGet()
-                                        mediaMuxer = createMuxerForSegment(activeBaseFileName, nextPart, activeOrientationHint)
-                                        videoTrackIndex = mediaMuxer?.addTrack(vFmt) ?: -1
-                                        audioTrackIndex = mediaMuxer?.addTrack(aFmt) ?: -1
-                                        tryStartMuxerLocked()
-                                        firstVideoPtsUs = bufferInfo.presentationTimeUs
-                                        lastVideoPtsUs = -1L
-                                        onInfoMessage?.invoke("Bloco $nextPart iniciado (15 min)")
-                                    } catch (_: Exception) {
-                                        isRecordingFlag.set(false)
-                                    }
-                                }
-                            }
-                        }
-
-                        if (firstVideoPtsUs < 0L) {
-                            firstVideoPtsUs = bufferInfo.presentationTimeUs
-                            originVideoPtsUs = bufferInfo.presentationTimeUs
-                            val nowMono = System.nanoTime()
-                            firstVideoFrameNano.set(nowMono)
-                            // Quadro do encoder = timestamp do sensor (instante da captura). Converte para a
-                            // base monotônica; fora de ±3 s do agora = base desconhecida (cai no modo antigo).
-                            val captureMono = bufferInfo.presentationTimeUs * 1000L - sensorClockToMonoOffsetNs
-                            if (abs(captureMono - nowMono) <= 3_000_000_000L) {
-                                firstVideoPtsMonoNs.set(captureMono)
-                            }
-                            videoClockReady.set(true)
-                            if (firstFrameNotified.compareAndSet(false, true)) {
-                                postToMain { onFirstVideoFrameReady?.invoke() }
-                            }
-                        }
-                        var normalizedPtsUs = (bufferInfo.presentationTimeUs - firstVideoPtsUs).coerceAtLeast(0L)
-                        if (normalizedPtsUs <= lastVideoPtsUs) {
-                            normalizedPtsUs = lastVideoPtsUs + 1L
-                        }
-                        lastVideoPtsUs = normalizedPtsUs
-                        bufferInfo.presentationTimeUs = normalizedPtsUs
-
-                        synchronized(muxerLock) {
-                            if (muxerStarted.get() && videoTrackIndex >= 0) {
-                                encodedData.position(bufferInfo.offset)
-                                encodedData.limit(bufferInfo.offset + bufferInfo.size)
-                                try {
-                                    mediaMuxer?.writeSampleData(videoTrackIndex, encodedData, bufferInfo)
-                                } catch (_: Exception) {
-                                }
-                            }
-                        }
-                    }
-                    try {
-                        encoder.releaseOutputBuffer(outIdx, false)
-                    } catch (_: Exception) {
-                    }
-                    if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        break
-                    }
-                } else if (!isRecordingFlag.get()) {
-                    Thread.sleep(5L)
-                }
+            try {
+                drainVideoLoop()
+            } catch (_: Throwable) {
             }
-          } catch (_: Throwable) {
-          }
         }, "StageVideoDrainThread").apply { start() }
+    }
+
+    /** Dreno do encoder de vídeo: t = 0 no 1º quadro codificado (IDR), PTS relativo e estritamente crescente. */
+    private fun drainVideoLoop() {
+        val bufferInfo = MediaCodec.BufferInfo()
+        val encoder = videoEncoder ?: return
+        var firstPtsUs = -1L
+        var originPtsUs = -1L
+        while (true) {
+            val outIdx = try {
+                encoder.dequeueOutputBuffer(bufferInfo, 10_000L)
+            } catch (_: Exception) {
+                break
+            }
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                synchronized(muxerLock) {
+                    cachedVideoOutputFormat = encoder.outputFormat
+                    if (!muxerStarted.get() && videoTrackIndex < 0) {
+                        videoTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
+                        tryStartMuxerLocked()
+                    }
+                }
+                continue
+            }
+            if (outIdx < 0) {
+                if (!isRecordingFlag.get()) Thread.sleep(5L)
+                continue
+            }
+            val data = encoder.getOutputBuffer(outIdx)
+            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+            if (data != null && !isConfig && bufferInfo.size > 0) {
+                val isKey = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+                if (isKey && originPtsUs >= 0L && segmentRotateRequested.getAndSet(false) && isRecordingFlag.get()) {
+                    if (rotateSegment(bufferInfo.presentationTimeUs - originPtsUs)) firstPtsUs = bufferInfo.presentationTimeUs
+                }
+                if (firstPtsUs < 0L) {
+                    firstPtsUs = bufferInfo.presentationTimeUs
+                    originPtsUs = firstPtsUs
+                    onFirstEncodedVideoFrame(firstPtsUs)
+                }
+                bufferInfo.presentationTimeUs = (bufferInfo.presentationTimeUs - firstPtsUs).coerceAtLeast(0L)
+                synchronized(muxerLock) { writeSampleLocked(true, data, bufferInfo) }
+            }
+            try {
+                encoder.releaseOutputBuffer(outIdx, false)
+            } catch (_: Exception) {
+            }
+            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+        }
+    }
+
+    /** v7.3: 1º quadro codificado = marco zero do MP4. Guarda o PTS do sensor e os relógios no instante da chegada. */
+    private fun onFirstEncodedVideoFrame(ptsUs: Long) {
+        val nowMono = System.nanoTime()
+        val nowBoot = SystemClock.elapsedRealtimeNanos()
+        firstVideoFrameNano.set(nowMono)
+        firstVideoFrame.set(AvFirstVideoFrame(ptsUs, nowMono, nowBoot))
+        videoClockReady.set(true)
+        if (firstFrameNotified.compareAndSet(false, true)) {
+            postToMain { onFirstVideoFrameReady?.invoke() }
+        }
+    }
+
+    /** Bloco novo de 15 min no quadro-chave: o áudio (mesma trava) recorta no mesmo instante. */
+    private fun rotateSegment(relUs: Long): Boolean = synchronized(muxerLock) {
+        val vFmt = cachedVideoOutputFormat
+        val aFmt = cachedAudioOutputFormat
+        if (vFmt == null || aFmt == null) return@synchronized false
+        try {
+            finalizeCurrentMuxerOnly(discardBrokenFile = false)
+            // Base do bloco novo publicada ANTES do índice: o áudio recorta exatamente no quadro-chave
+            segmentVideoBaseRelUs.set(relUs.coerceAtLeast(0L))
+            val nextPart = segmentIndex.incrementAndGet()
+            mediaMuxer = createMuxerForSegment(activeBaseFileName, nextPart, activeOrientationHint)
+            videoTrackIndex = mediaMuxer?.addTrack(vFmt) ?: -1
+            audioTrackIndex = mediaMuxer?.addTrack(aFmt) ?: -1
+            tryStartMuxerLocked()
+            onInfoMessage?.invoke("Bloco $nextPart iniciado (15 min)")
+            true
+        } catch (_: Exception) {
+            isRecordingFlag.set(false)
+            false
+        }
+    }
+
+    /**
+     * Escrita no muxer (com [muxerLock]). Antes do muxer iniciar, a amostra é copiada para a fila (o IDR inicial e o
+     * áudio do t = 0 não se perdem). PTS sempre estritamente crescente por trilha (MPEG4Writer não aceita repetido).
+     */
+    private fun writeSampleLocked(video: Boolean, data: ByteBuffer, info: MediaCodec.BufferInfo) {
+        data.position(info.offset)
+        data.limit(info.offset + info.size)
+        val track = if (video) videoTrackIndex else audioTrackIndex
+        if (!muxerStarted.get() || track < 0) {
+            if (pendingBytes + info.size > AV_MAX_PENDING_BYTES) return
+            val copy = ByteBuffer.allocateDirect(info.size)
+            copy.put(data)
+            copy.flip()
+            val ci = MediaCodec.BufferInfo()
+            ci.set(0, info.size, info.presentationTimeUs, info.flags)
+            pendingSamples.add(AvPendingSample(video, copy, ci))
+            pendingBytes += info.size
+            return
+        }
+        val guard = if (video) videoPtsGuard else audioPtsGuard
+        info.presentationTimeUs = guard.next(info.presentationTimeUs)
+        try {
+            mediaMuxer?.writeSampleData(track, data, info)
+            if (video) videoSamplesWritten++ else audioSamplesWritten++
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun flushPendingSamplesLocked() {
+        if (!muxerStarted.get() || pendingSamples.isEmpty()) return
+        val list = ArrayList(pendingSamples)
+        pendingSamples.clear()
+        pendingBytes = 0L
+        for (p in list) writeSampleLocked(p.video, p.data, p.info)
+    }
+
+    private fun resetMuxerGuards() {
+        synchronized(muxerLock) {
+            pendingSamples.clear()
+            pendingBytes = 0L
+            videoPtsGuard.reset()
+            audioPtsGuard.reset()
+            videoSamplesWritten = 0L
+            audioSamplesWritten = 0L
+        }
     }
 
     private fun startAudioCaptureThread(
@@ -1256,288 +1327,268 @@ class StageVideoController(private val context: Context) {
         onElapsedSec: (Int) -> Unit
     ) {
         audioCaptureThread = Thread({
-          // Blindagem: o stop/cleanup pode liberar o encoder com a thread ainda viva (join com timeout);
-          // MediaCodec então lança IllegalStateException fora dos try locais e derrubaria o app.
-          // v7.0 (auditoria 7.5): o WAV separado é fechado (e o cabeçalho fechado com o que foi gravado) também nesse caso.
-          var openWav: Triple<FileOutputStream, File, () -> Long>? = null
-          try {
-            val encoder = audioEncoder ?: return@Thread
-            val bufferInfo = MediaCodec.BufferInfo()
-            val drainShorts = ShortArray(2048)
-            val gainLinear = if (audioGainDb != 0) 10.0.pow(audioGainDb / 20.0).toFloat() else 1.0f
-            var totalFramesEncoded = 0L
-            var segmentAudioBasePtsUs = 0L
-            var lastKnownPart = 1
-            var lastReportedSec = -1
-            var lastSegmentTriggerBucket = 0
-            var eosSent = false
-
-            var wavFile: File? = null
-            var wavFos: FileOutputStream? = null
-            var wavDataBytes = 0L
-            if (saveSeparateWav) {
-                try {
-                    val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
-                    wavFile = File(dir, "$baseName.wav")
-                    wavFos = FileOutputStream(wavFile)
-                    writeWavHeader(wavFos, sampleRate, channels, 0L)
-                } catch (_: Exception) {
-                    wavFos = null
-                }
+            // Blindagem: o stop/cleanup pode liberar o encoder com a thread ainda viva (join com timeout);
+            // o WAV separado é fechado (cabeçalho com o que foi gravado) em qualquer saída.
+            val st = AvAudioThreadState(sampleRate, channels, audioGainDb)
+            try {
+                if (saveSeparateWav) openSeparateWav(st, baseName)
+                val encoder = audioEncoder ?: return@Thread
+                runAudioMuxLoop(st, encoder, onElapsedSec)
+            } catch (_: Throwable) {
+            } finally {
+                closeSeparateWav(st)
             }
-
-            val wavStream: FileOutputStream? = wavFos
-            val wavTarget: File? = wavFile
-            if (wavStream != null && wavTarget != null) openWav = Triple(wavStream, wavTarget) { wavDataBytes }
-
-            // Etapa 4 — alinhamento A/V amostra-exato. O áudio que chega antes do 1º quadro fica na fila
-            // até sabermos A0 (amostra 0 soou/foi captada) e V0 (captura do 1º quadro): descartamos
-            // exatamente (V0 - A0) de áudio, ou atrasamos o áudio se ele começou depois do vídeo.
-            val pendingChunks = ArrayDeque<ShortArray>()
-            var pendingSamples = 0L
-            var trimmedSamples = 0L
-            val maxPendingSamples = sampleRate.toLong() * channels * 6L
-            var alignDecided = false
-            var dropSamplesRemaining = 0L
-            var audioPtsOffsetUs = 0L
-            var videoReadySinceNs = 0L
-
-            fun encodeAligned(chunk: ShortArray, count: Int) {
-                if (count <= 0) return
-                val byteLen = count * 2
-                val pcmBytes = ByteArray(byteLen)
-                val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in 0 until count) {
-                    val rawSample = chunk[i]
-                    val boosted = if (abs(gainLinear - 1.0f) > 0.001f) {
-                        (rawSample * gainLinear).roundToInt()
-                            .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                            .toShort()
-                    } else {
-                        rawSample
-                    }
-                    bb.putShort(boosted)
-                }
-
-                if (wavStream != null) {
-                    try {
-                        wavStream.write(pcmBytes)
-                        wavDataBytes += byteLen.toLong()
-                    } catch (_: Exception) {
-                    }
-                }
-
-                var offset = 0
-                var stalls = 0
-                while (offset < byteLen) {
-                    val inIdx = try {
-                        encoder.dequeueInputBuffer(10_000L)
-                    } catch (_: Exception) {
-                        -2
-                    }
-                    if (inIdx >= 0) {
-                        val inBuf = encoder.getInputBuffer(inIdx) ?: break
-                        inBuf.clear()
-                        // Sempre em quadros inteiros: um meio-quadro estéreo trocaria os canais dali em diante
-                        val frameBytes = 2 * channels
-                        val chunkBytes = (minOf(inBuf.remaining(), byteLen - offset) / frameBytes) * frameBytes
-                        if (chunkBytes <= 0) {
-                            encoder.queueInputBuffer(inIdx, 0, 0, audioPtsOffsetUs + (totalFramesEncoded * 1_000_000L) / sampleRate, 0)
-                            break
-                        }
-                        inBuf.put(pcmBytes, offset, chunkBytes)
-
-                        val ptsUs = audioPtsOffsetUs + (totalFramesEncoded * 1_000_000L) / sampleRate
-                        encoder.queueInputBuffer(inIdx, 0, chunkBytes, ptsUs, 0)
-
-                        totalFramesEncoded += (chunkBytes / 2) / channels
-                        offset += chunkBytes
-                        stalls = 0
-                    } else if (inIdx == -2 || ++stalls > 50) {
-                        break  // encoder morto ou travado (~0,5 s): não segura o dreno do motor
-                    }
-                }
-            }
-
-            fun feed(chunk: ShortArray, count: Int) {
-                var start = 0
-                if (dropSamplesRemaining > 0L) {
-                    val drop = minOf(dropSamplesRemaining, count.toLong()).toInt()
-                    dropSamplesRemaining -= drop
-                    start = drop
-                }
-                if (start >= count) return
-                if (start == 0) encodeAligned(chunk, count) else encodeAligned(chunk.copyOfRange(start, count), count - start)
-            }
-
-            fun decideAlignment(force: Boolean): Boolean {
-                val v0 = firstVideoPtsMonoNs.get()
-                val a0 = NativeAudioBridge.getRecordingStartTimeNanos()
-                if (v0 != Long.MIN_VALUE && a0 > 0L) {
-                    val deltaNs = v0 - a0
-                    // Descontando o que a fila já descartou (câmera muito lenta): o que falta vira atraso
-                    val deltaFrames = Math.round(deltaNs.toDouble() * sampleRate / 1e9) - trimmedSamples / channels
-                    if (deltaFrames >= 0L) {
-                        dropSamplesRemaining = deltaFrames * channels
-                        audioPtsOffsetUs = 0L
-                    } else {
-                        // Áudio começou depois do 1º quadro: entra atrasado (máx. 2 s), sem cortar vídeo
-                        dropSamplesRemaining = 0L
-                        audioPtsOffsetUs = minOf(2_000_000L, (-deltaFrames * 1_000_000L) / sampleRate)
-                        if (wavStream != null && audioPtsOffsetUs > 0L) {
-                            val silenceBytes = ((audioPtsOffsetUs * sampleRate / 1_000_000L) * channels * 2L).toInt()
-                            runCatching { wavStream.write(ByteArray(silenceBytes)); wavDataBytes += silenceBytes }
-                        }
-                    }
-                    lastAvAlignInfo = "A/V por relógio: ${String.format(Locale.US, "%+.1f", deltaNs / 1e6)} ms"
-                    return true
-                }
-                if (!force) return false
-                // Sem timestamps confiáveis (aparelho antigo/OpenSL): comportamento anterior — o áudio
-                // começa junto do 1º quadro e o que foi gerado antes é descartado.
-                dropSamplesRemaining = pendingSamples
-                audioPtsOffsetUs = 0L
-                lastAvAlignInfo = "A/V estimado (sem timestamp do Android)"
-                return true
-            }
-
-            while (!eosSent) {
-                val pulledSamples = NativeAudioBridge.drainRecordingBuffer(drainShorts, drainShorts.size)
-
-                if (pulledSamples > 0) {
-                    if (!alignDecided) {
-                        pendingChunks.addLast(drainShorts.copyOf(pulledSamples))
-                        pendingSamples += pulledSamples
-                        while (pendingSamples > maxPendingSamples && pendingChunks.isNotEmpty()) {
-                            // Fila longa demais (câmera lenta para abrir): o mais antigo jamais será usado
-                            val old = pendingChunks.removeFirst()
-                            pendingSamples -= old.size
-                            trimmedSamples += old.size
-                        }
-                    } else {
-                        feed(drainShorts, pulledSamples)
-                    }
-                } else if (!isRecordingFlag.get() && !NativeAudioBridge.isRecording()) {
-                    if (!alignDecided) {
-                        alignDecided = decideAlignment(force = true)
-                        while (pendingChunks.isNotEmpty()) {
-                            val c = pendingChunks.removeFirst()
-                            feed(c, c.size)
-                        }
-                        pendingSamples = 0L
-                    }
-                    val inIdx = try {
-                        encoder.dequeueInputBuffer(10_000L)
-                    } catch (_: Exception) {
-                        -1
-                    }
-                    if (inIdx >= 0) {
-                        val ptsUs = audioPtsOffsetUs + (totalFramesEncoded * 1_000_000L) / sampleRate
-                        encoder.queueInputBuffer(inIdx, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        eosSent = true
-                    }
-                } else {
-                    Thread.sleep(5L)
-                }
-
-                if (!alignDecided && videoClockReady.get()) {
-                    if (videoReadySinceNs == 0L) videoReadySinceNs = System.nanoTime()
-                    val waitedMs = (System.nanoTime() - videoReadySinceNs) / 1_000_000L
-                    if (decideAlignment(force = waitedMs >= 700L)) {
-                        alignDecided = true
-                        while (pendingChunks.isNotEmpty()) {
-                            val c = pendingChunks.removeFirst()
-                            feed(c, c.size)
-                        }
-                        pendingSamples = 0L
-                    }
-                }
-
-                while (true) {
-                    val outIdx = try {
-                        encoder.dequeueOutputBuffer(bufferInfo, 0L)
-                    } catch (_: Exception) {
-                        -1
-                    }
-                    if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        synchronized(muxerLock) {
-                            cachedAudioOutputFormat = encoder.outputFormat
-                            if (!muxerStarted.get()) {
-                                audioTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
-                                tryStartMuxerLocked()
-                            }
-                        }
-                    } else if (outIdx >= 0) {
-                        val encodedAudio = encoder.getOutputBuffer(outIdx)
-                        if (encodedAudio != null && (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && bufferInfo.size > 0) {
-                            synchronized(muxerLock) {
-                                val curPart = segmentIndex.get()
-                                if (curPart != lastKnownPart) {
-                                    lastKnownPart = curPart
-                                    // Mesmo corte do vídeo (quadro-chave do bloco novo), não o 1º buffer de áudio
-                                    segmentAudioBasePtsUs = segmentVideoBaseRelUs.get()
-                                }
-                                val relPts = bufferInfo.presentationTimeUs - segmentAudioBasePtsUs
-                                if (relPts >= 0L) {
-                                    bufferInfo.presentationTimeUs = relPts
-                                    if (muxerStarted.get() && audioTrackIndex >= 0) {
-                                        encodedAudio.position(bufferInfo.offset)
-                                        encodedAudio.limit(bufferInfo.offset + bufferInfo.size)
-                                        try {
-                                            mediaMuxer?.writeSampleData(audioTrackIndex, encodedAudio, bufferInfo)
-                                        } catch (_: Exception) {
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        try {
-                            encoder.releaseOutputBuffer(outIdx, false)
-                        } catch (_: Exception) {
-                        }
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            break
-                        }
-                    } else {
-                        break
-                    }
-                }
-
-                val refStart = firstVideoFrameNano.get()
-                if (refStart > 0L) {
-                    val elapsedSec = ((System.nanoTime() - refStart) / 1_000_000_000L).toInt()
-                    if (elapsedSec != lastReportedSec) {
-                        lastReportedSec = elapsedSec
-                        onElapsedSec(elapsedSec)
-
-                        if (segmentEvery15MinEnabled && elapsedSec > 0) {
-                            val bucket = elapsedSec / 900
-                            if (bucket > lastSegmentTriggerBucket) {
-                                lastSegmentTriggerBucket = bucket
-                                segmentRotateRequested.set(true)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (wavStream != null && wavTarget != null) {
-                openWav = null
-                try {
-                    wavStream.flush()
-                    wavStream.close()
-                    finalizeWavHeader(wavTarget, sampleRate, channels, wavDataBytes)
-                } catch (_: Exception) {
-                }
-            }
-          } catch (_: Throwable) {
-          } finally {
-            openWav?.let { (stream, file, bytes) ->
-                runCatching { stream.flush(); stream.close() }
-                runCatching { finalizeWavHeader(file, sampleRate, channels, bytes()) }
-            }
-          }
         }, "StageAudioVideoMuxThread").apply { start() }
+    }
+
+    private fun openSeparateWav(st: AvAudioThreadState, baseName: String) {
+        try {
+            val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings").apply { mkdirs() }
+            val f = File(dir, "$baseName.wav")
+            val fos = FileOutputStream(f)
+            writeWavHeader(fos, st.sampleRate, st.channels, 0L)
+            st.wavFile = f
+            st.wavStream = fos
+        } catch (_: Exception) {
+            st.wavStream = null
+        }
+    }
+
+    private fun closeSeparateWav(st: AvAudioThreadState) {
+        val stream = st.wavStream ?: return
+        val file = st.wavFile ?: return
+        st.wavStream = null
+        runCatching { stream.flush(); stream.close() }
+        runCatching { finalizeWavHeader(file, st.sampleRate, st.channels, st.wavDataBytes) }
+    }
+
+    /**
+     * Áudio do MP4: dreno do motor → fila até o 1º quadro de vídeo → descarte/atraso → correção de deriva → AAC.
+     * O monitor ao vivo (fone) não passa por aqui: toda compensação vale só para o arquivo.
+     */
+    private fun runAudioMuxLoop(st: AvAudioThreadState, encoder: MediaCodec, onElapsedSec: (Int) -> Unit) {
+        val feeder = AvAudioFeeder(st.sampleRate, st.channels) { data, count -> encodePcm(st, encoder, data, count) }
+        val drainShorts = ShortArray(2048)
+        val bufferInfo = MediaCodec.BufferInfo()
+        var eosSent = false
+        while (!eosSent) {
+            val pulled = NativeAudioBridge.drainRecordingBuffer(drainShorts, drainShorts.size)
+            if (pulled > 0) {
+                if (st.firstDrainNs == 0L) {
+                    st.firstDrainNs = System.nanoTime()
+                    st.firstDrainFrames = (pulled / st.channels).toLong()
+                }
+                feeder.push(drainShorts, pulled)
+                followHardwareClock(st, feeder)
+            } else if (!isRecordingFlag.get() && !NativeAudioBridge.isRecording()) {
+                if (!feeder.decided) tryDecideAv(st, feeder, force = true)
+                eosSent = queueAudioEos(st, encoder)
+            } else {
+                Thread.sleep(5L)
+            }
+            if (!feeder.decided && videoClockReady.get()) {
+                if (st.videoReadySinceNs == 0L) st.videoReadySinceNs = System.nanoTime()
+                val waitedMs = (System.nanoTime() - st.videoReadySinceNs) / 1_000_000L
+                tryDecideAv(st, feeder, force = waitedMs >= 400L)
+            }
+            drainAudioEncoder(st, encoder, bufferInfo)
+            reportElapsed(st, onElapsedSec)
+        }
+        // Resto do AAC (até o EOS, no máx. ~1 s) para o muxer
+        var waits = 0
+        while (!st.eosOut && waits++ < 100) {
+            drainAudioEncoder(st, encoder, bufferInfo)
+            if (!st.eosOut) Thread.sleep(10L)
+        }
+    }
+
+    /**
+     * Decide o alinhamento: início do vídeo (sensor → MONOTONIC, centro do quadro) × início do áudio (timestamp do
+     * Oboe com checagem de sanidade pela chegada) + ajuste fino salvo para esta entrada/FPS.
+     */
+    private fun tryDecideAv(st: AvAudioThreadState, feeder: AvAudioFeeder, force: Boolean): Boolean {
+        val first = firstVideoFrame.get() ?: return false
+        // Sem nenhuma amostra ainda: espera (só decide "sem áudio" quando a gravação já parou)
+        if (st.firstDrainNs == 0L && isRecordingFlag.get()) return false
+        val tsA0 = NativeAudioBridge.getRecordingStartTimeNanos()
+        if (tsA0 <= 0L && !force) return false
+        val video = videoStartFor(first)
+        val audio = if (st.firstDrainNs == 0L) {
+            AvStart(video.ns, false, "sem áudio")
+        } else {
+            val upper = st.firstDrainNs - ((st.firstDrainFrames - 1L).coerceAtLeast(0L) * 1_000_000_000L) / st.sampleRate
+            val clock = NativeAudioBridge.getAudioClockInfo()
+            AvAligner.pickAudioStart(
+                tsA0, upper, NativeAudioBridge.isRecordingDrivenByInput(),
+                (clock.inputLatencyMs.coerceAtLeast(0f) * 1e6f).toLong(),
+                (clock.outputLatencyMs.coerceAtLeast(0f) * 1e6f).toLong()
+            )
+        }
+        val anchor = AvAligner.decide(video, audio, activeAvTrimMs, st.sampleRate, feeder.trimmedFrames)
+        feeder.decide(anchor, driftEnabled = true)
+        val info = String.format(
+            Locale.US, "A/V %s · %d fps: %s, %s · início %+.1f ms · ajuste %+d ms",
+            activeAvRoute.label, AvSyncPrefs.fpsSlot(activeFps), video.note, audio.note, anchor.skewMs, activeAvTrimMs
+        )
+        lastAvAlignInfo = info
+        AvSyncDiagnostics.last = info
+        return true
+    }
+
+    private fun videoStartFor(first: AvFirstVideoFrame): AvStart {
+        val center = frameCenters.centerFor(first.ptsUs * 1000L)
+        val frameNs = 1_000_000_000L / activeFps.coerceAtLeast(1)
+        val s = AvAligner.pickVideoStart(
+            first.ptsUs * 1000L, first.arrivalMonoNs, first.arrivalBootNs, halSaysRealtime, frameNs, center ?: 0L
+        )
+        val extra = if (center != null) String.format(Locale.US, " +%.1f ms centro", center / 1e6) else " (sem metadados)"
+        return s.copy(note = s.note + extra)
+    }
+
+    /** Deriva: a cada ~100 ms compara a contagem de amostras com o relógio do hardware (timestamp do Oboe). */
+    private fun followHardwareClock(st: AvAudioThreadState, feeder: AvAudioFeeder) {
+        if (!feeder.decided) return
+        val now = System.nanoTime()
+        if (now - st.lastClockCheckNs < 100_000_000L) return
+        st.lastClockCheckNs = now
+        val lastFrame = feeder.inputFrames - 1L
+        if (lastFrame < 0L) return
+        val dropped = NativeAudioBridge.getRecordingDroppedSamples() / st.channels
+        val t = NativeAudioBridge.getRecordingFrameTimeNanos(lastFrame + dropped)
+        if (t > 0L) feeder.onClock(lastFrame, t)
+    }
+
+    /** PCM alinhado → ganho → WAV opcional → AAC. Nada é descartado em silêncio: travou, o PTS avança igual. */
+    private fun encodePcm(st: AvAudioThreadState, encoder: MediaCodec, chunk: ShortArray, count: Int) {
+        val pcm = pcmBytes(chunk, count, st.gainLinear)
+        val wav = st.wavStream
+        if (wav != null) {
+            try {
+                wav.write(pcm)
+                st.wavDataBytes += pcm.size.toLong()
+            } catch (_: Exception) {
+            }
+        }
+        val frameBytes = 2 * st.channels
+        var offset = 0
+        var stalls = 0
+        while (offset < pcm.size) {
+            val inIdx = try {
+                encoder.dequeueInputBuffer(10_000L)
+            } catch (_: Exception) {
+                -2
+            }
+            if (inIdx >= 0) {
+                val inBuf = encoder.getInputBuffer(inIdx) ?: break
+                inBuf.clear()
+                // Sempre em quadros inteiros: um meio-quadro estéreo trocaria os canais dali em diante
+                val n = (minOf(inBuf.remaining(), pcm.size - offset) / frameBytes) * frameBytes
+                if (n <= 0) {
+                    encoder.queueInputBuffer(inIdx, 0, 0, st.ptsUs(), 0)
+                    break
+                }
+                inBuf.put(pcm, offset, n)
+                encoder.queueInputBuffer(inIdx, 0, n, st.ptsUs(), 0)
+                st.framesEncoded += (n / frameBytes).toLong()
+                offset += n
+                stalls = 0
+            } else if (inIdx == -2 || ++stalls > 300) {
+                // Encoder morto/travado (~3 s): o tempo segue (lacuna no lugar de adiantar o resto do áudio)
+                st.framesEncoded += ((pcm.size - offset) / frameBytes).toLong()
+                break
+            }
+        }
+    }
+
+    private fun pcmBytes(chunk: ShortArray, count: Int, gain: Float): ByteArray {
+        val out = ByteArray(count * 2)
+        val bb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        val boost = abs(gain - 1.0f) > 0.001f
+        for (i in 0 until count) {
+            val s = chunk[i]
+            bb.putShort(
+                if (boost) (s * gain).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort() else s
+            )
+        }
+        return out
+    }
+
+    private fun queueAudioEos(st: AvAudioThreadState, encoder: MediaCodec): Boolean {
+        val inIdx = try {
+            encoder.dequeueInputBuffer(10_000L)
+        } catch (_: Exception) {
+            return true
+        }
+        if (inIdx < 0) return false
+        return try {
+            encoder.queueInputBuffer(inIdx, 0, 0, st.ptsUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun drainAudioEncoder(st: AvAudioThreadState, encoder: MediaCodec, bufferInfo: MediaCodec.BufferInfo) {
+        while (true) {
+            val outIdx = try {
+                encoder.dequeueOutputBuffer(bufferInfo, 0L)
+            } catch (_: Exception) {
+                return
+            }
+            if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                synchronized(muxerLock) {
+                    cachedAudioOutputFormat = encoder.outputFormat
+                    if (!muxerStarted.get() && audioTrackIndex < 0) {
+                        audioTrackIndex = mediaMuxer?.addTrack(encoder.outputFormat) ?: -1
+                        tryStartMuxerLocked()
+                    }
+                }
+                continue
+            }
+            if (outIdx < 0) return
+            val data = encoder.getOutputBuffer(outIdx)
+            val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+            if (data != null && !isConfig && bufferInfo.size > 0) writeAudioSample(st, data, bufferInfo)
+            try {
+                encoder.releaseOutputBuffer(outIdx, false)
+            } catch (_: Exception) {
+            }
+            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                st.eosOut = true
+                return
+            }
+        }
+    }
+
+    private fun writeAudioSample(st: AvAudioThreadState, data: ByteBuffer, info: MediaCodec.BufferInfo) {
+        synchronized(muxerLock) {
+            val part = segmentIndex.get()
+            if (part != st.lastKnownPart) {
+                st.lastKnownPart = part
+                // Mesmo corte do vídeo (quadro-chave do bloco novo), não o 1º buffer de áudio
+                st.segmentAudioBasePtsUs = segmentVideoBaseRelUs.get()
+            }
+            val rel = info.presentationTimeUs - st.segmentAudioBasePtsUs
+            if (rel < 0L) return
+            info.presentationTimeUs = rel
+            writeSampleLocked(false, data, info)
+        }
+    }
+
+    private fun reportElapsed(st: AvAudioThreadState, onElapsedSec: (Int) -> Unit) {
+        val refStart = firstVideoFrameNano.get()
+        if (refStart <= 0L) return
+        val elapsedSec = ((System.nanoTime() - refStart) / 1_000_000_000L).toInt()
+        if (elapsedSec == st.lastReportedSec) return
+        st.lastReportedSec = elapsedSec
+        onElapsedSec(elapsedSec)
+        if (segmentEvery15MinEnabled && elapsedSec > 0) {
+            val bucket = elapsedSec / 900
+            if (bucket > st.lastSegmentTriggerBucket) {
+                st.lastSegmentTriggerBucket = bucket
+                segmentRotateRequested.set(true)
+            }
+        }
     }
 
     /** Última decisão de alinhamento A/V (para diagnóstico na tela). */
@@ -1548,17 +1599,20 @@ class StageVideoController(private val context: Context) {
             try {
                 mediaMuxer?.start()
                 muxerStarted.set(true)
+                videoPtsGuard.reset()
+                audioPtsGuard.reset()
+                videoSamplesWritten = 0L
+                audioSamplesWritten = 0L
+                flushPendingSamplesLocked()
             } catch (_: Exception) {
             }
         }
     }
 
     private fun cleanupRecordingResources(discardBrokenFile: Boolean) {
-        try {
-            videoEncoder?.stop()
-            videoEncoder?.release()
-        } catch (_: Exception) {
-        }
+        // v7.3: stop e release separados — um stop que falha não pode impedir o release (codec preso)
+        runCatching { videoEncoder?.stop() }
+        runCatching { videoEncoder?.release() }
         videoEncoder = null
 
         try {
@@ -1567,11 +1621,8 @@ class StageVideoController(private val context: Context) {
         }
         encoderInputSurface = null
 
-        try {
-            audioEncoder?.stop()
-            audioEncoder?.release()
-        } catch (_: Exception) {
-        }
+        runCatching { audioEncoder?.stop() }
+        runCatching { audioEncoder?.release() }
         audioEncoder = null
 
         synchronized(muxerLock) {
