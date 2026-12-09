@@ -1102,13 +1102,13 @@ Bancada, Manual v7.2 e Release **V7.2**.
 
 **Regras da fase**
 1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
-   - [ ] **1. Estúdio** (+ barra de navegação) — 4 entregas no PR #17 (branch `claude/v7.3-estudio`). A 3ª entrega travou no S25 (VerifyError). A 4ª corrige a falha e **aguarda novos prints** para ser aprovada.
+   - [x] **1. Estúdio** (+ barra de navegação) — **aprovada no Galaxy S25 em 08/12/2026** (4ª entrega, PR #17, branch `claude/v7.3-estudio`).
    - [ ] 2. Palco
    - [ ] 3. Gravar
    - [ ] 4. Mixer
    - [ ] 5. Setlist
    - [ ] 6. Afinador
-   - [ ] 7. Vídeo
+   - [ ] 7. Vídeo — **missão crítica antecipada:** sincronia áudio/vídeo do MP4 (branch `claude/v7.3-video-sync`, ver abaixo). O polimento de layout da aba continua na ordem.
    - [ ] 8. Perfil/Manual
 2. **Sem Release oficial** até todas as abas estarem aprovadas nos prints: cada aba sai em branch/PR com o CI verde e o
    APK de teste nos *artifacts* do Actions. A `Release V7.3` só no fim.
@@ -1282,3 +1282,79 @@ CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
   - `StageLayoutTest.studioTabStaysAThinDispatcher`: o corpo do `StudioTab` tem no máximo 70 linhas e nenhuma lambda `@Composable` inline.
   - Os testes nativos continuam iguais, já que o núcleo C++ não mudou, e passaram no CI.
 - **Sem Release.** O APK de teste é o artifact `StageReaper-S25-APK` do run 48168949558. Próximo passo: prints do S25 para aprovar a Aba 1.
+
+### Missão crítica — sincronia Áudio/Vídeo do MP4 (aba Vídeo, aberta em 08/12/2026)
+**Sintoma (S25):** em todas as configurações — mic interno e Joyo MOMIX CAB (USB-C, 48 kHz), 30 e 60 fps — o som do MP4 vem antes da imagem.
+
+#### Etapa 1 — Relatório de diagnóstico do pipeline antes desta entrega
+Caminho: Camera2 → superfície do encoder H.264/HEVC → `MediaMuxer`. O PCM sai do anel de gravação do motor Oboe (entrada + VS + Click + Count-in, como no WAV) → `MediaCodec` AAC → o mesmo `MediaMuxer`. Código em `StageVideoEngine.kt` (`StageVideoController`).
+1. **Domínio de relógio.**
+   - Vídeo: PTS = timestamp do sensor (início da exposição). O código usava só `SENSOR_INFO_TIMESTAMP_SOURCE`: REALTIME virava a ponte `elapsedRealtimeNanos − nanoTime`, e qualquer outro valor era tratado como MONOTONIC. Uma câmera que declara UNKNOWN mas carimba em BOOTTIME (comum) fica deslocada por todo o tempo de sono do aparelho (horas). O 1º quadro caía fora da janela de ±3 s e o código ia para o **modo estimado**.
+   - Áudio: o instante da amostra 0 vinha de `AudioStream::getTimestamp(CLOCK_MONOTONIC)` (ADC da entrada ou DAC da saída) via `getRecordingStartTimeNanos()`. Sem nenhuma checagem de sanidade: um timestamp em outra base de posição (contador reiniciado, overrun no início) entrava direto.
+2. **Alinhamento do t = 0.**
+   - O áudio era cortado pelo 1º quadro **codificado**, mas o muxer só iniciava quando o formato do AAC aparecia. Os quadros anteriores eram **jogados fora**, inclusive o IDR inicial (com quadro-chave a cada 1 s, o 1º segundo do vídeo podia nem decodificar).
+   - Áudio e vídeo começavam em instantes diferentes, e a sincronia dependia da *edit list* do MP4, que muitos players e apps de redes sociais ignoram.
+   - No modo estimado, o áudio começava no **instante da decisão**: depois de o quadro sair do encoder mais até 700 ms de espera. Ou seja, áudio **adiantado** pela latência da câmera e do encoder, sempre no mesmo sentido do sintoma.
+3. **Latência de hardware.**
+   - Áudio: o ADC/DAC só era tratado via timestamp do Oboe, sem plano B medido.
+   - Câmera: o timestamp é o início da exposição, e o movimento aparece no meio do quadro (exposição/2 + rolling shutter/2, ~10–25 ms). Isso não era tratado, nem em 30 nem em 60 fps.
+4. **Deriva.**
+   - O PTS do áudio era só a contagem de amostras (`amostras / taxa`), sem seguir o relógio do hardware. Uma interface USB com cristal próprio a 100 ppm desloca ~60 ms a cada 10 min.
+   - Amostras perdidas também eram ignoradas: o encoder travado descartava o resto do bloco e o anel cheio perdia amostras. O áudio ia ficando **adiantado**.
+   - Achado extra: com "Entrada" ligada mas sem stream de entrada ativo, o AAC usava a taxa da entrada para amostras geradas na taxa da saída.
+
+#### Etapa 2 — Descartes (registrados)
+- **Descartado:** atrasar a saída de fone/monitoramento ao vivo do Oboe. Toda compensação vale só para o arquivo MP4.
+- **Descartado:** alterar `mRecLatencyTrimMs` ou o motor de gravação WAV da aba Gravar. O C++ ganhou só consultas somente leitura e um contador de amostras perdidas.
+- **Descartado:** zerar o PTS de áudio e de vídeo de forma independente no 1º buffer de cada trilha (deslocamento sistemático).
+- **Descartado:** enviar ao `MediaMuxer` PTS negativo, duplicado ou fora de ordem (crash nativo no `MPEG4Writer`).
+
+#### Etapa 3 — Implementação (branch `claude/v7.3-video-sync`)
+- **Um relógio só (CLOCK_MONOTONIC, em ns)** — `StageAvSync.kt`:
+  - `AvClock.detectCameraBase` decide BOOTTIME ou MONOTONIC pela proximidade do 1º quadro com os dois relógios, como o CameraX faz. A fonte declarada só desempata.
+  - A ponte `elapsedRealtimeNanos − nanoTime` é medida no instante da chegada do quadro.
+- **Início do vídeo** (`AvAligner.pickVideoStart`):
+  - sensor → MONOTONIC, deslocado para o **centro do quadro** (`SENSOR_EXPOSURE_TIME`/2 + `SENSOR_ROLLING_SHUTTER_SKEW`/2 do `TotalCaptureResult` do próprio quadro);
+  - um PTS sem relação com os relógios cai numa estimativa marcada como não confiável.
+- **Início do áudio** (`AvAligner.pickAudioStart`):
+  - usa o timestamp do Oboe só quando ele cabe na janela física medida pela chegada: entrada, ADC até 300 ms antes; saída, DAC até 600 ms depois;
+  - fora disso, chegada ∓ latência medida pelo Oboe.
+- **t = 0 no 1º quadro real** (IDR):
+  - quadros e AAC que saem antes do muxer iniciar ficam numa fila e são escritos assim que ele inicia, até 64 MB;
+  - as duas trilhas começam juntas em 0, sem depender da edit list;
+  - o áudio anterior ao 1º quadro é descartado amostra a amostra (`AvAudioFeeder`).
+- **Linha de atraso** (`PcmDelayLine`, anel pré-carregado com silêncio):
+  - quando o áudio começou depois do vídeo, ou com ajuste positivo, o som entra atrasado no MP4;
+  - nunca é adiantado de forma artificial e nunca passa pelo monitor ao vivo.
+- **Deriva** (`AvDriftCorrector`, `AvAudioFeeder.onClock`):
+  - a cada ~100 ms compara a contagem de amostras com o instante do quadro pelo timestamp do Oboe (`getRecordingFrameTimeNanos`, novo, somente leitura);
+  - fora da zona morta de 2 ms insere ou remove 1 quadro por vez (inaudível);
+  - um salto sustentado (amostras perdidas no anel, contadas por `getRecordingDroppedSamples`) é corrigido de uma vez;
+  - o encoder travado não descarta mais em silêncio: o PTS avança.
+- **Ajuste fino "Sincronia Áudio/Vídeo (ms)"** — pílula no submenu de áudio da aba Vídeo (`VideoAvSyncPanel.kt`):
+  - −250 a +250 ms, passo de 1 ms, botões −5/−1/+1/+5 e **Padrão**;
+  - salvo separado por **Mic interno × Interface USB** e por **30 × 60 fps** (`AvSyncPrefs`);
+  - aplicado só no MP4, na próxima gravação; positivo = atrasa o som;
+  - o padrão pré-calibrado é 0 ms sobre a compensação automática; a tabela `AvSyncPrefs.defaults` recebe a calibração de campo;
+  - o painel mostra o diagnóstico da última gravação: base da câmera, fonte do áudio, desvio inicial e ajuste.
+- **`MediaMuxer` blindado:**
+  - `MonotonicPts` garante `pts > último` por trilha;
+  - o arquivo só é publicado se o muxer iniciou, recebeu vídeo e fechou sem erro (gravação < 1 s ou falha = descartado, nunca um MP4 quebrado na Galeria);
+  - `stop`/`release` dos codecs são separados.
+- **Taxa do AAC** = taxa de quem conduz a gravação (entrada só se estiver ativa).
+- **Zero regressão:**
+  - os 4 relógios do Palco, `mRecLatencyTrimMs`, a gravação WAV, o `.beatmap v5` e os arquivos da Aba 1 não mudaram;
+  - o `VideoTabScreen` só ganhou uma chamada (a dívida congelada do dexdump não cresce).
+
+#### Etapa 4 — Testes
+- **JVM** — `StageAvSyncTest`:
+  - detecção e conversão BOOTTIME/MONOTONIC;
+  - sanidade dos inícios de vídeo e áudio;
+  - descarte do áudio anterior ao 1º quadro, atraso, sinal do ajuste e teto;
+  - quadros estéreo inteiros, linha de atraso em anel;
+  - deriva de 150 ppm por 10 min com jitter, salto de amostras perdidas;
+  - PTS estritamente crescente;
+  - chave salva por entrada × FPS.
+- **Nativo** — `avclock_test.cpp`: quadro → instante e deriva de 100 ppm.
+- `dexdump` obrigatório no CI.
+
