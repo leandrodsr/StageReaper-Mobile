@@ -2133,7 +2133,8 @@ private fun RenderActiveSubmenus(
                 else -> ""
             }
             HudTextPill(
-                text = "Latência USB: $rtLabel$trimLabel",
+                // v7.3: "Latência Mic" com o microfone do aparelho; "Latência USB" só com interface USB conectada
+                text = avLatencyLabel(rememberInputRoute()) + ": $rtLabel$trimLabel",
                 active = recLatencyTrimMs != 0,
                 activeColor = VidAmber,
                 enabled = !isRecording,

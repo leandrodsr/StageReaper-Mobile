@@ -233,4 +233,17 @@ class StageAvSyncTest {
         assertEquals("+12 ms", avMsLabel(12))
         assertEquals("-7 ms", avMsLabel(-7))
     }
+
+    @Test
+    fun streamRestartIsRebasedNotCorrected() {
+        // v7.3 (auditoria): USB desplugada/plugada no meio da gravação → o motor reabre os streams e o contador de
+        // quadros recomeça; o relógio "salta" segundos. Isso não pode virar segundos de áudio inseridos/removidos.
+        val c = AvDriftCorrector(sr)
+        var net = 0
+        repeat(50) { net += c.update(0.0 - net) }
+        repeat(10) { net += c.update(-3.7 * sr - net) }      // salto de −3,7 s: reancora
+        assertEquals(0, net)
+        repeat(200) { net += c.update(-3.7 * sr - net) }     // segue estável na base nova
+        assertEquals(0, net)
+    }
 }

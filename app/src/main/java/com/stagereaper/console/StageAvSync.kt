@@ -136,9 +136,12 @@ internal class PcmDelayLine(delayFrames: Int, channels: Int) {
  * hardware) com onde ele caiu (contagem de amostras). Pequenos desvios: ±1 quadro por vez, só fora da zona morta;
  * saltos grandes (amostras perdidas no anel) sustentados: corrige de uma vez.
  */
-internal class AvDriftCorrector(sampleRate: Int, deadbandMs: Double = 2.0, jumpMs: Double = 40.0) {
+internal class AvDriftCorrector(sampleRate: Int, deadbandMs: Double = 2.0, jumpMs: Double = 40.0, rebaseMs: Double = 500.0) {
     private val deadband = deadbandMs * sampleRate / 1000.0
     private val jump = jumpMs * sampleRate / 1000.0
+    /** v7.3 (auditoria): acima disto não é deriva nem amostra perdida — é o motor reabrindo o stream (USB plugada/
+     *  desplugada, rota trocada): o contador de quadros recomeça e o relógio salta. Reancora, sem mexer no áudio. */
+    private val rebase = rebaseMs * sampleRate / 1000.0
     private var base = Double.NaN
     private var ema = Double.NaN
     private var jumpCount = 0
@@ -150,6 +153,12 @@ internal class AvDriftCorrector(sampleRate: Int, deadbandMs: Double = 2.0, jumpM
             return 0
         }
         val e = errFrames - base
+        if (abs(e) > rebase) {
+            base = errFrames
+            ema = Double.NaN
+            jumpCount = 0
+            return 0
+        }
         if (abs(e) > jump) {
             if (++jumpCount >= 3) {
                 jumpCount = 0

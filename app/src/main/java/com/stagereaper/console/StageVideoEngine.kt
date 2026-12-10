@@ -1031,6 +1031,10 @@ class StageVideoController(private val context: Context) {
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, config.fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                // v7.3 (auditoria Fase 2): sem quadros B — a saída fica em ordem de apresentação e o PTS estritamente
+                // crescente do muxer (PR #18) é exato. Com B-frames (padrão de alguns HEVC) a ordem de decodificação
+                // tem PTS fora de ordem e a guarda reescreveria os tempos.
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
                 }

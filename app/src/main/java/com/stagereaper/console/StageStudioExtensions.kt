@@ -1534,13 +1534,20 @@ object StageStudioExtensions {
 
         // M2: ao chegar perto de 2 GB abre StageRec_<data>_parte2.wav sem cortar a gravação
         val writer = WavSplitWriter(dir, "StageRec_$stamp", safeRate, channels)
+        // v7.3: rampa de 5 ms no início/fim (sem clique no corte) — só no arquivo
+        val fader = PcmEdgeFader(safeRate, channels)
+        fun writeShorts(data: ShortArray) {
+            if (data.isEmpty()) return
+            val bb = if (data.size * 2 <= byteBuf.capacity()) byteBuf.apply { clear() }
+            else ByteBuffer.allocate(data.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (v in data) bb.putShort(v)
+            writer.write(bb.array(), 0, data.size * 2)
+        }
         try {
             while (isActive) {
                 val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
                 if (pulled > 0) {
-                    byteBuf.clear()
-                    for (i in 0 until pulled) byteBuf.putShort(drainBuf[i])
-                    writer.write(byteBuf.array(), 0, pulled * 2)
+                    writeShorts(fader.process(drainBuf, pulled))
                 } else {
                     if (!NativeAudioBridge.isRecording()) break
                     delay(15L)
@@ -1561,7 +1568,19 @@ object StageStudioExtensions {
                 }
             }
         } finally {
-            withContext(NonCancellable) { writer.close() }
+            withContext(NonCancellable) {
+                // v7.3: saída por cancelamento (aba/tela encerrada) não perde o que ainda está no anel do motor
+                runCatching {
+                    var guard = 0
+                    while (guard++ < 256) {
+                        val pulled = NativeAudioBridge.drainRecordingBuffer(drainBuf, drainBuf.size)
+                        if (pulled <= 0) break
+                        writeShorts(fader.process(drainBuf, pulled))
+                    }
+                    writeShorts(fader.finish())
+                }
+                writer.close()
+            }
         }
         RecordResult(writer.files.toList(), writer.headerRepairPending.toList())
     }
