@@ -31,12 +31,13 @@ jobs:
       - name: Converter para FP16 e conferir a paridade
         run: |
           set -e
-          pip install --quiet "onnx==1.16.2" "onnxconverter-common==1.14.0" "protobuf<5" onnxruntime "numpy<2"
+          pip install --quiet "onnx==1.16.2" "onnxconverter-common==1.14.0" "protobuf<5" "onnxruntime==1.22.0" "numpy<2"
           python3 - <<'PY'
           import onnx, numpy as np, onnxruntime as ort
           from onnxconverter_common import float16
           m = onnx.load('in/rmvpe.onnx'); print('carregado', flush=True)
-          m16 = float16.convert_float_to_float16(m, keep_io_types=True); print('convertido', flush=True)
+          # GRU/LSTM ficam em float32 (o CPU do ORT não tem GRU FP16); o resto (convoluções) vai a FP16
+          m16 = float16.convert_float_to_float16(m, keep_io_types=True, op_block_list=list(float16.DEFAULT_OP_BLOCK_LIST) + ['GRU', 'LSTM', 'RNN']); print('convertido', flush=True)
           onnx.save(m16, 'out/rmvpe_fp16.onnx'); print('salvo', flush=True)
           # Sinal sintético: voz com vibrato 220→440 Hz + harmônicos, 16 kHz
           sr = 16000; t = np.arange(sr * 6) / sr
