@@ -1,0 +1,76 @@
+name: Modelos do Estúdio v7 (RMVPE Pro FP16 — voz)
+
+# v7.3 — RMVPE (Wei et al. 2023; implementação RVC-Project, licença MIT). O FP32 (362 MB) do Release de teste
+# models-v5-test vira FP16 com entradas/saídas em float32 (~181 MB). Paridade conferida aqui (f0 FP16 × FP32 num sinal
+# sintético) antes de publicar. Download opcional no app (Estúdio → Voz): 0 MB no Git e no APK.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/v7.3-estudio-voz]
+    paths: ['.github/workflows/studio-models-v7.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  fp16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Baixar o RMVPE FP32 (models-v5-test)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p in out
+          gh release download models-v5-test -R "$GITHUB_REPOSITORY" -p rmvpe.onnx -D in
+          ls -la in
+      - name: Converter para FP16 e conferir a paridade
+        run: |
+          set -e
+          pip install --quiet onnx==1.17.0 onnxconverter-common==1.14.0 onnxruntime==1.20.1 numpy
+          python3 - <<'PY'
+          import onnx, numpy as np, onnxruntime as ort
+          from onnxconverter_common import float16
+          m = onnx.load('in/rmvpe.onnx')
+          m16 = float16.convert_float_to_float16(m, keep_io_types=True)
+          onnx.save(m16, 'out/rmvpe_fp16.onnx')
+          # Sinal sintético: voz com vibrato 220→440 Hz + harmônicos, 16 kHz
+          sr = 16000; t = np.arange(sr * 6) / sr
+          f = 220 * 2 ** (t / 6) * (1 + 0.01 * np.sin(2 * np.pi * 5.5 * t))
+          ph = 2 * np.pi * np.cumsum(f) / sr
+          x = sum(np.sin(k * ph) / k for k in range(1, 6)).astype(np.float32) * 0.2
+          def htk_fb(sr=16000, n_fft=1024, n_mels=128, fmin=30, fmax=8000):
+              hz2 = lambda f: 2595 * np.log10(1 + f / 700); mel2 = lambda m: 700 * (10 ** (m / 2595) - 1)
+              fr = np.linspace(0, sr / 2, n_fft // 2 + 1); pts = mel2(np.linspace(hz2(fmin), hz2(fmax), n_mels + 2))
+              fb = np.zeros((n_mels, len(fr)))
+              for i in range(n_mels):
+                  l, c, r = pts[i:i + 3]; fb[i] = np.maximum(0, np.minimum((fr - l) / (c - l), (r - fr) / (r - c)))
+              return (fb * (2.0 / (pts[2:] - pts[:-2]))[:, None]).astype(np.float32)
+          n, hop = 1024, 160; win = np.hanning(n + 1)[:-1]
+          xp = np.pad(x, (n // 2, n // 2), mode='reflect'); F = 1 + (len(xp) - n) // hop
+          idx = np.arange(n)[None] + hop * np.arange(F)[:, None]
+          mel = np.log(np.maximum(np.abs(np.fft.rfft(xp[idx] * win, axis=1)) @ htk_fb().T, 1e-5)).T[None].astype(np.float32)
+          mel = np.pad(mel, ((0, 0), (0, 0), (0, (32 - F % 32) % 32)))
+          cents = 20 * np.arange(360) + 1997.3794084376191
+          def run(path):
+              s = ort.InferenceSession(path); sal = s.run(None, {s.get_inputs()[0].name: mel})[0][0][:F]
+              c = sal.argmax(1); out = np.zeros(F)
+              for i in range(F):
+                  lo, hi = max(0, c[i] - 4), min(360, c[i] + 5); w = sal[i, lo:hi]; out[i] = (w * cents[lo:hi]).sum() / max(w.sum(), 1e-9)
+              return out, sal.max(1)
+          a, ca = run('in/rmvpe.onnx'); b, cb = run('out/rmvpe_fp16.onnx')
+          ok = (ca > 0.2) & (cb > 0.2)
+          d = np.abs(a[ok] - b[ok]); err = np.abs(a[ok] - 1200 * np.log2(f[::hop][:F][ok] / 10))
+          print(f'quadros sonoros {ok.sum()}/{F}; FP16×FP32: máx {d.max():.2f} cents, média {d.mean():.3f}; FP32×verdade média {err.mean():.1f} cents')
+          assert ok.sum() > 0.9 * F and d.max() < 10.0 and np.abs(ca - cb).max() < 0.02
+          PY
+          curl -fsSL --retry 3 -o out/RMVPE_LICENSE.txt https://raw.githubusercontent.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/main/LICENSE
+          ls -la out; sha256sum out/* | tee -a $GITHUB_STEP_SUMMARY; stat -c '%n %s' out/* | tee -a $GITHUB_STEP_SUMMARY
+      - name: Publicar no Release models-v7
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG=models-v7
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --latest=false --title "Modelos do Estúdio v7 — RMVPE Pro (voz, FP16)" --notes "RMVPE (Wei, Cao, Dan, Chen — 2023), implementação RVC-Project, licença MIT. FP16 com entradas/saídas float32. Opcional no Estúdio: altura da voz em stem de voz isolado."
+          gh release upload "$TAG" out/* --clobber -R "$GITHUB_REPOSITORY"
