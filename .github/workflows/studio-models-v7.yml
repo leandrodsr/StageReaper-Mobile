@@ -25,16 +25,19 @@ jobs:
           mkdir -p in out
           gh release download models-v5-test -R "$GITHUB_REPOSITORY" -p rmvpe.onnx -D in
           ls -la in
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - name: Converter para FP16 e conferir a paridade
         run: |
           set -e
-          pip install --quiet onnx onnxconverter-common onnxruntime numpy
+          pip install --quiet "onnx==1.16.2" "onnxconverter-common==1.14.0" "protobuf<5" onnxruntime "numpy<2"
           python3 - <<'PY'
           import onnx, numpy as np, onnxruntime as ort
           from onnxconverter_common import float16
-          m = onnx.load('in/rmvpe.onnx')
-          m16 = float16.convert_float_to_float16(m, keep_io_types=True)
-          onnx.save(m16, 'out/rmvpe_fp16.onnx')
+          m = onnx.load('in/rmvpe.onnx'); print('carregado', flush=True)
+          m16 = float16.convert_float_to_float16(m, keep_io_types=True); print('convertido', flush=True)
+          onnx.save(m16, 'out/rmvpe_fp16.onnx'); print('salvo', flush=True)
           # Sinal sintético: voz com vibrato 220→440 Hz + harmônicos, 16 kHz
           sr = 16000; t = np.arange(sr * 6) / sr
           f = 220 * 2 ** (t / 6) * (1 + 0.01 * np.sin(2 * np.pi * 5.5 * t))
