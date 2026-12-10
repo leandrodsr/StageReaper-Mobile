@@ -1434,3 +1434,31 @@ Bancada: `tools/transcribe-lab/v73` — mesma cadeia do app. Stems do HTDemucs H
   - tela acesa durante a gravação (`OledRules.keepScreenOn`).
 
 **Limite:** é auditoria de código + CI. Hot-plug real da Joyo, troca rápida de abas e carga térmica precisam do checklist no S25.
+
+#### Correção — fechamento ao abrir a partitura pós-transcrição (S25, 10/12/2026, PR #19)
+- **Registro:**
+  - `java.lang.NullPointerException` em `alphaTab.AlphaTabApiBase.internalCursorUpdateBeat`;
+  - origem: tarefa `cursorUpdateBeat` postada pelo `AndroidUiFacade.beginInvoke` (`Handler.post`).
+- **Causa raiz** (código do alphaTab 1.6.3, `AlphaTabApiBase.ts`):
+  1. Cada posição nova enfileira no Handler da UI uma tarefa que, no cursor animado, lê `this._currentBeat!.start`.
+  2. O `onPostRenderFinished` (fim de cada renderização, postado pelo renderizador em thread própria) faz `_currentBeat = null` e tenta recalcular.
+  3. Logo depois de abrir uma partitura nova, trocar de pista, `+ Nova Pista` ou Desfazer, o recálculo falha (tabela de ticks/limites ainda não prontos) e `_currentBeat` fica nulo.
+  4. As tarefas de cursor que já estavam na fila rodam em seguida → NPE.
+  - O Estúdio alimenta o cursor a cada quadro de tela (~120 Hz), então sempre há tarefa na fila nesse instante.
+- **Blindagem** (`StudioScoreGate.kt`):
+  - `ScoreRenderGate` (máquina de estados pura, testada) + `AlphaTabGuard` (ponte Android, fora do composable).
+  - Antes de qualquer carga — partitura, pista, `+ Nova Pista`, Desfazer, configuração/orientação — `api.pause()`, `isScoreReady = false` e geração +1.
+  - `renderStarted` (inclusive redimensionamento que o app não pede) conta a renderização em voo.
+  - O `postRenderFinished` da última renderização libera `isScoreReady`. A tarefa de liberação é postada no FIM da mesma fila; só ao rodar religa o cursor animado, e só se a geração não mudou.
+  - Até lá, as tarefas antigas rodam com o cursor animado desligado: o único ramo do alphaTab que lê `_currentBeat!!` fica fora do caminho.
+  - Enquanto não está pronta (ou depois de destruída): nada de posição para o cursor (`updatePosition`), `play()`, sync points nem velocidade. Uma geração "pronta" reaplica Play/sync/velocidade.
+  - Desmontagem: `api.pause()` + `isDestroyed = true` antes do destroy que a `AlphaTabView` faz ao sair da janela.
+  - Rede de segurança: renderização que nunca avisa o fim libera em 10 s; carga que falha antes de renderizar libera na hora.
+- **Testes:** `ScoreRenderGateTest`, com a fila do Handler simulada:
+  - reprodução do bug sem a trava;
+  - bloqueio até o `renderFinished` e o esvaziamento da fila;
+  - tarefa antiga durante a re-renderização;
+  - troca rápida de pista / `+ Nova Pista` com renderizações encavaladas e ficha velha;
+  - descarte depois do destroy;
+  - rede de segurança.
+- **Intocados:** motores ONNX, núcleo Oboe, `.beatmap v5`, sincronia A/V e as correções de áudio/vídeo do PR #19.

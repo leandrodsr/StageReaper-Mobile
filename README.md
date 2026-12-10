@@ -163,4 +163,7 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   rampa de 5 ms no início/fim e dreno do anel na saída por cancelamento; correção de deriva do MP4 reancora quando o
   motor reabre os streams (USB plugada/desplugada); encoder de vídeo sem quadros B; rótulo "Latência Mic"/"Latência USB"
   pela entrada ativa (atualiza ao plugar). Detalhes em `CRONOGRAMA_V7_ESTUDIO.md`.
+- **Partitura (alphaTab) blindada:** trava de ciclo de vida (`StudioScoreGate.kt`) contra a corrida do cursor que
+  fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
+  renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
