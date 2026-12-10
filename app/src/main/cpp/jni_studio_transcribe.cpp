@@ -161,7 +161,8 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxResample(JNIEnv* env
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeTxF0Notes(JNIEnv* env, jobject /*thiz*/, jfloatArray hz, jfloatArray conf,
                                                                    jfloat threshold, jint minMidi, jint maxMidi, jfloat minDurSec,
-                                                                   jfloat mergeGapSec, jint median, jfloat change, jboolean octaveLock) {
+                                                                   jfloat mergeGapSec, jint median, jfloat change, jboolean octaveLock,
+                                                                   jint antiOctaveFrames) {
     F0NoteParams p;
     p.threshold = threshold;
     p.minMidi = minMidi;
@@ -171,6 +172,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxF0Notes(JNIEnv* env,
     p.median = std::max(1, static_cast<int>(median));
     p.change = change;
     p.octaveLock = octaveLock == JNI_TRUE;
+    p.antiOctaveFrames = std::max(0, static_cast<int>(antiOctaveFrames));
     const std::vector<NoteEvent> ev = f0Notes(toVector(env, hz), toVector(env, conf), p);
     std::vector<float> out;
     out.reserve(ev.size() * 4);
@@ -489,6 +491,30 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDirectStats(JNIEnv* en
     return out;
 }
 
+
+// v7.3 (PESTO calibrado): passa-banda vocal sem fase antes do PESTO (só stem de voz isolado)
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxVocalBandpass(JNIEnv* env, jobject /*thiz*/, jfloatArray audio,
+                                                                         jint sampleRate, jfloat lo, jfloat hi) {
+    return toJava(env, vocalBandpass(toVector(env, audio), static_cast<int>(sampleRate), lo, hi));
+}
+
+// v7.3 (RMVPE Pro): mel 128 HTK [128][T] (16 kHz mono) — T = tamanho / 128
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxRmvpeMel(JNIEnv* env, jobject /*thiz*/, jfloatArray audio16) {
+    int frames = 0;
+    return toJava(env, rmvpeMel(toVector(env, audio16), &frames));
+}
+
+// v7.3 (RMVPE Pro): saliência [T][360] → [hz(T), confiança(T)]
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_StudioTranscribeNative_nativeTxRmvpeDecode(JNIEnv* env, jobject /*thiz*/, jfloatArray sal, jint frames) {
+    const std::vector<float> s = toVector(env, sal);
+    const int T = std::max(0, std::min(static_cast<int>(frames), static_cast<int>(s.size() / 360)));
+    std::vector<float> out(static_cast<size_t>(T) * 2);
+    if (T > 0) rmvpeDecode(s.data(), T, out.data(), out.data() + T);
+    return toJava(env, out);
+}
 }  // extern "C"
 
 // v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems" — função NOVA; reaproveita os stems da IA em cache

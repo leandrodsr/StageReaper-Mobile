@@ -28,7 +28,7 @@ jobs:
       - name: Converter para FP16 e conferir a paridade
         run: |
           set -e
-          pip install --quiet onnx==1.17.0 onnxconverter-common==1.14.0 onnxruntime==1.20.1 numpy
+          pip install --quiet onnx onnxconverter-common onnxruntime numpy
           python3 - <<'PY'
           import onnx, numpy as np, onnxruntime as ort
           from onnxconverter_common import float16

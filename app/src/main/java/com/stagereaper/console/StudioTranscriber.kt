@@ -990,7 +990,7 @@ object StudioTranscriber {
 
         val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
-            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (deslocamento ${built.barOffset})" else "",
+            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
             (SystemClock.elapsedRealtime() - started) / 1000.0))
         // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
         val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
