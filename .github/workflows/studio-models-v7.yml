@@ -65,7 +65,8 @@ jobs:
               return out, sal.max(1)
           a, ca = run('in/rmvpe.onnx'); b, cb = run('out/rmvpe_fp16.onnx')
           ok = (ca > 0.2) & (cb > 0.2)
-          d = np.abs(a[ok] - b[ok]); err = np.abs(a[ok] - 1200 * np.log2(f[::hop][:F][ok] / 10))
+          truth = f[np.minimum(np.arange(F) * hop, len(f) - 1)]
+          d = np.abs(a[ok] - b[ok]); err = np.abs(a[ok] - 1200 * np.log2(truth[ok] / 10))
           print(f'quadros sonoros {ok.sum()}/{F}; FP16×FP32: máx {d.max():.2f} cents, média {d.mean():.3f}; FP32×verdade média {err.mean():.1f} cents')
           assert ok.sum() > 0.9 * F and d.max() < 10.0 and np.abs(ca - cb).max() < 0.02
           PY
