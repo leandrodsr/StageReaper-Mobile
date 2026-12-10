@@ -9,6 +9,7 @@ import alphaTab.model.Staff
 import alphaTab.model.Track
 import alphaTab.model.Tuning
 import alphaTab.model.Voice
+import alphaTab.Settings
 
 /**
  * v7.3 — **+ Nova Pista** na Central de Faixas & Mixer: pista manual vazia (pausas) nos compassos da partitura atual
@@ -101,6 +102,8 @@ object StudioNewTrack {
                 voice.addBeat(beat)
             }
         }
+        // Mesmo caminho do StudioImport: sem finish o .gp exportado não volta a abrir (NPE no leitor do alphaTab)
+        score.finish(Settings())
         return track.index.toInt()
     }
 
