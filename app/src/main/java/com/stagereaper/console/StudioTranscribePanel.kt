@@ -320,14 +320,8 @@ internal fun StudioTranscribeDialog(
                     )
                 }
                 if (parts[StudioTranscriber.Part.VOCALS] == true) {
-                    SectionTitle("Voz / melodia")
-                    OptionalModelPack(
-                        pack = StudioModelStore.Pack.PESTO,
-                        installed = packVersion >= 0 && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO),
-                        progress = downloadProgress[StudioModelStore.Pack.PESTO],
-                        onDelete = { StudioModelStore.delete(context, StudioModelStore.Pack.PESTO); packVersion++; resetIfGone() },
-                        onDownload = { download(StudioModelStore.Pack.PESTO) }
-                    )
+                    // v7.3: PESTO calibrado (incluído) + RMVPE Pro (opcional) em composable próprio
+                    StudioVoicePacks(packVersion, downloadProgress, { packVersion++; resetIfGone() }, ::download)
                 }
                 if (parts[StudioTranscriber.Part.KEYS] == true) {
                     // v6.5: Transkun V2 — opcional, só para piano (o pré-ajuste do Teclado segue no Basic Pitch)
@@ -540,7 +534,7 @@ private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOp
 }
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(text, color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
 }
 
@@ -595,7 +589,7 @@ private fun Chip(label: String, active: Boolean, color: Color, enabled: Boolean 
  * (antes o chip verde "Rede neural … ✓" parecia seleção ativa e não mudava nada).
  */
 @Composable
-private fun OptionalModelPack(
+internal fun OptionalModelPack(
     pack: StudioModelStore.Pack,
     installed: Boolean,
     progress: Float?,

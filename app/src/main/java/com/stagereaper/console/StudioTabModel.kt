@@ -724,6 +724,73 @@ internal class StudioSongModel(
         onSeparate = { generateStems(it, env) },
         onCancelSeparate = { TranscriptionJobs.cancel() },
         onOpenSoundFonts = { showSoundFontBank = true },
-        onDismiss = { showTrackSheet = false }
+        onDismiss = { showTrackSheet = false },
+        onAddTrack = { addManualTrack(it) },
+        onDeleteTrack = { deleteManualTrack(it) }
     )
+
+    // ---------------- v7.3: + Nova Pista ----------------
+    /** Pista manual vazia nos compassos atuais: salva no .gp e abre o editor de TAB na 1ª batida dela. */
+    fun addManualTrack(kind: StudioNewTrack.Kind) = editTracks(
+        op = { s -> StudioNewTrack.add(s, kind) },
+        metaOp = { m, idx -> m.copy(manualTracks = m.manualTracks + idx, displayedTrackIndex = idx) },
+        after = { idx ->
+            showTrackSheet = false
+            showCifra = false
+            openCategory = null
+            quickTabRef = null
+            editing = true
+            selection = StudioEditor.BeatRef(track = idx, bar = 0, beat = 0)
+            onStatusMessage("Nova pista: ${kind.label}. Toque nas batidas para escrever as notas.")
+        }
+    )
+
+    /** Exclui uma pista criada pelo "+ Nova Pista" (a partitura fica com pelo menos 1 pista). */
+    fun deleteManualTrack(index: Int) {
+        val m = meta ?: return
+        if (index !in m.manualTracks) return
+        editTracks(
+            op = { s -> if (StudioNewTrack.remove(s, index)) index else null },
+            metaOp = { mm, idx -> StudioNewTrack.metaAfterRemove(mm, idx) },
+            after = {
+                selection = null
+                quickTabRef = null
+                onStatusMessage("Pista removida.")
+            }
+        )
+    }
+
+    /** Edição de pistas (como [applyEdit], com o mixer/visor ajustados no mesmo passo e Desfazer). */
+    private fun editTracks(op: (Score) -> Int?, metaOp: (StudioScoreMeta, Int) -> StudioScoreMeta, after: (Int) -> Unit) {
+        val bytes = scoreBytes ?: return
+        val m = meta ?: return
+        if (editBusy) return
+        editBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.Default) {
+                runCatching {
+                    var idx: Int? = null
+                    val (gp, newScore) = StudioEditor.edit(bytes) { copy -> idx = op(copy) }
+                    Triple(gp, newScore, idx)
+                }
+            }
+            result.onSuccess { (gp, newScore, idx) ->
+                if (idx == null) {
+                    onStatusMessage("Não foi possível mudar as pistas.")
+                } else {
+                    undoStack.add(bytes)
+                    while (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
+                    redoStack.clear()
+                    scoreBytes = gp
+                    score = newScore
+                    val saved = withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, gp) } ?: m
+                    val next = metaOp(saved, idx)
+                    meta = next
+                    withContext(Dispatchers.IO) { ScoreStorage.saveMeta(context, next) }
+                    after(idx)
+                }
+            }.onFailure { onStatusMessage("Pista não alterada: ${it.message ?: "erro"}") }
+            editBusy = false
+        }
+    }
 }

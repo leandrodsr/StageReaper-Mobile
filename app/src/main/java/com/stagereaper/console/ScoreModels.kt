@@ -34,7 +34,9 @@ data class StudioScoreMeta(
     /** v7.3: volume de cada faixa no synth (0–100%; ausente = 100%). */
     val trackVolumes: Map<Int, Float> = emptyMap(),
     /** Última chave de áudio usada nesta música. */
-    val audioMode: StudioAudioMode = StudioAudioMode.VS
+    val audioMode: StudioAudioMode = StudioAudioMode.VS,
+    /** v7.3: pistas criadas à mão pelo "+ Nova Pista" (só essas podem ser excluídas na Central). */
+    val manualTracks: Set<Int> = emptySet()
 ) {
     /** A faixa soa? (Solo tem prioridade sobre Mute, como no Songsterr/Guitar Pro.) */
     fun isTrackAudible(index: Int): Boolean =
@@ -60,6 +62,7 @@ data class StudioScoreMeta(
         put("soloTracks", JSONArray(soloTracks.sorted()))
         put("trackVolumes", JSONObject().apply { trackVolumes.toSortedMap().forEach { (k, v) -> put(k.toString(), v.toDouble()) } })
         put("audioMode", audioMode.name)
+        put("manualTracks", JSONArray(manualTracks.sorted()))
     }
 
     companion object {
@@ -87,7 +90,8 @@ data class StudioScoreMeta(
                 soloTracks = intSet(obj.optJSONArray("soloTracks")),
                 trackVolumes = volumes(obj.optJSONObject("trackVolumes")),
                 audioMode = StudioAudioMode.entries.firstOrNull { it.name == obj.optString("audioMode", "") }
-                    ?: StudioAudioMode.VS
+                    ?: StudioAudioMode.VS,
+                manualTracks = intSet(obj.optJSONArray("manualTracks"))
             )
         }
 

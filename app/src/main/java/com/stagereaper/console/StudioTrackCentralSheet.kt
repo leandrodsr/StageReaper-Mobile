@@ -24,7 +24,7 @@ internal fun centralTracks(score: Score, meta: StudioScoreMeta): List<CentralTra
     score.tracks.toList().mapIndexed { i, t ->
         val ins = instrumentOf(t)
         CentralTrack(i, ins.icon, t.name.ifBlank { "Faixa ${i + 1} · ${ins.name}" }, meta.trackVolume(i),
-            i in meta.mutedTracks, i in meta.soloTracks, meta.isTrackAudible(i))
+            i in meta.mutedTracks, i in meta.soloTracks, meta.isTrackAudible(i), manual = i in meta.manualTracks)
     }
 
 @Composable
