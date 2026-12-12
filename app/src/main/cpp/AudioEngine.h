@@ -177,6 +177,11 @@ public:
     // Instante em que a amostra 0 da gravacao soou (saida: tocou no DAC) ou foi captada (entrada: chegou
     // no ADC). -1 enquanto a 1a amostra nao saiu ou o Oboe ainda nao tem timestamp confiavel.
     int64_t getRecordingStartTimeNanos() const;
+    // v7.3 (A/V do MP4): instante do quadro `offset` da gravacao (mesma regra do inicio: ADC ou DAC), amostras
+    // perdidas no anel (dreno atrasado) e quem conduz a gravacao. Somente leitura: nao mexem nos relogios.
+    int64_t getRecordingFrameTimeNanos(int64_t offset) const;
+    int64_t getRecordingDroppedSamples() const { return mRecDroppedSamples.load(std::memory_order_relaxed); }
+    bool isRecordingDrivenByInput() const { return mRecDriverInput.load(std::memory_order_relaxed); }
     // Latencias medidas (ms) e a compensacao ida-e-volta aplicada ao VS/Click na gravacao com entrada.
     float getOutputLatencyMs() const { return mOutLatencyMs.load(std::memory_order_relaxed); }
     float getInputLatencyMs() const { return mInLatencyMs.load(std::memory_order_relaxed); }
@@ -440,6 +445,7 @@ private:
     // Etapa 4 — contadores de quadros (mesma base de framesWritten/framesRead do Oboe) e relogios
     std::atomic<int64_t> mOutFrameCounter{0};
     std::atomic<int64_t> mInFrameCounter{0};
+    std::atomic<int64_t> mRecDroppedSamples{0};    // v7.3: amostras que nao couberam no anel (so contagem)
     std::atomic<int64_t> mRecStartFrame{-1};       // quadro (saida ou entrada) da amostra 0 da gravacao
     std::atomic<bool> mRecDriverInput{false};      // congelado no startRecording: quem conduz a gravacao
     std::atomic<double> mInToOutA{0.0};            // quadroSaida = A + B * quadroEntrada (tempo real comum)

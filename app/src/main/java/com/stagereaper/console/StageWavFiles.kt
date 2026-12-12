@@ -160,3 +160,46 @@ class WavSplitWriter(
 
     override fun close() = closeCurrent()
 }
+
+/**
+ * v7.3 (auditoria Fase 2): rampa de 5 ms no início e no fim do WAV da cabine. O corte começa/termina num valor
+ * qualquer da onda (ou num degrau de DC da interface) e vira um clique audível; a rampa só existe no arquivo — o monitor
+ * ao vivo e o motor nativo não passam por aqui. Os últimos [fadeFrames] quadros ficam retidos até [finish].
+ */
+class PcmEdgeFader(sampleRate: Int, private val channels: Int, fadeMs: Int = 5) {
+    private val fadeFrames = (sampleRate.coerceIn(8000, 192000) * fadeMs / 1000).coerceAtLeast(1)
+    private val holdSamples = fadeFrames * channels.coerceAtLeast(1)
+    private var tail = ShortArray(0)
+    private var framesIn = 0L
+
+    /** Recebe [count] amostras intercaladas; devolve o que já pode ir para o arquivo (com a rampa de entrada). */
+    fun process(buf: ShortArray, count: Int): ShortArray {
+        val ch = channels.coerceAtLeast(1)
+        val inp = buf.copyOf(count)
+        // rampa de entrada nos primeiros quadros da gravação
+        var i = 0
+        while (i < inp.size && framesIn + i / ch < fadeFrames) {
+            val g = (framesIn + i / ch).toDouble() / fadeFrames
+            inp[i] = (inp[i] * g).toInt().toShort()
+            i++
+        }
+        framesIn += inp.size / ch
+        val all = tail + inp
+        val keep = minOf(holdSamples, all.size)
+        tail = all.copyOfRange(all.size - keep, all.size)
+        return all.copyOfRange(0, all.size - keep)
+    }
+
+    /** Fim da gravação: devolve os quadros retidos com a rampa de saída (até zero). */
+    fun finish(): ShortArray {
+        val ch = channels.coerceAtLeast(1)
+        val out = tail.copyOf()
+        val frames = out.size / ch
+        for (f in 0 until frames) {
+            val g = (frames - 1 - f).toDouble() / maxOf(1, frames)
+            for (c in 0 until ch) out[f * ch + c] = (out[f * ch + c] * g).toInt().toShort()
+        }
+        tail = ShortArray(0)
+        return out
+    }
+}

@@ -65,7 +65,7 @@ import androidx.compose.ui.window.DialogProperties
 
 /** Faixa da partitura vista pela Central (só valores). */
 internal class CentralTrack(val index: Int, val icon: String, val name: String, val volume: Float, val muted: Boolean, val solo: Boolean,
-                            val audible: Boolean)
+                            val audible: Boolean, val manual: Boolean = false)
 
 /** Regras puras da Central (testadas na JVM). */
 internal object StudioCentralRules {
@@ -312,7 +312,10 @@ internal class StudioCentralActions(
     val onCancelSeparate: () -> Unit,
     /** v7.3: abre o Banco de SoundFonts (pacotes oficiais do GitHub, .sf2 do aparelho, padrão SONiVOX). */
     val onOpenSoundFonts: () -> Unit,
-    val onDismiss: () -> Unit
+    val onDismiss: () -> Unit,
+    /** v7.3: + Nova Pista (vazia, nos compassos atuais) e exclusão das pistas manuais (fica ao menos 1). */
+    val onAddTrack: (StudioNewTrack.Kind) -> Unit = {},
+    val onDeleteTrack: (Int) -> Unit = {}
 )
 
 @Composable
@@ -333,24 +336,8 @@ internal fun StudioCentralDialog(ui: StudioCentralUi, act: StudioCentralActions)
                 }
                 // 1) Pistas exibidas + visualização + editor rápido
                 Text("PARTITURA", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                ui.tracks.forEach { t ->
-                    val sel = t.index == ui.displayed
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(stageShape(10.dp))
-                            .background(if (sel) AccentCyan.copy(alpha = 0.14f) else BgDark)
-                            .border(1.dp, if (sel) AccentCyan else BorderSubtle, stageShape(10.dp))
-                            .stagePress { act.onSelectTrack(t.index) }.padding(horizontal = 10.dp)
-                    ) {
-                        StageLed(if (sel) AccentCyan else TextSecondary, on = sel)
-                        Spacer(Modifier.width(8.dp))
-                        Text(t.icon, fontSize = 15.sp)
-                        Spacer(Modifier.width(6.dp))
-                        Text(t.name, color = if (sel) AccentCyan else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        ActivityBars(ui.playing && t.audible && ui.audioMode.usesSynth)
-                    }
-                }
+                // v7.3: lista de pistas + "+ Nova Pista" em composable próprio (o diálogo é dívida congelada do dexdump)
+                StudioCentralTrackList(ui, act)
                 StageSegmented(
                     options = ui.viewModes.map { it.label }, selected = ui.viewModes.indexOf(ui.viewMode), fontSize = 11,
                     modifier = Modifier.fillMaxWidth(),

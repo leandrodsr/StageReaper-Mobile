@@ -1102,13 +1102,13 @@ Bancada, Manual v7.2 e Release **V7.2**.
 
 **Regras da fase**
 1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
-   - [ ] **1. Estúdio** (+ barra de navegação) — 4 entregas no PR #17 (branch `claude/v7.3-estudio`). A 3ª entrega travou no S25 (VerifyError). A 4ª corrige a falha e **aguarda novos prints** para ser aprovada.
+   - [x] **1. Estúdio** (+ barra de navegação) — **aprovada no Galaxy S25 em 08/12/2026** (4ª entrega, PR #17, branch `claude/v7.3-estudio`).
    - [ ] 2. Palco
    - [ ] 3. Gravar
    - [ ] 4. Mixer
    - [ ] 5. Setlist
    - [ ] 6. Afinador
-   - [ ] 7. Vídeo
+   - [ ] 7. Vídeo — **missão crítica antecipada:** sincronia áudio/vídeo do MP4 (branch `claude/v7.3-video-sync`, ver abaixo). O polimento de layout da aba continua na ordem.
    - [ ] 8. Perfil/Manual
 2. **Sem Release oficial** até todas as abas estarem aprovadas nos prints: cada aba sai em branch/PR com o CI verde e o
    APK de teste nos *artifacts* do Actions. A `Release V7.3` só no fim.
@@ -1282,3 +1282,183 @@ CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
   - `StageLayoutTest.studioTabStaysAThinDispatcher`: o corpo do `StudioTab` tem no máximo 70 linhas e nenhuma lambda `@Composable` inline.
   - Os testes nativos continuam iguais, já que o núcleo C++ não mudou, e passaram no CI.
 - **Sem Release.** O APK de teste é o artifact `StageReaper-S25-APK` do run 48168949558. Próximo passo: prints do S25 para aprovar a Aba 1.
+
+### Missão crítica — sincronia Áudio/Vídeo do MP4 (aba Vídeo, aberta em 08/12/2026)
+**Sintoma (S25):** em todas as configurações — mic interno e Joyo MOMIX CAB (USB-C, 48 kHz), 30 e 60 fps — o som do MP4 vem antes da imagem.
+
+#### Etapa 1 — Relatório de diagnóstico do pipeline antes desta entrega
+Caminho: Camera2 → superfície do encoder H.264/HEVC → `MediaMuxer`. O PCM sai do anel de gravação do motor Oboe (entrada + VS + Click + Count-in, como no WAV) → `MediaCodec` AAC → o mesmo `MediaMuxer`. Código em `StageVideoEngine.kt` (`StageVideoController`).
+1. **Domínio de relógio.**
+   - Vídeo: PTS = timestamp do sensor (início da exposição). O código usava só `SENSOR_INFO_TIMESTAMP_SOURCE`: REALTIME virava a ponte `elapsedRealtimeNanos − nanoTime`, e qualquer outro valor era tratado como MONOTONIC. Uma câmera que declara UNKNOWN mas carimba em BOOTTIME (comum) fica deslocada por todo o tempo de sono do aparelho (horas). O 1º quadro caía fora da janela de ±3 s e o código ia para o **modo estimado**.
+   - Áudio: o instante da amostra 0 vinha de `AudioStream::getTimestamp(CLOCK_MONOTONIC)` (ADC da entrada ou DAC da saída) via `getRecordingStartTimeNanos()`. Sem nenhuma checagem de sanidade: um timestamp em outra base de posição (contador reiniciado, overrun no início) entrava direto.
+2. **Alinhamento do t = 0.**
+   - O áudio era cortado pelo 1º quadro **codificado**, mas o muxer só iniciava quando o formato do AAC aparecia. Os quadros anteriores eram **jogados fora**, inclusive o IDR inicial (com quadro-chave a cada 1 s, o 1º segundo do vídeo podia nem decodificar).
+   - Áudio e vídeo começavam em instantes diferentes, e a sincronia dependia da *edit list* do MP4, que muitos players e apps de redes sociais ignoram.
+   - No modo estimado, o áudio começava no **instante da decisão**: depois de o quadro sair do encoder mais até 700 ms de espera. Ou seja, áudio **adiantado** pela latência da câmera e do encoder, sempre no mesmo sentido do sintoma.
+3. **Latência de hardware.**
+   - Áudio: o ADC/DAC só era tratado via timestamp do Oboe, sem plano B medido.
+   - Câmera: o timestamp é o início da exposição, e o movimento aparece no meio do quadro (exposição/2 + rolling shutter/2, ~10–25 ms). Isso não era tratado, nem em 30 nem em 60 fps.
+4. **Deriva.**
+   - O PTS do áudio era só a contagem de amostras (`amostras / taxa`), sem seguir o relógio do hardware. Uma interface USB com cristal próprio a 100 ppm desloca ~60 ms a cada 10 min.
+   - Amostras perdidas também eram ignoradas: o encoder travado descartava o resto do bloco e o anel cheio perdia amostras. O áudio ia ficando **adiantado**.
+   - Achado extra: com "Entrada" ligada mas sem stream de entrada ativo, o AAC usava a taxa da entrada para amostras geradas na taxa da saída.
+
+#### Etapa 2 — Descartes (registrados)
+- **Descartado:** atrasar a saída de fone/monitoramento ao vivo do Oboe. Toda compensação vale só para o arquivo MP4.
+- **Descartado:** alterar `mRecLatencyTrimMs` ou o motor de gravação WAV da aba Gravar. O C++ ganhou só consultas somente leitura e um contador de amostras perdidas.
+- **Descartado:** zerar o PTS de áudio e de vídeo de forma independente no 1º buffer de cada trilha (deslocamento sistemático).
+- **Descartado:** enviar ao `MediaMuxer` PTS negativo, duplicado ou fora de ordem (crash nativo no `MPEG4Writer`).
+
+#### Etapa 3 — Implementação (branch `claude/v7.3-video-sync`)
+- **Um relógio só (CLOCK_MONOTONIC, em ns)** — `StageAvSync.kt`:
+  - `AvClock.detectCameraBase` decide BOOTTIME ou MONOTONIC pela proximidade do 1º quadro com os dois relógios, como o CameraX faz. A fonte declarada só desempata.
+  - A ponte `elapsedRealtimeNanos − nanoTime` é medida no instante da chegada do quadro.
+- **Início do vídeo** (`AvAligner.pickVideoStart`):
+  - sensor → MONOTONIC, deslocado para o **centro do quadro** (`SENSOR_EXPOSURE_TIME`/2 + `SENSOR_ROLLING_SHUTTER_SKEW`/2 do `TotalCaptureResult` do próprio quadro);
+  - um PTS sem relação com os relógios cai numa estimativa marcada como não confiável.
+- **Início do áudio** (`AvAligner.pickAudioStart`):
+  - usa o timestamp do Oboe só quando ele cabe na janela física medida pela chegada: entrada, ADC até 300 ms antes; saída, DAC até 600 ms depois;
+  - fora disso, chegada ∓ latência medida pelo Oboe.
+- **t = 0 no 1º quadro real** (IDR):
+  - quadros e AAC que saem antes do muxer iniciar ficam numa fila e são escritos assim que ele inicia, até 64 MB;
+  - as duas trilhas começam juntas em 0, sem depender da edit list;
+  - o áudio anterior ao 1º quadro é descartado amostra a amostra (`AvAudioFeeder`).
+- **Linha de atraso** (`PcmDelayLine`, anel pré-carregado com silêncio):
+  - quando o áudio começou depois do vídeo, ou com ajuste positivo, o som entra atrasado no MP4;
+  - nunca é adiantado de forma artificial e nunca passa pelo monitor ao vivo.
+- **Deriva** (`AvDriftCorrector`, `AvAudioFeeder.onClock`):
+  - a cada ~100 ms compara a contagem de amostras com o instante do quadro pelo timestamp do Oboe (`getRecordingFrameTimeNanos`, novo, somente leitura);
+  - fora da zona morta de 2 ms insere ou remove 1 quadro por vez (inaudível);
+  - um salto sustentado (amostras perdidas no anel, contadas por `getRecordingDroppedSamples`) é corrigido de uma vez;
+  - o encoder travado não descarta mais em silêncio: o PTS avança.
+- **Ajuste fino "Sincronia Áudio/Vídeo (ms)"** — pílula no submenu de áudio da aba Vídeo (`VideoAvSyncPanel.kt`):
+  - −250 a +250 ms, passo de 1 ms, botões −5/−1/+1/+5 e **Padrão**;
+  - salvo separado por **Mic interno × Interface USB** e por **30 × 60 fps** (`AvSyncPrefs`);
+  - aplicado só no MP4, na próxima gravação; positivo = atrasa o som;
+  - o padrão pré-calibrado é 0 ms sobre a compensação automática; a tabela `AvSyncPrefs.defaults` recebe a calibração de campo;
+  - o painel mostra o diagnóstico da última gravação: base da câmera, fonte do áudio, desvio inicial e ajuste.
+- **`MediaMuxer` blindado:**
+  - `MonotonicPts` garante `pts > último` por trilha;
+  - o arquivo só é publicado se o muxer iniciou, recebeu vídeo e fechou sem erro (gravação < 1 s ou falha = descartado, nunca um MP4 quebrado na Galeria);
+  - `stop`/`release` dos codecs são separados.
+- **Taxa do AAC** = taxa de quem conduz a gravação (entrada só se estiver ativa).
+- **Zero regressão:**
+  - os 4 relógios do Palco, `mRecLatencyTrimMs`, a gravação WAV, o `.beatmap v5` e os arquivos da Aba 1 não mudaram;
+  - o `VideoTabScreen` só ganhou uma chamada (a dívida congelada do dexdump não cresce).
+
+#### Etapa 4 — Testes
+- **JVM** — `StageAvSyncTest`:
+  - detecção e conversão BOOTTIME/MONOTONIC;
+  - sanidade dos inícios de vídeo e áudio;
+  - descarte do áudio anterior ao 1º quadro, atraso, sinal do ajuste e teto;
+  - quadros estéreo inteiros, linha de atraso em anel;
+  - deriva de 150 ppm por 10 min com jitter, salto de amostras perdidas;
+  - PTS estritamente crescente;
+  - chave salva por entrada × FPS.
+- **Nativo** — `avclock_test.cpp`: quadro → instante e deriva de 100 ppm.
+- `dexdump` obrigatório no CI.
+
+
+### Pacote v7.3 — Estúdio (voz, pistas) + pesca geral de áudio/vídeo (10/12/2026, branch `claude/v7.3-estudio-voz`)
+Duas fases com checkpoint: a Fase 1 foi salva e ficou verde no CI (run 48547545690) antes da Fase 2.
+Bancada: `tools/transcribe-lab/v73` — mesma cadeia do app. Stems do HTDemucs HD das músicas inteiras, C++ do app via
+`ctypes`, PESTO e RMVPE no ONNX Runtime. Áudios e gabaritos ficam fora do Git.
+
+#### Fase 1 — antes × depois (gabaritos reais)
+- **Kiss:** voz do VS (stem `vocals`) × melodia do karaokê (canal 6, 191 notas, deslocamento de −3,5 semínimas achado pelo f0 cru, neutro entre variantes).
+- **Spring:** melodia (stem `Outros`, o caminho do app para música instrumental) × sax do `.mid` (canal 2, 274 notas, −3 semínimas).
+- **Métricas:**
+  - nota = ataque ±100 ms e altura exata;
+  - RPA = quadros de 10 ms do gabarito com a altura certa (±½ semitom).
+
+| Variante | Kiss F1 (P / R) | Kiss RPA | Spring F1 | Decisão |
+|---|---|---|---|---|
+| PESTO atual (linha de base; igual ao S25: 232 × 233 notas) | 0,118 (0,108 / 0,131) | 0,210 | 0,338 | — |
+| + passa-banda 85–1.100 Hz | 0,124 | 0,240 | 0,330 | só na voz isolada |
+| + anti-oitava (< 180 ms, ±12 st) | 0,122 | 0,233 | 0,338 | **entrou** |
+| **PESTO calibrado** = passa-banda + anti-oitava (C++ do app) | **0,129** (0,116 / 0,147) | **0,254** | 0,322 → por isso **só no stem de voz** | **entrou** |
+| + gate de confiança 0,72 | 0,110 | 0,187 | 0,249 | descartado |
+| + gate de energia −36 dBFS | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| + fusão de vibrato (90 ms) | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| Pedido completo (passa-banda + 0,72 + −36 dBFS + anti-oitava + vibrato) | 0,132 | 0,205 | **0,180** (corta metade das notas reais) | descartado |
+| **RMVPE Pro** FP32 / **FP16** (limiar 0,2) | 0,137 / **0,138** | 0,280 / 0,279 | 0,207 / 0,208 | **entrou, só no stem de voz** |
+
+- **RMVPE Pro** (`models-v7`, workflow `studio-models-v7.yml`):
+  - FP32 do Release de teste convertido para FP16, com GRU em float32 (o CPU do ORT não tem GRU FP16);
+  - entradas e saídas em float32, 180.920.537 bytes;
+  - paridade FP16 × FP32: 0,09 cent no máximo no sinal sintético, e o mesmo F1 no Kiss real.
+- **Cadeia RMVPE no app** (`RmvpeVocalExtractor`):
+  - mel 128 HTK e decodificação de 9 bins em C++ (`rmvpeMel`/`rmvpeDecode`), iguais ao Python (mel: erro 2e-4; f0: 0,00 cent);
+  - blocos de 14,72 s com 0,48 s de contexto (1.568 = 49 × 32 quadros).
+- **2 Guitarras: Base + Solo — descartado.**
+  - Gabarito: karaokê Solo = canais 7 + 14 (329 + 34 notas), Base = 2 + 13 + 4.
+  - Das 1.723 notas de guitarra do MuScriptor medium, 1.016 casam com o gabarito, mas só 71 são do solo.
+  - Corte por altura: ≥ 62 → Solo F1 0,268 (P 0,211); ≥ 59 → 0,311 (P 0,230); ≥ 65 → 0,276 (P 0,270). Ou seja, 73–79% da "Guitarra Solo" seria a base.
+  - Voz de cima + trecho de solo: ≤ 3% de notas → cairia sempre na regra dos < 6% (pista única).
+  - "1 Guitarra (Padrão)" segue 100% igual.
+- **Expressão do Solo (bends/vibrato por YIN) — descartado.**
+  - O karaokê tem 17 notas com pitch bend ≥ ½ semitom, quase todas acordes com alavanca em 158–165 s.
+  - O YIN no stem de guitarra, sobre as notas ≥ 59 monofônicas ≥ 150 ms do MuScriptor, achou 0 bends e 0 vibratos: recall 0/17, mesmo com confiança 0,5.
+  - Mesmo resultado do PESTO na v6.7: a guitarra fica limpa.
+- **+ Nova Pista — entrou** (recurso manual, sem bancada):
+  - Central de Faixas & Mixer → "+ Nova Pista" → Guitarra Solo (GM 30) / Guitarra Base (29) / Violão (25) / Baixo (33) / Teclado/Synth (81) / Bateria;
+  - pausas na fórmula de cada compasso (32 × 4/4 se a partitura não tiver compassos);
+  - salva no `.gp` com Desfazer e abre o editor de TAB na 1ª batida;
+  - as pistas manuais têm 🗑 com confirmação, e fica ao menos 1 pista;
+  - `meta.json` guarda `manualTracks` e o mixer é reindexado ao excluir.
+- **Texto:** "(deslocamento -1)" → "(ajuste de compasso -1)" no resumo da transcrição.
+- **dexdump:**
+  - composables novos em arquivos próprios (`StudioVoicePacks`, `StudioCentralTracks`);
+  - o passo de voz saiu do `StudioTranscriber.run`, que caiu de 19.636 para 19.554 instruções;
+  - os diálogos congelados (Transcrever, Central) encolheram.
+- **Testes:** `voice73_test.cpp` (anti-oitava, passa-banda, mel/decodificação) e `StudioVoiceTracksTest` (blocos do RMVPE, calibragem só na voz, pista nova com ida e volta no `.gp`, mixer reindexado).
+
+#### Fase 2 — pesca geral (áudio + vídeo + sincronia)
+| # | Área | Encontrado | Correção |
+|---|---|---|---|
+| 1 | MP4 × USB | Ao plugar ou desplugar a interface no meio da gravação, o motor reabre os streams e o contador de quadros recomeça. A correção de deriva do MP4 (PR #18) via um salto de segundos e inseria ou removia esse tanto de áudio. | `AvDriftCorrector` reancora quando o salto passa de 500 ms, sem mexer no áudio. Deriva (< 2 ms) e amostra perdida (40–500 ms) seguem como antes. Teste: `streamRestartIsRebasedNotCorrected`. |
+| 2 | MP4 (vídeo) | O encoder não proibia quadros B. Com B-frames (padrão de alguns HEVC), a saída vem com PTS fora de ordem e a guarda de PTS crescente reescreveria os tempos. | `KEY_MAX_B_FRAMES = 0` |
+| 3 | WAV (Gravar) | Corte do início e do fim num valor qualquer da onda (ou num degrau de DC da interface) = clique. | Rampa de 5 ms no início e no fim (`PcmEdgeFader`), só no arquivo. Teste em `WavFilesTest`. |
+| 4 | WAV (Gravar) | Saída por cancelamento (tela/aba encerrada antes do Stop) deixava no anel o áudio ainda não drenado. | O `finally` drena o anel (máx. 256 blocos) antes de fechar o cabeçalho. |
+| 5 | Vídeo (UI) | A pílula dizia sempre "Latência USB", mesmo com o microfone do aparelho. | "Latência Mic: XX ms" com o microfone e "Latência USB: XX ms" só com interface USB, atualizada ao plugar (`AudioDeviceCallback`). O painel de Sincronia A/V segue a mesma entrada viva. |
+
+**Conferido sem precisar de mudança:**
+- **Callback do Oboe:** `onAudioReady` → `renderOutputFrames`/`processInputFrames` e tudo o que chamam (`StudioRuntime`, `StemBus`, detector de batida, anel de gravação/monitor) sem lock, alocação, log ou JNI. As travas do `StemBus` e do analisador de batida ficam só nas threads de controle.
+- **Hot-plug:** `onErrorAfterClose(ErrorDisconnected)` reabre saída e entrada sob `mStreamLock` e realinha o clique; os streams anteriores são fechados antes. A taxa de 48 kHz é pedida no builder, e o Oboe/AAudio converte quando o aparelho usa 44,1 kHz.
+- **WAV:** cabeçalho canônico de 44 bytes, divisão em partes de 2 GB sem partir quadros, cabeçalho fechado no `finally` e reparo automático na próxima abertura (A2).
+- **Sincronia de todas as fontes no MP4:** Entrada, VS, Click e Count-in saem do mesmo anel de gravação do motor (mesmo índice de quadro), então todas usam o mesmo início (`firstVideo` × ADC/DAC) e a mesma correção de deriva. Não há caminho separado que possa adiantar uma delas.
+- **Câmera:**
+  - dica de orientação pela fórmula do Android (frontal: sensor + aparelho; traseira: sensor − aparelho);
+  - 30/60 fps pelo mesmo caminho (o ajuste fino é salvo por FPS);
+  - gravação < 1 s descartada (PR #18);
+  - tela acesa durante a gravação (`OledRules.keepScreenOn`).
+
+**Limite:** é auditoria de código + CI. Hot-plug real da Joyo, troca rápida de abas e carga térmica precisam do checklist no S25.
+
+#### Correção — fechamento ao abrir a partitura pós-transcrição (S25, 10/12/2026, PR #19)
+- **Registro:**
+  - `java.lang.NullPointerException` em `alphaTab.AlphaTabApiBase.internalCursorUpdateBeat`;
+  - origem: tarefa `cursorUpdateBeat` postada pelo `AndroidUiFacade.beginInvoke` (`Handler.post`).
+- **Causa raiz** (código do alphaTab 1.6.3, `AlphaTabApiBase.ts`):
+  1. Cada posição nova enfileira no Handler da UI uma tarefa que, no cursor animado, lê `this._currentBeat!.start`.
+  2. O `onPostRenderFinished` (fim de cada renderização, postado pelo renderizador em thread própria) faz `_currentBeat = null` e tenta recalcular.
+  3. Logo depois de abrir uma partitura nova, trocar de pista, `+ Nova Pista` ou Desfazer, o recálculo falha (tabela de ticks/limites ainda não prontos) e `_currentBeat` fica nulo.
+  4. As tarefas de cursor que já estavam na fila rodam em seguida → NPE.
+  - O Estúdio alimenta o cursor a cada quadro de tela (~120 Hz), então sempre há tarefa na fila nesse instante.
+- **Blindagem** (`StudioScoreGate.kt`):
+  - `ScoreRenderGate` (máquina de estados pura, testada) + `AlphaTabGuard` (ponte Android, fora do composable).
+  - Antes de qualquer carga — partitura, pista, `+ Nova Pista`, Desfazer, configuração/orientação — `api.pause()`, `isScoreReady = false` e geração +1.
+  - `renderStarted` (inclusive redimensionamento que o app não pede) conta a renderização em voo.
+  - O `postRenderFinished` da última renderização libera `isScoreReady`. A tarefa de liberação é postada no FIM da mesma fila; só ao rodar religa o cursor animado, e só se a geração não mudou.
+  - Até lá, as tarefas antigas rodam com o cursor animado desligado: o único ramo do alphaTab que lê `_currentBeat!!` fica fora do caminho.
+  - Enquanto não está pronta (ou depois de destruída): nada de posição para o cursor (`updatePosition`), `play()`, sync points nem velocidade. Uma geração "pronta" reaplica Play/sync/velocidade.
+  - Desmontagem: `api.pause()` + `isDestroyed = true` antes do destroy que a `AlphaTabView` faz ao sair da janela.
+  - Rede de segurança: renderização que nunca avisa o fim libera em 10 s; carga que falha antes de renderizar libera na hora.
+- **Testes:** `ScoreRenderGateTest`, com a fila do Handler simulada:
+  - reprodução do bug sem a trava;
+  - bloqueio até o `renderFinished` e o esvaziamento da fila;
+  - tarefa antiga durante a re-renderização;
+  - troca rápida de pista / `+ Nova Pista` com renderizações encavaladas e ficha velha;
+  - descarte depois do destroy;
+  - rede de segurança.
+- **Intocados:** motores ONNX, núcleo Oboe, `.beatmap v5`, sincronia A/V e as correções de áudio/vídeo do PR #19.
