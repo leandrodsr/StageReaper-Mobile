@@ -177,8 +177,8 @@ class StudioCalibTest {
         val a = ArrayList<Int>().apply { add(tie) }
         for (i in 0 until 30) {
             val t = 0.3 * i
-            addAll(listOf(shift(t), od, on, pitch(52), shift(t + 0.05), dist, on, pitch(64)))
-            addAll(listOf(shift(t + 0.28), od, off, pitch(52), shift(t + 0.29), dist, off, pitch(64)))
+            a.addAll(listOf(shift(t), od, on, pitch(52), shift(t + 0.05), dist, on, pitch(64)))
+            a.addAll(listOf(shift(t + 0.28), od, off, pitch(52), shift(t + 0.29), dist, off, pitch(64)))
         }
         return listOf(TxRaw.Chunk(0.0, -1.0, a.toIntArray()))
     }

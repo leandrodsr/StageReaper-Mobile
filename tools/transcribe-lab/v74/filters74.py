@@ -91,3 +91,54 @@ def tail_extend(notes, env, hop=0.01, keep=0.5, max_ext=1.0):
             while t + hop < min(nxt, e + max_ext) and rms_at(env, hop, t + hop) >= keep * ref: t += hop
             if t > e + 0.03: out[i] = (p, key, s, t); k += 1
     return sorted(out, key=lambda n: n[2]), k
+
+
+def _mono(xs, i):
+    n = xs[i]
+    for j in range(max(0, i - 8), min(len(xs), i + 8)):
+        if j != i and min(n[3], xs[j][3]) - max(n[2], xs[j][2]) > 0.02: return False
+    return True
+
+
+def _bend(dev, target):
+    v = [d for d in dev if not np.isnan(d)]
+    if len(v) < 12: return None
+    q = len(v) // 4; head = sorted(v[:q])[q // 2]; tail = sorted(v[-q:])[q // 2]; rise = tail - head
+    if abs(head) > 50 or rise < 80 or rise > 300: return None
+    if target is not None and abs(rise - target) > 70: return None
+    return int(round((target or rise) / 50))
+
+
+def _vibrato(dev, hop=0.01):
+    v = np.array([d for d in dev if not np.isnan(d)])
+    if len(v) * hop < 0.4: return False
+    w = max(3, int(round(0.25 / hop)))
+    r = np.array([v[i] - v[max(0, i - w // 2):min(len(v), i + w // 2 + 1)].mean() for i in range(len(v))])
+    zc = np.sum((r[1:] < 0) != (r[:-1] < 0)); hz = zc / 2 / (len(r) * hop)
+    amp = np.sort(np.abs(r))[min(len(r) - 1, int(len(r) * 0.9))]
+    return 4 <= hz <= 8 and amp >= 30
+
+
+def expression(notes, f0c, hop=0.01):
+    """g) réplica do TxNoteExpression: devolve (notas, nº bends, nº vibratos, nº notas-alvo absorvidas)."""
+    xs = sorted(notes, key=lambda n: n[2]); out = []; i = 0; nb = nv = na = 0
+    def dev(s, e, k):
+        a = min(len(f0c), int(round(s / hop))); b = min(len(f0c), max(a, int(round(e / hop))))
+        return f0c[a:b] - 100.0 * k
+    def cont(a, b):
+        i0 = int(round((a - 0.02) / hop)); i1 = int(round((b + 0.02) / hop))
+        return i0 >= 0 and i1 < len(f0c) and not np.isnan(f0c[i0:i1 + 1]).any()
+    while i < len(xs):
+        n = xs[i]
+        if not _mono(xs, i): out.append(n); i += 1; continue
+        nx = xs[i + 1] if i + 1 < len(xs) else None
+        absorb = nx is not None and _mono(xs, i + 1) and -0.005 <= nx[2] - n[3] <= 0.04 and 1 <= nx[1] - n[1] <= 3 and cont(n[3], nx[2])
+        end = nx[3] if absorb else n[3]
+        d = dev(n[2], end, n[1])
+        b = _bend(d, (nx[1] - n[1]) * 100.0 if absorb else None)
+        vib = b is None and _vibrato(d, hop)
+        if b is None and not vib: out.append(n); i += 1; continue
+        out.append((n[0], n[1], n[2], end)); nb += b is not None; nv += vib
+        if absorb and b is not None: na += 1; i += 2
+        else: i += 1
+    return out, nb, nv, na
