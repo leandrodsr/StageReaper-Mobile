@@ -21,6 +21,9 @@ import java.security.MessageDigest
  */
 object StudioModelStore {
     const val RELEASE_TAG = "models-v1"
+    /** v7.3: preenchidos com a saída do workflow "Modelos do Estúdio v7" (tamanho e SHA-256 do FP16 publicado). */
+    const val RMVPE_BYTES = 180_920_537L
+    const val RMVPE_SHA256 = "10e5377d9d5f31d13ee81fde07935c710b265d3b72902a175fbe2cc39354bb5f"
     private const val DIR = "studio_models"
 
     enum class Pack(
@@ -96,6 +99,18 @@ object StudioModelStore {
                 "Basic Pitch). Piano com gabarito: F1 0,91 × 0,54 do Basic Pitch; mais lento (~1× o tempo da música) e ~2 GB de RAM " +
                 "por trecho de 16 s — só no perfil Estúdio HD. Licença MIT.",
             tag = "models-v6"
+        ),
+        /** v7.3: RMVPE Pro (Wei, Cao, Dan, Chen 2023; implementação RVC-Project, MIT) em FP16 — altura da voz em stem de
+         *  voz isolado. Opcional (Release models-v7); quando instalado, substitui o PESTO só na pista de voz isolada. */
+        RMVPE(
+            label = "RMVPE Pro (alta precisão vocal)",
+            fileName = "rmvpe_fp16.onnx",
+            bytes = RMVPE_BYTES,
+            sha256 = RMVPE_SHA256,
+            sources = emptyList(),
+            description = "Altura da voz em stem de voz isolado. Bancada (Kiss × karaokê): F1 0,129 → 0,137 e altura certa " +
+                "0,254 → 0,280 sobre o PESTO calibrado. Na melodia instrumental o PESTO continua (lá o RMVPE perde). Licença MIT.",
+            tag = "models-v7"
         );
 
         val sizeLabel: String get() = if (bytes > 0) "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0) else "—"

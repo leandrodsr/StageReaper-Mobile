@@ -644,6 +644,36 @@ std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<f
         v[static_cast<size_t>(t)] = conf[static_cast<size_t>(t)] > p.threshold && m[static_cast<size_t>(t)] >= p.minMidi - 0.5f &&
                                     m[static_cast<size_t>(t)] <= p.maxMidi + 0.5f;
     }
+    if (p.antiOctaveFrames > 0) {
+        // v7.3: desvio de cada quadro sonoro para a mediana da linha (±50 quadros sonoros); só os trechos curtos a
+        // ~±12 semitons (±1,5) voltam uma oitava — o salto real de oitava da melodia, longo, fica como está
+        std::vector<int> idx;
+        for (int t = 0; t < T; ++t) if (v[static_cast<size_t>(t)]) idx.push_back(t);
+        std::vector<float> dev(static_cast<size_t>(T), 0.f), w;
+        for (size_t i = 0; i < idx.size(); ++i) {
+            const auto a = std::lower_bound(idx.begin(), idx.end(), idx[i] - 50) - idx.begin();
+            const auto b = std::lower_bound(idx.begin(), idx.end(), idx[i] + 50) - idx.begin();
+            w.clear();
+            for (auto k = a; k < b; ++k) w.push_back(m[static_cast<size_t>(idx[static_cast<size_t>(k)])]);
+            std::nth_element(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(w.size() / 2), w.end());
+            float med = w[w.size() / 2];
+            if (w.size() % 2 == 0 && w.size() >= 2) {
+                const float lower = *std::max_element(w.begin(), w.begin() + static_cast<std::ptrdiff_t>(w.size() / 2));
+                med = 0.5f * (med + lower);
+            }
+            dev[static_cast<size_t>(idx[i])] = m[static_cast<size_t>(idx[i])] - med;
+        }
+        for (int t = 0; t < T;) {
+            const bool jump = v[static_cast<size_t>(t)] && std::fabs(std::fabs(dev[static_cast<size_t>(t)]) - 12.f) < 1.5f;
+            if (!jump) { ++t; continue; }
+            int u = t;
+            while (u < T && v[static_cast<size_t>(u)] && std::fabs(std::fabs(dev[static_cast<size_t>(u)]) - 12.f) < 1.5f) ++u;
+            if (u - t < p.antiOctaveFrames) {
+                for (int k = t; k < u; ++k) m[static_cast<size_t>(k)] -= dev[static_cast<size_t>(k)] > 0.f ? 12.f : -12.f;
+            }
+            t = u;
+        }
+    }
     if (p.octaveLock) {
         std::vector<int> idx;
         for (int t = 0; t < T; ++t) if (v[static_cast<size_t>(t)]) idx.push_back(t);
@@ -728,6 +758,135 @@ std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<f
     notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const NoteEvent& e) { return e.endSec - e.startSec < p.minDurSec; }),
                 notes.end());
     return notes;
+}
+
+namespace {
+// Biquad RBJ (Q = 1/√2 = Butterworth 2ª ordem), estado em double
+struct Biquad {
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    void run(std::vector<float>& x) const {
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (float& s : x) {
+            const double in = s;
+            const double y = b0 * in + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1; x1 = in; y2 = y1; y1 = y;
+            s = static_cast<float>(y);
+        }
+    }
+};
+Biquad rbj(bool high, double f, int sr) {
+    const double w = 2.0 * 3.14159265358979323846 * f / sr, c = std::cos(w), al = std::sin(w) / (2.0 * 0.7071067811865476);
+    const double a0 = 1 + al;
+    Biquad q;
+    if (high) { q.b0 = (1 + c) / 2 / a0; q.b1 = -(1 + c) / a0; q.b2 = (1 + c) / 2 / a0; }
+    else { q.b0 = (1 - c) / 2 / a0; q.b1 = (1 - c) / a0; q.b2 = (1 - c) / 2 / a0; }
+    q.a1 = -2 * c / a0; q.a2 = (1 - al) / a0;
+    return q;
+}
+}  // namespace
+
+std::vector<float> vocalBandpass(const std::vector<float>& x, int sampleRate, float lo, float hi) {
+    std::vector<float> y(x);
+    if (y.empty() || sampleRate <= 0 || !(lo > 0.f) || !(hi > lo) || hi >= 0.5f * static_cast<float>(sampleRate)) return y;
+    const Biquad hp = rbj(true, lo, sampleRate), lp = rbj(false, hi, sampleRate);
+    hp.run(y); lp.run(y);
+    std::reverse(y.begin(), y.end());        // volta: fase zero (filtfilt)
+    hp.run(y); lp.run(y);
+    std::reverse(y.begin(), y.end());
+    return y;
+}
+
+std::vector<float> rmvpeMel(const std::vector<float>& x16, int* frames) {
+    static constexpr int kN = 1024, kHop = 160, kMels = 128, kBins = kN / 2 + 1;
+    static constexpr double kSr = 16000.0, kPi = 3.14159265358979323846;
+    if (frames) *frames = 0;
+    if (x16.empty()) return {};
+    // banco mel HTK com norma Slaney (igual ao librosa/RVC), montado uma vez (estático thread-safe)
+    struct Bank { std::vector<float> w; std::vector<int> lo, hi; };
+    static const Bank bank = [] {
+        Bank b;
+        auto hz2 = [](double f) { return 2595.0 * std::log10(1.0 + f / 700.0); };
+        auto mel2 = [](double m) { return 700.0 * (std::pow(10.0, m / 2595.0) - 1.0); };
+        std::vector<double> pts(kMels + 2);
+        const double m0 = hz2(30.0), m1 = hz2(8000.0);
+        for (int i = 0; i < kMels + 2; ++i) pts[static_cast<size_t>(i)] = mel2(m0 + (m1 - m0) * i / (kMels + 1));
+        b.w.assign(static_cast<size_t>(kMels) * kBins, 0.f);
+        b.lo.assign(kMels, kBins); b.hi.assign(kMels, 0);
+        for (int m = 0; m < kMels; ++m) {
+            const double l = pts[static_cast<size_t>(m)], c = pts[static_cast<size_t>(m) + 1], r = pts[static_cast<size_t>(m) + 2];
+            const double norm = 2.0 / (r - l);
+            for (int k = 0; k < kBins; ++k) {
+                const double f = kSr / 2.0 * k / (kBins - 1);
+                const double v = std::max(0.0, std::min((f - l) / (c - l), (r - f) / (r - c))) * norm;
+                if (v > 0.0) {
+                    b.w[static_cast<size_t>(m) * kBins + static_cast<size_t>(k)] = static_cast<float>(v);
+                    b.lo[static_cast<size_t>(m)] = std::min(b.lo[static_cast<size_t>(m)], k);
+                    b.hi[static_cast<size_t>(m)] = std::max(b.hi[static_cast<size_t>(m)], k + 1);
+                }
+            }
+        }
+        return b;
+    }();
+    const std::vector<float>& fb = bank.w;
+    const std::vector<int>& fbLo = bank.lo;
+    const std::vector<int>& fbHi = bank.hi;
+    // reflexão de n_fft/2 nas bordas (center=True)
+    const int n = static_cast<int>(x16.size()), pad = kN / 2;
+    auto at = [&](int i) -> float {
+        if (n == 1) return x16[0];
+        while (i < 0 || i >= n) { if (i < 0) i = -i; if (i >= n) i = 2 * (n - 1) - i; }
+        return x16[static_cast<size_t>(i)];
+    };
+    const int padded = n + 2 * pad, T = 1 + (padded - kN) / kHop;
+    std::vector<float> out(static_cast<size_t>(kMels) * static_cast<size_t>(T));
+    std::vector<double> win(kN), re(kN), im(kN), mag(kBins);
+    for (int i = 0; i < kN; ++i) win[static_cast<size_t>(i)] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / kN);   // Hann periódica
+    // FFT radix-2 iterativa (1024 pontos)
+    std::vector<double> cs(kN / 2), sn(kN / 2);
+    for (int i = 0; i < kN / 2; ++i) { cs[static_cast<size_t>(i)] = std::cos(2 * kPi * i / kN); sn[static_cast<size_t>(i)] = -std::sin(2 * kPi * i / kN); }
+    for (int t = 0; t < T; ++t) {
+        for (int i = 0; i < kN; ++i) { re[static_cast<size_t>(i)] = at(t * kHop + i - pad) * win[static_cast<size_t>(i)]; im[static_cast<size_t>(i)] = 0.0; }
+        for (int i = 1, j = 0; i < kN; ++i) {
+            int bit = kN >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { std::swap(re[static_cast<size_t>(i)], re[static_cast<size_t>(j)]); std::swap(im[static_cast<size_t>(i)], im[static_cast<size_t>(j)]); }
+        }
+        for (int len = 2; len <= kN; len <<= 1) {
+            const int step = kN / len;
+            for (int i = 0; i < kN; i += len) {
+                for (int k = 0; k < len / 2; ++k) {
+                    const double wr = cs[static_cast<size_t>(k * step)], wi = sn[static_cast<size_t>(k * step)];
+                    const size_t a = static_cast<size_t>(i + k), b = static_cast<size_t>(i + k + len / 2);
+                    const double xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+                    re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+                }
+            }
+        }
+        for (int k = 0; k < kBins; ++k) mag[static_cast<size_t>(k)] = std::sqrt(re[static_cast<size_t>(k)] * re[static_cast<size_t>(k)] + im[static_cast<size_t>(k)] * im[static_cast<size_t>(k)]);
+        for (int m = 0; m < kMels; ++m) {
+            double acc = 0.0;
+            for (int k = fbLo[static_cast<size_t>(m)]; k < fbHi[static_cast<size_t>(m)]; ++k)
+                acc += fb[static_cast<size_t>(m) * kBins + static_cast<size_t>(k)] * mag[static_cast<size_t>(k)];
+            out[static_cast<size_t>(m) * static_cast<size_t>(T) + static_cast<size_t>(t)] = static_cast<float>(std::log(std::max(acc, 1e-5)));
+        }
+    }
+    if (frames) *frames = T;
+    return out;
+}
+
+void rmvpeDecode(const float* sal, int frames, float* hz, float* conf) {
+    for (int t = 0; t < frames; ++t) {
+        const float* s = sal + static_cast<size_t>(t) * 360;
+        int c = 0;
+        for (int k = 1; k < 360; ++k) if (s[k] > s[c]) c = k;
+        const int lo = std::max(0, c - 4), hi = std::min(360, c + 5);
+        double ws = 0.0, acc = 0.0;
+        for (int k = lo; k < hi; ++k) { ws += s[k]; acc += s[k] * (20.0 * k + 1997.3794084376191); }
+        const double cents = ws > 1e-9 ? acc / ws : 20.0 * c + 1997.3794084376191;
+        hz[t] = static_cast<float>(10.0 * std::pow(2.0, cents / 1200.0));
+        conf[t] = s[c];
+    }
 }
 
 std::vector<uint8_t> leakGate(const std::vector<float>& stem, const std::vector<float>& mix, int sampleRate,

@@ -88,10 +88,22 @@ object StudioTranscribeNative {
 
     /** v6.1: f0 (Hz) + confiança a cada 10 ms → quádruplas (início s, fim s, midi, confiança). */
     fun f0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int, minDurSec: Float,
-                mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray =
+                mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean, antiOctaveFrames: Int = 0): FloatArray =
         if (!ready) FloatArray(0) else runCatching {
-            nativeTxF0Notes(hz, conf, threshold, minMidi, maxMidi, minDurSec, mergeGapSec, median, change, octaveLock)
+            nativeTxF0Notes(hz, conf, threshold, minMidi, maxMidi, minDurSec, mergeGapSec, median, change, octaveLock, antiOctaveFrames)
         }.getOrDefault(FloatArray(0))
+
+    /** v7.3 (PESTO calibrado): passa-banda vocal sem fase (85–1100 Hz) — só no stem de voz isolado. */
+    fun vocalBandpass(audio: FloatArray, sampleRate: Int, lo: Float = 85f, hi: Float = 1100f): FloatArray =
+        if (!ready) audio else runCatching { nativeTxVocalBandpass(audio, sampleRate, lo, hi) }.getOrDefault(audio)
+
+    /** v7.3 (RMVPE Pro): mel 128 HTK em [128][T] a partir de 16 kHz mono; vazio se indisponível. */
+    fun rmvpeMel(audio16: FloatArray): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxRmvpeMel(audio16) }.getOrDefault(FloatArray(0))
+
+    /** v7.3 (RMVPE Pro): saliência [T][360] → [hz(T), confiança(T)]. */
+    fun rmvpeDecode(salience: FloatArray, frames: Int): FloatArray =
+        if (!ready) FloatArray(0) else runCatching { nativeTxRmvpeDecode(salience, frames) }.getOrDefault(FloatArray(0))
 
     /** Triplas (tempo s, tecla GM 36/38/47/42/49, ativação 0–1) a partir das ativações [quadros × 5]. */
     fun adtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray =
@@ -197,8 +209,11 @@ object StudioTranscribeNative {
                                                ratio: Float): BooleanArray
     private external fun nativeTxLeakGate(stemPath: String, mixPath: String, sampleRate: Int, startEnd: FloatArray, ratio: Float): BooleanArray
     private external fun nativeTxResample(audio: FloatArray, inRate: Int, outRate: Int): FloatArray
+    private external fun nativeTxVocalBandpass(audio: FloatArray, sampleRate: Int, lo: Float, hi: Float): FloatArray
+    private external fun nativeTxRmvpeMel(audio16: FloatArray): FloatArray
+    private external fun nativeTxRmvpeDecode(salience: FloatArray, frames: Int): FloatArray
     private external fun nativeTxF0Notes(hz: FloatArray, conf: FloatArray, threshold: Float, minMidi: Int, maxMidi: Int,
-                                         minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean): FloatArray
+                                         minDurSec: Float, mergeGapSec: Float, median: Int, change: Float, octaveLock: Boolean, antiOctaveFrames: Int): FloatArray
     private external fun nativeTxAdtofPeaks(act: FloatArray, frames: Int, sensitivity: Float): FloatArray
     private external fun nativeDemucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean
     private external fun nativeDemucsSetStereoSink(handle: Long, paths: Array<String>): Boolean

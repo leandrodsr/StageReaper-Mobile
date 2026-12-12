@@ -866,6 +866,29 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeGetRecordingStartTimeNanos(
     return static_cast<jlong>(getEngine().getRecordingStartTimeNanos());
 }
 
+// v7.3 (A/V do MP4): funções NOVAS, somente leitura — nenhuma assinatura existente mudou
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetRecordingFrameTimeNanos(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jlong offset) {
+    return static_cast<jlong>(getEngine().getRecordingFrameTimeNanos(static_cast<int64_t>(offset)));
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetRecordingDroppedSamples(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jlong>(getEngine().getRecordingDroppedSamples());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsRecordingDrivenByInput(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return getEngine().isRecordingDrivenByInput() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeGetAudioClockInfo(
         JNIEnv* env,

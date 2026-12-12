@@ -2133,12 +2133,15 @@ private fun RenderActiveSubmenus(
                 else -> ""
             }
             HudTextPill(
-                text = "Latência USB: $rtLabel$trimLabel",
+                // v7.3: "Latência Mic" com o microfone do aparelho; "Latência USB" só com interface USB conectada
+                text = avLatencyLabel(rememberInputRoute()) + ": $rtLabel$trimLabel",
                 active = recLatencyTrimMs != 0,
                 activeColor = VidAmber,
                 enabled = !isRecording,
                 onClick = onCycleRecLatencyTrim
             )
+            // v7.3: sincronia A/V do MP4 por entrada (Mic/USB) e FPS (30/60) — só o arquivo, nunca o monitor
+            VideoAvSyncPill(enabled = !isRecording)
         }
     }
 

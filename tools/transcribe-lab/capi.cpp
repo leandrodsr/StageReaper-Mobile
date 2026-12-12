@@ -122,3 +122,25 @@ int tx_transkun_feat(const float* x, int n, const float* f2m, const float* win, 
 }
 void tx_job_free(void* j) { delete static_cast<DemucsJob*>(j); }
 }
+// v7.3 — PESTO calibrado (anti-oitava + passa-banda) e RMVPE Pro (mel + decodificação)
+extern "C" {
+int tx_f0notes2(const float* hz, const float* conf, int T, float thr, int lo, int hi, float minDur, float gap, int med,
+                float change, int lock, int antiOct, float* out, int maxOut) {
+    F0NoteParams p; p.threshold = thr; p.minMidi = lo; p.maxMidi = hi; p.minDurSec = minDur; p.mergeGapSec = gap;
+    p.median = med; p.change = change; p.octaveLock = lock != 0; p.antiOctaveFrames = antiOct;
+    auto ev = f0Notes(std::vector<float>(hz, hz + T), std::vector<float>(conf, conf + T), p);
+    int k = 0;
+    for (auto& e : ev) { if (k >= maxOut) break; out[k*4]=e.startSec; out[k*4+1]=e.endSec; out[k*4+2]=e.midi; out[k*4+3]=e.amplitude; ++k; }
+    return k;
+}
+int tx_bandpass(const float* x, int n, int sr, float lo, float hi, float* out) {
+    auto y = vocalBandpass(std::vector<float>(x, x + n), sr, lo, hi);
+    std::memcpy(out, y.data(), sizeof(float) * y.size()); return static_cast<int>(y.size());
+}
+int tx_rmvpe_mel(const float* x, int n, float* out, int maxOut) {
+    int T = 0; auto m = rmvpeMel(std::vector<float>(x, x + n), &T);
+    if (static_cast<int>(m.size()) > maxOut) return -1;
+    std::memcpy(out, m.data(), sizeof(float) * m.size()); return T;
+}
+void tx_rmvpe_decode(const float* sal, int T, float* hz, float* conf) { rmvpeDecode(sal, T, hz, conf); }
+}

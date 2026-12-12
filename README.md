@@ -15,7 +15,7 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
 Tudo baixado sob demanda dos Releases do GitHub, com SHA-256 verificado:
 `models-v1` (HTDemucs 4/6 stems), `models-v2` (Beat This!), `models-v3` (ADTOF — bateria, CC BY-NC-SA 4.0),
 `models-v4` (PESTO — voz/melodia, LGPL-3.0), `models-v5` (MuScriptor small/medium/large — CC BY-NC 4.0),
-`models-v6` (Transkun V2 — piano, MIT), `soundfonts-v1` (FluidR3 GM, GeneralUser GS), `soundfonts-v2` (MuseScore General — MIT, FatBoy 0.786 — CC BY-SA 3.0).
+`models-v6` (Transkun V2 — piano, MIT), `models-v7` (RMVPE Pro FP16 — voz isolada, MIT), `soundfonts-v1` (FluidR3 GM, GeneralUser GS), `soundfonts-v2` (MuseScore General — MIT, FatBoy 0.786 — CC BY-SA 3.0).
 
 ## Token dos Releases
 O app usa o Token digitado em Perfil → Atualizações; se o campo estiver vazio, usa o Token de leitura embutido no
@@ -140,4 +140,30 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   sempre à vista, nome inteiro e lixeira confirmada; ações principais ≥ 56 dp com trava; destrutivas confirmadas;
   submenus com seta 180°; animações 120–180 ms respeitando o sistema. Teste: `StageLayoutTest` (8 janelas × 5 telas).
 - **Actions:** artifacts com `retention-days: 2` e limpeza automática dos APKs antigos (Releases não são tocados).
+
+## v7.3 — polimento aba por aba (em andamento; sem Release até todas as abas aprovadas)
+- **Aba 1 — Estúdio (aprovada no S25):** `StudioTab` dividido em composables pequenos (corrige o `VerifyError` do
+  ART: 272 registradores num método) e guarda obrigatória do `dexdump` no CI (`tools/ci/dex_guard.py`: 120
+  registradores / 3.500 instruções, teto 250, dívida antiga congelada em `tools/ci/dex_baseline.txt`).
+- **Vídeo — sincronia A/V do MP4:** relógio único (CLOCK_MONOTONIC), base da câmera detectada pela proximidade, início
+  do áudio pelo timestamp do Oboe, t = 0 no 1º quadro (IDR), deriva pelo relógio do hardware e ajuste
+  "Sincronia Áudio/Vídeo (ms)" por entrada (Mic/USB) e FPS (30/60) — só no arquivo, nunca no monitor.
+- **Estúdio — voz e pistas (bancada `tools/transcribe-lab/v73`, Kiss × karaokê e Spring × sax):**
+  - **PESTO calibrado** (incluído) no stem de voz isolado: passa-banda 85–1.100 Hz sem fase + anti-pulo de oitava
+    (< 180 ms). Voz do Kiss: F1 0,118 → 0,129, altura certa por quadro 0,210 → 0,254. A melodia instrumental (stem
+    Outros) fica no caminho antigo.
+  - **RMVPE Pro** (opcional, 180,9 MB FP16, `models-v7`, SHA-256, apagável): substitui o PESTO só no stem de voz
+    isolado. Kiss F1 0,138, altura 0,279.
+  - **+ Nova Pista** na Central de Faixas & Mixer: Guitarra Solo/Base, Violão, Baixo, Teclado/Synth ou Bateria,
+    vazia nos compassos atuais (32 × 4/4 se vazia), salva no `.gp`, aberta no editor de TAB; as pistas manuais podem
+    ser excluídas (fica ao menos 1).
+  - **Medido e descartado:** gate de confiança 0,72, gate de energia −36 dBFS e fusão de vibrato (Spring 0,338 → 0,180
+    com tudo junto), "2 Guitarras: Base + Solo" automático (Solo com 21–27% de acerto), bends/vibrato por YIN (0 de 17).
+- **Auditoria de áudio/vídeo (Fase 2):** callback do Oboe sem lock/alocação/log/JNI (conferido); WAV da cabine com
+  rampa de 5 ms no início/fim e dreno do anel na saída por cancelamento; correção de deriva do MP4 reancora quando o
+  motor reabre os streams (USB plugada/desplugada); encoder de vídeo sem quadros B; rótulo "Latência Mic"/"Latência USB"
+  pela entrada ativa (atualiza ao plugar). Detalhes em `CRONOGRAMA_V7_ESTUDIO.md`.
+- **Partitura (alphaTab) blindada:** trava de ciclo de vida (`StudioScoreGate.kt`) contra a corrida do cursor que
+  fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
+  renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 

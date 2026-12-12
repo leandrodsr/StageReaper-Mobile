@@ -1,0 +1,359 @@
+package com.stagereaper.console
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ======================================================================================================
+// v7.3 — Estúdio em nível profissional: transporte enxuto + 4 categorias com gaveta única.
+// Regras puras (testadas em StageLayoutTest/StudyToolsTest) + componentes Compose. Nada aqui lê o motor por quadro.
+// ======================================================================================================
+
+/**
+ * As categorias do rodapé do Estúdio (uma gaveta aberta por vez). v7.3: "TAB & Faixa" e o mixer subiram para a
+ * Central de Faixas & Mixer (pílula do cabeçalho) — ficam 3 botões largos, sem corte de texto.
+ */
+enum class StudioCategory(val title: String, val icon: String) {
+    TEMPO("Tempo & Loop", "⏱"),
+    PITCH("Tom", "♯"),
+    SYNC("Sincronia", "⇄")
+}
+
+/** O que o visor mostra: partitura + TAB (padrão), só partitura, só TAB ou a cifra (quando existe). */
+enum class StudioViewMode(val label: String) { BOTH("Part.+TAB"), SCORE("Partitura"), TAB("TAB"), CIFRA("Cifra") }
+
+/** Retrato do que está ligado em cada categoria (só valores; o botão acende e resume). */
+internal class StudioControlsState(
+    val speedPct: Int,
+    val trainerOn: Boolean,
+    val trainerPct: Int,
+    val loop: StudioLoopState,
+    val countInOn: Boolean,
+    val pitchSemis: Int,
+    val stemsOn: Boolean,
+    val quickTabOn: Boolean,
+    val viewMode: StudioViewMode,
+    val trackName: String,
+    val barOffset: Int,
+    val fineMs: Int,
+    val visualMs: Int,
+    val syncWarning: Boolean
+)
+
+internal object StudioCategories {
+    fun active(c: StudioCategory, s: StudioControlsState): Boolean = when (c) {
+        StudioCategory.TEMPO -> s.speedPct != 100 || s.trainerOn || s.loop != StudioLoopState.OFF || s.countInOn
+        StudioCategory.PITCH -> s.pitchSemis != 0
+        StudioCategory.SYNC -> s.barOffset != 0 || s.fineMs != 0 || s.visualMs != 0
+    }
+
+    /** Resumo curto da 2ª linha do botão (ex.: "85% · Loop"). Nunca vazio. */
+    fun summary(c: StudioCategory, s: StudioControlsState): String {
+        val parts = ArrayList<String>()
+        when (c) {
+            StudioCategory.TEMPO -> {
+                parts += if (s.trainerOn) "${s.trainerPct}%↑" else "${s.speedPct}%"
+                when (s.loop) {
+                    StudioLoopState.ACTIVE -> parts += "Loop"
+                    StudioLoopState.A_SET -> parts += "Loop A"
+                    StudioLoopState.OFF -> Unit
+                }
+                if (s.countInOn) parts += "1 comp."
+            }
+            StudioCategory.PITCH -> parts += if (s.pitchSemis != 0) "${StudyTools.semisLabel(s.pitchSemis)} st" else "original"
+            StudioCategory.SYNC -> parts += when {
+                s.syncWarning -> "revisar"
+                active(c, s) -> "ajustada"
+                else -> "ok"
+            }
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /** Valor do "Deslocamento" da partitura × VS (compassos), legível e sem parecer um contador de compasso. */
+    fun barOffsetLabel(offset: Int): String = when {
+        offset == 0 -> "0"
+        offset > 0 -> "+$offset comp."
+        else -> "−${-offset} comp."
+    }
+
+    /** Compasso atual para o transporte: nunca 0 ou negativo antes do Play (compasso de entrada/anacruse = 1). */
+    fun currentBarLabel(number: Int?): String? = number?.let { "c. ${it.coerceAtLeast(1)}" }
+}
+
+private fun StudioCategory.accent(): Color = when (this) {
+    StudioCategory.TEMPO -> LedGreen
+    StudioCategory.PITCH -> LedAmber
+    StudioCategory.SYNC -> AccentCyan
+}
+
+/** Botão de categoria (v7.3): ícone + LED + título em cima, resumo embaixo; acende quando algo está ligado. */
+@Composable
+internal fun StudioCategoryButton(
+    category: StudioCategory,
+    state: StudioControlsState,
+    open: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showArrow: Boolean = true
+) {
+    val active = StudioCategories.active(category, state)
+    val warn = category == StudioCategory.SYNC && state.syncWarning
+    val accent = if (warn) LedAmber else category.accent()
+    val lit = active || warn
+    val ms = StageUi.motionMs(StageUi.ANIM_MS, rememberAnimScale())
+    val angle by animateFloatAsState(if (open) 180f else 0f, if (ms == 0) snap() else tween(ms), label = "setaCategoria")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .height(52.dp)
+            .clip(stageShape(12.dp))
+            .background(if (lit) accent.copy(alpha = 0.16f) else BgDark)
+            .border(if (open) 2.dp else 1.dp, if (open || lit) accent else BorderSubtle, stageShape(12.dp))
+            .stagePress(onClick = onClick)
+            .padding(start = 8.dp, end = 2.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.width(4.dp))
+                Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, softWrap = false)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StageLed(accent, on = lit, size = 6)
+                Spacer(Modifier.width(4.dp))
+                Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (showArrow) Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (open) "Fechar ${category.title}" else "Abrir ${category.title}",
+            tint = if (open) accent else TextSecondary, modifier = Modifier.size(18.dp).rotate(angle))
+    }
+}
+
+/** As 3 categorias: uma linha (em pé) ou uma coluna (painel lateral estreito). */
+@Composable
+internal fun StudioCategoryBar(
+    state: StudioControlsState,
+    open: StudioCategory?,
+    grid: Boolean,
+    onToggle: (StudioCategory) -> Unit
+) {
+    val cats = StudioCategory.entries
+    if (grid) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            cats.forEach { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth()) }
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            cats.forEach { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.weight(1f), showArrow = false) }
+        }
+    }
+}
+
+/** Gaveta única: abre suave (160 ms) com o conteúdo da categoria aberta; fecha ao tocar de novo ou na partitura. */
+@Composable
+internal fun StudioDrawer(open: StudioCategory?, modifier: Modifier = Modifier, content: @Composable (StudioCategory) -> Unit) {
+    val scale = rememberAnimScale()
+    val ms = StageUi.motionMs(StageUi.ANIM_MS, scale)
+    val shown = remember { arrayOfNulls<StudioCategory>(1) }
+    if (open != null) shown[0] = open
+    AnimatedVisibility(
+        visible = open != null,
+        modifier = modifier,
+        enter = if (ms == 0) fadeIn(snap()) else expandVertically(tween(ms)) + fadeIn(tween(ms)),
+        exit = if (ms == 0) fadeOut(snap()) else shrinkVertically(tween(StageUi.motionMs(StageUi.ANIM_FAST_MS, scale))) +
+            fadeOut(tween(StageUi.motionMs(StageUi.ANIM_FAST_MS, scale)))
+    ) {
+        val c = shown[0] ?: return@AnimatedVisibility
+        Column(
+            Modifier.fillMaxWidth().clip(stageShape(12.dp)).border(1.dp, c.accent().copy(alpha = 0.6f), stageShape(12.dp))
+                .background(BgDark).padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(c.title, color = c.accent(), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            content(c)
+        }
+    }
+}
+
+/** Play/Pause ≥ 56 dp com trava contra toque duplo, vibração e escala ao tocar. */
+@Composable
+internal fun StudioPlayButton(isPlaying: Boolean, canPlay: Boolean, onPlayPause: () -> Unit) {
+    var lastTap by remember { mutableLongStateOf(0L) }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(StageUi.MAIN_ACTION_MIN_DP.dp)
+            .clip(stageShape(14.dp))
+            .background(if (canPlay) AccentCyan else AccentCyan.copy(alpha = 0.3f))
+            .border(if (isPlaying) 2.dp else 0.dp, if (isPlaying) Color.White else Color.Transparent, stageShape(14.dp))
+            .stagePress {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (StageUi.tapAllowed(lastTap, now, busy = false)) { lastTap = now; onPlayPause() }
+            }
+    ) {
+        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (isPlaying) "Pausar" else "Tocar", tint = Color.Black, modifier = Modifier.size(30.dp))
+    }
+}
+
+/** Relógio + compasso atual + velocidade (toque abre Tempo & Loop). */
+@Composable
+internal fun StudioClock(posSec: Float, durSec: Float, barLabel: String?, speedPct: Int, onSpeedTap: () -> Unit,
+                         modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text("${formatClock(posSec)} / ${formatClock(durSec)}", color = TextPrimary, fontSize = 13.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (barLabel != null) {
+                Text(barLabel, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                "$speedPct%", color = if (speedPct != 100) LedGreen else TextSecondary, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(stageShape(6.dp)).stagePress(onClick = onSpeedTap).padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+/** Chave única A/B: [A · Stem | B · Synth]; tocar o lado aceso desliga (sem botão órfão "A/B desl."). */
+@Composable
+internal fun StudioAbSwitch(side: StudyTools.AbSide, onSide: (StudyTools.AbSide) -> Unit, modifier: Modifier = Modifier,
+                            compact: Boolean = false) {
+    val sel = when (side) {
+        StudyTools.AbSide.STEM -> 0
+        StudyTools.AbSide.SYNTH -> 1
+        StudyTools.AbSide.OFF -> -1
+    }
+    StageSegmented(
+        options = if (compact) listOf("A", "B") else listOf("A · Stem", "B · Synth"), selected = sel, accent = LedAmber,
+        height = 40.dp, fontSize = if (compact) 13 else 11,
+        modifier = modifier,
+        onSelect = { i ->
+            val target = if (i == 0) StudyTools.AbSide.STEM else StudyTools.AbSide.SYNTH
+            onSide(if (target == side) StudyTools.AbSide.OFF else target)
+        }
+    )
+}
+
+/** Faixa exibida (abre a folha de faixas e mixer do synth). */
+@Composable
+internal fun StudioTrackChip(trackName: String, onOpenTracks: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.defaultMinSize(minHeight = StageUi.TOUCH_MIN_DP.dp).clip(stageShape(10.dp))
+            .background(AccentCyan.copy(alpha = 0.14f)).stagePress(onClick = onOpenTracks).padding(horizontal = 10.dp)
+    ) {
+        Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Column {
+            Text("Faixa exibida", color = TextSecondary, fontSize = 10.sp, maxLines = 1)
+            Text(trackName, color = AccentCyan, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Ponto de status da sincronia (verde = .beatmap ok; âmbar = sem VS/grade ou revisar). */
+@Composable
+internal fun StudioSyncStatus(text: String, ok: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (ok) AccentGreen else LedAmber))
+        Spacer(Modifier.width(6.dp))
+        Text(text, color = TextSecondary, fontSize = 11.sp, maxLines = 2)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StudioChipFlow(content: @Composable () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+}
+
+/**
+ * v7.3 — linha do topo do Estúdio: título, chave A/B (quando há stems), a Pílula de Faixa & Áudio (abre a Central de
+ * Faixas & Mixer, no lugar do lápis) e o menu ⋮ (onde ficou "Editar partitura"). Editando, um "Concluir" aparece.
+ */
+@Composable
+internal fun StudioTopRow(
+    songTitle: String,
+    subtitle: String,
+    showAb: Boolean,
+    ab: @Composable () -> Unit,
+    pill: (@Composable () -> Unit)?,
+    editing: Boolean,
+    onDoneEditing: () -> Unit,
+    onOpenMenu: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (editing) {
+            Text("✓ Concluir", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(stageShape(10.dp)).background(LedAmber).stagePress(onClick = onDoneEditing)
+                    .padding(horizontal = 12.dp, vertical = 10.dp))
+        } else {
+            if (showAb) ab()
+            pill?.invoke()
+        }
+        Icon(
+            Icons.Default.MoreVert, contentDescription = "Importar, buscar, transcrever, editar e exportar", tint = TextSecondary,
+            modifier = Modifier.size(44.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(11.dp)
+        )
+    }
+}

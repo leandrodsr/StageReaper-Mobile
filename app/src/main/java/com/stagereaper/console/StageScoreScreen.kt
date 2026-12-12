@@ -1,5 +1,14 @@
 package com.stagereaper.console
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import alphaTab.StaveProfile
 import alphaTab.AlphaTabView
 import alphaTab.LayoutMode
 import alphaTab.NotationElement
@@ -74,7 +83,7 @@ import alphaTab.model.Color as AtColor
 
 /** Janela após um toque na partitura em que um seek pedido pelo alphaTab é aceito (ms). */
 private const val TOUCH_SEEK_WINDOW_MS = 700L
-private const val UNDO_LIMIT = 40
+internal const val UNDO_LIMIT = 40
 
 /**
  * Container que carimba o instante do último toque e guarda a "foto" da partitura durante um redesenho.
@@ -121,7 +130,7 @@ private class TouchStampFrameLayout(context: Context) : FrameLayout(context) {
     }
 }
 
-private fun buildAlphaTabSettings(landscape: Boolean): Settings = Settings().apply {
+private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode, scale: Double): Settings = Settings().apply {
     StudioAlphaTabCompat.ensure()
     core.engine = "skia"
     // O título/artista já estão no cabeçalho do Estúdio: o cabeçalho interno do alphaTab só roubava área da TAB
@@ -131,7 +140,15 @@ private fun buildAlphaTabSettings(landscape: Boolean): Settings = Settings().app
         NotationElement.ScoreWordsAndMusic, NotationElement.ScoreCopyright
     )) notation.elements.set(element, false)
     display.layoutMode = if (landscape) LayoutMode.Horizontal else LayoutMode.Page
-    display.scale = if (landscape) 0.95 else 0.9
+    // v7.3: deitado, a escala sai da altura livre do visor para partitura E TAB caberem inteiras (antes 0,95 fixo
+    // cortava a TAB no rodapé do S25); em pé segue 0,9
+    display.scale = scale
+    // v7.3: Partitura + TAB (padrão), só partitura ou só TAB
+    display.staveProfile = when (staveMode) {
+        StudioViewMode.SCORE -> StaveProfile.Score
+        StudioViewMode.TAB -> StaveProfile.Tab
+        else -> StaveProfile.Default
+    }
     // Folga no fim: o painel de transporte/sincronia nunca cobre a última linha da TAB
     display.lastSystemPaddingBottom = 180.0
     display.resources.mainGlyphColor = AtColor(236.0, 238.0, 242.0, 255.0)
@@ -153,7 +170,7 @@ internal fun formatClock(sec: Float): String {
     return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
 }
 
-private fun trackOf(score: Score?, index: Int): Track? {
+internal fun trackOf(score: Score?, index: Int): Track? {
     val s = score ?: return null
     val count = s.tracks.length.toInt()
     if (count <= 0) return null
@@ -161,7 +178,7 @@ private fun trackOf(score: Score?, index: Int): Track? {
 }
 
 /** Lê o estado da batida selecionada para o painel de edição. */
-private fun beatInfoOf(score: Score, ref: StudioEditor.BeatRef): StudioBeatInfo? {
+internal fun beatInfoOf(score: Score, ref: StudioEditor.BeatRef): StudioBeatInfo? {
     val beat = StudioEditor.beatAt(score, ref) ?: return null
     val strings = StudioEditor.stringCount(score, ref.track)
     val frets = IntArray(maxOf(strings, 0)) { -1 }
@@ -223,11 +240,12 @@ fun StudioTab(
     DisposableEffect(Unit) {
         onDispose { leaveStudio() }
     }
-    var synthReady by remember { mutableStateOf(false) }
-    var soundFontName by remember { mutableStateOf("") }
+    // v7.3: estado da sessão (sobrevive à troca de música) e da música em classes próprias — o corpo deste método
+    // passou de 272 registradores (VerifyError no S25) para um despachante curto; o CI mede com o dexdump.
+    val session = remember { StudioSession(context) }
     LaunchedEffect(Unit) {
-        synthReady = withContext(Dispatchers.IO) { StudioNativeBridge.ensureReady(context) }
-        soundFontName = StudioNativeBridge.soundFontName
+        session.synthReady = withContext(Dispatchers.IO) { StudioNativeBridge.ensureReady(context) }
+        session.soundFontName = StudioNativeBridge.soundFontName
     }
 
     if (activeSong == null || songId == null) {
@@ -239,1044 +257,19 @@ fun StudioTab(
         )
         return
     }
-
-    var meta by remember(songId) { mutableStateOf<StudioScoreMeta?>(null) }
-    var score by remember(songId) { mutableStateOf<Score?>(null) }
-    var scoreBytes by remember(songId) { mutableStateOf<ByteArray?>(null) }
-    var cifra by remember(songId) { mutableStateOf<List<String>?>(null) }
-    // v6.4: linha do tempo da cifra transcrita (modo Cifra Club: acorde atual + rolagem pelo playhead)
-    var cifraSync by remember(songId) { mutableStateOf<CifraSync?>(null) }
-    var showCifra by remember(songId) { mutableStateOf(false) }
-    var loading by remember(songId) { mutableStateOf(true) }
-    var loadError by remember(songId) { mutableStateOf<String?>(null) }
-    var showTrackSheet by remember { mutableStateOf(false) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
-    var showStems by remember { mutableStateOf(false) }
-    var stemsJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }   // v7.2.1: geração dos stems
-    var showBrowser by remember { mutableStateOf(false) }
-    var showTranscribe by remember { mutableStateOf(false) }
-    val txState = remember(songId) { StudioTranscribeState() }
-    var syncPointCount by remember(songId) { mutableIntStateOf(0) }
-    var syncRevision by remember(songId) { mutableIntStateOf(0) }
-    var built by remember(songId) { mutableStateOf<StudioMidi.Built?>(null) }
-    var speed by remember { mutableStateOf(StudioSpeed.S100) }
-    // v7.2.2: ferramentas de estudo (só no Estúdio)
-    var countInOn by remember { mutableStateOf(false) }
-    var countInLeft by remember { mutableIntStateOf(0) }
-    var pitchSemis by remember(songId) { mutableIntStateOf(0) }
-    var trainerOn by remember(songId) { mutableStateOf(false) }
-    var trainerStart by remember { mutableIntStateOf(70) }
-    var trainerCeil by remember { mutableIntStateOf(100) }
-    var trainer by remember(songId) { mutableStateOf(StudyTools.SpeedTrainer(70, 100)) }
-    var trainerPct by remember(songId) { mutableIntStateOf(70) }
-    var quickTabOn by remember { mutableStateOf(false) }
-    var quickTabRef by remember(songId) { mutableStateOf<StudioEditor.BeatRef?>(null) }
-    var loopState by remember(songId) { mutableStateOf(StudioLoopState.OFF) }
-    var loopA by remember(songId) { mutableIntStateOf(0) }
-    var loopB by remember(songId) { mutableIntStateOf(3) }
-    var silentActive by remember(songId) { mutableStateOf(false) }
-    var visualOffsetMs by remember { mutableIntStateOf(StudioPrefs.visualOffsetMs(context)) }
-    var synthVolume by remember { mutableFloatStateOf(StudioPrefs.synthVolume(context)) }
-    var syncExpanded by remember { mutableStateOf(false) }
-    // Edição (7.3)
-    var editing by remember(songId) { mutableStateOf(false) }
-    var selection by remember(songId) { mutableStateOf<StudioEditor.BeatRef?>(null) }
-    var editBusy by remember(songId) { mutableStateOf(false) }
-    val undoStack = remember(songId) { mutableStateListOf<ByteArray>() }
-    val redoStack = remember(songId) { mutableStateListOf<ByteArray>() }
-
-    LaunchedEffect(songId) {
-        loading = true
-        loadError = null
-        val loadedMeta = withContext(Dispatchers.IO) { ScoreStorage.loadMeta(context, songId) }
-        cifra = withContext(Dispatchers.IO) { ScoreStorage.loadCifra(context, songId) }
-        cifraSync = withContext(Dispatchers.IO) { ScoreStorage.loadCifraSync(context, songId) }
-        meta = loadedMeta
-        if (loadedMeta != null) {
-            val bytes = withContext(Dispatchers.IO) { ScoreStorage.readSource(context, loadedMeta) }
-            scoreBytes = bytes
-            score = if (bytes != null) {
-                withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(bytes) } }
-                    .onFailure { loadError = "Não foi possível abrir a partitura salva: ${it.message ?: "erro"}" }
-                    .getOrNull()
-            } else null
-        } else {
-            score = null
-            scoreBytes = null
-        }
-        showCifra = score == null && cifra != null
-        loading = false
-    }
-
-    // v6.4: letra da música do Setlist para a cifra sincronizada (LRC com tempos; letra simples pelos blocos de voz)
-    val cifraLyrics = remember(activeSong.syncedLines, activeSong.lyricsAndChords, activeSong.lyricOffsetSec, cifraSync) {
-        val sync = cifraSync
-        when {
-            sync == null -> emptyList()
-            activeSong.syncedLines.isNotEmpty() -> {
-                val ls = activeSong.syncedLines.sortedBy { it.timeSec }.filter { it.text.isNotBlank() }
-                ls.mapIndexed { i, l ->
-                    val t = (l.timeSec + activeSong.lyricOffsetSec).toDouble()
-                    val next = ls.getOrNull(i + 1)?.let { (it.timeSec + activeSong.lyricOffsetSec).toDouble() } ?: (t + 6.0)
-                    Triple(t, next, l.text.trim())
-                }
-            }
-            else -> CifraLayout.timePlainLyrics(CifraLayout.plainLyrics(activeSong.lyricsAndChords), sync.vocalBlocks)
-        }
-    }
-
-    /** Resultado de qualquer importação (arquivo, download do navegador ou texto capturado). */
-    fun handleImport(result: Result<ScoreStorage.ImportKind>) {
-        result.onSuccess { kind ->
-            when (kind) {
-                is ScoreStorage.ImportKind.ScoreImported -> {
-                    meta = kind.meta
-                    score = kind.score
-                    scoreBytes = ScoreStorage.readSource(context, kind.meta)
-                    undoStack.clear(); redoStack.clear()
-                    selection = null
-                    editing = false
-                    showCifra = false
-                    loadError = null
-                    onStatusMessage(
-                        when (kind.meta.format) {
-                            StudioScoreFormat.MIDI -> "MIDI convertido em partitura: ${kind.meta.originalFileName}"
-                            StudioScoreFormat.TRANSCRIPTION -> "Transcrição pronta: confira no modo MISTO (synth + VS)."
-                            else -> "Partitura importada: ${kind.meta.originalFileName}"
-                        }
-                    )
-                }
-                is ScoreStorage.ImportKind.CifraImported -> {
-                    cifra = kind.lines
-                    cifraSync = null
-                    showCifra = true
-                    onStatusMessage("Cifra salva no Estúdio (${kind.lines.size} linhas).")
-                }
-            }
-        }.onFailure { onStatusMessage(it.message ?: "Falha na importação") }
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        loading = true
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { ScoreStorage.importFromUri(context, songId, uri) }
-            handleImport(result)
-            loading = false
-        }
-    }
-    val launchImport = { importLauncher.launch(arrayOf("*/*")) }
-
-    // Exportação (.gp canônico / .mid no andamento do arquivo)
-    var pendingExport by remember { mutableStateOf<ByteArray?>(null) }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val data = pendingExport
-        pendingExport = null
-        if (uri == null || data == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(data) } != null }.getOrDefault(false)
-            }
-            onStatusMessage(if (ok) "Arquivo exportado." else "Falha ao exportar.")
-        }
-    }
-    fun export(kind: String) {
-        val s = score ?: return
-        val baseName = activeSong.title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().ifBlank { "partitura" }
-        scope.launch {
-            val data = withContext(Dispatchers.Default) {
-                runCatching { if (kind == "mid") StudioEditor.exportMidi(s) else StudioEditor.exportGp(s) }.getOrNull()
-            }
-            if (data == null) {
-                onStatusMessage("Falha ao gerar o arquivo.")
-                return@launch
-            }
-            pendingExport = data
-            exportLauncher.launch("$baseName.$kind")
-        }
-    }
-
-    fun updateMeta(transform: (StudioScoreMeta) -> StudioScoreMeta) {
-        val current = meta ?: return
-        val next = transform(current)
-        if (next == current) return
-        meta = next
-        scope.launch(Dispatchers.IO) { ScoreStorage.saveMeta(context, next) }
-    }
-
-    // Grade do VS (somente leitura): o .beatmap efetivo da faixa que está carregada no motor
-    val beatPayload = remember(activeVsTrack?.beatMapPayload) { BeatMapPayload.parse(activeVsTrack?.beatMapPayload) }
-    // v7.4/v6.6: toda transcrição guarda a grade em que as notas foram quantizadas (.beatmap, neural ou fixa) —
-    // o cursor, os sync points e o synth seguem essa grade mesmo com o .beatmap do VS não confiável ou ausente
-    val gridOverride = remember(songId, meta?.sourceFileName, meta?.importedAtMs) {
-        if (meta != null) ScoreStorage.loadGridOverride(context, songId) else null
-    }
-    val beatGrid = remember(activeVsTrack?.beatMapPayload, gridOverride) {
-        gridOverride?.let { ScoreSync.BeatGrid.fromBeatMapJson(it) }
-            ?: if (beatPayload?.isTrusted == true) ScoreSync.BeatGrid.fromBeatMapJson(activeVsTrack?.beatMapPayload) else null
-    }
-
-    val browserDialog: @Composable () -> Unit = {
-        if (showBrowser) {
-            StudioBrowserDialog(
-                songTitle = activeSong.title,
-                songArtist = activeSong.artist,
-                onDownloaded = { bytes, name ->
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { ScoreStorage.importBytes(context, songId, bytes, name) }
-                        }
-                        if (result.isSuccess) showBrowser = false
-                        handleImport(result)
-                    }
-                },
-                onCapturedText = { text ->
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { ScoreStorage.importBytes(context, songId, text.toByteArray(Charsets.UTF_8), "cifra.txt") }
-                        }
-                        if (result.isSuccess) showBrowser = false
-                        handleImport(result)
-                    }
-                },
-                onMessage = onStatusMessage,
-                onDismiss = { showBrowser = false }
-            )
-        }
-    }
-    val vsPcmPathForStems = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
-    val menuDialog: @Composable () -> Unit = {
-        if (showMenu) {
-            StudioActionsMenu(
-                hasScore = score != null,
-                hasCifra = cifra != null,
-                onImport = launchImport,
-                onWebSearch = { showBrowser = true },
-                onTranscribe = { showTranscribe = true },
-                onExportGp = { export("gp") },
-                onExportMidi = { export("mid") },
-                onDeleteScore = { showDeleteConfirm = true },
-                onDismiss = { showMenu = false },
-                onStems = if (hasStageAudio && vsPcmPathForStems != null) ({ showStems = true }) else null
-            )
-        }
-    }
-
-    // ---------------- Transcrição offline (7.4) ----------------
-    val vsPcmPath = activeVsTrack?.filePath?.takeIf { java.io.File(it).isFile }
-    fun keepScreenOn(on: Boolean) {
-        val window = (context as? android.app.Activity)?.window ?: return
-        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
-    // v6.5: a transcrição roda em segundo plano (TranscriptionJobs + ForegroundService dataSync). Sair da tela não
-    // cancela mais; esta tela só espelha o estado e recebe o resultado (já salvo) quando ele chega.
-    DisposableEffect(txState) {
-        onDispose { keepScreenOn(false) }
-    }
-    val bgJob by TranscriptionJobs.state.collectAsState()
-    var consumedResult by remember(songId) { mutableStateOf(0L) }
-    LaunchedEffect(bgJob, songId) {
-        val j = bgJob ?: return@LaunchedEffect
-        if (j.songId != songId) return@LaunchedEffect
-        txState.running = j.running
-        txState.progress = j.progress
-        txState.phase = j.phase
-        txState.error = j.error
-        txState.report = j.report
-        txState.finished = j.finished
-        keepScreenOn(j.running)
-        val saved = j.saved
-        if (j.finished && saved != null && j.resultId != consumedResult) {
-            consumedResult = j.resultId
-            handleImport(Result.success(saved))
-            if (j.cifra != null) { cifra = j.cifra; cifraSync = j.cifraSync }
-        }
-    }
-    fun startTranscription(choice: StudioTranscribeChoice) {
-        if (txState.running || TranscriptionJobs.isRunning) {
-            if (TranscriptionJobs.isRunning && TranscriptionJobs.state.value?.songId != songId)
-                onStatusMessage("Já existe uma transcrição em andamento em outra música.")
-            return
-        }
-        val request = StudioTranscriber.Request(
-            songId = songId,
-            title = activeSong.title,
-            artist = activeSong.artist,
-            vsPcmPath = vsPcmPath,
-            beatMapJson = activeVsTrack?.beatMapPayload,
-            source = choice.source,
-            parts = choice.parts,
-            stems = choice.stems,
-            accel = choice.accel,
-            reuseSeparatedStems = choice.reuseStems,
-            neuralGrid = choice.neuralGrid,
-            engines = choice.engines,
-            muVariant = choice.muVariant,
-            soloBars = choice.soloBars
-        )
-        txState.reset()
-        txState.running = true
-        txState.phase = "Preparando…"
-        keepScreenOn(true)
-        if (!TranscriptionJobs.start(context, request, "Transcrição · ${choice.source.label}")) txState.reset()
-    }
-    val transcribeDialog: @Composable () -> Unit = {
-        if (showTranscribe) {
-            StudioTranscribeDialog(
-                songId = songId,
-                hasVs = vsPcmPath != null,
-                vsPcmPath = vsPcmPath,
-                gridTrusted = beatGrid != null,
-                hasScore = score != null,
-                state = txState,
-                onStart = {
-                    // v7.2.1: separador ocupado gerando stems — uma separação por vez (memória)
-                    if (stemsJob?.isActive == true) onStatusMessage("Aguarde a geração dos stems terminar.")
-                    else startTranscription(it)
-                },
-                onCancelJob = { TranscriptionJobs.cancel() },
-                onOpenResult = {
-                    showTranscribe = false
-                    txState.reset()
-                    TranscriptionJobs.clear()
-                },
-                onDismiss = {
-                    showTranscribe = false
-                    if (!txState.running) { txState.reset(); TranscriptionJobs.clear() }
-                },
-                currentBeatMapJson = activeVsTrack?.beatMapPayload,
-                onApplyStemBeatMap = onApplyStemBeatMap
-            )
-        }
-    }
-
-    // ---------------- v7.2.1: Mixer de stems ----------------
-    var stemsReady by remember(songId, vsPcmPath) { mutableStateOf<StudioStems.Ready?>(null) }
-    var stemsOn by remember(songId) { mutableStateOf(false) }
-    var stemsMix by remember(songId) { mutableStateOf(StudioStems.Mix.unity(0)) }
-    var stemsProgress by remember { mutableStateOf(0f) }
-    var stemsPhase by remember { mutableStateOf("") }
-    var stemsError by remember(songId) { mutableStateOf<String?>(null) }
-    // v7.2.2: chave A/B (stem da pista × synth da TAB) — o stem certo vem da pista exibida
-    var abSide by remember(songId) { mutableStateOf(StudyTools.AbSide.OFF) }
-    var abStemIdx by remember(songId) { mutableIntStateOf(-1) }
-    LaunchedEffect(songId, vsPcmPath) {
-        val r = withContext(Dispatchers.IO) { StudioStems.ready(context, songId, vsPcmPath) }
-        stemsReady = r
-        if (r != null) stemsMix = StudioStems.loadMix(context, songId, r.names.size)
-    }
-    // Arquivos mapeados no motor só enquanto há stems prontos (o Palco limpa tudo ao sair do Estúdio)
-    LaunchedEffect(stemsReady, synthReady) {
-        if (!synthReady) return@LaunchedEffect
-        val r = stemsReady
-        val ok = r != null && withContext(Dispatchers.IO) { StudioNativeBridge.stemsLoad(r.files, r.frames) }
-        if (!ok) StudioNativeBridge.stemsClear()
-        if (r != null && !ok) { stemsOn = false; onStatusMessage("Não foi possível abrir os stems desta música.") }
-    }
-    LaunchedEffect(stemsReady) { if (stemsReady == null) abSide = StudyTools.AbSide.OFF }
-    val abStemActive = abSide == StudyTools.AbSide.STEM && stemsReady != null && abStemIdx >= 0
-    LaunchedEffect(stemsOn, stemsReady, synthReady, abStemActive) {
-        if (synthReady) StudioNativeBridge.stemsSetEnabled((stemsOn || abStemActive) && stemsReady != null)
-    }
-    LaunchedEffect(stemsMix, synthReady, abStemActive, abStemIdx) {
-        // Lado A do A/B: só o stem da pista (Solo temporário; a mistura salva do músico não muda)
-        val m = if (abStemActive) StudyTools.abStemMix(stemsReady?.names?.size ?: 0, abStemIdx) else stemsMix
-        if (synthReady && m.gains.isNotEmpty()) StudioNativeBridge.stemsSetMix(m.gains, m.mute, m.solo)
-    }
-    fun generateStems(pack: StudioModelStore.Pack) {
-        val pcm = vsPcmPath ?: return
-        if (stemsJob?.isActive == true) return
-        if (TranscriptionJobs.isRunning || txState.running) {
-            onStatusMessage("Aguarde a transcrição terminar para gerar os stems.")
-            return
-        }
-        stemsError = null
-        stemsProgress = 0f
-        stemsPhase = "Preparando…"
-        keepScreenOn(true)
-        stemsJob = scope.launch {
-            try {
-                val r = withContext(Dispatchers.Default) {
-                    StudioStems.generate(context, songId, pcm, pack, StudioAccel.AUTO) { p, phase ->
-                        scope.launch { stemsProgress = p; stemsPhase = phase }
-                    }
-                }
-                stemsMix = StudioStems.Mix.unity(r.names.size)
-                StudioStems.saveMix(context, songId, stemsMix)
-                stemsReady = r
-                stemsOn = true
-                onStatusMessage("Stems prontos: ${r.names.joinToString { StudioStems.label(it) }}.")
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                stemsError = "Geração cancelada."
-                throw e
-            } catch (e: Throwable) {
-                stemsError = e.message ?: e.javaClass.simpleName
-            } finally {
-                keepScreenOn(false)
-                stemsJob = null
-            }
-        }
-    }
-    val stemsDialog: @Composable () -> Unit = {
-        if (showStems) {
-            val installed = remember(showStems) {
-                listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).filter { StudioModelStore.isInstalled(context, it) }
-            }
-            val ready = stemsReady
-            StudioStemsDialog(
-                ui = StudioStemsUi(
-                    names = ready?.names,
-                    generating = stemsJob?.isActive == true,
-                    progress = stemsProgress,
-                    phase = stemsPhase,
-                    error = stemsError,
-                    packs = installed,
-                    estimateMb = { p -> vsPcmPath?.let { StudioStems.estimateBytes(it, p.sources.size) / 1_048_576 } ?: 0L },
-                    clipped = ready?.clipped ?: 0L
-                ),
-                enabled = stemsOn,
-                onEnabled = { stemsOn = it },
-                mix = stemsMix,
-                onMix = { m ->
-                    stemsMix = m
-                    StudioStems.saveMix(context, songId, m)
-                },
-                onGenerate = { generateStems(it) },
-                onCancelGenerate = { stemsJob?.cancel() },
-                abSide = abSide,
-                abStemLabel = stemsReady?.names?.getOrNull(abStemIdx)?.let { StudioStems.label(it) },
-                abAvailable = score != null && abStemIdx >= 0,
-                onAbSide = { abSide = it },
-                onDeleteSongStems = {
-                    abSide = StudyTools.AbSide.OFF
-                    stemsOn = false
-                    stemsReady = null
-                    StudioNativeBridge.stemsClear()
-                    scope.launch { withContext(Dispatchers.IO) { StudioStems.dir(context, songId).deleteRecursively() } }
-                },
-                onDismiss = { showStems = false }
-            )
-        }
-    }
-
-    if (loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = AccentCyan)
-        }
-        return
-    }
-    val readyMeta = meta
-    val readyScore = score
-    if (readyMeta == null || readyScore == null) {
-        val cifraLines = cifra
-        if (cifraLines != null) {
-            // Só cifra: cabeçalho + cifra + transporte simples do VS
-            Column(Modifier.fillMaxSize()) {
-                StudioHeader(
-                    songTitle = activeSong.title, scoreTitle = "Cifra", trackName = null, onOpenTracks = {},
-                    viewToggleLabel = null, onToggleView = {}, editing = false, canEdit = false, onToggleEdit = {},
-                    onOpenMenu = { showMenu = true }
-                )
-                StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
-                        cifra = null
-                        cifraSync = null
-                    }
-                }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
-                Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                        StudioTransport(
-                            vertical = false, audioMode = StudioAudioMode.VS, onAudioMode = {},
-                            isPlaying = isVsPlaying, canPlay = hasStageAudio, posSec = vsPosSec, durSec = vsDurSec,
-                            onPlayPause = {
-                                if (hasStageAudio) onToggleVsPlay() else onStatusMessage("Vincule um VS a esta música no Setlist.")
-                            }
-                        )
-                    }
-                }
-            }
-        } else {
-            StudioEmptyState(
-                title = activeSong.title,
-                message = loadError ?: ("Importe a partitura/tablatura (Guitar Pro .gp3 a .gp, MusicXML ou MIDI) ou a cifra " +
-                    "(ChordPro/TXT) desta música, busque na web com o nome e a banda já preenchidos — ou transcreva " +
-                    "do próprio VS, de stems ou com o separador neural, tudo offline."),
-                actionLabel = "Importar arquivo",
-                onAction = launchImport,
-                secondaryLabel = "Buscar na web",
-                onSecondary = { showBrowser = true },
-                tertiaryLabel = "Transcrever do áudio",
-                onTertiary = { showTranscribe = true }
-            )
-        }
-        menuDialog()
-        browserDialog()
-        transcribeDialog()
-        stemsDialog()
-        return
-    }
-
-    // ------------------------------------------------------------------
-    // Partitura carregada
-    // ------------------------------------------------------------------
-
-    // Sync points gerados do .beatmap — refeitos quando a grade, o deslocamento ou a partitura (edição) mudam.
-    // Em seguida o MIDI da partitura é regenerado no tempo do VS (mesmos sync points do cursor) e vai para o synth.
-    LaunchedEffect(readyScore, beatGrid, readyMeta.barOffset, readyMeta.fineOffsetMs, synthReady) {
-        val fallbackMs = (beatPayload?.downbeatSec ?: 0f) * 1000.0
-        syncPointCount = ScoreSync.applySyncPoints(
-            readyScore, beatGrid, readyMeta.barOffset, readyMeta.fineOffsetMs, fallbackMs
-        )
-        syncRevision++
-        val result = withContext(Dispatchers.Default) { runCatching { StudioMidi.build(readyScore) } }
-        result.onSuccess { b ->
-            built = b
-            if (synthReady) StudioNativeBridge.setEvents(b.events)
-        }.onFailure {
-            built = null
-            onStatusMessage("Não foi possível gerar o MIDI desta partitura: ${it.message ?: "erro"}")
-        }
-    }
-
-    // Chave SYNTH|VS|MISTO + mixer (Solo/Mute por canal) + "VS silencioso" quando a música não tem VS
-    val audioMode = readyMeta.audioMode
-    // v7.2.2: stem que corresponde à pista exibida (para a chave A/B)
-    val abTrack = readyMeta.displayedTrackIndex.coerceIn(0, maxOf(0, readyScore.tracks.length.toInt() - 1))
-    LaunchedEffect(stemsReady, abTrack, readyScore) {
-        val names = stemsReady?.names
-        abStemIdx = if (names == null) -1 else runCatching {
-            val t = readyScore.tracks[abTrack]
-            StudyTools.stemForTrack(t.name, t.playbackInfo.program.toInt(), StudioEditor.isPercussion(readyScore, abTrack), names)
-        }.getOrDefault(-1)
-    }
-    LaunchedEffect(audioMode, synthReady, hasStageAudio, built, readyMeta.mutedTracks, readyMeta.soloTracks, synthVolume, abSide,
-        abTrack) {
-        if (!synthReady) return@LaunchedEffect
-        // A/B: A = só o stem da pista (VS pelos stems, synth mudo); B = só a pista da TAB no synth (VS mudo)
-        val ab = if (stemsReady != null) abSide else StudyTools.AbSide.OFF
-        val gainsMeta = if (ab == StudyTools.AbSide.SYNTH) readyMeta.copy(soloTracks = setOf(abTrack), mutedTracks = emptySet()) else readyMeta
-        StudioNativeBridge.setChannelGains(studioChannelGains(readyScore, gainsMeta))
-        StudioNativeBridge.setSynthVolume(synthVolume)
-        StudioNativeBridge.setSynthEnabled(when (ab) {
-            StudyTools.AbSide.STEM -> false
-            StudyTools.AbSide.SYNTH -> true
-            StudyTools.AbSide.OFF -> audioMode.usesSynth
-        })
-        StudioNativeBridge.setVsGain(when (ab) {
-            StudyTools.AbSide.STEM -> 1f
-            StudyTools.AbSide.SYNTH -> 0f
-            StudyTools.AbSide.OFF -> if (audioMode.usesVs) 1f else 0f
-        })
-        val endSec = ((built?.endMs ?: 0.0) / 1000.0 + 2.0).toFloat()
-        silentActive = if (!hasStageAudio && audioMode.usesSynth && built != null) {
-            StudioNativeBridge.setSilentTransport(endSec)
-        } else {
-            if (!hasStageAudio) StudioNativeBridge.setSilentTransport(0f)
-            false
-        }
-    }
-
-    // Velocidade de estudo sem alterar o tom (Signalsmith Stretch; bypass em 100%). v7.2.2: o Speed Trainer manda na
-    // velocidade enquanto o loop A–B estiver ativo
-    val trainerRunning = trainerOn && loopState == StudioLoopState.ACTIVE
-    val effectiveRate = if (trainerRunning) trainerPct / 100f else speed.rate
-    LaunchedEffect(effectiveRate, synthReady) {
-        StudioNativeBridge.setPreservePitch(true)
-        if (NativeAudioBridge.isLoaded) NativeAudioBridge.setVsPlaybackRate(effectiveRate)
-    }
-    // v7.2.2: transposição −6…+6 (VS pelo Signalsmith + synth); o Palco volta a 0 ao sair
-    LaunchedEffect(pitchSemis, synthReady) {
-        if (synthReady) StudioNativeBridge.setPitchSemitones(pitchSemis)
-    }
-
-    // Loop A–B por compassos (índices na ordem tocada, com repetições) convertido em segundos do VS
-    val bars = built?.bars.orEmpty()
-    val currentBarIdx = remember(bars, vsPosSec) {
-        val posMs = vsPosSec * 1000.0
-        var idx = 0
-        for (i in bars.indices) if (bars[i].startMs <= posMs + 1.0) idx = i
-        idx
-    }
-    LaunchedEffect(loopState, loopA, loopB, bars) {
-        if (!NativeAudioBridge.isLoaded) return@LaunchedEffect
-        if (loopState == StudioLoopState.ACTIVE && bars.isNotEmpty()) {
-            val a = loopA.coerceIn(0, bars.lastIndex)
-            val b = loopB.coerceIn(a, bars.lastIndex)
-            NativeAudioBridge.setVsLoop(true, (bars[a].startMs / 1000.0).toFloat(), (bars[b].endMs / 1000.0).toFloat())
-        } else {
-            NativeAudioBridge.setVsLoop(false, 0f, 0f)
-        }
-    }
-    // v7.2.2: Speed Trainer — cada volta B → A sobe +5% até o teto
-    val loopSecA = bars.getOrNull(loopA.coerceIn(0, maxOf(0, bars.lastIndex)))?.let { (it.startMs / 1000.0).toFloat() } ?: 0f
-    val loopSecB = bars.getOrNull(loopB.coerceIn(0, maxOf(0, bars.lastIndex)))?.let { (it.endMs / 1000.0).toFloat() } ?: 0f
-    var lastPos by remember { mutableFloatStateOf(vsPosSec) }
-    LaunchedEffect(vsPosSec) {
-        val prev = lastPos
-        lastPos = vsPosSec
-        if (trainerRunning && isVsPlaying && StudyTools.loopWrapped(prev, vsPosSec, loopSecA, loopSecB)) {
-            val t = trainer
-            if (!t.atCeiling) {
-                trainerPct = t.onLap()
-                if (t.atCeiling) onStatusMessage("Speed Trainer: teto de ${t.ceilPct}% alcançado.")
-            }
-        }
-    }
-
-    // ---------------- Edição ----------------
-    fun applyEdit(op: (Score) -> StudioEditor.BeatRef?) {
-        val bytes = scoreBytes ?: return
-        val m = meta ?: return
-        if (editBusy) return
-        editBusy = true
-        scope.launch {
-            val result = withContext(Dispatchers.Default) {
-                runCatching {
-                    var newRef: StudioEditor.BeatRef? = null
-                    val (gp, newScore) = StudioEditor.edit(bytes) { copy -> newRef = op(copy) }
-                    Triple(gp, newScore, newRef)
-                }
-            }
-            result.onSuccess { (gp, newScore, newRef) ->
-                undoStack.add(bytes)
-                while (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
-                redoStack.clear()
-                scoreBytes = gp
-                score = newScore
-                if (newRef != null) selection = newRef
-                withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, gp) }?.let { meta = it }
-            }.onFailure { onStatusMessage("Edição não aplicada: ${it.message ?: "erro"}") }
-            editBusy = false
-        }
-    }
-    fun restore(from: MutableList<ByteArray>, to: MutableList<ByteArray>) {
-        val target = from.removeLastOrNull() ?: return
-        val current = scoreBytes ?: return
-        val m = meta ?: return
-        editBusy = true
-        scope.launch {
-            val parsed = withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(target) } }
-            parsed.onSuccess {
-                to.add(current)
-                scoreBytes = target
-                score = it
-                withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, target) }?.let { saved -> meta = saved }
-            }.onFailure { from.add(target) }
-            editBusy = false
-        }
-    }
-    val displayedTrack = readyMeta.displayedTrackIndex.coerceIn(0, maxOf(0, readyScore.tracks.length.toInt() - 1))
-    val sel = selection?.takeIf { it.track == displayedTrack }
-    val beatInfo = remember(readyScore, sel) { sel?.let { beatInfoOf(readyScore, it) } }
-    val editActions = StudioEditActions(
-        onPrev = { sel?.let { selection = StudioEditor.step(readyScore, it, -1) } },
-        onNext = { sel?.let { selection = StudioEditor.step(readyScore, it, +1) } },
-        onUndo = { restore(undoStack, redoStack) },
-        onRedo = { restore(redoStack, undoStack) },
-        onDone = { editing = false },
-        onDuration = { v -> sel?.let { r -> applyEdit { s -> StudioEditor.setDuration(s, r, v); r } } },
-        onDot = { sel?.let { r -> applyEdit { s -> StudioEditor.toggleDot(s, r); r } } },
-        onTriplet = { sel?.let { r -> applyEdit { s -> StudioEditor.toggleTriplet(s, r); r } } },
-        onRest = { sel?.let { r -> applyEdit { s -> StudioEditor.makeRest(s, r); r } } },
-        onInsert = { sel?.let { r -> applyEdit { s -> StudioEditor.insertAfter(s, r) } } },
-        onDelete = { sel?.let { r -> applyEdit { s -> StudioEditor.deleteBeat(s, r) } } },
-        onFret = { string, fret -> sel?.let { r -> applyEdit { s -> StudioEditor.toggleFret(s, r, string, fret); r } } },
-        onDrum = { gm -> sel?.let { r -> applyEdit { s -> StudioEditor.toggleDrum(s, r, gm); r } } },
-        onChord = { name -> sel?.let { r -> applyEdit { s -> StudioEditor.setChord(s, r, name); r } } },
-        onLyric = { text ->
-            sel?.let { r ->
-                applyEdit { s ->
-                    StudioEditor.setLyric(s, r, text)
-                    // avança para a próxima batida com nota
-                    var next = StudioEditor.step(s, r, 1)
-                    var guard = 0
-                    while (guard++ < 64 && next != r && (StudioEditor.beatAt(s, next)?.notes?.length ?: 0.0) <= 0.0) {
-                        val n2 = StudioEditor.step(s, next, 1)
-                        if (n2 == next) break
-                        next = n2
-                    }
-                    next
-                }
-            }
-        },
-        onDistributeLyrics = { text -> sel?.let { r -> applyEdit { s -> StudioEditor.distributeLyrics(s, r, text) } } }
+    val model = remember(songId) { StudioSongModel(session, songId, context, scope) }
+    model.onStatusMessage = onStatusMessage
+    model.vsPosNow = vsPosSec
+    val vsFilePath = activeVsTrack?.filePath
+    val vsPcmPath = remember(vsFilePath) { vsFilePath?.takeIf { java.io.File(it).isFile } }
+    model.bindStemsSource(vsPcmPath)
+    StudioLaunchers(model)
+    val env = rememberStudioEnv(
+        model, activeSong, activeVsTrack, hasStageAudio, isVsPlaying, vsDurSec, onToggleVsPlay, onApplyStemBeatMap,
+        studioLayout, stageWindow, vsPcmPath
     )
-    val onBeatTapped: (Beat) -> Unit = { beat ->
-        val ref = StudioEditor.refOf(beat)
-        if (editing) {
-            if (ref.track == displayedTrack) selection = ref
-        } else if (quickTabOn && ref.track == displayedTrack && !StudioEditor.isPercussion(readyScore, displayedTrack) &&
-            StudioEditor.fingeringsAt(readyScore, ref).isNotEmpty()) {
-            // v7.2.2: editor rápido na TAB (corda/casa) sem entrar no modo edição
-            quickTabRef = ref
-        }
-    }
-
-    // v7.2.2: contagem na tela (o motor é lido só enquanto a contagem existe, a cada 60 ms)
-    LaunchedEffect(countInLeft > 0) {
-        while (countInLeft > 0) {
-            kotlinx.coroutines.delay(60)
-            countInLeft = StudioNativeBridge.countInRemaining()
-        }
-    }
-    quickTabRef?.let { ref ->
-        val fingerings = remember(readyScore, ref) { StudioEditor.fingeringsAt(readyScore, ref) }
-        val tuning = remember(readyScore, ref.track) { StudioEditor.tuningLowToHigh(readyScore, ref.track) }
-        if (fingerings.isEmpty() || tuning.isEmpty()) {
-            quickTabRef = null
-        } else {
-            StudioQuickTabDialog(
-                fingerings = fingerings,
-                tuningLowToHigh = tuning,
-                busy = editBusy,
-                onMove = { from, to -> applyEdit { sc -> StudioEditor.moveNote(sc, ref, from.string, to); ref } },
-                onDismiss = { quickTabRef = null }
-            )
-        }
-    }
-
-    val scoreView: @Composable (Modifier) -> Unit = { modifier ->
-        if (showCifra && cifra != null) {
-            StudioCifraView(cifra.orEmpty(), modifier, onDelete = {
-                scope.launch {
-                    withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
-                    cifra = null
-                    cifraSync = null
-                    showCifra = false
-                }
-            }, sync = cifraSync, lyrics = cifraLyrics, positionSec = vsPosSec, playing = isVsPlaying)
-        } else {
-            AlphaTabScoreView(
-                modifier = modifier,
-                score = readyScore,
-                trackIndex = displayedTrack,
-                landscape = studioLayout.sidePanel,
-                vsDurSec = vsDurSec,
-                isVsPlaying = isVsPlaying,
-                syncRevision = syncRevision,
-                playbackSpeed = effectiveRate.toDouble(),
-                visualOffsetMs = visualOffsetMs,
-                editing = editing,
-                onBeatTapped = onBeatTapped
-            )
-        }
-    }
-
-    val trackLabel = trackOf(readyScore, displayedTrack)?.name?.ifBlank { "Faixa ${displayedTrack + 1}" } ?: "-"
-    val viewToggleLabel = if (cifra != null) (if (showCifra) "Partitura" else "Cifra") else null
-    val toggleEdit = {
-        editing = !editing
-        if (editing) showCifra = false
-    }
-    val syncPanel: @Composable () -> Unit = {
-        StudioSyncPanel(
-            stacked = studioLayout.stackedPractice,
-            hasVs = hasStageAudio && activeVsTrack != null,
-            gridOk = beatGrid != null,
-            needsReview = beatPayload?.needsReview == true,
-            syncPoints = syncPointCount,
-            barOffset = readyMeta.barOffset,
-            fineOffsetMs = readyMeta.fineOffsetMs,
-            onBarOffset = { delta ->
-                updateMeta { m ->
-                    m.copy(barOffset = (m.barOffset + delta).coerceIn(
-                        -StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT
-                    ))
-                }
-            },
-            onFineOffset = { delta ->
-                updateMeta { m ->
-                    m.copy(fineOffsetMs = (m.fineOffsetMs + delta).coerceIn(
-                        -StudioScoreMeta.FINE_OFFSET_LIMIT_MS, StudioScoreMeta.FINE_OFFSET_LIMIT_MS
-                    ))
-                }
-            },
-            onResetOffsets = { updateMeta { it.copy(barOffset = 0, fineOffsetMs = 0) } },
-            visualOffsetMs = visualOffsetMs,
-            onVisualOffset = { delta ->
-                val next = (visualOffsetMs + delta).coerceIn(-StudioPrefs.VISUAL_OFFSET_LIMIT_MS, StudioPrefs.VISUAL_OFFSET_LIMIT_MS)
-                visualOffsetMs = next
-                StudioPrefs.setVisualOffsetMs(context, next)
-            },
-            expanded = syncExpanded || studioLayout.sidePanel,
-            onToggleExpanded = { syncExpanded = !syncExpanded }
-        )
-    }
-    val canPlay = hasStageAudio || silentActive
-    val practice: @Composable () -> Unit = {
-        StudioPracticeBar(
-            stacked = studioLayout.stackedPractice,
-            speed = speed,
-            onSpeed = { speed = it },
-            loopState = loopState,
-            hasBars = bars.isNotEmpty(),
-            loopStartNumber = bars.getOrNull(loopA.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
-            loopEndNumber = bars.getOrNull(loopB.coerceIn(0, maxOf(0, bars.lastIndex)))?.number ?: 1,
-            onToggleLoop = {
-                loopState = when (loopState) {
-                    StudioLoopState.OFF -> {
-                        loopA = currentBarIdx
-                        loopB = currentBarIdx
-                        StudioLoopState.A_SET
-                    }
-                    StudioLoopState.A_SET -> {
-                        if (currentBarIdx >= loopA) loopB = currentBarIdx
-                        else { loopB = loopA; loopA = currentBarIdx }
-                        StudioLoopState.ACTIVE
-                    }
-                    StudioLoopState.ACTIVE -> StudioLoopState.OFF
-                }
-            },
-            onLoopStart = { delta -> loopA = (loopA + delta).coerceIn(0, loopB) },
-            onLoopEnd = { delta -> loopB = (loopB + delta).coerceIn(loopA, maxOf(loopA, bars.lastIndex)) }
-        )
-        StudioStudyBar(
-            countInOn = countInOn,
-            countInLeft = countInLeft,
-            onCountIn = { countInOn = !countInOn },
-            trainerOn = trainerOn,
-            trainerRunning = trainerRunning,
-            trainerStart = trainerStart,
-            trainerCeil = trainerCeil,
-            trainerPct = trainerPct,
-            onTrainerOn = {
-                trainerOn = !trainerOn
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-                if (trainerOn && loopState != StudioLoopState.ACTIVE) onStatusMessage("Speed Trainer: marque o loop A–B para começar.")
-            },
-            onTrainerStart = { d ->
-                trainerStart = (trainerStart + d).coerceIn(StudyTools.SpeedTrainer.MIN_PCT, trainerCeil)
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-            },
-            onTrainerCeil = { d ->
-                trainerCeil = (trainerCeil + d).coerceIn(trainerStart, StudyTools.SpeedTrainer.MAX_PCT)
-                trainer = StudyTools.SpeedTrainer(trainerStart, trainerCeil)
-                trainerPct = trainer.pct
-            },
-            pitchSemis = pitchSemis,
-            onPitch = { d -> pitchSemis = StudyTools.clampSemis(pitchSemis + d) },
-            quickTabOn = quickTabOn,
-            onQuickTab = { quickTabOn = !quickTabOn },
-            abSide = abSide,
-            abAvailable = stemsReady != null && abStemIdx >= 0,
-            onAb = {
-                abSide = when (abSide) {
-                    StudyTools.AbSide.OFF, StudyTools.AbSide.SYNTH -> StudyTools.AbSide.STEM
-                    StudyTools.AbSide.STEM -> StudyTools.AbSide.SYNTH
-                }
-            },
-            onAbOff = { abSide = StudyTools.AbSide.OFF },
-            onOpenStems = { showStems = true }
-        )
-    }
-    val transport: @Composable () -> Unit = {
-        StudioTransport(
-            vertical = studioLayout.sidePanel,
-            audioMode = audioMode,
-            onAudioMode = { mode ->
-                when {
-                    mode.usesSynth && !synthReady -> onStatusMessage("Sintetizador indisponível neste aparelho.")
-                    !mode.usesSynth && !hasStageAudio ->
-                        onStatusMessage("Esta música não tem VS vinculado: use SYNTH ou vincule um VS no Setlist.")
-                    else -> updateMeta { it.copy(audioMode = mode) }
-                }
-            },
-            isPlaying = isVsPlaying,
-            canPlay = canPlay,
-            posSec = vsPosSec,
-            durSec = vsDurSec,
-            onPlayPause = {
-                val canStart = hasStageAudio || silentActive
-                when {
-                    // v7.2.2: count-in de 1 compasso — o VS fica parado no ponto de Play enquanto o clique conta
-                    !isVsPlaying && countInOn && canStart -> {
-                        val q = StudyTools.quarterSecAt(beatGrid?.frames, beatGrid?.quarterPos, vsPosSec.toDouble(),
-                            (beatPayload?.bpm ?: 120f).toDouble())
-                        val plan = StudyTools.countInPlan(q, beatPayload?.timeSigNumerator ?: 4, beatPayload?.timeSigDenominator ?: 4,
-                            effectiveRate)
-                        StudioNativeBridge.armCountIn(plan.beats, plan.beatSec)
-                        countInLeft = plan.beats
-                        NativeAudioBridge.setVsPlaying(true)
-                    }
-                    isVsPlaying && countInLeft > 0 -> {
-                        StudioNativeBridge.armCountIn(0, 0.5)
-                        countInLeft = 0
-                        NativeAudioBridge.setVsPlaying(false)
-                    }
-                    hasStageAudio -> onToggleVsPlay()
-                    silentActive -> NativeAudioBridge.setVsPlaying(!isVsPlaying)
-                    else -> onStatusMessage("Sem VS vinculado: escolha SYNTH para tocar só a partitura.")
-                }
-            }
-        )
-    }
-    val editPanel: @Composable (Modifier) -> Unit = { modifier ->
-        StudioEditPanel(
-            info = beatInfo,
-            percussion = StudioEditor.isPercussion(readyScore, displayedTrack),
-            stringCount = StudioEditor.stringCount(readyScore, displayedTrack),
-            canUndo = undoStack.isNotEmpty() && !editBusy,
-            canRedo = redoStack.isNotEmpty() && !editBusy,
-            busy = editBusy,
-            setlistLyrics = activeSong.lyricsAndChords,
-            actions = editActions,
-            modifier = modifier
-        )
-    }
-
-    if (studioLayout.sidePanel) {
-        // Paisagem ou tela larga (v7.2.3: pela classe da janela): a partitura ocupa toda a altura; título, faixa,
-        // transporte e sincronia (ou edição) no painel, com largura que nunca come a partitura
-        Row(Modifier.fillMaxSize()) {
-            scoreView(Modifier.weight(1f).fillMaxHeight())
-            Column(
-                modifier = Modifier
-                    .width(if (editing) studioLayout.panelEditDp.dp else studioLayout.panelDp.dp)
-                    .fillMaxHeight()
-                    .background(CardDark)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StudioSidePanelHeader(
-                    songTitle = activeSong.title,
-                    trackName = if (showCifra) null else trackLabel,
-                    onOpenTracks = { showTrackSheet = true },
-                    viewToggleLabel = viewToggleLabel,
-                    onToggleView = { showCifra = !showCifra; if (showCifra) editing = false },
-                    editing = editing,
-                    canEdit = !showCifra,
-                    onToggleEdit = toggleEdit,
-                    onOpenMenu = { showMenu = true }
-                )
-                if (editing) {
-                    editPanel(Modifier)
-                } else {
-                    transport()
-                    practice()
-                    syncPanel()
-                }
-                AlphaTabCredit()
-            }
-        }
-    } else {
-        Column(Modifier.fillMaxSize()) {
-            StudioHeader(
-                songTitle = activeSong.title,
-                scoreTitle = listOf(readyScore.title, readyScore.artist).filter { it.isNotBlank() }.joinToString(" · "),
-                trackName = if (showCifra) null else trackLabel,
-                onOpenTracks = { showTrackSheet = true },
-                viewToggleLabel = viewToggleLabel,
-                onToggleView = { showCifra = !showCifra; if (showCifra) editing = false },
-                editing = editing,
-                canEdit = !showCifra,
-                onToggleEdit = toggleEdit,
-                onOpenMenu = { showMenu = true }
-            )
-            scoreView(Modifier.weight(1f).fillMaxWidth())
-            if (editing) {
-                editPanel(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()))
-            } else {
-                Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
-                    // v7.2.3: a barra de baixo rola sozinha e nunca passa de 45% da altura (a partitura não some)
-                    Column(Modifier.fillMaxWidth().heightIn(max = (stageWindow.heightDp * 0.45f).dp)
-                        .verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        transport()
-                        practice()
-                        syncPanel()
-                        AlphaTabCredit()
-                    }
-                }
-            }
-        }
-    }
-
-    val soundFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = withContext(Dispatchers.IO) { StudioNativeBridge.importSoundFont(context, uri) }
-            result.onSuccess {
-                soundFontName = it
-                onStatusMessage("SoundFont carregada no sintetizador.")
-            }.onFailure { onStatusMessage(it.message ?: "Falha ao carregar a SoundFont") }
-        }
-    }
-    if (showTrackSheet) {
-        StudioMixerSheet(
-            score = readyScore,
-            meta = readyMeta,
-            synthVolume = synthVolume,
-            soundFontName = soundFontName,
-            onSelectDisplayed = { idx ->
-                // Fecha a folha e troca a faixa: o visor congela a imagem atual até o novo desenho (sem tela preta)
-                showTrackSheet = false
-                selection = null
-                updateMeta { it.copy(displayedTrackIndex = idx) }
-            },
-            onToggleSolo = { idx ->
-                updateMeta { m -> m.copy(soloTracks = if (idx in m.soloTracks) m.soloTracks - idx else m.soloTracks + idx) }
-            },
-            onToggleMute = { idx ->
-                updateMeta { m -> m.copy(mutedTracks = if (idx in m.mutedTracks) m.mutedTracks - idx else m.mutedTracks + idx) }
-            },
-            onSynthVolume = { v ->
-                synthVolume = v
-                StudioPrefs.setSynthVolume(context, v)
-            },
-            onImportSoundFont = { soundFontLauncher.launch(arrayOf("*/*")) },
-            onSoundFontChanged = { name ->
-                soundFontName = name
-                onStatusMessage("SoundFont ativa: $name")
-            },
-            onDefaultSoundFont = {
-                scope.launch {
-                    val ok = withContext(Dispatchers.IO) { StudioNativeBridge.loadDefaultSoundFont(context) }
-                    soundFontName = StudioNativeBridge.soundFontName
-                    onStatusMessage(if (ok) "SoundFont padrão (SONiVOX) carregada." else "Falha ao carregar a SoundFont padrão.")
-                }
-            },
-            onDismiss = { showTrackSheet = false }
-        )
-    }
-    if (showDeleteConfirm) {
-        Dialog(onDismissRequest = { showDeleteConfirm = false }) {
-            Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Remover partitura?", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text(
-                        "Apaga a partitura (e as edições) do Estúdio desta música. O VS, o .beatmap, a cifra e o Setlist não mudam.",
-                        color = TextSecondary, fontSize = 13.sp
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar", color = TextSecondary) }
-                        TextButton(onClick = {
-                            showDeleteConfirm = false
-                            scope.launch {
-                                withContext(Dispatchers.IO) { ScoreStorage.deleteProject(context, songId) }
-                                meta = null
-                                score = null
-                                scoreBytes = null
-                                editing = false
-                                undoStack.clear(); redoStack.clear()
-                                showCifra = cifra != null
-                                onStatusMessage("Partitura removida do Estúdio.")
-                            }
-                        }) { Text("Remover", color = AccentRed, fontWeight = FontWeight.Bold) }
-                    }
-                }
-            }
-        }
-    }
-    menuDialog()
-    browserDialog()
-    transcribeDialog()
-    stemsDialog()
+    StudioSongEffects(model, env)
+    StudioBody(model, env, vsPosSec)
 }
 
 /**
@@ -1285,11 +278,13 @@ fun StudioTab(
  * compasso/batida pelos sync points.
  */
 @Composable
-private fun AlphaTabScoreView(
+internal fun AlphaTabScoreView(
     modifier: Modifier,
     score: Score,
     trackIndex: Int,
     landscape: Boolean,
+    staveMode: StudioViewMode,
+    scale: Double,
     vsDurSec: Float,
     isVsPlaying: Boolean,
     syncRevision: Int,
@@ -1306,6 +301,9 @@ private fun AlphaTabScoreView(
     var atView by remember { mutableStateOf<AlphaTabView?>(null) }
     // Conta os "player pronto" do alphaTab: o espelho do Play é reaplicado quando a partitura termina de carregar
     var playerReadyCount by remember { mutableIntStateOf(0) }
+    // v7.3: trava de ciclo de vida (renderização em voo × cursor) e geração "pronta" que reaplica Play/sync/velocidade
+    val guard = remember { AlphaTabGuard() }
+    var readyGen by remember { mutableIntStateOf(0) }
     val bgColor = BgDark.toArgb()
     val cursorColor = AccentGreen
 
@@ -1348,18 +346,27 @@ private fun AlphaTabScoreView(
                 frame.addView(frame.freezeView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 view.api.playerReady.on { playerReadyCount++ }
                 view.api.renderFinished.on { _ -> frame.post { frame.unfreeze() } }
+                view.api.renderStarted.on { _ -> guard.onRenderStarted(view, frame) }
+                view.api.postRenderFinished.on { guard.onPostRenderFinished(view, frame) { readyGen++ } }
                 view.api.beatMouseDown.on { beat -> frame.post { currentOnBeat(beat) } }
                 container = frame
                 atView = view
             }
         },
-        onRelease = { frame -> frame.unfreeze() }
+        onRelease = { frame ->
+            // v7.3: pausa e trava o cursor ANTES do destroy da AlphaTabView (tarefas na fila ficam inofensivas)
+            guard.release(atView)
+            frame.unfreeze()
+        }
     )
 
     // Orientação: só as configurações de layout mudam
-    LaunchedEffect(atView, landscape) {
+    LaunchedEffect(atView, landscape, staveMode, scale) {
         val view = atView ?: return@LaunchedEffect
-        runCatching { view.settings = buildAlphaTabSettings(landscape) }
+        guard.beforeReload(view)
+        runCatching { view.settings = buildAlphaTabSettings(landscape, staveMode, scale) }
+            .onFailure { guard.loadFailed(view, container ?: view) { readyGen++ } }
+        guard.applyCursorPolicy(view)
     }
 
     // Partitura ou faixa nova: congela a imagem atual e redesenha já (renderTracks), sem passar por tela preta
@@ -1368,26 +375,34 @@ private fun AlphaTabScoreView(
         val frame = container ?: return@LaunchedEffect
         val track = trackOf(score, trackIndex) ?: return@LaunchedEffect
         frame.freeze(view)
+        guard.beforeReload(view)
         runCatching { view.tracks = listOf(track) }
-            .onFailure { frame.unfreeze() }
+            .onFailure { frame.unfreeze(); guard.loadFailed(view, frame) { readyGen++ } }
     }
 
     // Sync points novos (deslocamento/grade) entram sem re-render
-    LaunchedEffect(atView, syncRevision) {
+    LaunchedEffect(atView, syncRevision, readyGen) {
         val view = atView ?: return@LaunchedEffect
+        if (!guard.gate.canControlPlayer) return@LaunchedEffect
         runCatching { view.api.updateSyncPoints() }
     }
 
     // Velocidade de estudo: o alphaTab recebe o tempo do VS (mídia) e só usa a velocidade para animar o cursor
-    LaunchedEffect(atView, playbackSpeed, playerReadyCount) {
+    LaunchedEffect(atView, playbackSpeed, playerReadyCount, readyGen) {
         val view = atView ?: return@LaunchedEffect
+        if (!guard.gate.canControlPlayer) return@LaunchedEffect
         runCatching { view.api.playbackSpeed = playbackSpeed }
     }
 
     // Espelha Play/Pause do motor (cursor animado entre as batidas enquanto toca)
-    LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount) {
+    LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount, readyGen) {
         val view = atView ?: return@LaunchedEffect
-        runCatching { if (isVsPlaying) view.api.play() else view.api.pause() }
+        if (!isVsPlaying) {
+            runCatching { view.api.pause() }
+            return@LaunchedEffect
+        }
+        // v7.3: play() só com a partitura pronta (readyGen reaplica quando a renderização termina)
+        if (guard.gate.canControlPlayer) runCatching { view.api.play() }
     }
 
     // Relógio: a cada quadro de tela, posição real do VS -> alphaTab
@@ -1406,6 +421,13 @@ private fun AlphaTabScoreView(
                 if (dt in 4.0..34.0) frameIntervalMs += (dt - frameIntervalMs) * 0.1
             }
             prevFrameNs = frameNs
+            // v7.3: nada de posição para o cursor com renderização em voo ou view desmontada
+            val host = container
+            if (host != null) guard.tick(view, host) { readyGen++ }
+            if (!guard.gate.canFeedCursor) {
+                lastSentMs = Double.NaN   // ao liberar, a posição atual é reenviada mesmo parado
+                continue
+            }
             val output = runCatching { view.api.player?.output as? IExternalMediaSynthOutput }.getOrNull()
                 ?: continue
             if (output.handler !== handler) output.handler = handler

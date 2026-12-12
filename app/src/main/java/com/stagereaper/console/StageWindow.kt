@@ -6,12 +6,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -73,35 +76,48 @@ fun rememberStageWindow(): StageWindow {
     return StageWindow.of(c.screenWidthDp, c.screenHeightDp, c.orientation == Configuration.ORIENTATION_LANDSCAPE)
 }
 
-/** Barra lateral (NavigationRail) das 7 abas — paisagem e telas largas; respeita câmera frontal e barras do sistema. */
+/**
+ * Barra lateral (NavigationRail) das 7 abas — paisagem e telas largas; respeita câmera frontal e barras do sistema.
+ * v7.3: ocupa a altura inteira da tela e divide a altura pelas 7 abas (ícone + nome), sem rolagem — no S25 deitado
+ * (412 dp) cada aba fica com ~52 dp; só rola se a janela for baixa demais ([StageLayout.railItemDp]).
+ */
 @Composable
 internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab: (Int) -> Unit) {
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxHeight()
-            .width(84.dp)
+            .width(StageLayout.NAV_RAIL_DP.dp)
             .background(CardDark)
             .border(1.dp, BorderSubtle)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .verticalScroll(rememberScrollState())
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        labels.forEachIndexed { idx, label ->
-            val selected = idx == selectedIndex
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp) // alvo de toque mínimo
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
-                    .clickable { onSelectTab(idx) }
-                    .padding(horizontal = 2.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(label, color = if (selected) AccentCyan else TextSecondary, fontSize = 12.sp, maxLines = 1, softWrap = false,
-                    textAlign = TextAlign.Center, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        val itemDp = StageLayout.railItemDp(maxHeight.value.toInt(), labels.size)
+        val fits = itemDp >= StageLayout.RAIL_ITEM_MIN_DP
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (fits) Modifier else Modifier.verticalScroll(rememberScrollState()))
+                .padding(vertical = StageLayout.RAIL_PAD_DP.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            labels.forEachIndexed { idx, label ->
+                val selected = idx == selectedIndex
+                val tint = if (selected) AccentCyan else TextSecondary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(maxOf(itemDp, StageLayout.RAIL_ITEM_MIN_DP).dp)
+                        .padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
+                        .clickable { onSelectTab(idx) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    StageTabIcon(idx, tint, selected, Modifier.size(18.dp))
+                    Text(label, color = tint, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                        textAlign = TextAlign.Center, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                }
             }
         }
     }

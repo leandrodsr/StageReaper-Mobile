@@ -189,9 +189,25 @@ struct F0NoteParams {
     float change = 6.0f;        // custo de trocar de nota
     float onOff = 3.0f;         // custo de entrar/sair do silêncio
     bool octaveLock = false;    // baixo: puxa saltos de ~oitava de volta para a linha
+    // v7.3 (PESTO calibrado, voz): trechos curtos (< N quadros) a ~±12 semitons da linha (mediana de ±0,5 s) voltam
+    // para a oitava da linha. 0 = desligado. Bancada (Kiss, stem de voz × melodia do karaokê): F1 0,118 → 0,122,
+    // precisão de altura por quadro 0,210 → 0,233; melodia instrumental do Spring sem mudança.
+    int antiOctaveFrames = 0;
 };
 std::vector<NoteEvent> f0Notes(const std::vector<float>& hz, const std::vector<float>& conf, const F0NoteParams& p,
                                double frameSec = 0.01, double offsetSec = 0.005);
+
+// v7.3 (PESTO calibrado): passa-banda vocal sem fase (Butterworth 2ª ordem passa-altas `lo` + passa-baixas `hi`, ida e
+// volta) aplicado ao stem de VOZ antes do PESTO. Bancada (Kiss): F1 0,122 → 0,129 junto com o anti-oitava.
+// Não vale para a melodia instrumental (Spring 0,338 → 0,330): só stem de voz isolado.
+std::vector<float> vocalBandpass(const std::vector<float>& x, int sampleRate, float lo = 85.f, float hi = 1100.f);
+
+// v7.3 (RMVPE Pro, opcional): mel 128 HTK do RMVPE (16 kHz, n_fft 1024, salto 160, 30–8000 Hz, norma Slaney,
+// log(max(x, 1e-5))), em [128][quadros] (layout da entrada [1, 128, T] do modelo). `frames` recebe T.
+std::vector<float> rmvpeMel(const std::vector<float>& x16, int* frames);
+// Saliência [T][360] (20 cents por bin a partir de 32,70 Hz) → f0 em Hz e confiança (máximo da saliência) por quadro,
+// média ponderada de 9 bins em torno do máximo (decodificação do RVC).
+void rmvpeDecode(const float* sal, int frames, float* hz, float* conf);
 
 /** v6.1: portão de vazamento — 1 para cada nota [início, fim) cujo stem soa ≥ ratio × o VS completo nos primeiros
  *  `winSec` da nota; 0 quando o trecho é só vazamento do separador (pista sem o instrumento). Mesma taxa de amostragem. */

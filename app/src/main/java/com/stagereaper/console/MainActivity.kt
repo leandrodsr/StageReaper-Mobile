@@ -1,5 +1,10 @@
 package com.stagereaper.console
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -64,6 +69,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -977,7 +983,26 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     var keepScreenOn by remember { mutableStateOf(false) }
     var isVideoRecordingActive by remember { mutableStateOf(false) }
-    val effectiveKeepScreenOn = keepScreenOn || isVideoRecordingActive
+    // v7.3: trabalho pesado do Estúdio (transcrição/stems) e Modo OLED decidem a flag junto com "Tela" e o vídeo
+    val heavyJob by TranscriptionJobs.state.collectAsState()
+    val oledActive by OledMode.active.collectAsState()
+    val oledAuto by OledMode.auto.collectAsState()
+    val heavyRunning = heavyJob?.running == true
+    var playingForScreen by remember { mutableStateOf(false) }
+    val effectiveKeepScreenOn = OledRules.keepScreenOn(keepScreenOn, isVideoRecordingActive, heavyRunning, playingForScreen, oledActive)
+    LaunchedEffect(heavyRunning, oledAuto) {
+        OledMode.touched(android.os.SystemClock.uptimeMillis())
+        while (heavyRunning && oledAuto) {
+            delay(1000)
+            if (OledRules.shouldAutoEnter(heavyRunning, oledAuto, OledMode.active.value, OledMode.lastTouchMs,
+                    android.os.SystemClock.uptimeMillis())) OledMode.enter()
+        }
+    }
+    LaunchedEffect(heavyRunning, oledActive) {
+        // terminou com a tela preta: mostra o resultado por 30 s e devolve a tela normal (sem segurar a tela acesa)
+        if (oledActive && !heavyRunning) { delay(30_000); OledMode.exit() }
+    }
+    BackHandler(enabled = oledActive) { OledMode.exit() }
     DisposableEffect(effectiveKeepScreenOn) {
         val window = (context as? Activity)?.window
         if (effectiveKeepScreenOn) {
@@ -991,6 +1016,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
 
     var currentTab by remember { mutableIntStateOf(0) }
+    // v7.3: barras globais completas abertas no Estúdio (padrão: modo foco na partitura)
+    var studioBarsExpanded by remember { mutableStateOf(false) }
     var showProfileDialog by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showSkinDialog by remember { mutableStateOf(false) }
@@ -1059,6 +1086,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
     var isVsPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(isVsPlaying) { playingForScreen = isVsPlaying }
     var isVsStartPending by remember { mutableStateOf(false) }
     var vsPosSec by remember { mutableFloatStateOf(0f) }
     var vsDurSec by remember { mutableFloatStateOf(0f) }
@@ -2224,8 +2252,23 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         StageStudioExtensions.decodeBase64ToImageBitmap(activeBand?.logoBase64)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val studioFocus = currentTab == STUDIO_TAB_INDEX && workspace.bands.isNotEmpty() && !studioBarsExpanded
+    Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+        // v7.3: último toque (Modo OLED automático após 15 s sem toque) — só observa, não consome
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            OledMode.touched(android.os.SystemClock.uptimeMillis())
+        }
+    }) {
+      // v7.3: a barra lateral ocupa a altura INTEIRA da tela (ao lado do cabeçalho) — antes ficava abaixo das barras
+      // globais e, no S25 deitado, Palco e Mixer saíam cortados no topo
+      Row(Modifier.fillMaxSize()) {
+        if (stageWindow.useNavRail) StageNavRail(currentTab, STAGE_TAB_LABELS) { currentTab = it }
         Scaffold(
+            modifier = Modifier.weight(1f).then(
+                if (stageWindow.useNavRail) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
+                else Modifier
+            ),
             containerColor = BgDark,
             topBar = {
                 Column(
@@ -2234,6 +2277,40 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         .background(CardDark)
                         .statusBarsPadding()
                 ) {
+                    // v7.3: Estúdio em modo foco — as 3 barras globais viram uma linha fina (botão para abrir as completas)
+                    if (studioFocus) {
+                        StageFocusBar(
+                            bandName = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
+                            bandTag = (activeBand?.name ?: "SR").trim().split(" ").filter { it.isNotBlank() }.take(2)
+                                .joinToString("") { it.take(1).uppercase() }.ifBlank { "SR" },
+                            inputEnabled = inputEnabled,
+                            isInStreamActive = isInStreamActive,
+                            outputEnabled = outputEnabled,
+                            isOutStreamActive = isOutStreamActive,
+                            onOpenBands = { showBandsDialog = true },
+                            onToggleInput = {
+                                if (inputEnabled) {
+                                    inputEnabled = false
+                                    if (NativeAudioBridge.isLoaded) {
+                                        NativeAudioBridge.setInputEnabled(false)
+                                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                    }
+                                } else {
+                                    requestEnableInputSafe()
+                                }
+                            },
+                            onToggleOutput = {
+                                val next = !outputEnabled
+                                outputEnabled = next
+                                if (NativeAudioBridge.isLoaded) {
+                                    NativeAudioBridge.setOutputEnabled(next)
+                                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                                }
+                            },
+                            onOpenProfile = { showProfileDialog = true },
+                            onExpand = { studioBarsExpanded = true }
+                        )
+                    } else
                     // v7.2.3: cabeçalho compacto quando falta ALTURA (celular deitado); tablet deitado usa o completo
                     if (StageLayout.compactHeader(stageWindow)) {
                         LandscapeCompactHeader(
@@ -2364,7 +2441,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     .filter { it.isNotBlank() }
                                     .take(2)
                                     .joinToString("") { it.take(1).uppercase() }
-                                    .ifBlank { "+" }
 
                                 SkinPaletteButton(onClick = { showSkinDialog = true })
 
@@ -2384,6 +2460,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                                 contentDescription = "Perfil",
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else if (initials.isBlank()) {
+                                            // v7.3: sem nome no perfil o botão mostrava "+" (parecia "adicionar");
+                                            // agora é o ícone de pessoa, como "Perfil" no cabeçalho deitado
+                                            Icon(
+                                                imageVector = Icons.Default.Person,
+                                                contentDescription = "Perfil",
+                                                tint = AccentCyan,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         } else {
                                             Text(
@@ -2483,8 +2568,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         }
                     }
 
-                    // v6.4: faixa fina dedicada do monitor de hardware (não cobre o cabeçalho)
-                    HardwareHudStrip()
+                    // v6.4: faixa fina dedicada do monitor de hardware (não cobre o cabeçalho). v7.3: no modo foco o HUD
+                    // vai dentro da linha fina
+                    if (!studioFocus) HardwareHudStrip()
+                    if (currentTab == STUDIO_TAB_INDEX && studioBarsExpanded) StageFocusCollapse { studioBarsExpanded = false }
 
                     HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
                 }
@@ -2501,7 +2588,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
           // v7.2.3: margens seguras (recorte da câmera e barras do sistema nas laterais) sem somar duas vezes
           Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)
               .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            if (stageWindow.useNavRail) StageNavRail(currentTab, STAGE_TAB_LABELS) { currentTab = it }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -3194,6 +3280,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             }
           }
         }
+      }
 
         AnimatedVisibility(
             visible = showSplashOverlay,
@@ -3245,6 +3332,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 containerColor = CardDark
             )
         }
+    
+        // v7.3: Modo Tela Preta OLED por cima de tudo (transcrição/stems em segundo plano)
+        if (oledActive) StageOledOverlay(heavyJob)
     }
 
     if (availableUpdate != null) {
@@ -4784,6 +4874,91 @@ private fun HardwareStatusDialog(
     }
 }
 
+/** v7.3: ícone de cada aba (barra inferior e barra lateral usam o mesmo desenho). */
+@Composable
+internal fun StageTabIcon(idx: Int, tint: Color, selected: Boolean, modifier: Modifier) {
+    Canvas(modifier = modifier) {
+        when (idx) {
+            0 -> {
+                val path = Path().apply {
+                    moveTo(size.width * 0.25f, size.height * 0.15f)
+                    lineTo(size.width * 0.85f, size.height * 0.5f)
+                    lineTo(size.width * 0.25f, size.height * 0.85f)
+                    close()
+                }
+                drawPath(path, color = tint)
+            }
+            1 -> {
+                val xs = listOf(0.25f, 0.5f, 0.75f)
+                val knobs = listOf(0.35f, 0.7f, 0.45f)
+                xs.forEachIndexed { i, xFrac ->
+                    val x = size.width * xFrac
+                    drawLine(tint, Offset(x, size.height * 0.15f), Offset(x, size.height * 0.85f), strokeWidth = 2.dp.toPx())
+                    drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, size.height * knobs[i]))
+                }
+            }
+            2 -> {
+                listOf(0.28f, 0.5f, 0.72f).forEach { yFrac ->
+                    val y = size.height * yFrac
+                    drawLine(tint, Offset(size.width * 0.2f, y), Offset(size.width * 0.85f, y), strokeWidth = 2.dp.toPx())
+                }
+            }
+            3 -> {
+                drawArc(
+                    color = tint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    style = Stroke(width = 2.dp.toPx())
+                )
+                drawLine(
+                    tint,
+                    Offset(size.width * 0.5f, size.height * 0.75f),
+                    Offset(size.width * 0.65f, size.height * 0.3f),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+            4 -> {
+                drawCircle(
+                    color = if (selected) AccentRed else tint,
+                    radius = size.minDimension * 0.32f
+                )
+            }
+            5 -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(size.width * 0.12f, size.height * 0.22f),
+                    size = Size(size.width * 0.52f, size.height * 0.56f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                val camPath = Path().apply {
+                    moveTo(size.width * 0.66f, size.height * 0.36f)
+                    lineTo(size.width * 0.90f, size.height * 0.24f)
+                    lineTo(size.width * 0.90f, size.height * 0.76f)
+                    lineTo(size.width * 0.66f, size.height * 0.64f)
+                    close()
+                }
+                drawPath(camPath, color = tint)
+            }
+            6 -> {
+                // Estúdio: pauta de 3 linhas com uma nota
+                listOf(0.30f, 0.50f, 0.70f).forEach { yFrac ->
+                    val y = size.height * yFrac
+                    drawLine(tint, Offset(size.width * 0.08f, y), Offset(size.width * 0.92f, y), strokeWidth = 1.4.dp.toPx())
+                }
+                drawCircle(tint, radius = size.minDimension * 0.15f, center = Offset(size.width * 0.42f, size.height * 0.62f))
+                drawLine(
+                    tint,
+                    Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.62f),
+                    Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.10f),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+        }
+    }
+}
+
+internal const val STUDIO_TAB_INDEX = 6
 internal val STAGE_TAB_LABELS = listOf("Palco", "Mixer", "Setlist", "Afinador", "Gravar", "Vídeo", "Estúdio")
 
 @Composable
@@ -4844,85 +5019,7 @@ private fun StageBottomNavBar(
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Canvas(modifier = Modifier.size(18.dp)) {
-                                when (idx) {
-                                    0 -> {
-                                        val path = Path().apply {
-                                            moveTo(size.width * 0.25f, size.height * 0.15f)
-                                            lineTo(size.width * 0.85f, size.height * 0.5f)
-                                            lineTo(size.width * 0.25f, size.height * 0.85f)
-                                            close()
-                                        }
-                                        drawPath(path, color = tint)
-                                    }
-                                    1 -> {
-                                        val xs = listOf(0.25f, 0.5f, 0.75f)
-                                        val knobs = listOf(0.35f, 0.7f, 0.45f)
-                                        xs.forEachIndexed { i, xFrac ->
-                                            val x = size.width * xFrac
-                                            drawLine(tint, Offset(x, size.height * 0.15f), Offset(x, size.height * 0.85f), strokeWidth = 2.dp.toPx())
-                                            drawCircle(tint, radius = 2.5.dp.toPx(), center = Offset(x, size.height * knobs[i]))
-                                        }
-                                    }
-                                    2 -> {
-                                        listOf(0.28f, 0.5f, 0.72f).forEach { yFrac ->
-                                            val y = size.height * yFrac
-                                            drawLine(tint, Offset(size.width * 0.2f, y), Offset(size.width * 0.85f, y), strokeWidth = 2.dp.toPx())
-                                        }
-                                    }
-                                    3 -> {
-                                        drawArc(
-                                            color = tint,
-                                            startAngle = 180f,
-                                            sweepAngle = 180f,
-                                            useCenter = false,
-                                            style = Stroke(width = 2.dp.toPx())
-                                        )
-                                        drawLine(
-                                            tint,
-                                            Offset(size.width * 0.5f, size.height * 0.75f),
-                                            Offset(size.width * 0.65f, size.height * 0.3f),
-                                            strokeWidth = 2.dp.toPx()
-                                        )
-                                    }
-                                    4 -> {
-                                        drawCircle(
-                                            color = if (selected) AccentRed else tint,
-                                            radius = size.minDimension * 0.32f
-                                        )
-                                    }
-                                    5 -> {
-                                        drawRoundRect(
-                                            color = tint,
-                                            topLeft = Offset(size.width * 0.12f, size.height * 0.22f),
-                                            size = Size(size.width * 0.52f, size.height * 0.56f),
-                                            cornerRadius = CornerRadius(4f, 4f)
-                                        )
-                                        val camPath = Path().apply {
-                                            moveTo(size.width * 0.66f, size.height * 0.36f)
-                                            lineTo(size.width * 0.90f, size.height * 0.24f)
-                                            lineTo(size.width * 0.90f, size.height * 0.76f)
-                                            lineTo(size.width * 0.66f, size.height * 0.64f)
-                                            close()
-                                        }
-                                        drawPath(camPath, color = tint)
-                                    }
-                                    6 -> {
-                                        // Estúdio: pauta de 3 linhas com uma nota
-                                        listOf(0.30f, 0.50f, 0.70f).forEach { yFrac ->
-                                            val y = size.height * yFrac
-                                            drawLine(tint, Offset(size.width * 0.08f, y), Offset(size.width * 0.92f, y), strokeWidth = 1.4.dp.toPx())
-                                        }
-                                        drawCircle(tint, radius = size.minDimension * 0.15f, center = Offset(size.width * 0.42f, size.height * 0.62f))
-                                        drawLine(
-                                            tint,
-                                            Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.62f),
-                                            Offset(size.width * 0.42f + size.minDimension * 0.14f, size.height * 0.10f),
-                                            strokeWidth = 2.dp.toPx()
-                                        )
-                                    }
-                                }
-                            }
+                            StageTabIcon(idx, tint, selected, Modifier.size(18.dp))
                         }
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(

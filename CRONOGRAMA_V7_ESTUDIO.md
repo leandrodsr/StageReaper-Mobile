@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). **v7.1 em planejamento** — ver "FASE v7.1" no fim deste arquivo.  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1 e v7.2 publicadas; **FASE v7.3 (polimento aba por aba) em andamento** — ver o fim deste arquivo.  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -1096,3 +1096,369 @@ Bancada, Manual v7.2 e Release **V7.2**.
 - Descartes medidos de 07/12 mantidos fora; núcleo Oboe, 4 relógios, `mRecLatencyTrimMs`, `.beatmap` v5 e motores/
   pesos de transcrição sem alteração (só caminhos novos do Estúdio, que o Palco não usa).
 
+---
+
+## FASE v7.3 — POLIMENTO PROFISSIONAL & LAYOUT ABA POR ABA (aberta em 08/12/2026)
+
+**Regras da fase**
+1. Uma aba por vez, sempre conferida nos prints reais do Galaxy S25 (em pé e deitado), nesta ordem:
+   - [x] **1. Estúdio** (+ barra de navegação) — **aprovada no Galaxy S25 em 08/12/2026** (4ª entrega, PR #17, branch `claude/v7.3-estudio`).
+   - [ ] 2. Palco
+   - [ ] 3. Gravar
+   - [ ] 4. Mixer
+   - [ ] 5. Setlist
+   - [ ] 6. Afinador
+   - [ ] 7. Vídeo — **missão crítica antecipada:** sincronia áudio/vídeo do MP4 (branch `claude/v7.3-video-sync`, ver abaixo). O polimento de layout da aba continua na ordem.
+   - [ ] 8. Perfil/Manual
+2. **Sem Release oficial** até todas as abas estarem aprovadas nos prints: cada aba sai em branch/PR com o CI verde e o
+   APK de teste nos *artifacts* do Actions. A `Release V7.3` só no fim.
+3. **Zero regressão:** núcleo C++ Oboe, os 4 relógios, `.beatmap` v5 e motores/pesos de transcrição não mudam.
+
+### Aba 1 — Estúdio (e barra de navegação)
+
+#### Passo 1 — Estudo de caso
+Padrões dos apps de referência, comparados com o uso real (palco e estudo no S25, em pé e deitado):
+
+| App | O que fazem bem | O que adotamos |
+|---|---|---|
+| **Songsterr** | A TAB ocupa quase a tela toda; uma barra de transporte fina embaixo (play, velocidade, loop); o resto em menus | Partitura como protagonista; transporte de uma linha; ajustes em gavetas |
+| **Guitar Pro (mobile)** | Barra de ferramentas mínima; mixer, afinação e faixas em painéis que abrem e fecham | Faixa, modo de visualização e editor em "TAB & Faixa"; mixer de stems num atalho |
+| **Moises** | Player fixo embaixo com poucos controles; velocidade, tom e stems abrem *bottom sheets* uma de cada vez; o botão mostra o valor atual | 4 categorias com **uma gaveta por vez** e resumo no botão ("Tempo • 85%") |
+| **forScore** | Tela cheia na partitura; as barras somem/encolhem e voltam com um toque | **Modo foco**: as 3 barras globais viram uma linha fina; tocar na partitura fecha a gaveta |
+
+#### Diagnóstico nos prints do S25 (08/12, 12:05)
+- **Bom:** alphaTab nítido (cifras F5/G5 acima da pauta, números de compasso verdes); Play grande; SYNTH|VS|MISTO claro; sincronia verde "123 compassos"; HUD legível.
+- **Ruim:**
+  1. **Partitura + TAB sufocadas.** Em pé sobravam menos de 150 dp de partitura: 3 barras globais (~174 dp), cabeçalho da música e painel de baixo de até 45% da altura. Deitado, a TAB saía cortada no rodapé (só a pontinha do "6"): a escala fixa 0,95 do alphaTab não cabia na altura que sobrava.
+  2. **14 botões e cartões soltos empilhados.** Em pé era uma rolagem longa; deitado, a coluna da direita pedia 5 telas de rolagem.
+  3. **Barra lateral cortada deitado.** Ela ficava abaixo das barras globais, e os 7 itens de texto não cabiam: Palco e Mixer saíam pelo topo.
+  4. **Ícone "+" no lugar de Perfil em pé.** Sem nome no perfil, as iniciais caíam para "+".
+  5. **Controles imprecisos.** "A/B desl." ficava sozinho em meia linha. O "Compasso −1" era o **deslocamento** da partitura em relação ao VS (a transcrição grava −1), mas parecia um contador de compasso.
+
+#### Passo 2 — Plano (arquitetura visual da aba)
+- **Modo foco:** no Estúdio, banda + IN/OUT/Tela + HUD viram **uma linha de 40 dp**, com IN/OUT reais, HUD, Perfil e a seta para abrir as barras completas (que mostram "Modo foco na partitura" para recolher). Em pé, o painel de controles tem no máximo **30% da altura**.
+- **Transporte enxuto, sempre visível:** Play/Pause; tempo `3:20 / 4:03` com o compasso atual (`c. 87`) e a velocidade (`100%`, toque abre Tempo); chave deslizante `[SYNTH | VS | MISTO]`; chave única `[A · Stem | B · Synth]` no topo quando há stems (tocar no lado aceso desliga — fim do "A/B desl.").
+- **4 categorias, uma gaveta por vez**, que fecha ao tocar na partitura. O botão acende com resumo quando algo está ligado:
+  1. **Tempo & Loop:** velocidade 50/75/85/100% (chave deslizante), Loop A–B (+ início/fim), Count-in 1 comp., Speed Trainer (início → teto).
+  2. **Afinação & Stems:** Tom −6…+6 (+ "Tom original") e atalho do Mixer de stems.
+  3. **TAB & Faixa:** faixa exibida (folha de faixas/mixer do synth); modo **Part.+TAB | Partitura | TAB | Cifra**; editor rápido TAB + Desfazer.
+  4. **Sincronia:** "Deslocamento da partitura (compassos)" (`−1 comp.`, com explicação), ajuste da música (ms), tela do aparelho (ms), Zerar.
+- **Toque e animação (só Compose):** vibração curta + escala 0,96 em 100 ms nos botões principais; pílula deslizante de 150 ms nas chaves; gaveta abrindo em 160 ms com a seta girando 180°. Com "remover animações" do Android, tudo fica instantâneo. Nada lê o motor por quadro.
+- **Navegação:** a barra lateral passa a ocupar a **altura inteira** (ao lado do cabeçalho), com ícone + nome e a altura dividida pelas 7 abas, sem rolagem. O botão Perfil em pé mostra o ícone de pessoa.
+
+#### Passo 3 — Feito
+| Problema | Correção | Onde |
+|---|---|---|
+| Partitura sufocada em pé | Modo foco (linha de 40 dp) + transporte e categorias em ~126 dp (gaveta aberta ≤ 30%) → partitura com **74% da altura livre no S25** (513 dp; antes ~150 dp com o painel no limite) | `StageFocusBar.kt`, `StageScoreScreen.kt`, `StageLayout` |
+| TAB cortada deitado | Escala do alphaTab calculada da altura do visor (degraus de 0,05): S25 deitado 0,85 → sistema de 323 dp num visor de 348 dp | `StageLayout.alphaTabScale` |
+| 14 botões soltos | Transporte + 4 categorias com gaveta única e resumo | `StudioControls.kt` |
+| Barra lateral cortada | Altura inteira + ícones; S25 deitado = **53 dp por aba**, sem rolagem | `StageWindow.kt` (`StageNavRail`), `MainActivity.kt` |
+| "+" no Perfil | Ícone de pessoa quando o perfil não tem nome nem foto | `MainActivity.kt` |
+| "A/B desl." órfão | Chave única `[A · Stem | B · Synth]` | `StudioAbSwitch` |
+| "Compasso −1" | Renomeado para **Deslocamento da partitura** (`−1 comp.` + explicação); compasso atual no transporte, nunca abaixo de `c. 1` | `StudioCategories` |
+| Modo do visor | **Part.+TAB / Partitura / TAB / Cifra** (perfil de pauta do alphaTab; bateria fica sempre na pauta) | `buildAlphaTabSettings` |
+
+Sem mudança no núcleo C++, nos relógios, no `.beatmap` v5 nem nos motores de transcrição: só a interface do Estúdio, o cabeçalho e a navegação.
+
+#### Passo 4 — Testes
+`StageLayoutTest` (novos):
+- partitura ≥ 65% da altura livre em pé (360×800, 393×852 e 412×915) e painel ≤ 30%;
+- escala deitado com partitura + TAB inteiras em todas as janelas de referência;
+- 7 abas na barra lateral sem rolagem (≥ 48 dp no S25);
+- resumo e "aceso" das 4 categorias;
+- rótulos de deslocamento e de compasso sem `−1`;
+- durações de animação respeitando o "remover animações".
+
+CI: `testDebugUnitTest` + `assembleDebug` + `assembleRelease`, 0 avisos.
+
+**Status (1ª entrega):** prints do S25 de 08/12 14:34 aprovaram o modo foco (linha de 40 dp, partitura ~74% em pé, escala inteira deitado), a barra lateral com as 7 abas e o ícone de Perfil. Pendências vistas nos prints: o botão "TAB • I…" cortado embaixo e o lápis ocupando o cabeçalho → 2ª entrega abaixo.
+
+#### Aba 1 — 2ª entrega: Central de Faixas & Mixer, faders por instrumento, OLED e trabalho pesado em segundo plano
+
+**Etapa 1 — Conferência no código (antes de mexer)**
+
+| Área | Como estava | Consequência para o plano |
+|---|---|---|
+| alphaTab | Só desenha: `PlayerMode.EnabledExternalMedia`; o som do Estúdio é o **synth nativo** (TinySoundFont por canal MIDI) | `changeTrackVolume/Mute/Solo` do alphaTab não mudariam o som. O mixer do SYNTH usa o caminho real: `StudioScoreMeta` (Mute/Solo + **volume novo por faixa**) → `StudioMixer.channelGains` → `setChannelGains` (o C++ já aceita 0–2 por canal; **sem mudança no C++**) |
+| `StemMix.h` | 6 stems, 0–150%, Mute/Solo atômicos, rampa de 10 ms, limiter −1 dBFS, caminho bit-exato com tudo a 100% | Os faders do modo VS mandam a mesma mistura de antes (`stemsSetMix`); nada novo no motor |
+| Transcrição | Já em processo (`TranscriptionJobs` + `TranscriptionService` dataSync), com wake lock preso ao serviço | Generalizado para fila única de trabalho pesado; wake lock passou para o trabalho, devolvido no `finally` |
+| Geração de stems | Presa ao `scope` da tela (`stemsJob`): trocar de aba cancelava | Foi para o gerenciador de processo (mesma fila e notificação da transcrição) |
+| `FLAG_KEEP_SCREEN_ON` | O Estúdio ligava a flag durante a transcrição e os stems, e a `MainActivity` também mexia na mesma flag | Uma regra só (`OledRules.keepScreenOn`): processando com o player parado → flag solta |
+| Exportação .gp/.mid | `scope.launch` da tela | Escopo do processo (`TranscriptionJobs.launchIo`); o projeto no disco já grava atômico (`.tmp` → nome final) |
+
+**Etapa 1 — Pesquisa (prints Songsterr, Moises e Spotify de 08/12)**
+- **Cabeçalho:** o Songsterr põe faixa, velocidade e loop num dock; o Moises, os instrumentos numa mesa de faders; o Spotify, o player numa pílula com estado. → O lápis sai do cabeçalho (vai para ⋮) e entra a **pílula Faixa & Áudio** (instrumento + faixa + LED/estado dos stems), que abre a Central. Ela também acaba com o "TAB • I…" cortado.
+- **Knob × fader:** faders horizontais limpos, como os do Moises (trilha ciano, pegador redondo), são precisos no dedo e não brigam com a rolagem vertical. Knobs pequenos exigem gesto circular e erram no toque.
+- **Trabalho preso à tela × gerenciador de processo:** só o de processo sobrevive a troca de aba, de app e a tela apagada. Ele usa o wake lock só durante o trabalho e roda **um trabalho pesado por vez**.
+
+**Etapa 2 — Mantido × descartado**
+- **Mantido sem mudança:** núcleo Oboe, os 4 relógios, `mRecLatencyTrimMs`, `.beatmap` v5, motores/pesos de transcrição, modo foco, barra lateral, ícone de Perfil, Count-in, Speed Trainer, Tom −6…+6, editor rápido TAB e chave A/B.
+- **Descartado (registrado):**
+  1. lápis solto no cabeçalho (virou "Editar partitura" no ⋮; editando, aparece "✓ Concluir");
+  2. knobs giratórios pequenos;
+  3. sliders todos abertos fora das gavetas;
+  4. canais falsos no SYNTH (a Central lista só as faixas reais da partitura);
+  5. APIs privadas do AOD da Samsung e wake lock depois do trabalho;
+  6. duas tarefas pesadas ao mesmo tempo (transcrição + stems);
+  7. `changeTrackVolume/Mute/Solo` do alphaTab, porque o player dele não toca no app (o synth é o nativo).
+
+**Etapa 3 — Feito**
+
+| Item | O que entrou | Onde |
+|---|---|---|
+| Pílula Faixa & Áudio | Instrumento + faixa exibida + LED (verde: stems ligados; ciano: prontos; âmbar: separando; cinza: sem stems) no lugar do lápis | `StudioAudioPill`, `StudioTopRow` |
+| Central de Faixas & Mixer | Faixas com LED e barrinhas de atividade; Part.+TAB / Partitura / TAB / Cifra; editor rápido TAB com LED; **Separar Instrumentos (HD / Rápido)** com progresso; mixer por instrumento | `StudioCentral.kt` |
+| Faders | Trilha ciano luminosa, pegador ●, %, **M** (LED vermelho), **S** (LED âmbar), trava magnética em 100% com vibração, toque duplo = 100%, envio a cada 40 ms no arrasto e salvamento ao soltar | `StageFader`, `MixerRow`, `FaderThrottle` |
+| Mesas | VS: stems 0–150% (limiter −1 dBFS no motor); SYNTH: só faixas reais 0–100% + Synth geral + SoundFont; MISTO: chave `[Pistas Stems | Pistas Synth]` | `StudioCentralRules.boards` |
+| Rodapé | 3 botões largos — **Tempo & Loop**, **Tom**, **Sincronia** — com ícone, LED e resumo na 2ª linha (sem corte) | `StudioCategoryButton` |
+| Segundo plano | Fila única (`HeavyQueue`) para transcrição **e** stems, ForegroundService dataSync com `startForeground`/notify em `try`, `setProgress` + Cancelar, wake lock só durante o trabalho (`finally`) | `StudioTranscriptionService.kt` |
+| Tela | Processando com o player parado → `FLAG_KEEP_SCREEN_ON` solta; **Modo OLED** (#000000, brilho 0,01, % grande, etapa, barra fina, muda de lugar a cada 45 s, toque duplo sai e devolve o brilho; automático opcional após 15 s sem toque; sai sozinho 30 s depois de concluir) | `StageOledMode.kt`, `MainActivity` |
+
+**Etapa 4 — Testes:**
+- `StudioCentralTest` (8): faders do synth só nas faixas reais e com Solo/Mute; volume por faixa salvo no meta (com compatibilidade de arquivo antigo); trava em 100% e teto de 150%; throttle de 40 ms; mesas por modo; fila única com o wake lock devolvido no sucesso, no erro e no cancelamento; textos da notificação; regras do OLED e da flag de tela.
+- `StageLayoutTest`: 3 categorias sem corte.
+- Testes nativos do `StemMix.h`: sem mudança, seguem no CI.
+
+**Status (2ª entrega):** aprovada nos prints do S25 ("Central de Faixas & Mixer ficou show").
+
+#### Aba 1 — 3ª entrega (fechamento): Timbres (.sf2) e revisão geral
+- **Timbres (.sf2):** o botão simples ".sf2" da Central virou um botão de console **Timbres (.sf2)** (🎹, LED ciano, nome do banco ativo, vibração). Ele abre o **Banco de SoundFonts (.sf2)**, com três partes:
+  - os **pacotes oficiais do GitHub** (Releases `soundfonts-v1`/`v2`: FluidR3 GM, GeneralUser GS, MuseScore General e FatBoy), religados ao mesmo downloader de antes da refatoração (progresso, SHA-256, ativação em 1 toque, Apagar, aviso de RAM no perfil Leve);
+  - **Importar .sf2 do aparelho**;
+  - **Restaurar Padrão (SONiVOX GM)**.
+- **Revisão estática da aba — corrigido:**
+  1. Mistura de stems salva com outro número de stems (ex.: separação Rápida de 4 e depois HD de 6) estourava o índice ao mexer no fader. Agora volta tudo a 100% (`StudioCentralRules.safeMix`).
+  2. O fader guardava a largura da primeira composição: depois de girar a tela, o dedo e o pegador desalinhavam. Os gestos agora reiniciam quando a largura muda.
+  3. O editor rápido TAB e a gaveta aberta passavam para a música seguinte. Agora valem por música.
+  4. Em pé, com a chave A/B, o título quase sumia. A pílula encolhe para 132 dp e o título fica com ≥ 56 dp de 360 a 412 dp.
+  5. Partitura sem faixas mostra um aviso na mesa do synth em vez de ficar vazia.
+- **Revisão estática da aba — conferido sem mudança:**
+  - sem música, sem `.beatmap` ou com partitura sem faixas: `trackOf`/`isPercussion`/`stringCount` protegidos, loop só com compassos, canais sem faixa ficam em 1;
+  - sair do Estúdio: `resetToStage` + VS do Palco de volta. Mute/Solo/volume por faixa são da partitura e só soam no synth do Estúdio; os stems ficam fora do Palco;
+  - wake lock devolvido no `finally` nos 3 caminhos (teste);
+  - serviço para sozinho quando o trabalho termina;
+  - Modo OLED devolve o brilho ao sair (o `onDispose` cobre toque duplo, Voltar e a saída automática 30 s depois de concluir) e a flag de tela segue a regra única.
+- **Testes:** `StudioCentralTest.reviewEdgeCasesNeverCrash` (mistura com tamanho errado, partitura sem faixas, título na linha do topo).
+- ~~**Aba 1 (Estúdio) — REVISADA.**~~ O APK desta entrega (run 48148008548) travou ao abrir o Estúdio no S25. A correção está na 4ª entrega, abaixo.
+
+#### Aba 1 — 4ª entrega: correção do VerifyError, guarda do DEX no CI e auditoria funcional
+- **Falha:** `java.lang.VerifyError: Verifier rejected class StageScoreScreenKt: void …StudioTab(...)`.
+  - O `StudioTab` tinha cerca de 1.200 linhas num único método.
+  - O `dexdump` mediu **272 registradores e 18.975 instruções** nele. Era o único método do app acima de 255 registradores. Os maiores que funcionam no S25 têm 241 e 244.
+  - Os testes JVM não passam pelo verificador do ART, por isso o problema só apareceu no aparelho.
+- **Correção (fatiamento):**
+  - O `StudioTab` virou um despachante de cerca de 40 linhas.
+  - O estado foi para `StudioSession`, que sobrevive à troca de música, e `StudioSongModel`, que é por música. As ações viraram funções comuns.
+  - A tela foi dividida em composables pequenos, em arquivos próprios:
+    - `StudioTabModel.kt`, `StudioTabEffects.kt`, `StudioScoreViewport.kt`;
+    - `StudioTransportAndDrawers.kt`, `StudioTrackCentralSheet.kt`, `StudioTabDialogs.kt`.
+  - As expressões `if/when` que estavam dentro de `Modifier` e parâmetros viraram `val` locais.
+  - Com o strong skipping, a posição do VS (cerca de 60 Hz) recompõe só o relógio, a cifra e os efeitos. Antes recompunha o Estúdio inteiro.
+  - Também foram fatiados o `StudioSoundFontPacks` (123 registradores) e removido o `StudioMixerSheet` (código morto, 169).
+- **Resultado (run 48168949558, APK debug):**
+  - O maior método do Estúdio agora é o `StudioSyncPanel`, com **118 registradores**, seguido do `SoundFontPackRow`, também com 118. O `StudioTab` ficou abaixo de 54.
+  - O release R8 tem no máximo 31 registradores.
+- **Guarda do DEX (obrigatória no CI):** `tools/ci/dex_guard.py`, executado depois de `assembleDebug`/`assembleRelease`.
+  - O `dexdump` confere a estrutura de todos os `classes*.dex` e mede `registers_size`/`insns_size` de cada método `com.stagereaper.console.*`.
+  - **Limites:**
+    - 120 registradores / 3.500 instruções para todo método novo ou não listado;
+    - teto absoluto de **250 registradores** para qualquer método.
+  - A dívida antiga de outras abas está congelada em `tools/ci/dex_baseline.txt`, com 32 métodos medidos. É uma catraca: nenhum pode crescer, e cada aba zera os seus na própria fase.
+  - O step roda com `pipefail`: qualquer violação ou falha do `dexdump` derruba o build.
+- **Auditoria funcional — corrigido:**
+  1. VerifyError do `StudioTab` (fatiamento + guarda no CI).
+  2. O editor rápido da TAB ficava aberto ou com referência velha depois de importar, remover a partitura, trocar de pista, entrar na edição ou desligar o modo. Agora ele é limpo em todos esses casos. O host também escrevia estado no meio da composição; agora usa `LaunchedEffect`.
+  3. Desfazer/Refazer perdia um passo da pilha quando a partitura ainda não estava pronta e podia correr junto com uma edição. Agora há trava por `editBusy`, o passo é devolvido à pilha, e uma falha avisa o usuário.
+  4. Remover a partitura deixava a seleção de batida antiga. Agora ela é limpa.
+  5. A barra de progresso do Banco de SoundFonts podia virar NaN/∞ com servidor sem `Content-Length`. Agora é limitada a 0…1.
+  6. O teste `isFile` do VS rodava a cada quadro, duas vezes. Agora é lembrado pelo caminho do arquivo.
+- **Auditoria funcional — conferido sem mudança:**
+  - faders: stems 0–150 % e pistas 0–100 % com ímã em 100 % e toque duplo que volta a 100 %; synth mestre 0–150 %; M/S; mistura salva com outro número de stems (`safeMix`); Central isolada do Palco;
+  - Banco de SoundFonts: download com retomada e SHA-256, falha offline com mensagem, importação local e restauração SONiVOX;
+  - estudo: Play/Pause, Count-in, Speed Trainer, Loop A–B, Tom ±6, Undo/Redo, modos do visor e deslocamentos de sincronia;
+  - segundo plano: fila única, ForegroundService dataSync e wake lock devolvido no `finally`.
+- **Testes:**
+  - `StudioCentralTest`: a chave A/B roteia só stem ou só synth em todos os modos; o progresso nunca é NaN.
+  - `StageLayoutTest.studioTabStaysAThinDispatcher`: o corpo do `StudioTab` tem no máximo 70 linhas e nenhuma lambda `@Composable` inline.
+  - Os testes nativos continuam iguais, já que o núcleo C++ não mudou, e passaram no CI.
+- **Sem Release.** O APK de teste é o artifact `StageReaper-S25-APK` do run 48168949558. Próximo passo: prints do S25 para aprovar a Aba 1.
+
+### Missão crítica — sincronia Áudio/Vídeo do MP4 (aba Vídeo, aberta em 08/12/2026)
+**Sintoma (S25):** em todas as configurações — mic interno e Joyo MOMIX CAB (USB-C, 48 kHz), 30 e 60 fps — o som do MP4 vem antes da imagem.
+
+#### Etapa 1 — Relatório de diagnóstico do pipeline antes desta entrega
+Caminho: Camera2 → superfície do encoder H.264/HEVC → `MediaMuxer`. O PCM sai do anel de gravação do motor Oboe (entrada + VS + Click + Count-in, como no WAV) → `MediaCodec` AAC → o mesmo `MediaMuxer`. Código em `StageVideoEngine.kt` (`StageVideoController`).
+1. **Domínio de relógio.**
+   - Vídeo: PTS = timestamp do sensor (início da exposição). O código usava só `SENSOR_INFO_TIMESTAMP_SOURCE`: REALTIME virava a ponte `elapsedRealtimeNanos − nanoTime`, e qualquer outro valor era tratado como MONOTONIC. Uma câmera que declara UNKNOWN mas carimba em BOOTTIME (comum) fica deslocada por todo o tempo de sono do aparelho (horas). O 1º quadro caía fora da janela de ±3 s e o código ia para o **modo estimado**.
+   - Áudio: o instante da amostra 0 vinha de `AudioStream::getTimestamp(CLOCK_MONOTONIC)` (ADC da entrada ou DAC da saída) via `getRecordingStartTimeNanos()`. Sem nenhuma checagem de sanidade: um timestamp em outra base de posição (contador reiniciado, overrun no início) entrava direto.
+2. **Alinhamento do t = 0.**
+   - O áudio era cortado pelo 1º quadro **codificado**, mas o muxer só iniciava quando o formato do AAC aparecia. Os quadros anteriores eram **jogados fora**, inclusive o IDR inicial (com quadro-chave a cada 1 s, o 1º segundo do vídeo podia nem decodificar).
+   - Áudio e vídeo começavam em instantes diferentes, e a sincronia dependia da *edit list* do MP4, que muitos players e apps de redes sociais ignoram.
+   - No modo estimado, o áudio começava no **instante da decisão**: depois de o quadro sair do encoder mais até 700 ms de espera. Ou seja, áudio **adiantado** pela latência da câmera e do encoder, sempre no mesmo sentido do sintoma.
+3. **Latência de hardware.**
+   - Áudio: o ADC/DAC só era tratado via timestamp do Oboe, sem plano B medido.
+   - Câmera: o timestamp é o início da exposição, e o movimento aparece no meio do quadro (exposição/2 + rolling shutter/2, ~10–25 ms). Isso não era tratado, nem em 30 nem em 60 fps.
+4. **Deriva.**
+   - O PTS do áudio era só a contagem de amostras (`amostras / taxa`), sem seguir o relógio do hardware. Uma interface USB com cristal próprio a 100 ppm desloca ~60 ms a cada 10 min.
+   - Amostras perdidas também eram ignoradas: o encoder travado descartava o resto do bloco e o anel cheio perdia amostras. O áudio ia ficando **adiantado**.
+   - Achado extra: com "Entrada" ligada mas sem stream de entrada ativo, o AAC usava a taxa da entrada para amostras geradas na taxa da saída.
+
+#### Etapa 2 — Descartes (registrados)
+- **Descartado:** atrasar a saída de fone/monitoramento ao vivo do Oboe. Toda compensação vale só para o arquivo MP4.
+- **Descartado:** alterar `mRecLatencyTrimMs` ou o motor de gravação WAV da aba Gravar. O C++ ganhou só consultas somente leitura e um contador de amostras perdidas.
+- **Descartado:** zerar o PTS de áudio e de vídeo de forma independente no 1º buffer de cada trilha (deslocamento sistemático).
+- **Descartado:** enviar ao `MediaMuxer` PTS negativo, duplicado ou fora de ordem (crash nativo no `MPEG4Writer`).
+
+#### Etapa 3 — Implementação (branch `claude/v7.3-video-sync`)
+- **Um relógio só (CLOCK_MONOTONIC, em ns)** — `StageAvSync.kt`:
+  - `AvClock.detectCameraBase` decide BOOTTIME ou MONOTONIC pela proximidade do 1º quadro com os dois relógios, como o CameraX faz. A fonte declarada só desempata.
+  - A ponte `elapsedRealtimeNanos − nanoTime` é medida no instante da chegada do quadro.
+- **Início do vídeo** (`AvAligner.pickVideoStart`):
+  - sensor → MONOTONIC, deslocado para o **centro do quadro** (`SENSOR_EXPOSURE_TIME`/2 + `SENSOR_ROLLING_SHUTTER_SKEW`/2 do `TotalCaptureResult` do próprio quadro);
+  - um PTS sem relação com os relógios cai numa estimativa marcada como não confiável.
+- **Início do áudio** (`AvAligner.pickAudioStart`):
+  - usa o timestamp do Oboe só quando ele cabe na janela física medida pela chegada: entrada, ADC até 300 ms antes; saída, DAC até 600 ms depois;
+  - fora disso, chegada ∓ latência medida pelo Oboe.
+- **t = 0 no 1º quadro real** (IDR):
+  - quadros e AAC que saem antes do muxer iniciar ficam numa fila e são escritos assim que ele inicia, até 64 MB;
+  - as duas trilhas começam juntas em 0, sem depender da edit list;
+  - o áudio anterior ao 1º quadro é descartado amostra a amostra (`AvAudioFeeder`).
+- **Linha de atraso** (`PcmDelayLine`, anel pré-carregado com silêncio):
+  - quando o áudio começou depois do vídeo, ou com ajuste positivo, o som entra atrasado no MP4;
+  - nunca é adiantado de forma artificial e nunca passa pelo monitor ao vivo.
+- **Deriva** (`AvDriftCorrector`, `AvAudioFeeder.onClock`):
+  - a cada ~100 ms compara a contagem de amostras com o instante do quadro pelo timestamp do Oboe (`getRecordingFrameTimeNanos`, novo, somente leitura);
+  - fora da zona morta de 2 ms insere ou remove 1 quadro por vez (inaudível);
+  - um salto sustentado (amostras perdidas no anel, contadas por `getRecordingDroppedSamples`) é corrigido de uma vez;
+  - o encoder travado não descarta mais em silêncio: o PTS avança.
+- **Ajuste fino "Sincronia Áudio/Vídeo (ms)"** — pílula no submenu de áudio da aba Vídeo (`VideoAvSyncPanel.kt`):
+  - −250 a +250 ms, passo de 1 ms, botões −5/−1/+1/+5 e **Padrão**;
+  - salvo separado por **Mic interno × Interface USB** e por **30 × 60 fps** (`AvSyncPrefs`);
+  - aplicado só no MP4, na próxima gravação; positivo = atrasa o som;
+  - o padrão pré-calibrado é 0 ms sobre a compensação automática; a tabela `AvSyncPrefs.defaults` recebe a calibração de campo;
+  - o painel mostra o diagnóstico da última gravação: base da câmera, fonte do áudio, desvio inicial e ajuste.
+- **`MediaMuxer` blindado:**
+  - `MonotonicPts` garante `pts > último` por trilha;
+  - o arquivo só é publicado se o muxer iniciou, recebeu vídeo e fechou sem erro (gravação < 1 s ou falha = descartado, nunca um MP4 quebrado na Galeria);
+  - `stop`/`release` dos codecs são separados.
+- **Taxa do AAC** = taxa de quem conduz a gravação (entrada só se estiver ativa).
+- **Zero regressão:**
+  - os 4 relógios do Palco, `mRecLatencyTrimMs`, a gravação WAV, o `.beatmap v5` e os arquivos da Aba 1 não mudaram;
+  - o `VideoTabScreen` só ganhou uma chamada (a dívida congelada do dexdump não cresce).
+
+#### Etapa 4 — Testes
+- **JVM** — `StageAvSyncTest`:
+  - detecção e conversão BOOTTIME/MONOTONIC;
+  - sanidade dos inícios de vídeo e áudio;
+  - descarte do áudio anterior ao 1º quadro, atraso, sinal do ajuste e teto;
+  - quadros estéreo inteiros, linha de atraso em anel;
+  - deriva de 150 ppm por 10 min com jitter, salto de amostras perdidas;
+  - PTS estritamente crescente;
+  - chave salva por entrada × FPS.
+- **Nativo** — `avclock_test.cpp`: quadro → instante e deriva de 100 ppm.
+- `dexdump` obrigatório no CI.
+
+
+### Pacote v7.3 — Estúdio (voz, pistas) + pesca geral de áudio/vídeo (10/12/2026, branch `claude/v7.3-estudio-voz`)
+Duas fases com checkpoint: a Fase 1 foi salva e ficou verde no CI (run 48547545690) antes da Fase 2.
+Bancada: `tools/transcribe-lab/v73` — mesma cadeia do app. Stems do HTDemucs HD das músicas inteiras, C++ do app via
+`ctypes`, PESTO e RMVPE no ONNX Runtime. Áudios e gabaritos ficam fora do Git.
+
+#### Fase 1 — antes × depois (gabaritos reais)
+- **Kiss:** voz do VS (stem `vocals`) × melodia do karaokê (canal 6, 191 notas, deslocamento de −3,5 semínimas achado pelo f0 cru, neutro entre variantes).
+- **Spring:** melodia (stem `Outros`, o caminho do app para música instrumental) × sax do `.mid` (canal 2, 274 notas, −3 semínimas).
+- **Métricas:**
+  - nota = ataque ±100 ms e altura exata;
+  - RPA = quadros de 10 ms do gabarito com a altura certa (±½ semitom).
+
+| Variante | Kiss F1 (P / R) | Kiss RPA | Spring F1 | Decisão |
+|---|---|---|---|---|
+| PESTO atual (linha de base; igual ao S25: 232 × 233 notas) | 0,118 (0,108 / 0,131) | 0,210 | 0,338 | — |
+| + passa-banda 85–1.100 Hz | 0,124 | 0,240 | 0,330 | só na voz isolada |
+| + anti-oitava (< 180 ms, ±12 st) | 0,122 | 0,233 | 0,338 | **entrou** |
+| **PESTO calibrado** = passa-banda + anti-oitava (C++ do app) | **0,129** (0,116 / 0,147) | **0,254** | 0,322 → por isso **só no stem de voz** | **entrou** |
+| + gate de confiança 0,72 | 0,110 | 0,187 | 0,249 | descartado |
+| + gate de energia −36 dBFS | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| + fusão de vibrato (90 ms) | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| Pedido completo (passa-banda + 0,72 + −36 dBFS + anti-oitava + vibrato) | 0,132 | 0,205 | **0,180** (corta metade das notas reais) | descartado |
+| **RMVPE Pro** FP32 / **FP16** (limiar 0,2) | 0,137 / **0,138** | 0,280 / 0,279 | 0,207 / 0,208 | **entrou, só no stem de voz** |
+
+- **RMVPE Pro** (`models-v7`, workflow `studio-models-v7.yml`):
+  - FP32 do Release de teste convertido para FP16, com GRU em float32 (o CPU do ORT não tem GRU FP16);
+  - entradas e saídas em float32, 180.920.537 bytes;
+  - paridade FP16 × FP32: 0,09 cent no máximo no sinal sintético, e o mesmo F1 no Kiss real.
+- **Cadeia RMVPE no app** (`RmvpeVocalExtractor`):
+  - mel 128 HTK e decodificação de 9 bins em C++ (`rmvpeMel`/`rmvpeDecode`), iguais ao Python (mel: erro 2e-4; f0: 0,00 cent);
+  - blocos de 14,72 s com 0,48 s de contexto (1.568 = 49 × 32 quadros).
+- **2 Guitarras: Base + Solo — descartado.**
+  - Gabarito: karaokê Solo = canais 7 + 14 (329 + 34 notas), Base = 2 + 13 + 4.
+  - Das 1.723 notas de guitarra do MuScriptor medium, 1.016 casam com o gabarito, mas só 71 são do solo.
+  - Corte por altura: ≥ 62 → Solo F1 0,268 (P 0,211); ≥ 59 → 0,311 (P 0,230); ≥ 65 → 0,276 (P 0,270). Ou seja, 73–79% da "Guitarra Solo" seria a base.
+  - Voz de cima + trecho de solo: ≤ 3% de notas → cairia sempre na regra dos < 6% (pista única).
+  - "1 Guitarra (Padrão)" segue 100% igual.
+- **Expressão do Solo (bends/vibrato por YIN) — descartado.**
+  - O karaokê tem 17 notas com pitch bend ≥ ½ semitom, quase todas acordes com alavanca em 158–165 s.
+  - O YIN no stem de guitarra, sobre as notas ≥ 59 monofônicas ≥ 150 ms do MuScriptor, achou 0 bends e 0 vibratos: recall 0/17, mesmo com confiança 0,5.
+  - Mesmo resultado do PESTO na v6.7: a guitarra fica limpa.
+- **+ Nova Pista — entrou** (recurso manual, sem bancada):
+  - Central de Faixas & Mixer → "+ Nova Pista" → Guitarra Solo (GM 30) / Guitarra Base (29) / Violão (25) / Baixo (33) / Teclado/Synth (81) / Bateria;
+  - pausas na fórmula de cada compasso (32 × 4/4 se a partitura não tiver compassos);
+  - salva no `.gp` com Desfazer e abre o editor de TAB na 1ª batida;
+  - as pistas manuais têm 🗑 com confirmação, e fica ao menos 1 pista;
+  - `meta.json` guarda `manualTracks` e o mixer é reindexado ao excluir.
+- **Texto:** "(deslocamento -1)" → "(ajuste de compasso -1)" no resumo da transcrição.
+- **dexdump:**
+  - composables novos em arquivos próprios (`StudioVoicePacks`, `StudioCentralTracks`);
+  - o passo de voz saiu do `StudioTranscriber.run`, que caiu de 19.636 para 19.554 instruções;
+  - os diálogos congelados (Transcrever, Central) encolheram.
+- **Testes:** `voice73_test.cpp` (anti-oitava, passa-banda, mel/decodificação) e `StudioVoiceTracksTest` (blocos do RMVPE, calibragem só na voz, pista nova com ida e volta no `.gp`, mixer reindexado).
+
+#### Fase 2 — pesca geral (áudio + vídeo + sincronia)
+| # | Área | Encontrado | Correção |
+|---|---|---|---|
+| 1 | MP4 × USB | Ao plugar ou desplugar a interface no meio da gravação, o motor reabre os streams e o contador de quadros recomeça. A correção de deriva do MP4 (PR #18) via um salto de segundos e inseria ou removia esse tanto de áudio. | `AvDriftCorrector` reancora quando o salto passa de 500 ms, sem mexer no áudio. Deriva (< 2 ms) e amostra perdida (40–500 ms) seguem como antes. Teste: `streamRestartIsRebasedNotCorrected`. |
+| 2 | MP4 (vídeo) | O encoder não proibia quadros B. Com B-frames (padrão de alguns HEVC), a saída vem com PTS fora de ordem e a guarda de PTS crescente reescreveria os tempos. | `KEY_MAX_B_FRAMES = 0` |
+| 3 | WAV (Gravar) | Corte do início e do fim num valor qualquer da onda (ou num degrau de DC da interface) = clique. | Rampa de 5 ms no início e no fim (`PcmEdgeFader`), só no arquivo. Teste em `WavFilesTest`. |
+| 4 | WAV (Gravar) | Saída por cancelamento (tela/aba encerrada antes do Stop) deixava no anel o áudio ainda não drenado. | O `finally` drena o anel (máx. 256 blocos) antes de fechar o cabeçalho. |
+| 5 | Vídeo (UI) | A pílula dizia sempre "Latência USB", mesmo com o microfone do aparelho. | "Latência Mic: XX ms" com o microfone e "Latência USB: XX ms" só com interface USB, atualizada ao plugar (`AudioDeviceCallback`). O painel de Sincronia A/V segue a mesma entrada viva. |
+
+**Conferido sem precisar de mudança:**
+- **Callback do Oboe:** `onAudioReady` → `renderOutputFrames`/`processInputFrames` e tudo o que chamam (`StudioRuntime`, `StemBus`, detector de batida, anel de gravação/monitor) sem lock, alocação, log ou JNI. As travas do `StemBus` e do analisador de batida ficam só nas threads de controle.
+- **Hot-plug:** `onErrorAfterClose(ErrorDisconnected)` reabre saída e entrada sob `mStreamLock` e realinha o clique; os streams anteriores são fechados antes. A taxa de 48 kHz é pedida no builder, e o Oboe/AAudio converte quando o aparelho usa 44,1 kHz.
+- **WAV:** cabeçalho canônico de 44 bytes, divisão em partes de 2 GB sem partir quadros, cabeçalho fechado no `finally` e reparo automático na próxima abertura (A2).
+- **Sincronia de todas as fontes no MP4:** Entrada, VS, Click e Count-in saem do mesmo anel de gravação do motor (mesmo índice de quadro), então todas usam o mesmo início (`firstVideo` × ADC/DAC) e a mesma correção de deriva. Não há caminho separado que possa adiantar uma delas.
+- **Câmera:**
+  - dica de orientação pela fórmula do Android (frontal: sensor + aparelho; traseira: sensor − aparelho);
+  - 30/60 fps pelo mesmo caminho (o ajuste fino é salvo por FPS);
+  - gravação < 1 s descartada (PR #18);
+  - tela acesa durante a gravação (`OledRules.keepScreenOn`).
+
+**Limite:** é auditoria de código + CI. Hot-plug real da Joyo, troca rápida de abas e carga térmica precisam do checklist no S25.
+
+#### Correção — fechamento ao abrir a partitura pós-transcrição (S25, 10/12/2026, PR #19)
+- **Registro:**
+  - `java.lang.NullPointerException` em `alphaTab.AlphaTabApiBase.internalCursorUpdateBeat`;
+  - origem: tarefa `cursorUpdateBeat` postada pelo `AndroidUiFacade.beginInvoke` (`Handler.post`).
+- **Causa raiz** (código do alphaTab 1.6.3, `AlphaTabApiBase.ts`):
+  1. Cada posição nova enfileira no Handler da UI uma tarefa que, no cursor animado, lê `this._currentBeat!.start`.
+  2. O `onPostRenderFinished` (fim de cada renderização, postado pelo renderizador em thread própria) faz `_currentBeat = null` e tenta recalcular.
+  3. Logo depois de abrir uma partitura nova, trocar de pista, `+ Nova Pista` ou Desfazer, o recálculo falha (tabela de ticks/limites ainda não prontos) e `_currentBeat` fica nulo.
+  4. As tarefas de cursor que já estavam na fila rodam em seguida → NPE.
+  - O Estúdio alimenta o cursor a cada quadro de tela (~120 Hz), então sempre há tarefa na fila nesse instante.
+- **Blindagem** (`StudioScoreGate.kt`):
+  - `ScoreRenderGate` (máquina de estados pura, testada) + `AlphaTabGuard` (ponte Android, fora do composable).
+  - Antes de qualquer carga — partitura, pista, `+ Nova Pista`, Desfazer, configuração/orientação — `api.pause()`, `isScoreReady = false` e geração +1.
+  - `renderStarted` (inclusive redimensionamento que o app não pede) conta a renderização em voo.
+  - O `postRenderFinished` da última renderização libera `isScoreReady`. A tarefa de liberação é postada no FIM da mesma fila; só ao rodar religa o cursor animado, e só se a geração não mudou.
+  - Até lá, as tarefas antigas rodam com o cursor animado desligado: o único ramo do alphaTab que lê `_currentBeat!!` fica fora do caminho.
+  - Enquanto não está pronta (ou depois de destruída): nada de posição para o cursor (`updatePosition`), `play()`, sync points nem velocidade. Uma geração "pronta" reaplica Play/sync/velocidade.
+  - Desmontagem: `api.pause()` + `isDestroyed = true` antes do destroy que a `AlphaTabView` faz ao sair da janela.
+  - Rede de segurança: renderização que nunca avisa o fim libera em 10 s; carga que falha antes de renderizar libera na hora.
+- **Testes:** `ScoreRenderGateTest`, com a fila do Handler simulada:
+  - reprodução do bug sem a trava;
+  - bloqueio até o `renderFinished` e o esvaziamento da fila;
+  - tarefa antiga durante a re-renderização;
+  - troca rápida de pista / `+ Nova Pista` com renderizações encavaladas e ficha velha;
+  - descarte depois do destroy;
+  - rede de segurança.
+- **Intocados:** motores ONNX, núcleo Oboe, `.beatmap v5`, sincronia A/V e as correções de áudio/vídeo do PR #19.

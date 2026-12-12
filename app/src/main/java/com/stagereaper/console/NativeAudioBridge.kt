@@ -814,6 +814,27 @@ object NativeAudioBridge {
         return runCatching { nativeGetRecordingStartTimeNanos() }.getOrDefault(-1L)
     }
 
+    /**
+     * v7.3 (A/V do MP4): instante (CLOCK_MONOTONIC) do quadro [offset] da gravação — ADC da entrada ou DAC da saída,
+     * pelo timestamp mais recente do Oboe (acompanha a deriva do relógio da interface). -1 se indisponível.
+     */
+    fun getRecordingFrameTimeNanos(offset: Long): Long {
+        if (!isLoaded) return -1L
+        return runCatching { nativeGetRecordingFrameTimeNanos(offset) }.getOrDefault(-1L)
+    }
+
+    /** v7.3: amostras da gravação que não couberam no anel (dreno atrasado). */
+    fun getRecordingDroppedSamples(): Long {
+        if (!isLoaded) return 0L
+        return runCatching { nativeGetRecordingDroppedSamples() }.getOrDefault(0L)
+    }
+
+    /** v7.3: true quando a gravação é conduzida pela entrada (ADC); false = pela saída (VS/Click no DAC). */
+    fun isRecordingDrivenByInput(): Boolean {
+        if (!isLoaded) return false
+        return runCatching { nativeIsRecordingDrivenByInput() }.getOrDefault(false)
+    }
+
     /** Latências medidas pelo Oboe e compensação ida-e-volta aplicada ao VS/Click na gravação com entrada. */
     fun getAudioClockInfo(): AudioClockInfo {
         if (!isLoaded) return AudioClockInfo()
@@ -968,6 +989,9 @@ object NativeAudioBridge {
     private external fun nativeIsRecording(): Boolean
     private external fun nativeDrainRecordingBuffer(outBuffer: ShortArray, maxSamples: Int): Int
     private external fun nativeGetRecordingStartTimeNanos(): Long
+    private external fun nativeGetRecordingFrameTimeNanos(offset: Long): Long
+    private external fun nativeGetRecordingDroppedSamples(): Long
+    private external fun nativeIsRecordingDrivenByInput(): Boolean
     private external fun nativeGetAudioClockInfo(): FloatArray
     private external fun nativeSetRecordingLatencyTrimMs(trimMs: Float)
     private external fun nativeSetRecordingMode(mode: Int)
