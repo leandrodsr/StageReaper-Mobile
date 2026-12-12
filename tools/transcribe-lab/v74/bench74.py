@@ -96,14 +96,18 @@ def shift(notes, dt):
     return [(p, k, s + dt, e + dt) for p, k, s, e in notes]
 
 
-def best_offset(est, ref, rng=np.arange(-0.30, 0.301, 0.005)):
-    """Atraso global do MIDI de referência em relação ao áudio (só alinhamento: as métricas usam o melhor)."""
-    e = [n for n in est if n[0] != 128]; r = [n for n in ref if n[0] != 128]
-    best = (0.0, -1)
-    for dt in rng:
-        h = match(e, shift(r, dt), 0.05)[0]
-        if h > best[1]: best = (float(dt), h)
-    return best[0]
+def best_offset(est, ref, lim=3.0):
+    """Atraso global do MIDI de referência em relação ao áudio (grosso ±3 s a cada 20 ms, depois fino a cada 2 ms).
+    Só alinhamento: o .mid do site do Nothing Ever Dies começa ~1,23 s depois do MP3 (atraso do codificador/corte)."""
+    e = [n for n in est if n[0] != 128][:1500]; r = [n for n in ref if n[0] != 128]
+    def best_in(rng):
+        b = (0.0, -1)
+        for dt in rng:
+            h = match(e, shift(r, dt), 0.03)[0]
+            if h > b[1]: b = (float(dt), h)
+        return b[0]
+    c = best_in(np.arange(-lim, lim + 1e-9, 0.02))
+    return best_in(np.arange(c - 0.03, c + 0.0301, 0.002))
 
 
 def report(name, est, ref, fams=FAM):

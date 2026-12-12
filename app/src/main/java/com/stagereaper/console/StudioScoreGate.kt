@@ -18,6 +18,10 @@ import android.view.View
  * Blindagem: enquanto houver renderização em voo (de quando começa até o `postRenderFinished` e a fila anterior
  * esvaziar) o cursor não recebe posição, Play/sync/velocidade esperam e o cursor animado fica desligado — o único ramo
  * do alphaTab que lê `_currentBeat!!`. Ao desmontar a tela: pausa + travado antes do destroy da view.
+ *
+ * v7.4: alphaTab 1.8.4 — a tarefa enfileirada passou a carregar o próprio resultado da busca (sem `_currentBeat!!`) e
+ * o `onPostRenderFinished` sai cedo com a API destruída: a causa raiz foi corrigida na biblioteca. A trava continua como
+ * segunda barreira (pausa antes de recarregar, Play/sync só com a partitura pronta, nada depois do destroy).
  */
 
 /** Máquina de estados pura (testada na JVM): geração de carga, renderizações em voo, pronto/destruído. */

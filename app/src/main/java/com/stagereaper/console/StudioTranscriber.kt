@@ -412,8 +412,6 @@ object StudioTranscriber {
         for (s in plan.substitutions) ledger.fallbacks.add(s)
 
         // 1) Áudio por instrumento (mono 22,05 kHz) + deslocamento em relação ao VS
-        /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). */
-        class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
         val adtofOn = plan.allows(TxPlan.Kind.ADTOF, Part.DRUMS) && StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         val tracks = ArrayList<Track>()
         var chordPaths = listOf<String>()
@@ -656,6 +654,145 @@ object StudioTranscriber {
         if (pestoRole == TxPlan.Role.FALLBACK && Part.VOCALS !in muDone && !voiceDone && tracks.any { it.part == Part.VOCALS })
             ledger.fellBack(Part.VOCALS, TxEngine.PESTO, "Basic Pitch", "PESTO de reserva sem stem isolado/0 notas")
 
+        // 2b–2d) v7.4: Transkun, Basic Pitch e montagem das pistas extraídos do run (método menor no DEX)
+        val assembled = assembleParts(context, req, plan, ledger, report, progress, tracks, muDone, muNotes, voiceNotes, voiceEngine,
+            voiceDone, adtofOn, vsPcm, work, minFrames, chordPaths, sideForGuitar)
+        val parts = assembled.parts
+        val bpOut = assembled.bpOut
+
+        // v6.7 (F2): Tempo 1 conferido pela bateria antes de quantizar (o .beatmap do Palco não é alterado)
+        val (phased, phaseShift) = BarPhase.align(grid, parts.firstOrNull { it.first == Part.DRUMS }?.second.orEmpty())
+        if (phaseShift != 0) {
+            grid = phased
+            gridJson = phased.json
+            report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
+                "(caixa nos tempos 1 e 3 da grade do .beatmap).")
+        }
+
+        // v7.1.9 (A6): a cifra virou uma passada reutilizável. Antes do re-scan de solo ela roda calada (log=false) só para
+        // a origem do re-scan bater com a do TxScoreBuilder (acorde antes da 1ª nota); a passada final (log=true) é a de sempre.
+        fun chordPass(log: Boolean): Pair<List<String?>?, CifraSync?> {
+            // v7.1: Cifra pelo motor escolhido — "Notas transcritas" (piano-roll das notas já transcritas, 0 modelo extra)
+            // ou "Basic Pitch" (piano-roll dos stems). O decodificador de acordes (C++) é o mesmo nos dois.
+            val chordInput: Pair<FloatArray, Int>? = when {
+                plan.chordsByNotes -> {
+                    val harmonic = parts.filter { it.first in NoteChords.HARMONIC_PARTS }.flatMap { it.second }
+                    if (harmonic.isEmpty()) { if (log) report.add("Cifra: sem notas de guitarra/baixo/teclado transcritas — cifra não gerada."); null }
+                    else NoteChords.pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
+                        .also { if (log) ledger.ran(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "${harmonic.size} notas") }
+                        .let { it to NoteChords.frames(it) }
+                }
+                plan.chordsByBasicPitch -> chordPaths.mapNotNull { bpOut[it] }.takeIf { it.isNotEmpty() }
+                    ?.let { outs -> outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) } }?.let { it.note to it.frames }
+                else -> null
+            }
+            if (chordInput == null || chordInput.second <= 0 || grid.frames.size < 2) return null to null
+            val shiftForChords = if (plan.chordsByNotes) 0.0 else chordShift
+            val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + shiftForChords }
+            val pairs = StudioTranscribeNative.chords(chordInput.first, chordInput.second, beatSec)
+            if (pairs.isEmpty()) { if (log) report.add("Cifra: decodificador de acordes indisponível."); return null to null }
+            val nb = grid.frames.size
+            val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
+            val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
+            val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
+            // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
+            val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
+            val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
+            val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
+            val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
+            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
+                "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
+            val barQ = grid.barQuarters
+            val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
+            val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
+            return cb to CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
+        }
+
+        // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
+        var soloFresh: List<TxNote> = emptyList()
+        var soloWin: List<Pair<Double, Double>> = emptyList()
+        val soloVariant = muUsed
+        val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
+        val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated }
+        if (req.soloBars.isNotEmpty() && plan.allows(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR) && Part.GUITAR in muDone &&
+            soloVariant != null && gIdx >= 0 && gTrack != null) {
+            val dir = File(gTrack.path).parentFile
+            val gFile = File(dir, "guitar.f32")
+            val oFile = File(dir, "other.f32")
+            runCatching {
+                check(gFile.isFile && oFile.isFile) { "stems Guitarra/Outros ausentes" }
+                val t0 = SystemClock.elapsedRealtime()
+                // A6: mesma origem do TxScoreBuilder, inclusive quando a cifra começa antes da 1ª nota
+                val q0 = SoloRescan.firstBarQuarter(grid, parts, chordPass(false).first)
+                val soloSec = req.soloBars.map { SoloRescan.window(grid, q0, it) }
+                val g = readF32(gFile.absolutePath)
+                val o = readF32(oFile.absolutePath)
+                val fresh = ArrayList<TxNote>()
+                StudioMuScriptor(StudioMuScriptorStore.dir(context), soloVariant.prefix, req.accel,
+                    MuThreads.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active)).use { mu ->
+                    req.soloBars.forEachIndexed { k, bars ->
+                        coroutineContext.ensureActive()
+                        val (s, e) = SoloRescan.window(grid, q0, bars, marginBars = 1)
+                        val a = (s * 22050).toInt().coerceIn(0, g.size)
+                        val b = (e * 22050).toInt().coerceIn(a, minOf(g.size, o.size))
+                        if (b - a < 22050) return@forEachIndexed
+                        val sum = FloatArray(b - a) { g[a + it] + o[a + it] }
+                        val audio16 = StudioTranscribeNative.resample(sum, 22050, 16000)
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
+                            progress(0.92f, "Re-scan de solo ${k + 1}/${req.soloBars.size}: bloco $i de $n")
+                        })
+                        val off = a / 22050.0
+                        for (n in notes) {
+                            if (StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
+                            fresh.add(TxNote(n.start + off, n.end + off, n.pitch, 90))
+                        }
+                    }
+                }
+                val before = parts[gIdx].second
+                val merged = SoloRescan.merge(before, fresh, soloSec)
+                parts[gIdx] = Part.GUITAR to merged
+                soloFresh = fresh
+                soloWin = soloSec
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                ledger.ran(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR, String.format(Locale.US, "%.0f s", secs))
+                report.add(String.format(Locale.US, "Re-scan de solo (compassos %s, Guitarra + Outros): %d notas novas nos solos em %.0f s; fora deles nada mudou.",
+                    req.soloBars.joinToString { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" },
+                    fresh.count { f -> soloSec.any { (x, y) -> f.start >= x && f.start < y } }, secs))
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Re-scan de solo não rodou (${e.message ?: e.javaClass.simpleName}) — guitarra original mantida.")
+            }
+        }
+
+        val (chordBeats, cifraSync) = chordPass(true)
+        check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
+
+        // v7.4: cache bruto + pós-processamento calibrado (mesmo caminho da regeneração instantânea)
+        val vocalPath = tracks.firstOrNull { it.part == Part.VOCALS && it.isolated && isVocalStem(it.path) }?.path
+        val built = TxCalibRun.finish(context, req, TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
+            cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath), report)
+        report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
+            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
+            (SystemClock.elapsedRealtime() - started) / 1000.0))
+        // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
+        val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
+        val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
+        report.addAll(topEnd, fb + ledger.reportBlock())
+        Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
+    }
+
+    /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). v7.4: fora do `run` (usado por [assembleParts]). */
+    private class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
+
+    private class Assembled(val parts: ArrayList<Pair<Part, List<TxNote>>>, val bpOut: HashMap<String, BpOut>)
+
+    /** v7.4: Transkun, Basic Pitch e as pistas na ordem final — mesma lógica da v7.3, fora do `run` (DEX). */
+    private suspend fun assembleParts(
+        context: Context, req: Request, plan: TxPlan, ledger: TxPlan.Ledger, report: MutableList<String>,
+        progress: (Float, String) -> Unit, tracks: List<Track>, muDone: Set<Part>, muNotes: Map<Part, List<TxNote>>,
+        voiceNotes: Map<Track, FloatArray>, voiceEngine: Map<Track, String>, voiceDone: Boolean, adtofOn: Boolean,
+        vsPcm: String?, work: File, minFrames: Int, chordPaths: List<String>, sideForGuitar: String?
+    ): Assembled {
         // 2b) Teclado pelo Transkun V2 (piano) — antes do Basic Pitch, que só entra se ele falhar
         var keysByTranskun: List<TxNote>? = null
         val keysTrack = tracks.firstOrNull { it.part == Part.KEYS }
@@ -816,126 +953,7 @@ object StudioTranscriber {
             parts.add(t.part to notes)
             report.add("${t.part.label}: ${notes.size} notas")
         }
-
-        // v6.7 (F2): Tempo 1 conferido pela bateria antes de quantizar (o .beatmap do Palco não é alterado)
-        val (phased, phaseShift) = BarPhase.align(grid, parts.firstOrNull { it.first == Part.DRUMS }?.second.orEmpty())
-        if (phaseShift != 0) {
-            grid = phased
-            gridJson = phased.json
-            report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
-                "(caixa nos tempos 1 e 3 da grade do .beatmap).")
-        }
-
-        // v7.1.9 (A6): a cifra virou uma passada reutilizável. Antes do re-scan de solo ela roda calada (log=false) só para
-        // a origem do re-scan bater com a do TxScoreBuilder (acorde antes da 1ª nota); a passada final (log=true) é a de sempre.
-        fun chordPass(log: Boolean): Pair<List<String?>?, CifraSync?> {
-            // v7.1: Cifra pelo motor escolhido — "Notas transcritas" (piano-roll das notas já transcritas, 0 modelo extra)
-            // ou "Basic Pitch" (piano-roll dos stems). O decodificador de acordes (C++) é o mesmo nos dois.
-            val chordInput: Pair<FloatArray, Int>? = when {
-                plan.chordsByNotes -> {
-                    val harmonic = parts.filter { it.first in NoteChords.HARMONIC_PARTS }.flatMap { it.second }
-                    if (harmonic.isEmpty()) { if (log) report.add("Cifra: sem notas de guitarra/baixo/teclado transcritas — cifra não gerada."); null }
-                    else NoteChords.pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
-                        .also { if (log) ledger.ran(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "${harmonic.size} notas") }
-                        .let { it to NoteChords.frames(it) }
-                }
-                plan.chordsByBasicPitch -> chordPaths.mapNotNull { bpOut[it] }.takeIf { it.isNotEmpty() }
-                    ?.let { outs -> outs.drop(1).fold(outs.first()) { acc, o -> fuseMax(acc, o) } }?.let { it.note to it.frames }
-                else -> null
-            }
-            if (chordInput == null || chordInput.second <= 0 || grid.frames.size < 2) return null to null
-            val shiftForChords = if (plan.chordsByNotes) 0.0 else chordShift
-            val beatSec = DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 + shiftForChords }
-            val pairs = StudioTranscribeNative.chords(chordInput.first, chordInput.second, beatSec)
-            if (pairs.isEmpty()) { if (log) report.add("Cifra: decodificador de acordes indisponível."); return null to null }
-            val nb = grid.frames.size
-            val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
-            val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
-            val raw = List(nb) { i -> if (roots[i] < 0) null else chordName(roots[i], quals[i]) }
-            // v6.4: harmonia estabilizada por meio-compasso, cruzando com a fundamental do baixo transcrito
-            val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
-            val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
-            val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
-            val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
-            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
-                "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
-            val barQ = grid.barQuarters
-            val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
-            val voice = parts.firstOrNull { it.first == Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
-            return cb to CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
-        }
-
-        // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
-        var soloFresh: List<TxNote> = emptyList()
-        var soloWin: List<Pair<Double, Double>> = emptyList()
-        val soloVariant = muUsed
-        val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
-        val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated }
-        if (req.soloBars.isNotEmpty() && plan.allows(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR) && Part.GUITAR in muDone &&
-            soloVariant != null && gIdx >= 0 && gTrack != null) {
-            val dir = File(gTrack.path).parentFile
-            val gFile = File(dir, "guitar.f32")
-            val oFile = File(dir, "other.f32")
-            runCatching {
-                check(gFile.isFile && oFile.isFile) { "stems Guitarra/Outros ausentes" }
-                val t0 = SystemClock.elapsedRealtime()
-                // A6: mesma origem do TxScoreBuilder, inclusive quando a cifra começa antes da 1ª nota
-                val q0 = SoloRescan.firstBarQuarter(grid, parts, chordPass(false).first)
-                val soloSec = req.soloBars.map { SoloRescan.window(grid, q0, it) }
-                val g = readF32(gFile.absolutePath)
-                val o = readF32(oFile.absolutePath)
-                val fresh = ArrayList<TxNote>()
-                StudioMuScriptor(StudioMuScriptorStore.dir(context), soloVariant.prefix, req.accel,
-                    MuThreads.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active)).use { mu ->
-                    req.soloBars.forEachIndexed { k, bars ->
-                        coroutineContext.ensureActive()
-                        val (s, e) = SoloRescan.window(grid, q0, bars, marginBars = 1)
-                        val a = (s * 22050).toInt().coerceIn(0, g.size)
-                        val b = (e * 22050).toInt().coerceIn(a, minOf(g.size, o.size))
-                        if (b - a < 22050) return@forEachIndexed
-                        val sum = FloatArray(b - a) { g[a + it] + o[a + it] }
-                        val audio16 = StudioTranscribeNative.resample(sum, 22050, 16000)
-                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
-                            progress(0.92f, "Re-scan de solo ${k + 1}/${req.soloBars.size}: bloco $i de $n")
-                        })
-                        val off = a / 22050.0
-                        for (n in notes) {
-                            if (StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
-                            fresh.add(TxNote(n.start + off, n.end + off, n.pitch, 90))
-                        }
-                    }
-                }
-                val before = parts[gIdx].second
-                val merged = SoloRescan.merge(before, fresh, soloSec)
-                parts[gIdx] = Part.GUITAR to merged
-                soloFresh = fresh
-                soloWin = soloSec
-                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                ledger.ran(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR, String.format(Locale.US, "%.0f s", secs))
-                report.add(String.format(Locale.US, "Re-scan de solo (compassos %s, Guitarra + Outros): %d notas novas nos solos em %.0f s; fora deles nada mudou.",
-                    req.soloBars.joinToString { if (it.first == it.last) "${it.first}" else "${it.first}–${it.last}" },
-                    fresh.count { f -> soloSec.any { (x, y) -> f.start >= x && f.start < y } }, secs))
-            }.onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                report.add("Re-scan de solo não rodou (${e.message ?: e.javaClass.simpleName}) — guitarra original mantida.")
-            }
-        }
-
-        val (chordBeats, cifraSync) = chordPass(true)
-        check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
-
-        // v7.4: cache bruto + pós-processamento calibrado (mesmo caminho da regeneração instantânea)
-        val vocalPath = tracks.firstOrNull { it.part == Part.VOCALS && it.isolated && isVocalStem(it.path) }?.path
-        val built = TxCalibRun.finish(context, req, TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
-            cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath), report)
-        report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
-            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
-            (SystemClock.elapsedRealtime() - started) / 1000.0))
-        // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
-        val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
-        val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
-        report.addAll(topEnd, fb + ledger.reportBlock())
-        Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
+        return Assembled(parts, bpOut)
     }
 
     /** v7.4: resultado da passada do MuScriptor (notas por pista da v7.3 + tokens por bloco para o cache bruto). */

@@ -158,9 +158,11 @@ class StudioCalibTest {
     @Test
     fun gmTracksKeepEachProgramAndFoldTinyOnes() {
         fun many(k: Int, count: Int) = List(count) { n(it * 0.5, it * 0.5 + 0.45, k) }
-        val tracks = TxGmTracks.build(mapOf(29 to many(52, 40), 30 to many(64, 30), 27 to many(70, 3), 48 to many(60, 20)), hasVoice = true) { true }
+        val tracks = TxGmTracks.build(mapOf(29 to many(52, 60), 30 to many(64, 50), 27 to many(70, 3), 48 to many(60, 45), 80 to many(72, 37)),
+            hasVoice = true) { true }
         assertEquals(listOf("Guitarra Overdrive", "Guitarra Distorcida", "Cordas"), tracks.map { it.name })
-        assertEquals(43, tracks[0].notes.size)                 // a "Guitarra Limpa" de 3 notas voltou para a maior guitarra
+        assertEquals(63, tracks[0].notes.size)                 // a "Guitarra Limpa" de 3 notas voltou para a maior guitarra
+        // Synth Lead com 37 notas e sem pista da família: abaixo do piso, sai (fantasma do Nothing Ever Dies)
         assertEquals(Part.KEYS, tracks[2].part)
     }
 
@@ -175,10 +177,10 @@ class StudioCalibTest {
         val od = 1135 + 29
         val dist = 1135 + 30
         val a = ArrayList<Int>().apply { add(tie) }
-        for (i in 0 until 30) {
-            val t = 0.3 * i
+        for (i in 0 until 45) {
+            val t = 0.2 * i                                   // até 9,2 s: o deslocamento máximo do vocabulário é 10 s
             a.addAll(listOf(shift(t), od, on, pitch(52), shift(t + 0.05), dist, on, pitch(64)))
-            a.addAll(listOf(shift(t + 0.28), od, off, pitch(52), shift(t + 0.29), dist, off, pitch(64)))
+            a.addAll(listOf(shift(t + 0.18), od, off, pitch(52), shift(t + 0.19), dist, off, pitch(64)))
         }
         return listOf(TxRaw.Chunk(0.0, -1.0, a.toIntArray()))
     }
@@ -188,7 +190,7 @@ class StudioCalibTest {
         val r = raw(guitarChunks(), listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.BASS, false, listOf(n(1.0, 2.0, 40)))))
         val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
         assertEquals(listOf(Part.GUITAR, Part.BASS), res.parts.map { it.first })
-        assertEquals(60, res.parts[0].second.size)
+        assertEquals(90, res.parts[0].second.size)
         assertTrue(res.labels.all { it == null })
         val cal = TxCalibPipeline.run(r, TxCalibSettings.CALIBRATED)
         assertEquals(listOf("Guitarra Overdrive", "Guitarra Distorcida", null), cal.labels.map { it?.first })

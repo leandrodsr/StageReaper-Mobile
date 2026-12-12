@@ -10,7 +10,10 @@ import org.junit.Test
  * A fila do Handler da UI é simulada: o que o alphaTab enfileira roda DEPOIS, na ordem.
  */
 class ScoreRenderGateTest {
-    /** Modelo mínimo do alphaTab 1.6.3: `_currentBeat`, cursor animado e a fila do Handler. */
+    /**
+     * Modelo mínimo do alphaTab 1.6.3: `_currentBeat`, cursor animado e a fila do Handler. v7.4: o app usa a 1.8.4, que
+     * já não lê `_currentBeat!!` na tarefa enfileirada; o modelo antigo fica para provar que a trava segura o pior caso.
+     */
     private class FakeAlphaTab(val gate: ScoreRenderGate) {
         val queue = ArrayDeque<() -> Unit>()
         var currentBeat: Int? = null

@@ -12,7 +12,8 @@ import com.stagereaper.console.StudioTranscriber.TxNote
  * família (nada se perde); se a família não tem pista, ele sai.
  */
 object TxGmTracks {
-    const val MIN_NOTES = 12
+    /** v7.4 (bancada): Nothing Ever Dies — Cordas (58 notas) ficam, Synth Lead fantasma (37 notas, ausente no .mid do site) sai. */
+    const val MIN_NOTES = 40
     const val MIN_ACTIVE_SEC = 4.0
 
     class GmTrack(val part: Part, val program: Int, val name: String, val notes: List<TxNote>)
