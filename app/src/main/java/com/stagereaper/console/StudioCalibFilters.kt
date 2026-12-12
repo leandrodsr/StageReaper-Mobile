@@ -274,10 +274,17 @@ object TxBaseSoloSplit {
 
     fun split(notes: List<TxNote>): Pair<List<TxNote>, List<TxNote>> {
         val xs = notes.sortedBy { it.start }
+        // janelas por busca binária nos ataques ordenados (O(n·janela), não O(n²): 4.000 notas de guitarra em ms)
         val mono = BooleanArray(xs.size) { i ->
             val n = xs[i]
-            xs.indices.none { j -> j != i && min(n.end, xs[j].end) - max(n.start, xs[j].start) > 0.5 * min(n.end - n.start, xs[j].end - xs[j].start) &&
-                abs(xs[j].start - n.start) < 4.0 }
+            var j = TxHarmonicPrune.lowerBound(xs, n.start - 4.0)
+            var ok = true
+            while (ok && j < xs.size && xs[j].start < n.start + 4.0) {
+                val o = xs[j]
+                if (j != i && min(n.end, o.end) - max(n.start, o.start) > 0.5 * min(n.end - n.start, o.end - o.start)) ok = false
+                j++
+            }
+            ok
         }
         val hi = BooleanArray(xs.size) { xs[it].key >= SOLO_MIN_KEY && mono[it] }
         val base = ArrayList<TxNote>()
@@ -285,7 +292,8 @@ object TxBaseSoloSplit {
         for (i in xs.indices) {
             var tot = 0
             var h = 0
-            for (j in xs.indices) if (abs(xs[j].start - xs[i].start) <= 2.0) { tot++; if (hi[j]) h++ }
+            var j = TxHarmonicPrune.lowerBound(xs, xs[i].start - 2.0)
+            while (j < xs.size && xs[j].start <= xs[i].start + 2.0) { tot++; if (hi[j]) h++; j++ }
             if (hi[i] && h * 2 >= tot) solo.add(xs[i]) else base.add(xs[i])
         }
         return base to solo

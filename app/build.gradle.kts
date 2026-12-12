@@ -169,6 +169,12 @@ dependencies {
     // v7.4: 1.6.3 → 1.8.4 (última estável compilada com Kotlin 2.2 — a 1.9.0 exige Kotlin 2.4/AGP 9, migração à parte).
     // A 1.8 corrigiu na origem a corrida do cursor (internalCursorUpdateBeat) que o ScoreRenderGate contorna.
     implementation("net.alphatab:alphaTab:1.8.4")
+    // O alphaTab 1.8.4 traz androidx.core 1.17 (exige compileSdk 36); ele só usa `androidx.core.view.children` (antigo),
+    // então o core fica na 1.16.0 — a mesma que o alphaTab 1.6.3 trazia — até a migração para o SDK 36.
+    constraints {
+        implementation("androidx.core:core:1.16.0") { version { strictly("1.16.0") } }
+        implementation("androidx.core:core-ktx:1.16.0") { version { strictly("1.16.0") } }
+    }
     testImplementation("junit:junit:4.13.2")
     // v6.6: org.json real nos testes JVM (o android.jar só tem stubs) — cadeia da transcrição lê o .beatmap
     testImplementation("org.json:json:20240303")

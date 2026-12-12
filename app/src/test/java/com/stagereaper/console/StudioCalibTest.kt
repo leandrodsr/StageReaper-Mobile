@@ -166,6 +166,15 @@ class StudioCalibTest {
         assertEquals(Part.KEYS, tracks[2].part)
     }
 
+    @Test
+    fun baseSoloSplitsChordsFromAHighSingleLine() {
+        val chords = (0 until 20).flatMap { i -> listOf(n(i * 0.5, i * 0.5 + 0.45, 40), n(i * 0.5, i * 0.5 + 0.45, 47)) }
+        val solo = (0 until 20).map { i -> n(20.0 + i * 0.25, 20.0 + i * 0.25 + 0.2, 72 + i % 5) }
+        val (b, s) = TxBaseSoloSplit.split(chords + solo)
+        assertEquals(40, b.size)
+        assertEquals(20, s.size)
+    }
+
     // ------------------------------------------------------------------ cache bruto + linha de montagem
 
     private fun raw(chunks: List<TxRaw.Chunk>, slots: List<TxRaw.Slot>): TxRaw = TxRaw(
