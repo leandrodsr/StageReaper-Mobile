@@ -124,17 +124,17 @@ class RecordingTimelinePlayer {
 
     fun playFile(file: File, onFinished: () -> Unit) {
         stop()
+        // v7.4 (varredura A/V): o player só vira campo depois de preparado; take apagado/corrompido liberava nada —
+        // o MediaPlayer meio construído ficava preso no processo (um por toque no take)
+        val mp = MediaPlayer()
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                prepare()
-                setOnCompletionListener {
-                    onFinished()
-                }
-                start()
-            }
+            mp.setDataSource(file.absolutePath)
+            mp.prepare()
+            mp.setOnCompletionListener { onFinished() }
+            mp.start()
+            mediaPlayer = mp
         } catch (_: Exception) {
-            stop()
+            runCatching { mp.release() }
             onFinished()
         }
     }
@@ -149,12 +149,11 @@ class RecordingTimelinePlayer {
     }
 
     fun stop() {
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-        }
+        val mp = mediaPlayer ?: return
         mediaPlayer = null
+        // v7.4: stop() lança em estado de erro — o release vem separado para nunca ser pulado
+        runCatching { mp.stop() }
+        runCatching { mp.release() }
     }
 
     fun seekToMs(ms: Int) {

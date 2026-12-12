@@ -1,0 +1,78 @@
+package com.stagereaper.console
+
+import org.json.JSONObject
+
+/**
+ * v7.4 — Transcrição calibrada: perfis e chaves Liga/Desliga do pós-processamento (puro, testado na JVM).
+ *
+ * As redes neurais rodam uma vez; o que sai delas fica no cache bruto ([TxRawCache]). Estas chaves só mudam o
+ * pós-processamento (ordem fixa em [TxCalibPipeline]), então trocar de perfil regera a partitura sem reabrir modelo.
+ *
+ *  • [Profile.RAW] "Cru (IA Pura)": tudo desligado — exatamente a saída da v7.3.
+ *  • [Profile.CALIBRATED] "Calibrado (Recomendado)": só o que melhorou a bancada v7.4 (Nothing Ever Dies + Kiss + Spring).
+ *  • [Profile.CUSTOM] "Personalizado": qualquer combinação (inclui o divisor Base × Solo, experimental).
+ */
+data class TxCalibSettings(
+    /** a) uma pista por programa GM do MuScriptor (Overdriven, Distortion, Clean, Strings, Synth Lead…), com piso. */
+    val gmTracks: Boolean = false,
+    /** Costura na fronteira dos blocos de 5 s, dentro do decodificador (seek ± 60 ms, mesma pista e altura). */
+    val stitch: Boolean = false,
+    /** b) poda de harmônicos de distorção (+12/+19) simultâneos e mais fracos que a fundamental. */
+    val harmonics: Boolean = false,
+    /** c) janela refratária de 35 ms no chimbal/pratos (por peça). */
+    val drumRefractory: Boolean = false,
+    /** d) ataque encaixado no transiente real (±40 ms) antes da quantização. */
+    val onsetSnap: Boolean = false,
+    /** e) lacunas < 85 ms da mesma nota sem novo ataque (energia não sobe na emenda). */
+    val gapStitch: Boolean = false,
+    /** f) notas longas sobre ataques seguintes: Voz 2 (pautas) ou Let Ring (TAB), sem cortar o sustain. */
+    val voices: Boolean = false,
+    /** g) bends e vibrato pela curva f0 (só trechos de 1 nota). */
+    val expression: Boolean = false,
+    /** h) divisor simbólico Guitarra Base × Solo (experimental). */
+    val baseSolo: Boolean = false
+) {
+    enum class Profile(val label: String) { RAW("Cru (IA Pura)"), CALIBRATED("Calibrado (Recomendado)"), CUSTOM("Personalizado") }
+
+    /** Perfil a que estas chaves correspondem (qualquer combinação fora dos dois prontos é Personalizado). */
+    val profile: Profile get() = when (this) {
+        RAW -> Profile.RAW
+        CALIBRATED -> Profile.CALIBRATED
+        else -> Profile.CUSTOM
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("gmTracks", gmTracks); put("stitch", stitch); put("harmonics", harmonics); put("drumRefractory", drumRefractory)
+        put("onsetSnap", onsetSnap); put("gapStitch", gapStitch); put("voices", voices); put("expression", expression)
+        put("baseSolo", baseSolo)
+    }
+
+    companion object {
+        val RAW = TxCalibSettings()
+
+        /**
+         * Aprovados na bancada v7.4 (ver CRONOGRAMA): pistas GM, costura de 5 s, Voz 2 / Let Ring, refratária na
+         * bateria e expressão na voz. Ficaram DESLIGADOS por não melhorar (ou piorar) as métricas: harmônicos (0 casos
+         * nas 3 músicas), snapping (neutro), lacunas por energia (apaga re-ataques reais) e o divisor Base × Solo.
+         */
+        val CALIBRATED = TxCalibSettings(gmTracks = true, stitch = true, drumRefractory = true, voices = true, expression = true)
+
+        fun of(profile: Profile, custom: TxCalibSettings): TxCalibSettings = when (profile) {
+            Profile.RAW -> RAW
+            Profile.CALIBRATED -> CALIBRATED
+            Profile.CUSTOM -> custom
+        }
+
+        fun fromJson(o: JSONObject?): TxCalibSettings {
+            if (o == null) return CALIBRATED
+            val d = CALIBRATED
+            return TxCalibSettings(
+                gmTracks = o.optBoolean("gmTracks", d.gmTracks), stitch = o.optBoolean("stitch", d.stitch),
+                harmonics = o.optBoolean("harmonics", d.harmonics), drumRefractory = o.optBoolean("drumRefractory", d.drumRefractory),
+                onsetSnap = o.optBoolean("onsetSnap", d.onsetSnap), gapStitch = o.optBoolean("gapStitch", d.gapStitch),
+                voices = o.optBoolean("voices", d.voices), expression = o.optBoolean("expression", d.expression),
+                baseSolo = o.optBoolean("baseSolo", d.baseSolo)
+            )
+        }
+    }
+}

@@ -2929,7 +2929,10 @@ private fun EmbeddedStageMiniPlayer(
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .build()
             )
-            setDataSource(context, item.uri)
+            // v7.4 (varredura A/V): vídeo apagado/sem permissão fora do app lançava IOException dentro da composição
+            // (fechamento da aba Vídeo); agora o player só fica parado
+            val sourceOk = runCatching { setDataSource(context, item.uri) }.isSuccess
+            setOnErrorListener { _, _, _ -> isPlaying = false; true }
             setOnVideoSizeChangedListener { _, w, h ->
                 if (w > 0 && h > 0) {
                     videoAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f)
@@ -2949,7 +2952,7 @@ private fun EmbeddedStageMiniPlayer(
                 isPlaying = false
                 currentPosMs = durationMs
             }
-            prepareAsync()
+            if (sourceOk) runCatching { prepareAsync() }
         }
         mediaPlayer = mp
         onDispose {

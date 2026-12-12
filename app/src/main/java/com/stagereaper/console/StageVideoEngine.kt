@@ -45,7 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.SimpleDateFormat
@@ -1467,10 +1466,14 @@ class StageVideoController(private val context: Context) {
         val pcm = pcmBytes(chunk, count, st.gainLinear)
         val wav = st.wavStream
         if (wav != null) {
-            try {
+            // v7.4 (varredura A/V): o WAV separado para no teto de 2 GB (~3 h) e no 1º erro de disco — antes cada bloco
+            // seguinte tentava de novo e o arquivo ficava com bytes a mais que o cabeçalho; o MP4 segue gravando.
+            if (st.wavDataBytes + pcm.size > WavFiles.MAX_DATA_BYTES) closeSeparateWav(st)
+            else try {
                 wav.write(pcm)
                 st.wavDataBytes += pcm.size.toLong()
             } catch (_: Exception) {
+                closeSeparateWav(st)
             }
         }
         val frameBytes = 2 * st.channels
@@ -1709,28 +1712,9 @@ class StageVideoController(private val context: Context) {
         fos.write(buf.array())
     }
 
+    /** v7.4 (varredura A/V): mesmo cabeçalho da cabine ([WavFiles]) — tamanho limitado, sem estouro do Int. */
     private fun finalizeWavHeader(file: File, sampleRate: Int, channels: Int, totalDataBytes: Long) {
-        RandomAccessFile(file, "rw").use { raf ->
-            val byteRate = sampleRate.toLong() * channels * 2L
-            val blockAlign = (channels * 2).toShort()
-            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-                put("RIFF".toByteArray(Charsets.US_ASCII))
-                putInt((36L + totalDataBytes).toInt())
-                put("WAVE".toByteArray(Charsets.US_ASCII))
-                put("fmt ".toByteArray(Charsets.US_ASCII))
-                putInt(16)
-                putShort(1)
-                putShort(channels.toShort())
-                putInt(sampleRate)
-                putInt(byteRate.toInt())
-                putShort(blockAlign)
-                putShort(16)
-                put("data".toByteArray(Charsets.US_ASCII))
-                putInt(totalDataBytes.toInt())
-            }
-            raf.seek(0L)
-            raf.write(header.array())
-        }
+        WavFiles.finalizeHeader(file, sampleRate, channels, totalDataBytes)
     }
 }
 

@@ -89,7 +89,9 @@ object StudioTranscriber {
         /** v6.2: variante do MuScriptor escolhida (null = a do perfil). */
         val muVariant: StudioMuScriptorStore.Variant? = null,
         /** v7.1 (6b): compassos (1 = primeiro da partitura) marcados como solo para o re-scan cirúrgico. */
-        val soloBars: List<IntRange> = emptyList()
+        val soloBars: List<IntRange> = emptyList(),
+        /** v7.4: perfil/chaves do pós-processamento (as redes rodam igual; ver [TxCalibPipeline]). */
+        val calib: TxCalibSettings = TxCalibSettings.CALIBRATED
     )
 
     /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
@@ -114,7 +116,8 @@ object StudioTranscriber {
 
     /** Notas em segundos da linha do tempo do VS. */
     /** [bend]: semitons do bend (0 = nenhum); [vibrato]: vibrato marcado (v6.4, guitarra pelo PESTO). */
-    class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int)
+    /** v7.4: [expr] = Voz 2 / Let Ring / bend / vibrato decididos pelo pós-processamento calibrado (null = nota simples). */
+    class TxNote(val start: Double, val end: Double, val key: Int, val velocity: Int, val expr: TxExpr? = null)
 
     // ------------------------------------------------------------------------------------------------
     // Basic Pitch
@@ -574,74 +577,13 @@ object StudioTranscriber {
         val minFrames = (0.6 * grid.sixteenthSec * BP_FPS).roundToInt().coerceIn(4, 11)
 
         // 2c) v6.2: MuScriptor no VS completo (multi-instrumento, uma passada para todas as pistas que o usam)
+        // v7.4: extraído do run (método menor no DEX); os tokens de cada bloco vão para o cache bruto
         val muParts = plan.muParts
-        val muNotes = HashMap<Part, MutableList<TxNote>>()
-        var muVoiceFound = false
-        var muUsed: StudioMuScriptorStore.Variant? = null
-        if (muParts.isNotEmpty()) {
-            val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
-            if (variant == null || vsPcm == null) {
-                report.add("MuScriptor indisponível (${if (variant == null) "pacote não baixado" else "VS ausente"}) — motores embutidos.")
-            } else {
-                // V6.8: nenhuma sessão ONNX (HTDemucs, PESTO, Beat This!) pode seguir aberta quando o MuScriptor abre
-                if (StudioOnnx.openSessions > 0) report.add("Aviso: ${StudioOnnx.openSessions} sessão(ões) ONNX ainda abertas antes do MuScriptor.")
-                val vs22 = File(work, "vs22.f32")
-                val audio16 = runCatching {
-                    check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
-                    StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
-                }.getOrElse { e -> report.add("MuScriptor: ${e.message ?: "VS ilegível"} — motores embutidos."); null }
-                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
-                val cores = Runtime.getRuntime().availableProcessors()
-                // V6.8: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ estimativa + 1,2 GB
-                val used = if (audio16 == null) null else MuBudget.runChain(chain,
-                    avail = { android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem },
-                    log = { report.add(it) }
-                ) { v ->
-                    muNotes.clear()
-                    val t0 = SystemClock.elapsedRealtime()
-                    StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
-                        MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
-                        val notes = mu.transcribe(audio16, sense = { muSense(context) }) { i, n ->
-                            progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
-                        }
-                        val hasVoice = notes.any { it.program in 52..54 }
-                        muVoiceFound = hasVoice
-                        var outOfRange = 0
-                        for (n in notes) {
-                            val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
-                            if (part !in muParts) continue
-                            // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
-                            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
-                            val vel = if (n.isDrum) 100 else 90
-                            muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
-                        }
-                        report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
-                            (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
-                            muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
-                        report.addAll(mu.runNotes)
-                        report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
-                            mu.kvPeakBytes / 1_048_576.0))
-                        if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
-                        if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
-                        // v6.5: a 2ª passada da v6.4 (MuScriptor só no stem de guitarra) foi REMOVIDA. Contra o gabarito do Kiss
-                        // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
-                        // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
-                    }
-                }
-                muUsed = used
-                if (used == null) muNotes.clear()
-                else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)
-                when (MuBudget.alert(variant, used)) {
-                    MuBudget.Alert.AMBER -> report.add(0, TxAlert.tag(MuBudget.Alert.AMBER,
-                        "${variant.label} não coube/falhou neste aparelho — a transcrição usou o ${used!!.label}."))
-                    MuBudget.Alert.RED -> report.add(0, TxAlert.tag(MuBudget.Alert.RED,
-                        "MuScriptor não rodou (${chain.joinToString(" → ") { it.label }}): as pistas vieram do Basic Pitch " +
-                            "(motores embutidos), com bem menos precisão. Veja os motivos abaixo."))
-                    null -> Unit
-                }
-            }
-        }
+        val muRun = runMuScriptor(context, req, muParts, vsPcm, work, report, ledger, progress)
+        val muNotes = muRun.notes
+        val muVoiceFound = muRun.voiceFound
+        val muUsed = muRun.used
+        val movedKeys = HashSet<Long>()
         // v6.2: notas de "guitarra" do MuScriptor onde teclado + outros (stems do Estúdio HD) soam ≥ 1,5 × a guitarra são
         // sintetizador rotulado como guitarra (Spring Yard Zone: 1011 → 192 notas falsas; Kiss inalterado) → vão para o
         // teclado se ele também usa o MuScriptor; senão saem da partitura
@@ -654,6 +596,7 @@ object StudioTranscriber {
                 val se = FloatArray(gNotes.size * 2) { if (it % 2 == 0) gNotes[it / 2].start.toFloat() else gNotes[it / 2].end.toFloat() }
                 val keep = StudioTranscribeNative.dominanceGate(gStem.absolutePath, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
                 val moved = gNotes.filterIndexed { i, _ -> !keep.getOrElse(i) { true } }
+                for (m in moved) movedKeys.add(TxRaw.movedKey(m.key, m.start))
                 if (moved.isNotEmpty()) {
                     muNotes[Part.GUITAR] = gNotes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }.toMutableList()
                     if (Part.KEYS in muParts) muNotes.getOrPut(Part.KEYS) { ArrayList() }.addAll(moved)
@@ -692,6 +635,7 @@ object StudioTranscriber {
 
         // 2a) Voz/melodia por f0 neural: principal (Voz = PESTO) ou fallback DEPOIS do MuScriptor (só se ele não ouviu voz).
         // v7.3: passo extraído do run (método menor no DEX); RMVPE Pro (opcional) no stem de voz isolado.
+        val voiceCurves = HashMap<String, FloatArray>()
         val voiceNotes = HashMap<Track, FloatArray>()
         val voiceEngine = HashMap<Track, String>()
         val pestoRole = plan.pestoRole()
@@ -702,7 +646,7 @@ object StudioTranscriber {
         }
         if (pestoNeeded) {
             val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
-            val byPath = runVoiceF0(context, voices.map { it.path }.distinct(), req.accel, progress, report, ledger)
+            val byPath = runVoiceF0(context, voices.map { it.path }.distinct(), req.accel, progress, report, ledger, voiceCurves)
             for (t in voices) byPath[t.path]?.let { (notes, engine) -> voiceNotes[t] = notes; voiceEngine[t] = engine }
         }
         val voiceDone = voiceNotes.isNotEmpty()
@@ -922,6 +866,8 @@ object StudioTranscriber {
         }
 
         // v7.1 (Frente 6b): re-scan cirúrgico de solo — MuScriptor de novo SÓ nos compassos marcados, sobre Guitarra + Outros
+        var soloFresh: List<TxNote> = emptyList()
+        var soloWin: List<Pair<Double, Double>> = emptyList()
         val soloVariant = muUsed
         val gIdx = parts.indexOfFirst { it.first == Part.GUITAR }
         val gTrack = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated }
@@ -962,6 +908,8 @@ object StudioTranscriber {
                 val before = parts[gIdx].second
                 val merged = SoloRescan.merge(before, fresh, soloSec)
                 parts[gIdx] = Part.GUITAR to merged
+                soloFresh = fresh
+                soloWin = soloSec
                 val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
                 ledger.ran(TxPlan.Kind.MUSCRIPTOR_SOLO, Part.GUITAR, String.format(Locale.US, "%.0f s", secs))
                 report.add(String.format(Locale.US, "Re-scan de solo (compassos %s, Guitarra + Outros): %d notas novas nos solos em %.0f s; fora deles nada mudou.",
@@ -976,7 +924,10 @@ object StudioTranscriber {
         val (chordBeats, cifraSync) = chordPass(true)
         check(parts.any { it.second.isNotEmpty() } || chordBeats != null) { "Nenhuma nota encontrada. Confira o áudio escolhido." }
 
-        val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
+        // v7.4: cache bruto + pós-processamento calibrado (mesmo caminho da regeneração instantânea)
+        val vocalPath = tracks.firstOrNull { it.part == Part.VOCALS && it.isolated && isVocalStem(it.path) }?.path
+        val built = TxCalibRun.finish(context, req, TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
+            cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath), report)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
             grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
             (SystemClock.elapsedRealtime() - started) / 1000.0))
@@ -985,6 +936,88 @@ object StudioTranscriber {
         val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
         report.addAll(topEnd, fb + ledger.reportBlock())
         Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
+    }
+
+    /** v7.4: resultado da passada do MuScriptor (notas por pista da v7.3 + tokens por bloco para o cache bruto). */
+    internal class MuRun(val notes: HashMap<Part, MutableList<TxNote>>, val voiceFound: Boolean,
+                         val used: StudioMuScriptorStore.Variant?, val chunks: List<TxRaw.Chunk>)
+
+    /** v6.2/v7.4: MuScriptor no VS completo — extraído do `run` (método menor no DEX), mesma lógica da v7.3. */
+    private suspend fun runMuScriptor(
+        context: Context, req: Request, muParts: Set<Part>, vsPcm: String?, work: File,
+        report: MutableList<String>, ledger: TxPlan.Ledger, progress: (Float, String) -> Unit
+    ): MuRun {
+        val muNotes = HashMap<Part, MutableList<TxNote>>()
+        val chunks = ArrayList<TxRaw.Chunk>()
+        var voiceFound = false
+        var muUsed: StudioMuScriptorStore.Variant? = null
+        if (muParts.isNotEmpty()) {
+            val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
+            if (variant == null || vsPcm == null) {
+                report.add("MuScriptor indisponível (${if (variant == null) "pacote não baixado" else "VS ausente"}) — motores embutidos.")
+            } else {
+                // V6.8: nenhuma sessão ONNX (HTDemucs, PESTO, Beat This!) pode seguir aberta quando o MuScriptor abre
+                if (StudioOnnx.openSessions > 0) report.add("Aviso: ${StudioOnnx.openSessions} sessão(ões) ONNX ainda abertas antes do MuScriptor.")
+                val vs22 = File(work, "vs22.f32")
+                val audio16 = runCatching {
+                    check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
+                    StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
+                }.getOrElse { e -> report.add("MuScriptor: ${e.message ?: "VS ilegível"} — motores embutidos."); null }
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
+                val cores = Runtime.getRuntime().availableProcessors()
+                // V6.8: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ estimativa + 1,2 GB
+                val used = if (audio16 == null) null else MuBudget.runChain(chain,
+                    avail = { android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem },
+                    log = { report.add(it) }
+                ) { v ->
+                    muNotes.clear()
+                    chunks.clear()
+                    val t0 = SystemClock.elapsedRealtime()
+                    StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
+                        MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
+                            progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
+                        }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)) })
+                        val hasVoice = notes.any { it.program in 52..54 }
+                        voiceFound = hasVoice
+                        var outOfRange = 0
+                        for (n in notes) {
+                            val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
+                            if (part !in muParts) continue
+                            // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
+                            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
+                            val vel = if (n.isDrum) 100 else 90
+                            muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+                        }
+                        report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
+                            (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
+                            muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
+                        report.addAll(mu.runNotes)
+                        report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
+                            mu.kvPeakBytes / 1_048_576.0))
+                        if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")
+                        if (outOfRange > 0) report.add("MuScriptor: $outOfRange notas fora da extensão da pista descartadas.")
+                        // v6.5: a 2ª passada da v6.4 (MuScriptor só no stem de guitarra) foi REMOVIDA. Contra o gabarito do Kiss
+                        // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
+                        // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
+                    }
+                }
+                muUsed = used
+                if (used == null) { muNotes.clear(); chunks.clear() }
+                else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)
+                when (MuBudget.alert(variant, used)) {
+                    MuBudget.Alert.AMBER -> report.add(0, TxAlert.tag(MuBudget.Alert.AMBER,
+                        "${variant.label} não coube/falhou neste aparelho — a transcrição usou o ${used!!.label}."))
+                    MuBudget.Alert.RED -> report.add(0, TxAlert.tag(MuBudget.Alert.RED,
+                        "MuScriptor não rodou (${chain.joinToString(" → ") { it.label }}): as pistas vieram do Basic Pitch " +
+                            "(motores embutidos), com bem menos precisão. Veja os motivos abaixo."))
+                    null -> Unit
+                }
+            }
+        }
+
+        return MuRun(muNotes, voiceFound, muUsed, chunks)
     }
 
     /** v7.3: a pista é o stem de VOZ isolado do separador (não a melodia instrumental lida do stem Outros). */
@@ -1001,7 +1034,9 @@ object StudioTranscriber {
         accel: StudioAccel,
         progress: (Float, String) -> Unit,
         report: MutableList<String>,
-        ledger: TxPlan.Ledger
+        ledger: TxPlan.Ledger,
+        /** v7.4: curva f0 (cents) de cada stem de VOZ isolado, para a expressão (bends/vibrato) do pós-processamento. */
+        curves: MutableMap<String, FloatArray> = HashMap()
     ): Map<String, Pair<FloatArray, String>> {
         val out = HashMap<String, Pair<FloatArray, String>>()
         if (voices.isEmpty()) return out
@@ -1012,7 +1047,8 @@ object StudioTranscriber {
             StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.RMVPE).absolutePath, accel).use { s ->
                 for (v in byRmvpe) {
                     coroutineContext.ensureActive()
-                    RmvpeVocalExtractor.transcribeVoice(s.session, v) { f -> progress(0.66f + 0.02f * f, "Voz neural (RMVPE Pro): ${(100 * f).roundToInt()}%") }
+                    RmvpeVocalExtractor.transcribeVoice(s.session, v, { f -> progress(0.66f + 0.02f * f, "Voz neural (RMVPE Pro): ${(100 * f).roundToInt()}%") },
+                        { c -> curves[v] = c })
                         ?.takeIf { it.isNotEmpty() }?.let { out[v] = it to "RMVPE Pro" }
                 }
                 val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
@@ -1031,7 +1067,8 @@ object StudioTranscriber {
                 for (v in pending) {
                     coroutineContext.ensureActive()
                     val vocal = isVocalStem(v)
-                    StudioPitchNet.transcribeVoice(s.session, v, vocal) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
+                    StudioPitchNet.transcribeVoice(s.session, v, vocal, { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") },
+                        { c -> if (vocal) { curves[v] = c } })
                         ?.let { out[v] = it to if (vocal) "PESTO calibrado" else "PESTO" }
                 }
                 val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
@@ -1333,7 +1370,9 @@ object TxScoreBuilder {
         artist: String,
         grid: TxGrid,
         parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>,
-        chordBeats: List<String?>?
+        chordBeats: List<String?>?,
+        /** v7.4: nome e programa GM por pista (null = os da [StudioTranscriber.Part]). */
+        labels: List<Pair<String, Int>?> = emptyList()
     ): Built {
         val barQ = grid.barQuarters
         val q0 = originQuarter(grid, parts, chordBeats)
@@ -1349,13 +1388,14 @@ object TxScoreBuilder {
             if (list.isEmpty()) return@forEachIndexed
             legato[trackIdx] = legatoFor(part)
             val ch = if (part == StudioTranscriber.Part.DRUMS) 9 else { if (channel == 9) channel++; channel++.coerceAtMost(15) }
-            names[trackIdx] = part.label
-            programs[trackIdx to ch] = part.program
+            val label = labels.getOrNull(trackIdx)
+            names[trackIdx] = label?.first ?: part.label
+            programs[trackIdx to ch] = label?.second ?: part.program
             for (n in list) {
                 val s = tick(n.start)
                 if (s < 0) continue
                 val e = max(s + TPQ / 8, tick(n.end))
-                notes.add(StudioMidiImport.MidiNote(s, e, n.key, n.velocity, ch, trackIdx))
+                notes.add(StudioMidiImport.MidiNote(s, e, n.key, n.velocity, ch, trackIdx, n.expr))
             }
         }
         // Só cifra (sem notas): uma faixa-guia para os nomes dos acordes

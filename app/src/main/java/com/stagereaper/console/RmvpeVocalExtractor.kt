@@ -47,8 +47,10 @@ object RmvpeVocalExtractor {
     }
 
     /** Quádruplas (início s, fim s, midi, confiança) ou null se o áudio não pôde ser lido. */
-    suspend fun transcribeVoice(session: OrtSession, path22k: String, progress: (Float) -> Unit = {}): FloatArray? {
+    suspend fun transcribeVoice(session: OrtSession, path22k: String, progress: (Float) -> Unit = {},
+                                curve: ((FloatArray) -> Unit)? = null): FloatArray? {
         val (hz, conf) = f0(session, path22k, progress) ?: return null
+        curve?.invoke(TxF0Curve.cents(hz, conf, THRESHOLD))
         return StudioTranscribeNative.f0Notes(hz, conf, THRESHOLD, 40, 84, 0.12f, 0.08f, 15, 6f, false, 0)
     }
 

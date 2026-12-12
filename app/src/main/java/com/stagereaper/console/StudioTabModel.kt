@@ -118,6 +118,8 @@ internal class StudioSongModel(
     var loading by mutableStateOf(true)
     var loadError by mutableStateOf<String?>(null)
     val txState = StudioTranscribeState()
+    /** v7.4: painel de calibração (perfis/chaves) — estado e regeneração num controlador fora dos @Composable */
+    val calibUi = StudioCalibController(context, scope, songId)
     var syncPointCount by mutableIntStateOf(0)
     var syncRevision by mutableIntStateOf(0)
     var built by mutableStateOf<StudioMidi.Built?>(null)
@@ -488,7 +490,8 @@ internal class StudioSongModel(
             neuralGrid = choice.neuralGrid,
             engines = choice.engines,
             muVariant = choice.muVariant,
-            soloBars = choice.soloBars
+            soloBars = choice.soloBars,
+            calib = calibUi.settings
         )
         txState.reset()
         txState.running = true

@@ -41,8 +41,17 @@ class MuNote(val program: Int, val pitch: Int, val start: Double, val end: Doubl
     val isDrum: Boolean get() = program == MuVocab.DRUM_PROGRAM
 }
 
-/** Porte do `OpenNoteTracker` (muscriptor/events.py, MIT): mesmas regras de prólogo, janela e re-ataque. */
-class MuTracker(private val frameRate: Int = 100) {
+/**
+ * Porte do `OpenNoteTracker` (muscriptor/events.py, MIT): mesmas regras de prólogo, janela e re-ataque.
+ *
+ * v7.4 — [stitch] (perfis Calibrado/Personalizado; desligado = "Cru", comportamento original byte a byte): costura na
+ * fronteira dos blocos de 5 s. Mesma pista e altura dentro de seek ± [STITCH_SEC]:
+ *  • nota que veio pelo prólogo de "tie" e é re-atacada logo no início do bloco → o re-ataque é absorvido;
+ *  • nota desligada e religada dentro da janela → vira uma nota só;
+ *  • nota que terminou nos últimos 60 ms do bloco anterior e reabre nos primeiros 60 ms deste → emendada;
+ *  • nota ainda soando no fim da música termina no fim do áudio (o original deixava 10 ms).
+ */
+class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = false) {
     private val open = LinkedHashMap<Long, Double>()   // (programa, altura) → início
     private var seek = 0.0
     private var nextSeek: Double? = null
@@ -55,6 +64,14 @@ class MuTracker(private val frameRate: Int = 100) {
     private val tieSet = HashSet<Long>()
     private var chunkStarted = false
     val notes = ArrayList<MuNote>()
+    /** v7.4: nota desligada dentro da janela de costura (início, fim), esperando um re-ataque. */
+    private val held = HashMap<Long, DoubleArray>()
+    /** v7.4: notas fechadas nos últimos [STITCH_SEC] do bloco anterior (chave → índice em [notes]). */
+    private val recentEnd = HashMap<Long, Int>()
+    private var lastTime = 0.0
+    /** Notas costuradas (relatório/bancada). */
+    var stitched = 0
+        private set
 
     private fun key(p: Int, k: Int): Long = p.toLong() * 256 + k
     private fun end(k: Long, time: Double) {
@@ -65,6 +82,7 @@ class MuTracker(private val frameRate: Int = 100) {
 
     fun boundary(seekTime: Double, nextSeekTime: Double?) {
         if (chunkStarted && inPrologue) endAll(seek)
+        if (stitch) rememberRecentEnds(seekTime)
         seek = seekTime; nextSeek = nextSeekTime
         startTick = Math.round(seekTime * frameRate).toInt(); tick = startTick
         program = null; velocity = null; inPrologue = true; skipRest = false; tieSet.clear(); chunkStarted = true
@@ -85,7 +103,11 @@ class MuTracker(private val frameRate: Int = 100) {
         }
         if (skipRest) return
         when {
-            token in MuVocab.SHIFT0 until MuVocab.PITCH0 -> { val v = token - MuVocab.SHIFT0; if (v > 0) tick = startTick + v }
+            token in MuVocab.SHIFT0 until MuVocab.PITCH0 -> {
+                val v = token - MuVocab.SHIFT0
+                if (v > 0) tick = startTick + v
+                if (stitch && held.isNotEmpty()) flushHeld(tick.toDouble() / frameRate)
+            }
             token in MuVocab.PROGRAM0 until MuVocab.DRUM0 -> program = token - MuVocab.PROGRAM0
             token in MuVocab.VELOCITY0 until MuVocab.TIE -> velocity = token - MuVocab.VELOCITY0
             token in MuVocab.DRUM0 until MuVocab.SIZE -> {
@@ -98,15 +120,68 @@ class MuTracker(private val frameRate: Int = 100) {
                 val t = tick.toDouble() / frameRate
                 if (nextSeek != null && t >= nextSeek!!) return
                 val k = key(p, token - MuVocab.PITCH0)
+                if (stitch) { lastTime = max(lastTime, t); if (stitchPitch(k, v, t)) return }
                 if (open.containsKey(k)) end(k, t)
                 if (v > 0) open[k] = t
             }
         }
     }
 
+    /** v7.4: true = o evento foi absorvido pela costura (não vira nota nova nem fim de nota). */
+    private fun stitchPitch(k: Long, v: Int, t: Double): Boolean {
+        if (t - seek > STITCH_SEC) return false
+        if (v > 0) {
+            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; return true }
+            held.remove(k)?.let { open[k] = it[0]; stitched++; return true }
+            recentEnd.remove(k)?.let { idx ->
+                val n = notes[idx]
+                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; return true }
+            }
+            return false
+        }
+        if (k !in tieSet || !open.containsKey(k)) return false
+        val st = open.remove(k) ?: return false
+        held[k] = doubleArrayOf(st, t)
+        return true
+    }
+
+    /** Desligamentos seguros na janela que não foram religados: viram fim de nota no tempo original. */
+    private fun flushHeld(now: Double) {
+        if (now - seek <= STITCH_SEC) return
+        for ((k, se) in held) notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), se[0], se[1]))
+        held.clear()
+    }
+
+    private fun rememberRecentEnds(nextSeekTime: Double) {
+        flushHeld(Double.MAX_VALUE)
+        recentEnd.clear()
+        for (i in notes.indices) {
+            val n = notes[i]
+            if (n.isDrum || n.pitch < 0 || nextSeekTime - n.end > STITCH_SEC || n.end > nextSeekTime) continue
+            recentEnd[key(n.program, n.pitch)] = i
+        }
+    }
+
     fun finish() {
-        if (chunkStarted && inPrologue) { endAll(seek); return }
-        for ((k, st) in open.entries.toList()) { open.remove(k); notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), st, st + 0.01)) }
+        if (stitch) flushHeld(Double.MAX_VALUE)
+        if (chunkStarted && inPrologue) { endAll(seek); dropStitched(); return }
+        // v7.4 (costura): o que ainda soa termina no fim do áudio decodificado, não 10 ms depois do ataque
+        val tail = if (stitch) max(lastTime, nextSeek ?: (seek + 5.0)) else 0.0
+        for ((k, st) in open.entries.toList()) {
+            open.remove(k)
+            notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), st, if (stitch) max(st + 0.01, tail) else st + 0.01))
+        }
+        dropStitched()
+    }
+
+    /** Remove as metades marcadas (altura −1) das notas emendadas entre blocos. */
+    private fun dropStitched() {
+        if (stitch) notes.removeAll { it.pitch < 0 }
+    }
+
+    companion object {
+        /** v7.4: janela de costura na fronteira dos blocos (± 60 ms). */
+        const val STITCH_SEC = 0.06
     }
 
     /** Prólogo de "tie" para as notas abertas (ordenadas por programa, altura), como `tie_section_token_ids`. */
@@ -577,7 +652,9 @@ class StudioMuScriptor(
     suspend fun transcribe(
         audio16k: FloatArray, silenceDb: Double = MuPost.SILENCE_DB,
         sense: () -> MuThreads.Reading = { MuThreads.Reading(null, false) },
-        progress: (Int, Int) -> Unit = { _, _ -> }
+        progress: (Int, Int) -> Unit = { _, _ -> },
+        /** v7.4: tokens de cada bloco (seek, próximo seek ou −1, tokens; vazio = bloco mudo) para o cache bruto. */
+        onChunk: ((Double, Double, IntArray) -> Unit)? = null
     ): List<MuNote> {
         val seg = 80_000
         val n = (audio16k.size + seg - 1) / seg
@@ -595,6 +672,7 @@ class StudioMuScriptor(
                 System.arraycopy(audio16k, i * seg, chunkAudio, 0, valid)
                 // v6.3: Skip Silence — bloco mudo não passa pelo transformer; a próxima emenda fecha as notas abertas
                 if (MuPost.isSilent(chunkAudio, valid, silenceDb)) {
+                    onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, IntArray(0))
                     skippedBlocks++
                     progress(i + 1, n)
                     continue
@@ -610,6 +688,7 @@ class StudioMuScriptor(
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
                 val c = chunk(mel, prompt)
                 for (t in c.tokens) tracker.feed(t)
+                onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, c.tokens)
                 val key = "$threads${if (spin) "+spin" else ""}"
                 perConfig[key] = (perConfig[key] ?: 0) + 1
                 // só blocos rodados na faixa FULL com a candidata da vez entram na calibração

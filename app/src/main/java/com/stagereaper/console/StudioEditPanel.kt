@@ -459,6 +459,8 @@ internal fun StudioActionsMenu(
     onDismiss: () -> Unit,
     /** v7.2.1: Mixer de stems (null = música sem VS). */
     onStems: (() -> Unit)? = null,
+    /** v7.4: painel de calibração da transcrição (perfis Cru/Calibrado/Personalizado). */
+    onCalibrate: (() -> Unit)? = null,
     /** v7.3: o lápis saiu do cabeçalho — "Editar partitura" fica aqui (null = sem partitura/cifra na tela). */
     editing: Boolean = false,
     onEditScore: (() -> Unit)? = null
@@ -470,6 +472,7 @@ internal fun StudioActionsMenu(
                 MenuItem("Importar arquivo (.gp, .mid, MusicXML, cifra)") { onDismiss(); onImport() }
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }
+                if (onCalibrate != null) MenuItem("Calibrar transcrição (perfis e filtros)") { onDismiss(); onCalibrate() }
                 if (onEditScore != null) MenuItem(if (editing) "✓ Concluir edição da partitura" else "✎ Editar partitura (notas, letra)") {
                     onDismiss(); onEditScore()
                 }
