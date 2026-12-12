@@ -28,7 +28,7 @@
 118 6460 com.stagereaper.console.StudioCentralKt$StudioCentralDialog$1$1.invoke
 125 3496 com.stagereaper.console.StudioStemsPanelKt$StudioStemsDialog$2$1.invoke
 130 7954 com.stagereaper.console.StudioTranscribePanelKt$StudioTranscribeDialog$3$1.invoke
-114 19636 com.stagereaper.console.StudioTranscriber$run$2.invokeSuspend
+86 12586 com.stagereaper.console.StudioTranscriber$run$2.invokeSuspend
 102 9214 com.stagereaper.console.VideoTabScreenKt$VideoTabScreen$26.invoke
 131 5972 com.stagereaper.console.VideoTabScreenKt.EmbeddedStageMiniPlayer
 138 2598 com.stagereaper.console.VideoTabScreenKt.RenderActiveSubmenus
