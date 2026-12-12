@@ -290,7 +290,7 @@ object StudioMidiImport {
         score.title = title
         score.artist = artist
         val firstTempo = parsed.tempos.firstOrNull()?.second ?: 120.0
-        score.tempo = firstTempo
+        // v7.4 (alphaTab 1.8): Score.tempo é lido do 1º tempoAutomation (o 1º compasso sempre recebe um abaixo)
         var lastTempo = -1.0
         for (b in bars) {
             val mb = MasterBar()

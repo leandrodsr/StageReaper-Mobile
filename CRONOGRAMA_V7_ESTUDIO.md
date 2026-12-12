@@ -1552,6 +1552,8 @@ saindo inteiras. Kiss e Spring: só 3 programas no MuScriptor (29/33/128) — as
 - O `ScoreRenderGate` fica como segunda barreira (testes mantidos).
 - A **1.9.0** (mais nova) foi compilada com Kotlin 2.4/AGP 9.5; o app está em Kotlin 2.1.21/AGP 8.9.1. Ela fica para uma
   migração de toolchain à parte: a 1.8.4 é a última estável que o compilador atual lê.
+- A 1.8.4 traz o `androidx.core` 1.17, que exige compileSdk 36. O alphaTab só usa `androidx.core.view.children`
+  (API antiga), então o core ficou travado na 1.16.0 — a mesma que a 1.6.3 trazia.
 
 ### Varredura de áudio e vídeo (antes da v7.4)
 1. **Cabine (Palco → tocar take):** `RecordingTimelinePlayer` montava o `MediaPlayer` dentro de um `apply`.
