@@ -130,6 +130,8 @@ private class TouchStampFrameLayout(context: Context) : FrameLayout(context) {
     }
 }
 
+// v7.4 (alphaTab 1.8): staveProfile ficou "deprecated" mas segue valendo no ScoreLayout — mesma tela aprovada da Aba 1
+@Suppress("DEPRECATION")
 private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode, scale: Double): Settings = Settings().apply {
     StudioAlphaTabCompat.ensure()
     core.engine = "skia"
