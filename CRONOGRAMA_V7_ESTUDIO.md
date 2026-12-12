@@ -1462,3 +1462,114 @@ Bancada: `tools/transcribe-lab/v73` — mesma cadeia do app. Stems do HTDemucs H
   - descarte depois do destroy;
   - rede de segurança.
 - **Intocados:** motores ONNX, núcleo Oboe, `.beatmap v5`, sincronia A/V e as correções de áudio/vídeo do PR #19.
+
+---
+
+## FASE v7.4 — TRANSCRIÇÃO CALIBRADA (aberta em 12/12/2026, PR #20)
+
+**Ponto de restauração:** PRs #17, #18 e #19 mesclados na `main` e Release **V7.3** (versionCode 703, o "v7.3.0") com o
+APK estável — Vídeo/Áudio sincronizados, USB hot-plug, RMVPE Pro e alphaTab blindado. A v7.4 roda na branch
+`claude/v7.4-transcricao-calibrada`, sem Release (só o artefato `StageReaper-S25-APK`).
+
+### Bancada (`tools/transcribe-lab/v74`, arquivos protegidos só no ambiente local)
+- **Nothing Ever Dies (Kamelot)** × `.mid` gerado no site do MuScriptor (mix inteira). O `.mid` do site começa 1,24 s
+  depois do MP3 (atraso do codificador) — alinhado antes de medir.
+- **Descoberta principal:** o app já roda o MuScriptor no VS completo, e a decodificação dele bate com o site
+  (guitarra F1 0,816, baixo 0,946, bateria 0,901, mesmos programas GM: 29/33/48/52/128). A "riqueza" perdida estava
+  DEPOIS do modelo:
+  1. **pistas descartadas** — Cordas (programa 48) caíam fora por não haver pista "Teclado/Outros" escolhida;
+  2. **escrita da partitura** — o escritor cortava toda nota no ataque seguinte da mesma pista: das notas longas da
+     guitarra (≥ 0,8 s) só 23% saíam inteiras na partitura, contra 64% na decodificação.
+- **Corte "na fronteira de 5 s":** não existe a mais na decodificação. O app força o prólogo de "tie" entre blocos;
+  21 notas terminam a ≤ 10 ms de uma fronteira contra 23 esperadas ao acaso. As "emendas" contadas na fronteira
+  (41) são re-ataques reais da palhetada (o `.mid` do site tem ~37 nas mesmas posições).
+
+| Música (referência) | Família | Cru (v7.3) F1 / F1 com fim / longas inteiras | Calibrado v7.4 |
+|---|---|---|---|
+| Nothing Ever Dies (`.mid` do site) | Guitarra | 0,816 / 0,664 / 0,23 | 0,816 / **0,690** / **0,61** |
+| | Baixo | 0,946 / 0,865 / 0,56 | 0,946 / 0,865 / 0,56 |
+| | Cordas | — (descartadas) | **0,860** / 0,661 |
+| | Bateria (MuScriptor) | 0,901 | 0,901 |
+| Creatures of the Night (karaokê) | Guitarra | 0,497 / 0,453 / 0,12 | 0,497 / 0,455 / 0,12 |
+| | Baixo | 0,550 / 0,445 | 0,550 / 0,445 |
+| Spring Yard Zone (MIDI do jogo) | Baixo | 0,780 / 0,270 | 0,780 / 0,270 |
+
+Ataque a ±50 ms com a altura exata; "com fim" = fim a ±max(50 ms, 20%); "longas" = notas de referência ≥ 0,8 s
+saindo inteiras. Kiss e Spring: só 3 programas no MuScriptor (29/33/128) — as pistas GM não mudam nada ali (sem regressão).
+
+**Filtros medidos um a um** (NED; Kiss/Spring de controle):
+
+| Filtro | Resultado | Calibrado |
+|---|---|---|
+| a) Pistas por programa GM (piso 40 notas / 4 s) | Cordas 0 → 0,860; Synth Lead fantasma (37 notas, ausente no site) fica fora pelo piso | **Liga** |
+| f) Voz 2 (pautas) / Let Ring (TAB) | longas da guitarra 0,23 → 0,61; F1 com fim 0,664 → 0,690 | **Liga** |
+| Costura de 5 s no decodificador | 0,816 → 0,814 (junta re-ataques reais) | Desliga |
+| b) Harmônicos +12/+19 | 0,816 → 0,810 | Desliga |
+| c) Refratária 35 ms na bateria | 0 golpes alterados (o detector do ADTOF já tem 50 ms por peça) | Desliga |
+| d) Onset snapping ±40 ms | NED +0,003; Kiss: notas longas 0,12 → 0,10 | Desliga |
+| e) Lacunas < 85 ms + RMS | 0,816 → 0,720 (o MuScriptor escreve re-ataque com lacuna 0; mix sem energia por nota) | Desliga |
+| g) Bends/vibrato pela f0 | voz: 53 bends e 40 vibratos, mas o `.mid` não escreve bend (F1 0,301 → 0,293); guitarra: 3 de 6 marcações em acorde | Desliga (só voz, Personalizado) |
+| h) Base × Solo | Solo 21–27% de acerto (v7.3); o `.mid` do site também tem 1 guitarra só | Desliga (experimental) |
+
+**Outros números da bancada:**
+- Voz do NED: o MuScriptor ouviu a voz (F1 0,682). O RMVPE Pro no stem de voz ficou em 0,301 nesta música — por isso a
+  voz continua seguindo a regra da v6.5 (MuScriptor quando ele ouve voz).
+- ADTOF: stem de bateria 0,827 × mix completa 0,800. O `Source.MIX` já lê a mix; nos stems ele continua no stem.
+
+### Arquitetura entregue
+- **Cache bruto** (`StudioTxRaw.kt`, `tx_raw.bin` na pasta da música). Guarda:
+  - os tokens de cada bloco de 5 s do MuScriptor;
+  - as pistas que ficaram com ele e as notas movidas pelo portão guitarra × teclado;
+  - o re-scan de solo;
+  - as notas do ADTOF/RMVPE/PESTO/Transkun/Basic Pitch;
+  - a grade final, a cifra, a curva f0 da voz (cents, 10 ms), os ataques e o RMS do VS.
+
+  Chave: SHA-256 do PCM do VS + `.beatmap` + pedido + versão (sha) dos modelos. Mudou algo = "cache desatualizado".
+- **Linha de montagem** (`StudioCalibPipeline.kt`, pura): decodificação (costura opcional no próprio `MuTracker`) →
+  a → b → c → d → e → f → g → h → i (quantização/exportação no `TxScoreBuilder`, na grade do cache — os sync points
+  nunca são recalculados pelas notas). Perfil **Cru** = saída idêntica à v7.3.
+- **Regeneração** (`StudioTxRegen.kt` + `StudioCalibController.kt`): trocar perfil/chave refaz só o pós-processamento
+  (< 50 ms, testado na JVM) e grava o `.gp`. Nenhuma rede neural roda de novo.
+- **Painel** (`StudioCalibrationSheet.kt`, menu ⋯ → "Calibrar transcrição"):
+  - 3 perfis: Cru (IA Pura) / Calibrado (Recomendado) / Personalizado;
+  - 9 chaves com título e o que fazem na partitura;
+  - o status do cache.
+- **Escritor** (`StudioImport.kt`): Voz 2, Let Ring, bend (pontos 0–60 em quartos de tom) e vibrato. `toScore`
+  fatiado em `segmentsOf`/`writeBar`/`applyExpr`. Ida e volta pelo `.gp` testada.
+- **Filtros** (`StudioCalibFilters.kt`, `StudioGmTracks.kt`): um objeto puro por filtro, sem `when` gigante.
+- **Testes JVM** (`StudioCalibTest`):
+  - costura (reataque do tie, desliga/religa, fim antes da fronteira, fora da janela, cauda);
+  - cada filtro;
+  - pistas GM com piso;
+  - cache (ida e volta e < 50 ms);
+  - Cru = v7.3;
+  - partitura com Voz 2/Let Ring/bend/vibrato pelo `.gp`.
+- **dex:** a passada do MuScriptor e a montagem das pistas (Transkun/Basic Pitch/ADTOF) saíram do `run` da transcrição.
+
+### alphaTab 1.6.3 → 1.8.4
+- A 1.8 corrigiu na origem a corrida do cursor: a tarefa enfileirada leva o próprio resultado da busca, sem
+  `_currentBeat!!`, e `onPostRenderFinished` sai cedo com a API destruída.
+- O `ScoreRenderGate` fica como segunda barreira (testes mantidos).
+- A **1.9.0** (mais nova) foi compilada com Kotlin 2.4/AGP 9.5; o app está em Kotlin 2.1.21/AGP 8.9.1. Ela fica para uma
+  migração de toolchain à parte: a 1.8.4 é a última estável que o compilador atual lê.
+
+### Varredura de áudio e vídeo (antes da v7.4)
+1. **Cabine (Palco → tocar take):** `RecordingTimelinePlayer` montava o `MediaPlayer` dentro de um `apply`.
+   - Problema 1: take apagado ou corrompido deixava o player meio construído preso no processo (um por toque).
+   - Problema 2: `stop()` em estado de erro pulava o `release()`.
+   - Correção: o player só vira campo depois de preparado; `stop` e `release` ficam separados.
+2. **Galeria de vídeo:** `setDataSource` de um vídeo apagado ou sem permissão lançava `IOException` dentro da
+   composição e fechava a aba. Agora o player só fica parado, com `OnErrorListener`. A preparação saiu do
+   `@Composable` (dex).
+3. **WAV separado da gravação de vídeo:**
+   - Problema 1: o cabeçalho próprio estourava o `Int` acima de 2/4 GB.
+   - Problema 2: depois de um erro de disco cada bloco tentava de novo, e o arquivo ficava com mais bytes que o cabeçalho.
+   - Correção: usa o cabeçalho da cabine (`WavFiles`), para no teto de 2 GB (~3 h) e no 1º erro de disco. O MP4 segue.
+4. **Observações sem mudança (registradas):**
+   - `VideoRecorderManager.kt` é código morto (nenhuma referência).
+   - O serviço em primeiro plano declara `camera` no manifesto, mas não o pede no `startForeground`: gravar vídeo com a
+     tela bloqueada depende do aparelho. Mudar isso altera o comportamento da câmera em segundo plano, então ficou
+     para decisão.
+   - Wake lock de 6 h no `StageAudioService`.
+
+**Intocados:** núcleo Oboe, sincronia A/V, hot-plug USB, arquivos `.onnx`, `.beatmap v5`.

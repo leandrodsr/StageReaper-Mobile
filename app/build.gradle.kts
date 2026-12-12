@@ -166,7 +166,9 @@ dependencies {
     implementation("com.google.oboe:oboe:1.8.1")
 
     // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
-    implementation("net.alphatab:alphaTab:1.6.3")
+    // v7.4: 1.6.3 → 1.8.4 (última estável compilada com Kotlin 2.2 — a 1.9.0 exige Kotlin 2.4/AGP 9, migração à parte).
+    // A 1.8 corrigiu na origem a corrida do cursor (internalCursorUpdateBeat) que o ScoreRenderGate contorna.
+    implementation("net.alphatab:alphaTab:1.8.4")
     testImplementation("junit:junit:4.13.2")
     // v6.6: org.json real nos testes JVM (o android.jar só tem stubs) — cadeia da transcrição lê o .beatmap
     testImplementation("org.json:json:20240303")

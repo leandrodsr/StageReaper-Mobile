@@ -167,3 +167,22 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.4 — transcrição calibrada (em andamento, PR #20; sem Release)
+- **Ponto de restauração:** Release **V7.3** (v7.3.0) com o APK estável da fase v7.3.
+- **Bancada Nothing Ever Dies × `.mid` do site do MuScriptor:** a decodificação do app já batia com o site (guitarra
+  F1 0,816, baixo 0,946, bateria 0,901). O que se perdia era depois do modelo: Cordas descartadas e notas longas
+  cortadas pelo escritor da partitura (só 23% inteiras).
+- **Perfis** (menu ⋯ → Calibrar transcrição):
+  - **Cru (IA Pura)**: a v7.3.
+  - **Calibrado (Recomendado)**: uma pista por programa GM com piso de 40 notas (Cordas 0 → 0,860) e Voz 2 / Let Ring
+    (notas longas 23% → 61%).
+  - **Personalizado**: costura de 5 s, harmônicos, refratária, snapping, lacunas, bends/vibrato e Base × Solo — todos
+    medidos e desligados por padrão (pioraram ou não mudaram as métricas).
+- **Cache bruto** (`tx_raw.bin`): trocar perfil/chave regera a partitura sem rodar rede neural (pós-processamento < 50 ms).
+- **alphaTab 1.8.4** (corrige na origem a corrida do cursor; trava mantida). A 1.9.0 exige Kotlin 2.4/AGP 9.
+- **Varredura A/V:**
+  - player de take da cabine liberado em qualquer falha;
+  - galeria de vídeo não fecha com vídeo apagado;
+  - WAV do vídeo com cabeçalho seguro e parada no erro de disco.
+  - Detalhes e tabela completa em `CRONOGRAMA_V7_ESTUDIO.md`.
+

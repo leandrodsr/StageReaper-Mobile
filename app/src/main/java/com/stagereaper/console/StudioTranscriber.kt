@@ -794,6 +794,57 @@ object StudioTranscriber {
         vsPcm: String?, work: File, minFrames: Int, chordPaths: List<String>, sideForGuitar: String?
     ): Assembled {
         // 2b) Teclado pelo Transkun V2 (piano) — antes do Basic Pitch, que só entra se ele falhar
+        val keysByTranskun = runTranskun(context, req, plan, ledger, report, progress, tracks)
+        // 2c) Basic Pitch: só nas pistas em que ele é o motor (ou o fallback declarado e o principal falhou)
+        val bpRun = runBpEngines(context, req, plan, ledger, report, progress, tracks, muDone, voiceDone, keysByTranskun != null,
+            work, chordPaths, sideForGuitar)
+        val bpOut = bpRun.bpOut
+
+        progress(0.92f, "Montando partitura na grade do .beatmap…")
+        val parts = ArrayList<Pair<Part, List<TxNote>>>()
+        for (p in muDone) {
+            val ns = muNotes[p].orEmpty().sortedBy { it.start }
+            parts.add(p to ns)
+            report.add("${p.label} (MuScriptor): ${ns.size} ${if (p == Part.DRUMS) "golpes" else "notas"}")
+        }
+        for (t in tracks.sortedBy { Part.INSTRUMENTS.indexOf(it.part) }) {
+            coroutineContext.ensureActive()
+            if (t.part in muDone) continue
+            if (t.part == Part.DRUMS) {
+                parts.add(Part.DRUMS to drumPart(context, req, plan, ledger, report, progress, t, adtofOn))
+                continue
+            }
+            // v6.5: Teclado pelo Transkun V2 (piano) — já rodou antes do Basic Pitch (v7.1)
+            if (t.part == Part.KEYS && keysByTranskun != null) {
+                parts.add(Part.KEYS to keysByTranskun)
+                report.add("Teclado (Transkun V2): ${keysByTranskun.size} notas.")
+                continue
+            }
+            val pitched = voiceNotes[t]
+            if (pitched != null) {
+                val notes = ArrayList<TxNote>(pitched.size / 4)
+                var k = 0
+                while (k + 3 < pitched.size) {
+                    notes.add(TxNote(pitched[k] - t.shiftSec, pitched[k + 1] - t.shiftSec, pitched[k + 2].toInt(),
+                        (50 + pitched[k + 3] * 70f).roundToInt().coerceIn(1, 127)))
+                    k += 4
+                }
+                parts.add(t.part to notes)
+                report.add("${t.part.label} (${voiceEngine[t] ?: "PESTO"}): ${notes.size} notas")
+                continue
+            }
+            val notes = bpPart(t, bpRun, req, vsPcm, work, minFrames, report) ?: continue
+            parts.add(t.part to notes)
+            report.add("${t.part.label}: ${notes.size} notas")
+        }
+        return Assembled(parts, bpOut)
+    }
+
+    /** v7.4 (DEX): Transkun V2 no teclado (null = não é o motor ou falhou). */
+    private suspend fun runTranskun(
+        context: Context, req: Request, plan: TxPlan, ledger: TxPlan.Ledger, report: MutableList<String>,
+        progress: (Float, String) -> Unit, tracks: List<Track>
+    ): List<TxNote>? {
         var keysByTranskun: List<TxNote>? = null
         val keysTrack = tracks.firstOrNull { it.part == Part.KEYS }
         if (keysTrack != null && plan.roleOf(TxPlan.Kind.TRANSKUN, Part.KEYS) == TxPlan.Role.PRIMARY) {
@@ -810,8 +861,18 @@ object StudioTranscriber {
             } else ledger.fellBack(Part.KEYS, TxEngine.TRANSKUN, "Basic Pitch", "Transkun falhou")
         }
 
-        // 2c) Basic Pitch: só nas pistas em que ele é o motor (ou o fallback declarado e o principal falhou)
-        val bpParts = plan.basicPitchParts(tracks.map { it.part }, muDone, voiceDone, keysByTranskun != null)
+        return keysByTranskun
+    }
+
+    private class BpRun(val bpOut: HashMap<String, BpOut>, val bpPathOf: HashMap<Track, String>, val guitarSide: String?)
+
+    /** v7.4 (DEX): HPSS + Basic Pitch nas pistas/acordes que usam ele. */
+    private suspend fun runBpEngines(
+        context: Context, req: Request, plan: TxPlan, ledger: TxPlan.Ledger, report: MutableList<String>,
+        progress: (Float, String) -> Unit, tracks: List<Track>, muDone: Set<Part>, voiceDone: Boolean, keysDone: Boolean,
+        work: File, chordPaths: List<String>, sideForGuitar: String?
+    ): BpRun {
+        val bpParts = plan.basicPitchParts(tracks.map { it.part }, muDone, voiceDone, keysDone)
         val bpPathOf = HashMap<Track, String>()
         for (part in plan.hpssParts(bpParts) { p -> tracks.any { it.part == p && it.isolated } }) {
             val t = tracks.first { it.part == part && it.isolated }
@@ -848,112 +909,91 @@ object StudioTranscriber {
             }
         }
 
-        progress(0.92f, "Montando partitura na grade do .beatmap…")
-        val parts = ArrayList<Pair<Part, List<TxNote>>>()
-        for (p in muDone) {
-            val ns = muNotes[p].orEmpty().sortedBy { it.start }
-            parts.add(p to ns)
-            report.add("${p.label} (MuScriptor): ${ns.size} ${if (p == Part.DRUMS) "golpes" else "notas"}")
+        return BpRun(bpOut, bpPathOf, guitarSide)
+    }
+
+    /** v7.4 (DEX): bateria pelo ADTOF (velocity real) ou pelo detector por energia. */
+    private suspend fun drumPart(
+        context: Context, req: Request, plan: TxPlan, ledger: TxPlan.Ledger, report: MutableList<String>,
+        progress: (Float, String) -> Unit, t: Track, adtofOn: Boolean
+    ): List<TxNote> {
+        var neural = false
+        val raw = t.path44?.takeIf { adtofOn && File(it).isFile }?.let { p44 ->
+            val t0 = SystemClock.elapsedRealtime()
+            runCatching {
+                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
+                    StudioDrumNet.transcribe(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
+                        ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
+                            (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
+                }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                report.add("Bateria neural indisponível (${e.message ?: e.javaClass.simpleName}) — detector por energia.")
+            }.getOrNull()
+        }?.also { neural = true }
+            ?: run {
+                // v7.1: detector por energia só como motor escolhido ou como fallback declarado (ADTOF falhou)
+                if (adtofOn) ledger.fellBack(Part.DRUMS, TxEngine.ADTOF, "detector por energia", "ADTOF falhou/0 golpes")
+                if (!plan.allows(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)) return@run FloatArray(0)
+                StudioTranscribeNative.drums(t.path, t.isolated, 1f).also {
+                    ledger.ran(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)
+                }
+            }
+        if (neural) ledger.ran(TxPlan.Kind.ADTOF, Part.DRUMS)
+        // v6.3: velocity real (45–127) pelo pico RMS do áudio da bateria em volta de cada golpe (ADTOF)
+        val n3 = raw.size / 3
+        val realVel = if (neural && n3 > 0) t.path44?.let { p44 ->
+            StudioTranscribeNative.drumVelocities(p44, FloatArray(n3) { raw[it * 3] }, IntArray(n3) { raw[it * 3 + 1].toInt() })
+        }?.takeIf { it.size == n3 } else null
+        val hits = ArrayList<TxNote>(n3)
+        for (k in 0 until n3) {
+            val start = raw[k * 3] - t.shiftSec
+            val vel = realVel?.get(k) ?: (30 + raw[k * 3 + 2] * 97f).roundToInt().coerceIn(1, 127)
+            hits.add(TxNote(start, start + 0.1, raw[k * 3 + 1].toInt(), vel))
         }
-        for (t in tracks.sortedBy { Part.INSTRUMENTS.indexOf(it.part) }) {
-            coroutineContext.ensureActive()
-            if (t.part in muDone) continue
-            if (t.part == Part.DRUMS) {
-                var neural = false
-                val raw = t.path44?.takeIf { adtofOn && File(it).isFile }?.let { p44 ->
-                    val t0 = SystemClock.elapsedRealtime()
-                    runCatching {
-                        StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
-                            StudioDrumNet.transcribe(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
-                                ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
-                                    (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
-                        }
-                    }.onFailure { e ->
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        report.add("Bateria neural indisponível (${e.message ?: e.javaClass.simpleName}) — detector por energia.")
-                    }.getOrNull()
-                }?.also { neural = true }
-                    ?: run {
-                        // v7.1: detector por energia só como motor escolhido ou como fallback declarado (ADTOF falhou)
-                        if (adtofOn) ledger.fellBack(Part.DRUMS, TxEngine.ADTOF, "detector por energia", "ADTOF falhou/0 golpes")
-                        if (!plan.allows(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)) return@run FloatArray(0)
-                        StudioTranscribeNative.drums(t.path, t.isolated, 1f).also {
-                            ledger.ran(TxPlan.Kind.ENERGY_DRUMS, Part.DRUMS)
-                        }
-                    }
-                if (neural) ledger.ran(TxPlan.Kind.ADTOF, Part.DRUMS)
-                // v6.3: velocity real (45–127) pelo pico RMS do áudio da bateria em volta de cada golpe (ADTOF)
-                val n3 = raw.size / 3
-                val realVel = if (neural && n3 > 0) t.path44?.let { p44 ->
-                    StudioTranscribeNative.drumVelocities(p44, FloatArray(n3) { raw[it * 3] }, IntArray(n3) { raw[it * 3 + 1].toInt() })
-                }?.takeIf { it.size == n3 } else null
-                val hits = ArrayList<TxNote>(n3)
-                for (k in 0 until n3) {
-                    val start = raw[k * 3] - t.shiftSec
-                    val vel = realVel?.get(k) ?: (30 + raw[k * 3 + 2] * 97f).roundToInt().coerceIn(1, 127)
-                    hits.add(TxNote(start, start + 0.1, raw[k * 3 + 1].toInt(), vel))
-                }
-                if (realVel != null) report.add("Bateria: velocity pelo pico RMS de cada golpe (${realVel.minOrNull()}–${realVel.maxOrNull()}).")
-                parts.add(Part.DRUMS to hits)
-                report.add("Bateria${if (neural) " (ADTOF)" else ""}: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, " +
-                    "caixa ${hits.count { it.key == 38 }}, tons ${hits.count { it.key == 47 }}, chimbal ${hits.count { it.key == 42 }}, " +
-                    "prato ${hits.count { it.key == 49 }})")
-                continue
-            }
-            // v6.5: Teclado pelo Transkun V2 (piano) — já rodou antes do Basic Pitch (v7.1)
-            if (t.part == Part.KEYS && keysByTranskun != null) {
-                parts.add(Part.KEYS to keysByTranskun)
-                report.add("Teclado (Transkun V2): ${keysByTranskun.size} notas.")
-                continue
-            }
-            val pitched = voiceNotes[t]
-            if (pitched != null) {
-                val notes = ArrayList<TxNote>(pitched.size / 4)
-                var k = 0
-                while (k + 3 < pitched.size) {
-                    notes.add(TxNote(pitched[k] - t.shiftSec, pitched[k + 1] - t.shiftSec, pitched[k + 2].toInt(),
-                        (50 + pitched[k + 3] * 70f).roundToInt().coerceIn(1, 127)))
-                    k += 4
-                }
-                parts.add(t.part to notes)
-                report.add("${t.part.label} (${voiceEngine[t] ?: "PESTO"}): ${notes.size} notas")
-                continue
-            }
-            var bp = bpOut[bpPathOf[t] ?: t.path] ?: continue
-            if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
-            var notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
-            // Re-articulação só onde a bancada mostrou ganho (guitarra/teclado); no baixo ela piorou a fidelidade
-            if (t.isolated && t.part in setOf(Part.GUITAR, Part.KEYS)) {
-                notes = splitAtOnsets(notes, StudioTranscribeNative.onsets(t.path, 2.0f), t.shiftSec)
-            }
-            // v6.1: portão de vazamento na guitarra separada pela IA — trecho em que o stem soa < 10% do VS completo
-            // é resto do separador (Spring Yard Zone, sem guitarra: 271 → 110 notas; Kiss: F1 0,266 → 0,264)
-            if (t.part == Part.GUITAR && t.isolated && t.shiftSec == 0.0 && vsPcm != null && notes.isNotEmpty()) {
-                val vs22 = File(work, "vs22.f32")
-                if (vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) {
-                    val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
-                    val keep = StudioTranscribeNative.leakGate(t.path, vs22.absolutePath, 22050, se, 0.1f)
-                    val before = notes.size
-                    notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
-                    if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas de vazamento removidas.")
-                }
-                // v6.2: trecho em que teclado + outros soam ≥ 1,5 × a guitarra (sintetizador no stem de guitarra) →
-                // a nota é do teclado (Spring Yard Zone, sem guitarra: 271 → 79 notas falsas; Kiss inalterado)
-                val dir = File(t.path).parentFile
-                val piano = File(dir, "piano.f32")
-                val other = File(dir, "other.f32")
-                if (piano.isFile && other.isFile && notes.isNotEmpty()) {
-                    val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
-                    val keep = StudioTranscribeNative.dominanceGate(t.path, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
-                    val before = notes.size
-                    notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
-                    if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas silenciadas onde o teclado domina.")
-                }
-            }
-            parts.add(t.part to notes)
-            report.add("${t.part.label}: ${notes.size} notas")
+        if (realVel != null) report.add("Bateria: velocity pelo pico RMS de cada golpe (${realVel.minOrNull()}–${realVel.maxOrNull()}).")
+        report.add("Bateria${if (neural) " (ADTOF)" else ""}: ${hits.size} golpes (bumbo ${hits.count { it.key == 36 }}, " +
+            "caixa ${hits.count { it.key == 38 }}, tons ${hits.count { it.key == 47 }}, chimbal ${hits.count { it.key == 42 }}, " +
+            "prato ${hits.count { it.key == 49 }})")
+        return hits
+    }
+
+    /** v7.4 (DEX): notas do Basic Pitch de uma pista + re-articulação e portões de vazamento/dominância (null = sem saída). */
+    private fun bpPart(t: Track, bpRun: BpRun, req: Request, vsPcm: String?, work: File, minFrames: Int, report: MutableList<String>): List<TxNote>? {
+        val bpOut = bpRun.bpOut
+        val guitarSide = bpRun.guitarSide
+        var bp = bpOut[bpRun.bpPathOf[t] ?: t.path] ?: return null
+        if (t.part == Part.GUITAR && guitarSide != null) bpOut[guitarSide]?.let { bp = fuseMax(bp, it) }
+        var notes = notesFrom(bp, t.part, req.source, minFrames, t.shiftSec)
+        // Re-articulação só onde a bancada mostrou ganho (guitarra/teclado); no baixo ela piorou a fidelidade
+        if (t.isolated && t.part in setOf(Part.GUITAR, Part.KEYS)) {
+            notes = splitAtOnsets(notes, StudioTranscribeNative.onsets(t.path, 2.0f), t.shiftSec)
         }
-        return Assembled(parts, bpOut)
+        // v6.1: portão de vazamento na guitarra separada pela IA — trecho em que o stem soa < 10% do VS completo
+        // é resto do separador (Spring Yard Zone, sem guitarra: 271 → 110 notas; Kiss: F1 0,266 → 0,264)
+        if (t.part == Part.GUITAR && t.isolated && t.shiftSec == 0.0 && vsPcm != null && notes.isNotEmpty()) {
+            val vs22 = File(work, "vs22.f32")
+            if (vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) {
+                val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
+                val keep = StudioTranscribeNative.leakGate(t.path, vs22.absolutePath, 22050, se, 0.1f)
+                val before = notes.size
+                notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
+                if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas de vazamento removidas.")
+            }
+            // v6.2: trecho em que teclado + outros soam ≥ 1,5 × a guitarra (sintetizador no stem de guitarra) →
+            // a nota é do teclado (Spring Yard Zone, sem guitarra: 271 → 79 notas falsas; Kiss inalterado)
+            val dir = File(t.path).parentFile
+            val piano = File(dir, "piano.f32")
+            val other = File(dir, "other.f32")
+            if (piano.isFile && other.isFile && notes.isNotEmpty()) {
+                val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
+                val keep = StudioTranscribeNative.dominanceGate(t.path, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
+                val before = notes.size
+                notes = notes.filterIndexed { i, _ -> keep.getOrElse(i) { true } }
+                if (notes.size < before) report.add("${t.part.label}: ${before - notes.size} notas silenciadas onde o teclado domina.")
+            }
+        }
+        return notes
     }
 
     /** v7.4: resultado da passada do MuScriptor (notas por pista da v7.3 + tokens por bloco para o cache bruto). */

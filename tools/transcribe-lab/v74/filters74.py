@@ -121,7 +121,7 @@ def _vibrato(dev, hop=0.01):
 
 def expression(notes, f0c, hop=0.01):
     """g) réplica do TxNoteExpression: devolve (notas, nº bends, nº vibratos, nº notas-alvo absorvidas)."""
-    xs = sorted(notes, key=lambda n: n[2]); out = []; i = 0; nb = nv = na = 0
+    xs = sorted(notes, key=lambda n: n[2]); out = []; i = 0; nb = nv = na = 0; marked = []
     def dev(s, e, k):
         a = min(len(f0c), int(round(s / hop))); b = min(len(f0c), max(a, int(round(e / hop))))
         return f0c[a:b] - 100.0 * k
@@ -138,7 +138,7 @@ def expression(notes, f0c, hop=0.01):
         b = _bend(d, (nx[1] - n[1]) * 100.0 if absorb else None)
         vib = b is None and _vibrato(d, hop)
         if b is None and not vib: out.append(n); i += 1; continue
-        out.append((n[0], n[1], n[2], end)); nb += b is not None; nv += vib
+        out.append((n[0], n[1], n[2], end)); nb += b is not None; nv += vib; marked.append(n)
         if absorb and b is not None: na += 1; i += 2
         else: i += 1
-    return out, nb, nv, na
+    return out, nb, nv, na, marked

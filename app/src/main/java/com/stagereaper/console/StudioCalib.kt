@@ -51,11 +51,15 @@ data class TxCalibSettings(
         val RAW = TxCalibSettings()
 
         /**
-         * Aprovados na bancada v7.4 (ver CRONOGRAMA): pistas GM, costura de 5 s, Voz 2 / Let Ring, refratária na
-         * bateria e expressão na voz. Ficaram DESLIGADOS por não melhorar (ou piorar) as métricas: harmônicos (0 casos
-         * nas 3 músicas), snapping (neutro), lacunas por energia (apaga re-ataques reais) e o divisor Base × Solo.
+         * Aprovados na bancada v7.4 (Nothing Ever Dies × .mid do site do MuScriptor; Kiss e Spring de controle):
+         *  • pistas GM: Cordas passam a existir (F1 0 → 0,86) sem mexer em guitarra/baixo/bateria;
+         *  • Voz 2 / Let Ring: notas longas da guitarra inteiras na partitura 0,233 → 0,613 (F1 com fim 0,664 → 0,690).
+         * Desligados (pioram ou não mudam nada nas 3 músicas): costura de 5 s (o prólogo de "tie" já segura a nota;
+         * 21 fins na fronteira × 23 esperados ao acaso; F1 0,816 → 0,814), harmônicos (0,816 → 0,810), snapping
+         * (Kiss: notas longas 0,12 → 0,10), lacunas (0,816 → 0,720), refratária (0 disparos duplos: o detector do ADTOF já
+         * tem 50 ms por peça), expressão (o .mid não escreve bend; 3 de 6 marcações da guitarra caíram em acorde) e Base × Solo.
          */
-        val CALIBRATED = TxCalibSettings(gmTracks = true, stitch = true, drumRefractory = true, voices = true, expression = true)
+        val CALIBRATED = TxCalibSettings(gmTracks = true, voices = true)
 
         fun of(profile: Profile, custom: TxCalibSettings): TxCalibSettings = when (profile) {
             Profile.RAW -> RAW
