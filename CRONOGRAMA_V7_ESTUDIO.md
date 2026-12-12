@@ -1575,3 +1575,69 @@ saindo inteiras. Kiss e Spring: só 3 programas no MuScriptor (29/33/128) — as
    - Wake lock de 6 h no `StageAudioService`.
 
 **Intocados:** núcleo Oboe, sincronia A/V, hot-plug USB, arquivos `.onnx`, `.beatmap v5`.
+
+### v7.4 — 2ª rodada: auditoria de sincronia + correções do S25 (12/12/2026)
+Dados do S25: 3 execuções reais (Kiss, Nothing Ever Dies, Spring Yard Zone), perfil Calibrado, pack de 6 stems.
+
+#### Auditoria de ponta a ponta (bancada `tools/transcribe-lab/v74/`: `skew74.py`, `phys74.py`, `grid_ned.py`, `lat74.py`)
+- **Origem t=0:**
+  - VS e transcrição usam o mesmo PCM (`decodeUriToStereo48k`): silêncio e encoder delay do MP3 entram iguais nos dois.
+  - O "ajuste de compasso −1" e o deslocamento do Tempo 1 só mexem na grade; os sync points são escritos **por
+    compasso** pelo frame real da grade. Por isso a deriva não acumula entre compassos.
+- **Relógio entre motores** (atraso medido contra o fluxo espectral de alta resolução, início/meio/fim, NED/Kiss/Spring):
+
+  | Motor | atraso | deriva |
+  |---|---|---|
+  | MuScriptor | +26 / +30 / +18 ms | nenhuma |
+  | ADTOF | +11 / +4 / −2 ms | nenhuma |
+  | Beat This! | +18–22 ms | nenhuma |
+  | detector de ataque do app | +2–10 ms | nenhuma |
+
+  - As contagens de amostras e reamostragens (44,1/48/16/22,05 kHz; sinc polifásico de fase zero) não derivam.
+  - Compensado: MuScriptor −20 ms (`MU_LATENCY_SEC`) e Beat This! −10 ms.
+- **Causa da "dessincronia" do NED:**
+  - O `.beatmap` estava fixo em 142,9 BPM, mas o clique real é constante em 146,0 BPM. Isso dava ~15 tempos de deriva
+    no fim.
+  - O Beat This! acertava, mas foi rejeitado como "instável" (cv 0,18), porque entre 135 e 225 s a rede marca o pulso
+    3:2 (214 BPM).
+  - Correção: `StudioBeatRefine` refaz a troca de nível no pulso dominante, com fase contínua e reta local de ±8 tempos.
+    A grade neural também vence quando o erro dela fica abaixo de 60% do erro do `.beatmap`.
+  - Erro de ajuste NED 0,150 → 0,092; Kiss 0,117 → 0,106 (sem regressão); Spring inalterado (a grade continua a mesma).
+- **Andamento dinâmico:** o escritor emite automação de andamento por MasterBar quando o andamento real do compasso
+  muda ≥ 1 BPM.
+- **Quantização:** janela de antecipação de 0,06 semínima + arredondamento. Ataque 40 ms antes do Tempo 1 fica no
+  Tempo 1 (teste).
+- **Cursor:** já compensado pela posição do Oboe − latência de saída − 2 quadros de tela + offset visual calibrado.
+  O .sf2 toca pelo mesmo relógio.
+
+#### Bug 1 — partitura some ao trocar de pista
+- No alphaTab 1.8.4, a renderização é parcial e preguiçosa: a superfície só pede os trechos visíveis no layout/scroll.
+  Trocar de pista na mesma partitura não reavalia a área visível. Sair da aba funcionava porque recriava a view.
+- Correção:
+  - `TrackSwitchWatch` + `ScoreSurfaceKick`: depois de cada troca, a superfície é forçada a redesenhar.
+  - Após 1,5 s, se a superfície continua vazia, a view é recriada uma vez, só para a última troca.
+- Teste de trocas sequenciais e rápidas: `StudioSyncAuditTest`.
+
+#### Bug 2 — NED fora da mudança para compasso composto
+- `TxMeterSections` marca seções em 12/8 onde ≥ 60% dos tempos com golpes do ADTOF são ternários, em ≥ 2 compassos
+  seguidos.
+  - NED: compassos ~80–106 (130–175 s).
+  - Kiss/Spring: nenhum.
+- Tudo é gravado nos campos opcionais do próprio `.beatmap v5` (`barNumbers`, `timeSig*`); o formato não mudou.
+- O escritor emite os MasterBars com a fórmula de cada seção e ♩ por compasso (12/8 a 146 → ♩ 219).
+
+#### Relatório (`StudioReportShare.kt`)
+- Cabeçalho com música, data/hora e perfil em "Transcrição pronta", mais os botões **Copiar** e **Compartilhar**
+  (ACTION_SEND text/plain).
+- O relatório é salvo em `tx_report.txt`, junto do cache.
+- Menu ⋯ → "Ver relatório da transcrição": o bloco de pós-processamento é atualizado a cada troca de perfil.
+
+#### Viabilidade × MuScriptor completo
+| Item | Veredito |
+|---|---|
+| Compensação de latência (−20 ms) | **viável, feito** |
+| Grade refinada + andamento por compasso + 12/8 por seção | **viável, feito** |
+| Omitir "Outros" (Basic Pitch) quando o MuScriptor já deu teclado/cordas | **viável, feito**. NED: precisão 0,646 → 0,843; recall 0,870 → 0,855 |
+| Threads na faixa morna pela medição (Kamelot: 4 thr = 28 ms/token × 6 thr = 32) | **viável, feito** |
+| Contexto contínuo / sobreposição das janelas de 5 s | sem ganho medido (nenhum corte excedente na borda) |
+| MuScriptor large | **inviável**: o medium já levou 1244 s no S25 para o NED |

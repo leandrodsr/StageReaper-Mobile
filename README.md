@@ -185,4 +185,11 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   - galeria de vídeo não fecha com vídeo apagado;
   - WAV do vídeo com cabeçalho seguro e parada no erro de disco.
   - Detalhes e tabela completa em `CRONOGRAMA_V7_ESTUDIO.md`.
+- **Auditoria de sincronia (2ª rodada):**
+  - Grade do Beat This! refinada: NED 142,9 fixo → 146,0 real, sem deriva.
+  - Andamento por compasso e 12/8 por seção, nos campos do próprio `.beatmap v5`.
+  - MuScriptor compensado em −20 ms.
+  - A partitura não some mais ao trocar de pista.
+  - Relatório com música/data/perfil, Copiar/Compartilhar e "Ver relatório" no menu ⋯.
+  - "Outros" repetido omitido no Calibrado.
 
