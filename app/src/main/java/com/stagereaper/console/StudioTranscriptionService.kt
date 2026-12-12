@@ -141,7 +141,11 @@ object TranscriptionJobs {
             }
             val saved = withContext(Dispatchers.IO) {
                 ScoreStorage.saveTranscription(app, request.songId, outcome.score, label, outcome.barOffset, outcome.cifra,
-                    outcome.gridJson, outcome.cifraSync)
+                    outcome.gridJson, outcome.cifraSync).also {
+                    // v7.4: relatório persistente (nome da música, data/hora, perfil) ao lado do cache bruto
+                    runCatching { TxReportFile.save(app, request.songId, TxReport(request.title, request.artist,
+                        System.currentTimeMillis(), request.calib.profile.label, outcome.report, emptyList())) }
+                }
             }
             _state.value = _state.value?.copy(running = false, finished = true, progress = 1f, phase = "Concluída",
                 report = outcome.report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,

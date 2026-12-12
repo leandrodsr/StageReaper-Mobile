@@ -120,6 +120,8 @@ internal class StudioSongModel(
     val txState = StudioTranscribeState()
     /** v7.4: painel de calibração (perfis/chaves) — estado e regeneração num controlador fora dos @Composable */
     val calibUi = StudioCalibController(context, scope, songId)
+    /** v7.4: menu ⋯ → "Ver relatório da transcrição" */
+    val reportUi = StudioReportController(context, songId)
     var syncPointCount by mutableIntStateOf(0)
     var syncRevision by mutableIntStateOf(0)
     var built by mutableStateOf<StudioMidi.Built?>(null)
@@ -530,6 +532,7 @@ internal class StudioSongModel(
             }
             return
         }
+        txState.songId = j.songId
         txState.running = j.running
         txState.progress = j.progress
         txState.phase = j.phase

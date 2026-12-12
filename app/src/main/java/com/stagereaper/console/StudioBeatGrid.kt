@@ -87,7 +87,10 @@ object StudioBeatGrid {
         val stable: Boolean,
         val json: String,
         /** v6.3: resultado da trava de oitava (null = sem .beatmap de referência). */
-        val octave: BpmOctaveLock.Result? = null
+        val octave: BpmOctaveLock.Result? = null,
+        /** v7.4: batidas refeitas no pulso dominante / descartadas de outro nível métrico (StudioBeatRefine). */
+        val filled: Int = 0,
+        val dropped: Int = 0
     )
 
     /** [refBpm]: BPM do `.beatmap` v5 validado (null = sem referência, sem trava de oitava). */
@@ -160,6 +163,9 @@ object StudioBeatGrid {
             beats = r.beats ?: return Neural(beats, 60.0 / median(DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }),
                 4, 0, false, "", r)
         }
+        // v7.4: troca de nível métrico refeita no pulso dominante, quantização de 20 ms e latência (StudioBeatRefine)
+        val refined = StudioBeatRefine.refine(beats)
+        beats = refined.beats
         val iv = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }
         val med = median(iv)
         val core = iv.filter { it > 0.5 * med && it < 1.5 * med }
@@ -189,7 +195,7 @@ object StudioBeatGrid {
                 if (better) { bestScore = sc; meter = m; phase = p }
             }
         }
-        val bpm = 60.0 / med
+        val bpm = 60.0 / (if (refined.period > 0.0) refined.period else med)
         val json = JSONObject().apply {
             put("version", BeatMapPayload.CURRENT_VERSION)
             put("sampleRate", 48000)
@@ -204,7 +210,7 @@ object StudioBeatGrid {
             put("firstBeatSample", (beats[phase] * 48000).toLong())
             put("beatFrames", JSONArray().apply { for (b in beats) put(floor(b * 48000.0)) })
         }.toString()
-        return Neural(beats, bpm, meter, phase, stable, json, octave)
+        return Neural(beats, bpm, meter, phase, stable, json, octave, refined.filled, refined.dropped)
     }
 
     /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */

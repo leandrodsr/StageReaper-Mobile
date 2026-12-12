@@ -461,6 +461,8 @@ internal fun StudioActionsMenu(
     onStems: (() -> Unit)? = null,
     /** v7.4: painel de calibração da transcrição (perfis Cru/Calibrado/Personalizado). */
     onCalibrate: (() -> Unit)? = null,
+    /** v7.4: relatório salvo da última transcrição (Copiar/Compartilhar). */
+    onReport: (() -> Unit)? = null,
     /** v7.3: o lápis saiu do cabeçalho — "Editar partitura" fica aqui (null = sem partitura/cifra na tela). */
     editing: Boolean = false,
     onEditScore: (() -> Unit)? = null
@@ -473,6 +475,7 @@ internal fun StudioActionsMenu(
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }
                 if (onCalibrate != null) MenuItem("Calibrar transcrição (perfis e filtros)") { onDismiss(); onCalibrate() }
+                if (onReport != null) MenuItem("Ver relatório da transcrição") { onDismiss(); onReport() }
                 if (onEditScore != null) MenuItem(if (editing) "✓ Concluir edição da partitura" else "✎ Editar partitura (notas, letra)") {
                     onDismiss(); onEditScore()
                 }

@@ -1,0 +1,165 @@
+package com.stagereaper.console
+
+import com.stagereaper.console.StudioTranscriber.TxNote
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * v7.4 — compasso composto por seção (puro, testado na JVM; réplica de tools/transcribe-lab/v74/refine74.py).
+ *
+ * Nothing Ever Dies: entre ~130 s e 175 s a bateria passa a subdividir cada tempo em 3 (12/8). A partitura seguia em
+ * 4/4 com tercinas; agora os compassos em que ≥ 60% dos tempos com ataques do ADTOF são ternários (ataque em ⅓/⅔ e
+ * erro da tercina < metade do reto), em trechos de ≥ 2 compassos, viram 12/8 (4 tempos de semínima pontuada).
+ *
+ * Sincronia: nada se recalcula pelas notas. A grade da transcrição ganha os campos opcionais que o formato `.beatmap`
+ * v5 JÁ tem (`barNumbers`, `timeSigNumerators`, `timeSigDenominators`); o mesmo leitor do cursor (ScoreSync.BeatGrid)
+ * passa a dar 1,5 semínima por tempo nesses compassos. Notas, cifra, sync points e synth continuam na MESMA grade —
+ * cada compasso segue cravado no frame real do áudio. Kiss e Spring: nenhum compasso composto (sem regressão).
+ */
+object TxMeterSections {
+    const val FRAC_MIN = 0.6
+    const val MIN_RUN = 2
+    /** Um compasso reto isolado entre dois trechos compostos é ruído do detector: vira composto também. */
+    const val MAX_GAP = 1
+    private const val LOOK = 0.06
+    private val ODD = doubleArrayOf(1.0 / 6, 1.0 / 3, 2.0 / 3, 5.0 / 6)
+    private val STRAIGHT = doubleArrayOf(0.0, 0.25, 0.5, 0.75, 1.0)
+    private val TRIPLET = doubleArrayOf(0.0, 1.0 / 3, 2.0 / 3, 1.0)
+
+    /** Compassos (0 = o que começa no Tempo 1) ternários. Só grades 4/4 sem fórmula por compasso. */
+    fun detect(grid: TxGrid, hitsSec: List<Double>): List<IntRange> {
+        if (grid.num != 4 || grid.den != 4 || grid.meters.isNotEmpty() || hitsSec.size < 16) return emptyList()
+        val qMin = grid.quarterPos.first()
+        val qMax = grid.quarterPos.last()
+        val byBeat = HashMap<Int, MutableList<Double>>()
+        for (t in hitsSec) {
+            val q = grid.quarterAt(t)
+            if (q <= qMin || q >= qMax) continue
+            val beat = floor(q + LOOK).toInt()
+            byBeat.getOrPut(beat) { ArrayList() }.add(q - beat)
+        }
+        val firstBar = floor(qMin / 4.0).toInt() + 1          // compassos inteiros dentro da grade
+        val lastBar = floor(qMax / 4.0).toInt() - 2           // e nunca o último (leitor trata a ponta como parcial)
+        if (lastBar - firstBar < MIN_RUN) return emptyList()
+        val flags = BooleanArray(lastBar - firstBar + 1) { i ->
+            val bar = firstBar + i
+            if (bar <= 0) return@BooleanArray false             // antes do Tempo 1 (anacruse) fica reto
+            var n = 0
+            var tern = 0
+            for (j in 0 until 4) {
+                val v = ternary(byBeat[bar * 4 + j]) ?: continue
+                n++
+                if (v) tern++
+            }
+            n >= 2 && tern >= FRAC_MIN * n
+        }
+        // lacunas de 1 compasso entre trechos compostos
+        for (i in 1 until flags.size - 1) if (!flags[i] && flags[i - 1] && flags[i + 1]) flags[i] = true
+        val out = ArrayList<IntRange>()
+        var s = -1
+        for (i in 0..flags.size) {
+            val f = i < flags.size && flags[i]
+            if (f && s < 0) s = i
+            if (!f && s >= 0) { if (i - s >= MIN_RUN) out.add((firstBar + s) until (firstBar + i)); s = -1 }
+        }
+        return out
+    }
+
+    /** Semínima ternária: ≥ 2 ataques, algum em ⅙/⅓/⅔/⅚ fora da semicolcheia e erro da tercina < metade do reto. */
+    internal fun ternary(f: List<Double>?): Boolean? {
+        if (f == null || f.size < 2) return null
+        val odd = f.count { x -> ODD.any { abs(x - it) < LOOK } && STRAIGHT.none { abs(x - it) <= LOOK } }
+        if (odd == 0) return false
+        val cs = f.sumOf { x -> STRAIGHT.minOf { (it - x) * (it - x) } }
+        val ct = f.sumOf { x -> TRIPLET.minOf { (it - x) * (it - x) } }
+        return ct < 0.5 * cs
+    }
+
+    /**
+     * A mesma grade (frames intactos) com `barNumbers`/`timeSig*` por batida: 12/8 nos compassos de [sections], 4/4 no
+     * resto. Null se a grade já tem fórmula por compasso (mapa do usuário: respeitado) ou não é 1 semínima por batida.
+     */
+    fun applyToJson(json: String, grid: TxGrid, sections: List<IntRange>): String? {
+        if (sections.isEmpty()) return null
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        if (obj.has("barNumbers") || obj.has("timeSigNumerators")) return null
+        val n = grid.quarterPos.size
+        for (k in 1 until n) if (abs(grid.quarterPos[k] - grid.quarterPos[k - 1] - 1.0) > 1e-6) return null
+        val bars = JSONArray()
+        val nums = JSONArray()
+        val dens = JSONArray()
+        for (k in 0 until n) {
+            val bar = Math.floorDiv(grid.quarterPos[k].roundToInt(), 4)
+            val compound = sections.any { bar in it }
+            bars.put(bar)
+            nums.put(if (compound) 12 else 4)
+            dens.put(if (compound) 8 else 4)
+        }
+        obj.put("barNumbers", bars)
+        obj.put("timeSigNumerators", nums)
+        obj.put("timeSigDenominators", dens)
+        return obj.toString()
+    }
+
+    /** Fórmula por compasso lida do JSON (semínima de início na grade lida, numerador, denominador); vazio = fixa. */
+    fun metersOf(json: String?, quarterPos: DoubleArray): List<Triple<Double, Int, Int>> {
+        if (json.isNullOrBlank()) return emptyList()
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+        val bars = obj.optJSONArray("barNumbers") ?: return emptyList()
+        val nums = obj.optJSONArray("timeSigNumerators") ?: return emptyList()
+        val dens = obj.optJSONArray("timeSigDenominators") ?: return emptyList()
+        val n = quarterPos.size
+        if (bars.length() != n || nums.length() != n || dens.length() != n) return emptyList()
+        val out = ArrayList<Triple<Double, Int, Int>>()
+        var prev = -1 to -1
+        for (k in 0 until n) {
+            val start = k == 0 || bars.optInt(k) != bars.optInt(k - 1)
+            if (!start) continue
+            val m = nums.optInt(k, 4) to (if (dens.optInt(k, 4) == 8) 8 else 4)
+            if (m != prev) { out.add(Triple(quarterPos[k], m.first, m.second)); prev = m }
+        }
+        // só vale como mudança de fórmula se houver mais de uma
+        return if (out.map { it.second to it.third }.distinct().size > 1) out else emptyList()
+    }
+
+    /** Detecta pelos golpes da bateria e devolve a grade com as seções (ou a mesma grade). */
+    fun apply(grid: TxGrid, drums: List<TxNote>, report: MutableList<String>): TxGrid {
+        val json = grid.json ?: return grid
+        val sections = detect(grid, drums.map { it.start })
+        val moved = applyToJson(json, grid, sections) ?: return grid
+        val g = TxGrid.from(moved)
+        if (g.fallback || g.meters.isEmpty() || g.frames.size != grid.frames.size) return grid
+        val bars = sections.sumOf { it.last - it.first + 1 }
+        report.add("Compasso composto: $bars compasso(s) em 12/8 pela bateria (" +
+            sections.joinToString { "c. ${it.first + 1}–${it.last + 1}" } + "); a grade segue o áudio real.")
+        return TxGrid(g.frames, g.quarterPos, g.barQuarters, grid.bpm, grid.num, grid.den, grid.fallback, moved, g.meters)
+    }
+
+    /**
+     * v7.4 (c): andamento por compasso a partir da grade (semínimas por minuto), só quando muda ≥ 1 BPM. A sincronia
+     * real continua nos sync points por compasso; isto deixa o `.gp`/MIDI exportado e o cursor dentro do compasso
+     * seguindo o andamento real (antes: um BPM inteiro para a música toda).
+     */
+    fun tempoMap(grid: TxGrid, q0: Double, endQ: Double, ticksPerQuarter: Int): List<Pair<Long, Double>> {
+        val out = ArrayList<Pair<Long, Double>>()
+        var q = q0
+        var last = Double.NaN
+        var guard = 0
+        while (q < endQ && guard++ < 10000) {
+            val len = grid.barLengthAt(q)
+            val dt = grid.secAtQuarter(q + len) - grid.secAtQuarter(q)
+            if (dt > 1e-3) {
+                val bpm = (60.0 * len / dt).coerceIn(30.0, 400.0)
+                val r = Math.round(bpm * 10.0) / 10.0
+                if (last.isNaN() || abs(r - last) >= 1.0) { out.add(((q - q0) * ticksPerQuarter).toLong() to r); last = r }
+            }
+            q += max(len, 0.25)
+        }
+        if (out.isEmpty()) out.add(0L to grid.bpm.coerceIn(30.0, 300.0))
+        return out
+    }
+}

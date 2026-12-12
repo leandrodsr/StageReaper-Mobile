@@ -2,6 +2,7 @@ package com.stagereaper.console
 
 import com.stagereaper.console.StudioTranscriber.Part
 import com.stagereaper.console.StudioTranscriber.TxNote
+import kotlin.math.max
 
 /**
  * v7.4 — linha de montagem determinística do pós-processamento (puro, sem Android: testado na JVM).
@@ -14,6 +15,10 @@ import com.stagereaper.console.StudioTranscriber.TxNote
  * Com [TxCalibSettings.RAW] a saída é idêntica à da v7.3.
  */
 object TxCalibPipeline {
+    /** v7.4: atraso medido do MuScriptor em relação ao ataque físico (3 músicas, sem deriva início/meio/fim). */
+    const val MU_LATENCY_SEC = 0.020
+    /** Programas GM de teclado, cordas, metais/sopros e synth — "instrumento próprio" do MuScriptor fora guitarra/baixo/voz. */
+    private val OWN_KEYS = (0..23) + (40..51) + (56..95)
 
     /** Pistas na ordem final; [labels] = nome/programa por pista (null = o padrão da [Part]). */
     class Result(val parts: List<Pair<Part, List<TxNote>>>, val labels: List<Pair<String, Int>?>, val notes: List<String>)
@@ -32,9 +37,13 @@ object TxCalibPipeline {
         val log = ArrayList<String>()
         val tracks = ArrayList<Track>()
         val muTracks = raw.mu?.let { muTracks(raw, it, s, log) }.orEmpty()
+        // v7.4: "Outros" do Basic Pitch some quando o MuScriptor já deu teclado/cordas/synth com programa próprio
+        val dropOthers = s.suppressOthers && muTracks.any { it.ownKeys }
+        if (dropOthers && raw.slots.any { !it.mu && it.part == Part.OTHER }) log.add("Outros (Basic Pitch) omitido: o MuScriptor já entregou " +
+            muTracks.filter { it.ownKeys }.joinToString { it.label?.first ?: it.part.label } + ".")
         val placed = HashSet<Track>()
         for (slot in raw.slots) {
-            if (!slot.mu) { tracks.add(Track(slot.part, null, slot.notes)); continue }
+            if (!slot.mu) { if (!(dropOthers && slot.part == Part.OTHER)) tracks.add(Track(slot.part, null, slot.notes)); continue }
             for (t in muTracks) if (t.part == slot.part && placed.add(t)) tracks.add(t)
         }
         // a) programas extras (cordas, synth lead…) sem pista escolhida: entram depois das do MuScriptor
@@ -45,7 +54,7 @@ object TxCalibPipeline {
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
     }
 
-    private class Track(val part: Part, val label: Pair<String, Int>?, val notes: List<TxNote>) {
+    private class Track(val part: Part, val label: Pair<String, Int>?, val notes: List<TxNote>, val ownKeys: Boolean = false) {
         val program: Int get() = label?.second ?: part.program
     }
 
@@ -57,19 +66,24 @@ object TxCalibPipeline {
         val others = raw.slots.filter { !it.mu }.map { it.part }.toSet()
         val byPart = LinkedHashMap<Part, MutableList<TxNote>>()
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
+        val ownProgs = HashSet<Int>()
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
             val extra = s.gmTracks && part !in muDone && part !in others && (part == Part.KEYS || part == Part.OTHER)
             if (part !in muDone && !extra && !(part == Part.GUITAR && mu.keysOnMu)) continue
             if (!n.isDrum && !MuPost.inRange(part, n.pitch)) continue
+            if (part == Part.KEYS || part == Part.OTHER) ownProgs.add(prog)
             if (part == Part.GUITAR && TxRaw.movedKey(n.pitch, n.start) in mu.moved) {
                 if (!mu.keysOnMu) continue
                 part = Part.KEYS
                 prog = 0
             }
             if (part !in muDone && !extra) continue
-            val tx = TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, if (n.isDrum) 100 else 90)
+            // v7.4 (relógio): o MuScriptor marca o ataque ~20 ms depois do físico (Kiss +30, NED +26, Spring +18 ms × fluxo
+            // espectral centrado; ADTOF −2…+11 ms). Compensado aqui, em todos os perfis: é correção de sincronia, não filtro.
+            val st = max(0.0, n.start - MU_LATENCY_SEC)
+            val tx = TxNote(st, if (n.isDrum) st + 0.1 else max(st + 0.01, n.end - MU_LATENCY_SEC), n.pitch, if (n.isDrum) 100 else 90)
             byPart.getOrPut(part) { ArrayList() }.add(tx)
             byProg.getOrPut(if (n.isDrum) MuVocab.DRUM_PROGRAM else prog) { ArrayList() }.add(tx)
         }
@@ -78,12 +92,13 @@ object TxCalibPipeline {
         } else {
             val gm = TxGmTracks.build(byProg, mu.hasVoice) { p -> p in muDone || (p !in others && (p == Part.KEYS || p == Part.OTHER)) }
             log.add("Pistas GM: " + gm.joinToString { "${it.name} ${it.notes.size}" } + ".")
-            gm.map { Track(it.part, it.name to it.program, it.notes) }
+            gm.map { Track(it.part, it.name to it.program, it.notes, ownKeys = it.program in OWN_KEYS && it.program in ownProgs) }
         }
         if (mu.soloFresh.isEmpty() && mu.soloSec.isEmpty()) return list
         // re-scan de solo (v7.1): só na maior pista de guitarra
         val g = list.filter { it.part == Part.GUITAR }.maxByOrNull { it.notes.size } ?: return list
-        return list.map { if (it === g) Track(it.part, it.label, SoloRescan.merge(it.notes, mu.soloFresh, mu.soloSec)) else it }
+        val fresh = mu.soloFresh.map { TxNote(max(0.0, it.start - MU_LATENCY_SEC), max(0.01, it.end - MU_LATENCY_SEC), it.key, it.velocity) }
+        return list.map { if (it === g) Track(it.part, it.label, SoloRescan.merge(it.notes, fresh, mu.soloSec)) else it }
     }
 
     /** b) a h), por pista. Devolve 1 pista (ou 2 no divisor Base × Solo). */

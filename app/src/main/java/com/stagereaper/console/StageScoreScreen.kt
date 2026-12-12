@@ -54,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -295,6 +296,33 @@ internal fun AlphaTabScoreView(
     editing: Boolean,
     onBeatTapped: (Beat) -> Unit
 ) {
+    // v7.4: troca de pista que deixou a tela vazia recria a view (o mesmo caminho de sair da aba e voltar)
+    var remount by remember { mutableIntStateOf(0) }
+    key(remount) {
+        AlphaTabScoreViewBody(modifier, score, trackIndex, landscape, staveMode, scale, vsDurSec, isVsPlaying, syncRevision,
+            playbackSpeed, visualOffsetMs, editing, onBeatTapped) { remount++ }
+    }
+}
+
+@Composable
+private fun AlphaTabScoreViewBody(
+    modifier: Modifier,
+    score: Score,
+    trackIndex: Int,
+    landscape: Boolean,
+    staveMode: StudioViewMode,
+    scale: Double,
+    vsDurSec: Float,
+    isVsPlaying: Boolean,
+    syncRevision: Int,
+    playbackSpeed: Double,
+    visualOffsetMs: Int,
+    editing: Boolean,
+    onBeatTapped: (Beat) -> Unit,
+    onRemount: () -> Unit
+) {
+    val currentOnRemount by rememberUpdatedState(onRemount)
+    val watch = remember { TrackSwitchWatch() }
     val currentVisualOffset by rememberUpdatedState(visualOffsetMs)
     val currentSpeed by rememberUpdatedState(playbackSpeed)
     val currentEditing by rememberUpdatedState(editing)
@@ -349,7 +377,12 @@ internal fun AlphaTabScoreView(
                 view.api.playerReady.on { playerReadyCount++ }
                 view.api.renderFinished.on { _ -> frame.post { frame.unfreeze() } }
                 view.api.renderStarted.on { _ -> guard.onRenderStarted(view, frame) }
-                view.api.postRenderFinished.on { guard.onPostRenderFinished(view, frame) { readyGen++ } }
+                view.api.postRenderFinished.on {
+                    guard.onPostRenderFinished(view, frame) {
+                        readyGen++
+                        watch.onRendered()?.let { gen -> trackSwitchRescue(view, frame, watch, gen, bgColor) { currentOnRemount() } }
+                    }
+                }
                 view.api.beatMouseDown.on { beat -> frame.post { currentOnBeat(beat) } }
                 container = frame
                 atView = view
@@ -378,6 +411,7 @@ internal fun AlphaTabScoreView(
         val track = trackOf(score, trackIndex) ?: return@LaunchedEffect
         frame.freeze(view)
         guard.beforeReload(view)
+        watch.onTracksRequested()
         runCatching { view.tracks = listOf(track) }
             .onFailure { frame.unfreeze(); guard.loadFailed(view, frame) { readyGen++ } }
     }
@@ -456,3 +490,12 @@ internal fun AlphaTabScoreView(
         }
     }
 }
+
+/** v7.4: depois da renderização de uma troca de pista — reavalia a área visível já; se seguir vazia, recria a view. */
+private fun trackSwitchRescue(view: AlphaTabView, frame: View, watch: TrackSwitchWatch, gen: Int, bg: Int, remount: () -> Unit) {
+    frame.post { if (view.isAttachedToWindow) ScoreSurfaceKick.kick(view) }
+    frame.postDelayed({
+        if (view.isAttachedToWindow && watch.shouldRemount(gen, ScoreSurfaceKick.looksBlank(view, bg))) remount()
+    }, ScoreSurfaceKick.CHECK_DELAY_MS)
+}
+

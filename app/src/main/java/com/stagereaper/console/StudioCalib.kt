@@ -30,7 +30,13 @@ data class TxCalibSettings(
     /** g) bends e vibrato pela curva f0 (só trechos de 1 nota). */
     val expression: Boolean = false,
     /** h) divisor simbólico Guitarra Base × Solo (experimental). */
-    val baseSolo: Boolean = false
+    val baseSolo: Boolean = false,
+    /**
+     * v7.4: "Outros" do Basic Pitch sai quando o MuScriptor já entregou teclado/cordas/synth com programa próprio
+     * (Nothing Ever Dies: 2.263 notas, 17% repetidas e 95% das restantes fora do .mid do site — precisão do conjunto
+     * 0,646 → 0,843, revocação 0,870 → 0,855). Kiss/Spring: o MuScriptor não dá teclado próprio → nada muda.
+     */
+    val suppressOthers: Boolean = false
 ) {
     enum class Profile(val label: String) { RAW("Cru (IA Pura)"), CALIBRATED("Calibrado (Recomendado)"), CUSTOM("Personalizado") }
 
@@ -44,7 +50,7 @@ data class TxCalibSettings(
     fun toJson(): JSONObject = JSONObject().apply {
         put("gmTracks", gmTracks); put("stitch", stitch); put("harmonics", harmonics); put("drumRefractory", drumRefractory)
         put("onsetSnap", onsetSnap); put("gapStitch", gapStitch); put("voices", voices); put("expression", expression)
-        put("baseSolo", baseSolo)
+        put("baseSolo", baseSolo); put("suppressOthers", suppressOthers)
     }
 
     companion object {
@@ -59,7 +65,7 @@ data class TxCalibSettings(
          * (Kiss: notas longas 0,12 → 0,10), lacunas (0,816 → 0,720), refratária (0 disparos duplos: o detector do ADTOF já
          * tem 50 ms por peça), expressão (o .mid não escreve bend; 3 de 6 marcações da guitarra caíram em acorde) e Base × Solo.
          */
-        val CALIBRATED = TxCalibSettings(gmTracks = true, voices = true)
+        val CALIBRATED = TxCalibSettings(gmTracks = true, voices = true, suppressOthers = true)
 
         fun of(profile: Profile, custom: TxCalibSettings): TxCalibSettings = when (profile) {
             Profile.RAW -> RAW
@@ -75,7 +81,8 @@ data class TxCalibSettings(
                 harmonics = o.optBoolean("harmonics", d.harmonics), drumRefractory = o.optBoolean("drumRefractory", d.drumRefractory),
                 onsetSnap = o.optBoolean("onsetSnap", d.onsetSnap), gapStitch = o.optBoolean("gapStitch", d.gapStitch),
                 voices = o.optBoolean("voices", d.voices), expression = o.optBoolean("expression", d.expression),
-                baseSolo = o.optBoolean("baseSolo", d.baseSolo)
+                baseSolo = o.optBoolean("baseSolo", d.baseSolo),
+                suppressOthers = o.optBoolean("suppressOthers", d.suppressOthers)
             )
         }
     }

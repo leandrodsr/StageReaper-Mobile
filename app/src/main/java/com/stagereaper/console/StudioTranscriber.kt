@@ -21,6 +21,7 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * v7.0 Estúdio — Etapa 7.4: conversor offline de áudio → partitura, tablatura e cifras.
@@ -534,41 +535,8 @@ object StudioTranscriber {
             chordPaths = chordPaths.filter { (rms[it] ?: rmsOf(it)) >= 0.12 * loudest }
         }
 
-        // 1c) Grade rítmica: .beatmap do Setlist × grade neural (Beat This!), escolhida pelos ataques reais
-        if (plan.allows(TxPlan.Kind.BEAT_THIS, null) && vsPcm != null) {
-            progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
-            val mid = File(work, "mid.f32")
-            if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
-            val neural = runCatching {
-                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
-                    StudioBeatGrid.detect(s.session, mid.absolutePath, grid.bpm.takeIf { !grid.fallback && it > 0.0 })
-                }
-            }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
-            ledger.ran(TxPlan.Kind.BEAT_THIS, null, if (neural == null) "falhou — grade do .beatmap mantida" else "")
-            // v6.3: trava de oitava (±15% do .beatmap): meio-tempo/dobro corrigidos; outra razão = grade rejeitada
-            neural?.octave?.let { o ->
-                if (o.fold != BpmOctaveLock.Fold.SAME) report.add(String.format(Locale.US,
-                    "Trava de oitava do BPM: Beat This! × .beatmap = %.2f → %s.", o.ratio, o.fold.label))
-            }
-            if (neural != null && neural.octave?.fold != BpmOctaveLock.Fold.REJECTED) {
-                val drumsTrack = tracks.firstOrNull { it.part == Part.DRUMS }
-                val onsetPath = drumsTrack?.path ?: mid.absolutePath
-                val raw = StudioTranscribeNative.drums(onsetPath, drumsTrack != null, 1f)
-                ledger.ran(TxPlan.Kind.GRID_ONSETS, null)
-                val shift = drumsTrack?.shiftSec ?: 0.0
-                val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
-                val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
-                val errNeural = StudioBeatGrid.fitError(onsets, neural.beatSec)
-                val useNeural = neural.stable && (grid.fallback || errNeural < 0.75 * errMap)
-                report.add(String.format(Locale.US,
-                    "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório) → %s",
-                    errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não",
-                    if (useNeural) "grade neural" else ".beatmap"))
-                if (useNeural) {
-                    grid = TxGrid.from(neural.json)
-                }
-            }
-        }
+        // 1c) Grade rítmica: .beatmap do Setlist × grade neural (Beat This!) — v7.4: fora do run (DEX), grade refinada
+        grid = chooseGrid(context, req, plan, ledger, report, progress, vsPcm, work, tracks, grid)
         // v6.6 (E1): a grade usada nas notas vai SEMPRE para o grid.json (cursor e synth seguem a mesma grade)
         gridJson = grid.json
         if (grid.fallback) report.add("Sem .beatmap confiável: grade fixa de ${grid.bpm.roundToInt()} BPM a partir do início (revise o Tempo 1 no Setlist).")
@@ -661,13 +629,9 @@ object StudioTranscriber {
         val bpOut = assembled.bpOut
 
         // v6.7 (F2): Tempo 1 conferido pela bateria antes de quantizar (o .beatmap do Palco não é alterado)
-        val (phased, phaseShift) = BarPhase.align(grid, parts.firstOrNull { it.first == Part.DRUMS }?.second.orEmpty())
-        if (phaseShift != 0) {
-            grid = phased
-            gridJson = phased.json
-            report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
-                "(caixa nos tempos 1 e 3 da grade do .beatmap).")
-        }
+        // v7.4: + compasso composto por seção (12/8) pelos golpes da bateria, na mesma grade (TxMeterSections)
+        grid = finalizeGrid(grid, parts.firstOrNull { it.first == Part.DRUMS }?.second.orEmpty(), report)
+        gridJson = grid.json
 
         // v7.1.9 (A6): a cifra virou uma passada reutilizável. Antes do re-scan de solo ela roda calada (log=false) só para
         // a origem do re-scan bater com a do TxScoreBuilder (acorde antes da 1ª nota); a passada final (log=true) é a de sempre.
@@ -996,6 +960,65 @@ object StudioTranscriber {
         return notes
     }
 
+    /**
+     * 1c) Grade rítmica: `.beatmap` do Setlist × grade neural (Beat This!), escolhida pelos ataques reais.
+     * v7.4: a grade neural sai refinada (StudioBeatRefine) e vence também quando o `.beatmap` encaixa muito pior
+     * (erro < 60%) mesmo sem "estável" — Nothing Ever Dies travava em 142,9 BPM fixo com a música a 146,0.
+     */
+    private suspend fun chooseGrid(
+        context: Context, req: Request, plan: TxPlan, ledger: TxPlan.Ledger, report: MutableList<String>,
+        progress: (Float, String) -> Unit, vsPcm: String?, work: File, tracks: List<Track>, current: TxGrid
+    ): TxGrid {
+        var grid = current
+        if (plan.allows(TxPlan.Kind.BEAT_THIS, null) && vsPcm != null) {
+            progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
+            val mid = File(work, "mid.f32")
+            if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
+            val neural = runCatching {
+                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
+                    StudioBeatGrid.detect(s.session, mid.absolutePath, grid.bpm.takeIf { !grid.fallback && it > 0.0 })
+                }
+            }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
+            ledger.ran(TxPlan.Kind.BEAT_THIS, null, if (neural == null) "falhou — grade do .beatmap mantida" else "")
+            // v6.3: trava de oitava (±15% do .beatmap): meio-tempo/dobro corrigidos; outra razão = grade rejeitada
+            neural?.octave?.let { o ->
+                if (o.fold != BpmOctaveLock.Fold.SAME) report.add(String.format(Locale.US,
+                    "Trava de oitava do BPM: Beat This! × .beatmap = %.2f → %s.", o.ratio, o.fold.label))
+            }
+            if (neural != null && neural.octave?.fold != BpmOctaveLock.Fold.REJECTED) {
+                val drumsTrack = tracks.firstOrNull { it.part == Part.DRUMS }
+                val onsetPath = drumsTrack?.path ?: mid.absolutePath
+                val raw = StudioTranscribeNative.drums(onsetPath, drumsTrack != null, 1f)
+                ledger.ran(TxPlan.Kind.GRID_ONSETS, null)
+                val shift = drumsTrack?.shiftSec ?: 0.0
+                val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
+                val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
+                val errNeural = StudioBeatGrid.fitError(onsets, neural.beatSec)
+                val useNeural = (neural.stable && (grid.fallback || errNeural < 0.75 * errMap)) || errNeural < 0.6 * errMap
+                report.add(String.format(Locale.US,
+                    "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório) → %s",
+                    errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não",
+                    if (useNeural) "grade neural" else ".beatmap"))
+                if (neural.filled > 0 || neural.dropped > 0) report.add("Grade neural refinada: ${neural.filled} batidas refeitas no pulso " +
+                    "dominante (fase contínua) no lugar de ${neural.dropped} de outro nível métrico.")
+                if (useNeural) {
+                    grid = TxGrid.from(neural.json)
+                }
+            }
+        }
+        return grid
+    }
+
+    /** v6.7 (F2) Tempo 1 pela bateria + v7.4 seções em 12/8 — fora do run (DEX). */
+    private fun finalizeGrid(grid: TxGrid, drums: List<TxNote>, report: MutableList<String>): TxGrid {
+        val (phased, phaseShift) = BarPhase.align(grid, drums)
+        if (phaseShift != 0) {
+            report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
+                "(caixa nos tempos 1 e 3 da grade do .beatmap).")
+        }
+        return TxMeterSections.apply(phased, drums, report)
+    }
+
     /** v7.4: resultado da passada do MuScriptor (notas por pista da v7.3 + tokens por bloco para o cache bruto). */
     internal class MuRun(val notes: HashMap<Part, MutableList<TxNote>>, val voiceFound: Boolean,
                          val used: StudioMuScriptorStore.Variant?, val chunks: List<TxRaw.Chunk>)
@@ -1206,9 +1229,35 @@ class TxGrid(
      * Vai para o `grid.json` do projeto em TODA transcrição — sem isso, um `.beatmap` não confiável (ou ausente)
      * quantizava as notas numa grade e tocava em outra (1 compasso de atraso + deriva do BPM inteiro).
      */
-    val json: String? = null
+    val json: String? = null,
+    /**
+     * v7.4: mudanças de fórmula de compasso (semínima de início, numerador, denominador) — vêm dos campos opcionais
+     * `barNumbers`/`timeSigNumerators`/`timeSigDenominators` do próprio formato `.beatmap` v5 (ver [TxMeterSections]).
+     */
+    val meters: List<Triple<Double, Int, Int>> = emptyList()
 ) {
     val sixteenthSec: Double get() = 15.0 / bpm.coerceIn(30.0, 300.0)
+
+    /** v7.4: instante (s) da posição musical [q] — inverso de [quarterAt], interpolando/extrapolando entre batidas. */
+    fun secAtQuarter(q: Double): Double {
+        val n = quarterPos.size
+        if (n == 1) return frames[0] / 48000.0
+        val a = when {
+            q <= quarterPos[0] -> 0
+            q >= quarterPos[n - 1] -> n - 2
+            else -> beatIndexAt(q).coerceIn(0, n - 2)
+        }
+        val dq = quarterPos[a + 1] - quarterPos[a]
+        if (dq <= 1e-9) return frames[a] / 48000.0
+        return (frames[a] + (q - quarterPos[a]) * (frames[a + 1] - frames[a]) / dq) / 48000.0
+    }
+
+    /** v7.4: duração (semínimas) do compasso que começa em [q] (fórmula vigente em [meters]; senão a primária). */
+    fun barLengthAt(q: Double): Double {
+        var len = barQuarters
+        for ((start, n, d) in meters) if (start <= q + 1e-6) len = n * 4.0 / d else break
+        return len
+    }
 
     /**
      * v6.7 (F2): a mesma grade com o Tempo 1 [shift] batidas adiante (negativo = atrás). Reescreve só o
@@ -1224,7 +1273,7 @@ class TxGrid(
         val moved = obj.toString()
         val g = ScoreSync.BeatGrid.fromBeatMapJson(moved) ?: return null
         if (g.frames.size != frames.size || kotlin.math.abs(g.quarterPos[k]) > 1e-6) return null
-        return TxGrid(g.frames, g.quarterPos, g.barQuarters, bpm, num, den, fallback, moved)
+        return TxGrid(g.frames, g.quarterPos, g.barQuarters, bpm, num, den, fallback, moved, TxMeterSections.metersOf(moved, g.quarterPos))
     }
 
     /** Posição em semínimas de um instante (s) da linha do tempo do VS (interpola; extrapola nas pontas). */
@@ -1270,7 +1319,8 @@ class TxGrid(
             val num = payload?.timeSigNumerator ?: 4
             val den = payload?.timeSigDenominator ?: 4
             if (grid != null && payload != null) {
-                return TxGrid(grid.frames, grid.quarterPos, grid.barQuarters, payload.bpm.toDouble(), num, den, false, beatMapJson)
+                return TxGrid(grid.frames, grid.quarterPos, grid.barQuarters, payload.bpm.toDouble(), num, den, false, beatMapJson,
+                    TxMeterSections.metersOf(beatMapJson, grid.quarterPos))
             }
             // Sem mapa: grade reta (BPM do mapa não confiável ou 120) a partir do início do VS. Montada pelo MESMO
             // leitor do cursor (ScoreSync.BeatGrid), para que notas e sync points usem a mesma conta de semínimas.
@@ -1467,9 +1517,10 @@ object TxScoreBuilder {
         val parsed = StudioMidiImport.Parsed(
             division = TPQ,
             notes = notes,
-            // Andamento inteiro na partitura (como o Guitar Pro): a sincronia real vem dos sync points do .beatmap
-            tempos = listOf(0L to grid.bpm.roundToInt().coerceIn(30, 300).toDouble()),
-            timeSigs = listOf(Triple(0L, grid.num, grid.den)),
+            // v7.4 (c): andamento por compasso pela grade real (antes 1 BPM para a música toda); a sincronia segue nos
+            // sync points por compasso. Fórmula de compasso por seção (12/8 do TxMeterSections) na mesma grade.
+            tempos = TxMeterSections.tempoMap(grid, q0, q0 + (notes.maxOfOrNull { it.end } ?: 0L).toDouble() / TPQ + barQ, TPQ),
+            timeSigs = timeSigsOf(grid, q0),
             trackNames = names,
             programs = programs
         )
@@ -1483,6 +1534,16 @@ object TxScoreBuilder {
             cifra = cifraLines(grid, q0, score.masterBars.length.toInt(), chordBeats)
         }
         return Built(score, firstBar, score.masterBars.length.toInt(), cifra)
+    }
+
+    /** v7.4: fórmula de compasso no início e em cada mudança da grade (ticks a partir da origem [q0]). */
+    private fun timeSigsOf(grid: TxGrid, q0: Double): List<Triple<Long, Int, Int>> {
+        val out = arrayListOf(Triple(0L, grid.num, grid.den))
+        for ((q, n, d) in grid.meters) {
+            val t = ((q - q0) * TPQ).roundToLong()
+            if (t <= 0L) out[0] = Triple(0L, n, d) else if (out.last().second != n || out.last().third != d) out.add(Triple(t, n, d))
+        }
+        return out
     }
 
     /** Nome do acorde na primeira batida de cada troca, na faixa de guitarra (ou na primeira faixa com altura). */

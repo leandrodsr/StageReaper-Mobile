@@ -32,6 +32,7 @@ internal fun StudioCommonDialogs(m: StudioSongModel, env: StudioEnv) {
     if (m.showTranscribe) StudioTranscribeHost(m, env)
     if (m.showStems) StudioStemsHost(m, env)
     if (m.calibUi.visible) StudioCalibrationHost(m)
+    if (m.reportUi.visible) StudioReportDialog(m.reportUi)
 }
 
 @Composable
@@ -57,6 +58,7 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         onDismiss = { m.showMenu = false },
         onStems = onStems,
         onCalibrate = { m.calibUi.open(env.vsPcmPath, env.activeVsTrack?.beatMapPayload) },
+        onReport = { m.reportUi.open() },
         editing = m.editing,
         onEditScore = onEditScore
     )

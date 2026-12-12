@@ -498,9 +498,11 @@ object MuThreads {
     }
 
     /** (threads, spin) de cada faixa, limitados ao que o perfil/aparelho permite ([top] = maior candidata). */
-    fun plan(level: Level, best: Int, top: Int): Pair<Int, Boolean> = when (level) {
+    fun plan(level: Level, best: Int, top: Int, measured: Map<Int, Double> = emptyMap()): Pair<Int, Boolean> = when (level) {
         Level.FULL -> best to true
-        Level.WARM -> min(MID, top) to false
+        // v7.4: na faixa morna, se uma contagem MENOR já mediu mais rápida, ela vale (Nothing Ever Dies no S25: 4 → 28 ms
+        // por token × 6 → 32 ms; a música inteira tinha ficado em 6 threads, mais lenta e mais quente)
+        Level.WARM -> (measured.filterKeys { it <= min(MID, top) }.minByOrNull { it.value }?.key ?: min(MID, top)) to false
         Level.HOT -> min(SAFE, top) to false
     }
 
@@ -681,8 +683,10 @@ class StudioMuScriptor(
                 val level = governor.update(runCatching(sense).getOrDefault(MuThreads.Reading(null, false)))
                 if (level != before) changes++
                 // FULL: a calibração (se ainda aberta) escolhe as threads; fora dela, a melhor medida
+                // v7.4: calibração interrompida pelo calor e de volta ao FULL → mede a próxima candidata (como antes);
+                // a melhor medida até aqui fica para as faixas mornas (MuThreads.plan)
                 val best = calibrator.chosen ?: calibrator.current
-                val (threads, spin) = MuThreads.plan(level, best, topThreads)
+                val (threads, spin) = MuThreads.plan(level, best, topThreads, calibrator.measured)
                 reopenLm(threads, spin)
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
