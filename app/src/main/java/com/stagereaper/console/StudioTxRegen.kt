@@ -49,10 +49,11 @@ object TxRegen {
         val t0 = System.nanoTime()
         val res = TxCalibPipeline.run(raw, settings)
         val ms = (System.nanoTime() - t0) / 1e6
-        val grid = TxGrid.from(raw.gridJson)
+        val gridJson = raw.gridJson.ifEmpty { null }
+        val grid = TxGrid.from(gridJson)
         val built = TxScoreBuilder.build(raw.title, raw.artist, grid, res.parts, raw.chordBeats, res.labels)
         val saved = ScoreStorage.saveTranscription(context, songId, built.score, displayName, built.barOffset, built.cifra,
-            raw.gridJson, raw.cifraSyncJson?.let { CifraSync.fromJson(it) })
+            gridJson, raw.cifraSyncJson?.let { CifraSync.fromJson(it) })
         return Result(saved, listOf(settings.profile.label) + res.notes, ms)
     }
 }

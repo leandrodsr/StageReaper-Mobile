@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  */
 object TxCalibRun {
 
-    class Inputs(
+    internal class Inputs(
         val vsPcm: String?,
         val work: File,
         val grid: TxGrid,
@@ -32,7 +32,7 @@ object TxCalibRun {
         val vocalPath: String?
     )
 
-    suspend fun finish(context: Context, req: StudioTranscriber.Request, x: Inputs, report: MutableList<String>): TxScoreBuilder.Built {
+    internal suspend fun finish(context: Context, req: StudioTranscriber.Request, x: Inputs, report: MutableList<String>): TxScoreBuilder.Built {
         val curve = x.voiceCurve ?: if (req.calib.expression && x.vocalPath != null) extractCurve(context, req.accel, x.vocalPath) else null
         val vs22 = File(x.work, "vs22.f32")
         val haveVs22 = x.vsPcm != null && (vs22.isFile || StudioTranscribeNative.pcmToMono22k(x.vsPcm, 2, vs22.absolutePath))
@@ -45,7 +45,7 @@ object TxCalibRun {
             TxRaw.Mu(x.mu.chunks, x.mu.voiceFound, x.moved, Part.KEYS in x.muParts, x.soloFresh, x.soloSec) else null
         // MuScriptor sem tokens (não deveria acontecer): as pistas dele ficam como notas prontas
         val safeSlots = if (mu == null) x.parts.map { (p, ns) -> TxRaw.Slot(p, false, ns) } else slots
-        val raw = TxRaw(key, engines, req.title, req.artist, x.gridJson ?: x.grid.json, x.chordBeats, x.cifraSync?.toJson(),
+        val raw = TxRaw(key, engines, req.title, req.artist, x.gridJson ?: x.grid.json ?: "", x.chordBeats, x.cifraSync?.toJson(),
             safeSlots, mu, curve, onsets, env)
         ScoreStorage.songDir(context, req.songId)?.let { dir ->
             runCatching { dir.mkdirs(); TxRaw.write(File(dir, TxRaw.FILE), raw) }

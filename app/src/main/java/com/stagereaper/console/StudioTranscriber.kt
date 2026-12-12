@@ -895,9 +895,9 @@ object StudioTranscriber {
                         if (b - a < 22050) return@forEachIndexed
                         val sum = FloatArray(b - a) { g[a + it] + o[a + it] }
                         val audio16 = StudioTranscribeNative.resample(sum, 22050, 16000)
-                        val notes = mu.transcribe(audio16, sense = { muSense(context) }) { i, n ->
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
                             progress(0.92f, "Re-scan de solo ${k + 1}/${req.soloBars.size}: bloco $i de $n")
-                        }
+                        })
                         val off = a / 22050.0
                         for (n in notes) {
                             if (StudioMuScriptor.partOf(n.program, false) != Part.GUITAR || !MuPost.inRange(Part.GUITAR, n.pitch)) continue
