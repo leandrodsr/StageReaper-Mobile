@@ -107,4 +107,28 @@ class WavFilesTest {
         assertTrue(WavFiles.MAX_DATA_BYTES + 36 < Int.MAX_VALUE.toLong())
         assertEquals(0L, WavFiles.MAX_DATA_BYTES % 4)
     }
+
+    @Test
+    fun edgeFaderRemovesStartAndStopClicksWithoutLosingSamples() {
+        // v7.3 (auditoria): gravação começa/termina num valor qualquer da onda → clique; rampa de 5 ms só no arquivo
+        val sr = 48000; val ch = 2
+        val f = PcmEdgeFader(sr, ch)
+        val out = ArrayList<Short>()
+        var produced = 0
+        repeat(10) {
+            val block = ShortArray(512 * ch) { 20000 }      // DC alto: o pior caso de clique
+            produced += block.size
+            out.addAll(f.process(block, block.size).toList())
+        }
+        out.addAll(f.finish().toList())
+        assertEquals(produced, out.size)                     // nenhuma amostra perdida nem duplicada
+        assertEquals(0, out[0].toInt())                      // começa do zero
+        assertEquals(0, out[out.size - 1].toInt())          // termina no zero
+        assertEquals(out[0], out[1])                         // L e R juntos (quadro inteiro)
+        val ramp = sr * 5 / 1000
+        for (k in 1 until ramp) assertTrue(out[k * ch] >= out[(k - 1) * ch])   // sobe sem degrau
+        assertEquals(20000, out[ramp * ch + 10].toInt())     // depois da rampa o sinal é o original
+        assertEquals("Latência USB", avLatencyLabel(AvRoute.USB))
+        assertEquals("Latência Mic", avLatencyLabel(AvRoute.INTERNAL))
+    }
 }

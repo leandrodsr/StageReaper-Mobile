@@ -1358,3 +1358,107 @@ Caminho: Camera2 → superfície do encoder H.264/HEVC → `MediaMuxer`. O PCM s
 - **Nativo** — `avclock_test.cpp`: quadro → instante e deriva de 100 ppm.
 - `dexdump` obrigatório no CI.
 
+
+### Pacote v7.3 — Estúdio (voz, pistas) + pesca geral de áudio/vídeo (10/12/2026, branch `claude/v7.3-estudio-voz`)
+Duas fases com checkpoint: a Fase 1 foi salva e ficou verde no CI (run 48547545690) antes da Fase 2.
+Bancada: `tools/transcribe-lab/v73` — mesma cadeia do app. Stems do HTDemucs HD das músicas inteiras, C++ do app via
+`ctypes`, PESTO e RMVPE no ONNX Runtime. Áudios e gabaritos ficam fora do Git.
+
+#### Fase 1 — antes × depois (gabaritos reais)
+- **Kiss:** voz do VS (stem `vocals`) × melodia do karaokê (canal 6, 191 notas, deslocamento de −3,5 semínimas achado pelo f0 cru, neutro entre variantes).
+- **Spring:** melodia (stem `Outros`, o caminho do app para música instrumental) × sax do `.mid` (canal 2, 274 notas, −3 semínimas).
+- **Métricas:**
+  - nota = ataque ±100 ms e altura exata;
+  - RPA = quadros de 10 ms do gabarito com a altura certa (±½ semitom).
+
+| Variante | Kiss F1 (P / R) | Kiss RPA | Spring F1 | Decisão |
+|---|---|---|---|---|
+| PESTO atual (linha de base; igual ao S25: 232 × 233 notas) | 0,118 (0,108 / 0,131) | 0,210 | 0,338 | — |
+| + passa-banda 85–1.100 Hz | 0,124 | 0,240 | 0,330 | só na voz isolada |
+| + anti-oitava (< 180 ms, ±12 st) | 0,122 | 0,233 | 0,338 | **entrou** |
+| **PESTO calibrado** = passa-banda + anti-oitava (C++ do app) | **0,129** (0,116 / 0,147) | **0,254** | 0,322 → por isso **só no stem de voz** | **entrou** |
+| + gate de confiança 0,72 | 0,110 | 0,187 | 0,249 | descartado |
+| + gate de energia −36 dBFS | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| + fusão de vibrato (90 ms) | 0,118 | 0,210 | 0,338 | descartado (sem efeito) |
+| Pedido completo (passa-banda + 0,72 + −36 dBFS + anti-oitava + vibrato) | 0,132 | 0,205 | **0,180** (corta metade das notas reais) | descartado |
+| **RMVPE Pro** FP32 / **FP16** (limiar 0,2) | 0,137 / **0,138** | 0,280 / 0,279 | 0,207 / 0,208 | **entrou, só no stem de voz** |
+
+- **RMVPE Pro** (`models-v7`, workflow `studio-models-v7.yml`):
+  - FP32 do Release de teste convertido para FP16, com GRU em float32 (o CPU do ORT não tem GRU FP16);
+  - entradas e saídas em float32, 180.920.537 bytes;
+  - paridade FP16 × FP32: 0,09 cent no máximo no sinal sintético, e o mesmo F1 no Kiss real.
+- **Cadeia RMVPE no app** (`RmvpeVocalExtractor`):
+  - mel 128 HTK e decodificação de 9 bins em C++ (`rmvpeMel`/`rmvpeDecode`), iguais ao Python (mel: erro 2e-4; f0: 0,00 cent);
+  - blocos de 14,72 s com 0,48 s de contexto (1.568 = 49 × 32 quadros).
+- **2 Guitarras: Base + Solo — descartado.**
+  - Gabarito: karaokê Solo = canais 7 + 14 (329 + 34 notas), Base = 2 + 13 + 4.
+  - Das 1.723 notas de guitarra do MuScriptor medium, 1.016 casam com o gabarito, mas só 71 são do solo.
+  - Corte por altura: ≥ 62 → Solo F1 0,268 (P 0,211); ≥ 59 → 0,311 (P 0,230); ≥ 65 → 0,276 (P 0,270). Ou seja, 73–79% da "Guitarra Solo" seria a base.
+  - Voz de cima + trecho de solo: ≤ 3% de notas → cairia sempre na regra dos < 6% (pista única).
+  - "1 Guitarra (Padrão)" segue 100% igual.
+- **Expressão do Solo (bends/vibrato por YIN) — descartado.**
+  - O karaokê tem 17 notas com pitch bend ≥ ½ semitom, quase todas acordes com alavanca em 158–165 s.
+  - O YIN no stem de guitarra, sobre as notas ≥ 59 monofônicas ≥ 150 ms do MuScriptor, achou 0 bends e 0 vibratos: recall 0/17, mesmo com confiança 0,5.
+  - Mesmo resultado do PESTO na v6.7: a guitarra fica limpa.
+- **+ Nova Pista — entrou** (recurso manual, sem bancada):
+  - Central de Faixas & Mixer → "+ Nova Pista" → Guitarra Solo (GM 30) / Guitarra Base (29) / Violão (25) / Baixo (33) / Teclado/Synth (81) / Bateria;
+  - pausas na fórmula de cada compasso (32 × 4/4 se a partitura não tiver compassos);
+  - salva no `.gp` com Desfazer e abre o editor de TAB na 1ª batida;
+  - as pistas manuais têm 🗑 com confirmação, e fica ao menos 1 pista;
+  - `meta.json` guarda `manualTracks` e o mixer é reindexado ao excluir.
+- **Texto:** "(deslocamento -1)" → "(ajuste de compasso -1)" no resumo da transcrição.
+- **dexdump:**
+  - composables novos em arquivos próprios (`StudioVoicePacks`, `StudioCentralTracks`);
+  - o passo de voz saiu do `StudioTranscriber.run`, que caiu de 19.636 para 19.554 instruções;
+  - os diálogos congelados (Transcrever, Central) encolheram.
+- **Testes:** `voice73_test.cpp` (anti-oitava, passa-banda, mel/decodificação) e `StudioVoiceTracksTest` (blocos do RMVPE, calibragem só na voz, pista nova com ida e volta no `.gp`, mixer reindexado).
+
+#### Fase 2 — pesca geral (áudio + vídeo + sincronia)
+| # | Área | Encontrado | Correção |
+|---|---|---|---|
+| 1 | MP4 × USB | Ao plugar ou desplugar a interface no meio da gravação, o motor reabre os streams e o contador de quadros recomeça. A correção de deriva do MP4 (PR #18) via um salto de segundos e inseria ou removia esse tanto de áudio. | `AvDriftCorrector` reancora quando o salto passa de 500 ms, sem mexer no áudio. Deriva (< 2 ms) e amostra perdida (40–500 ms) seguem como antes. Teste: `streamRestartIsRebasedNotCorrected`. |
+| 2 | MP4 (vídeo) | O encoder não proibia quadros B. Com B-frames (padrão de alguns HEVC), a saída vem com PTS fora de ordem e a guarda de PTS crescente reescreveria os tempos. | `KEY_MAX_B_FRAMES = 0` |
+| 3 | WAV (Gravar) | Corte do início e do fim num valor qualquer da onda (ou num degrau de DC da interface) = clique. | Rampa de 5 ms no início e no fim (`PcmEdgeFader`), só no arquivo. Teste em `WavFilesTest`. |
+| 4 | WAV (Gravar) | Saída por cancelamento (tela/aba encerrada antes do Stop) deixava no anel o áudio ainda não drenado. | O `finally` drena o anel (máx. 256 blocos) antes de fechar o cabeçalho. |
+| 5 | Vídeo (UI) | A pílula dizia sempre "Latência USB", mesmo com o microfone do aparelho. | "Latência Mic: XX ms" com o microfone e "Latência USB: XX ms" só com interface USB, atualizada ao plugar (`AudioDeviceCallback`). O painel de Sincronia A/V segue a mesma entrada viva. |
+
+**Conferido sem precisar de mudança:**
+- **Callback do Oboe:** `onAudioReady` → `renderOutputFrames`/`processInputFrames` e tudo o que chamam (`StudioRuntime`, `StemBus`, detector de batida, anel de gravação/monitor) sem lock, alocação, log ou JNI. As travas do `StemBus` e do analisador de batida ficam só nas threads de controle.
+- **Hot-plug:** `onErrorAfterClose(ErrorDisconnected)` reabre saída e entrada sob `mStreamLock` e realinha o clique; os streams anteriores são fechados antes. A taxa de 48 kHz é pedida no builder, e o Oboe/AAudio converte quando o aparelho usa 44,1 kHz.
+- **WAV:** cabeçalho canônico de 44 bytes, divisão em partes de 2 GB sem partir quadros, cabeçalho fechado no `finally` e reparo automático na próxima abertura (A2).
+- **Sincronia de todas as fontes no MP4:** Entrada, VS, Click e Count-in saem do mesmo anel de gravação do motor (mesmo índice de quadro), então todas usam o mesmo início (`firstVideo` × ADC/DAC) e a mesma correção de deriva. Não há caminho separado que possa adiantar uma delas.
+- **Câmera:**
+  - dica de orientação pela fórmula do Android (frontal: sensor + aparelho; traseira: sensor − aparelho);
+  - 30/60 fps pelo mesmo caminho (o ajuste fino é salvo por FPS);
+  - gravação < 1 s descartada (PR #18);
+  - tela acesa durante a gravação (`OledRules.keepScreenOn`).
+
+**Limite:** é auditoria de código + CI. Hot-plug real da Joyo, troca rápida de abas e carga térmica precisam do checklist no S25.
+
+#### Correção — fechamento ao abrir a partitura pós-transcrição (S25, 10/12/2026, PR #19)
+- **Registro:**
+  - `java.lang.NullPointerException` em `alphaTab.AlphaTabApiBase.internalCursorUpdateBeat`;
+  - origem: tarefa `cursorUpdateBeat` postada pelo `AndroidUiFacade.beginInvoke` (`Handler.post`).
+- **Causa raiz** (código do alphaTab 1.6.3, `AlphaTabApiBase.ts`):
+  1. Cada posição nova enfileira no Handler da UI uma tarefa que, no cursor animado, lê `this._currentBeat!.start`.
+  2. O `onPostRenderFinished` (fim de cada renderização, postado pelo renderizador em thread própria) faz `_currentBeat = null` e tenta recalcular.
+  3. Logo depois de abrir uma partitura nova, trocar de pista, `+ Nova Pista` ou Desfazer, o recálculo falha (tabela de ticks/limites ainda não prontos) e `_currentBeat` fica nulo.
+  4. As tarefas de cursor que já estavam na fila rodam em seguida → NPE.
+  - O Estúdio alimenta o cursor a cada quadro de tela (~120 Hz), então sempre há tarefa na fila nesse instante.
+- **Blindagem** (`StudioScoreGate.kt`):
+  - `ScoreRenderGate` (máquina de estados pura, testada) + `AlphaTabGuard` (ponte Android, fora do composable).
+  - Antes de qualquer carga — partitura, pista, `+ Nova Pista`, Desfazer, configuração/orientação — `api.pause()`, `isScoreReady = false` e geração +1.
+  - `renderStarted` (inclusive redimensionamento que o app não pede) conta a renderização em voo.
+  - O `postRenderFinished` da última renderização libera `isScoreReady`. A tarefa de liberação é postada no FIM da mesma fila; só ao rodar religa o cursor animado, e só se a geração não mudou.
+  - Até lá, as tarefas antigas rodam com o cursor animado desligado: o único ramo do alphaTab que lê `_currentBeat!!` fica fora do caminho.
+  - Enquanto não está pronta (ou depois de destruída): nada de posição para o cursor (`updatePosition`), `play()`, sync points nem velocidade. Uma geração "pronta" reaplica Play/sync/velocidade.
+  - Desmontagem: `api.pause()` + `isDestroyed = true` antes do destroy que a `AlphaTabView` faz ao sair da janela.
+  - Rede de segurança: renderização que nunca avisa o fim libera em 10 s; carga que falha antes de renderizar libera na hora.
+- **Testes:** `ScoreRenderGateTest`, com a fila do Handler simulada:
+  - reprodução do bug sem a trava;
+  - bloqueio até o `renderFinished` e o esvaziamento da fila;
+  - tarefa antiga durante a re-renderização;
+  - troca rápida de pista / `+ Nova Pista` com renderizações encavaladas e ficha velha;
+  - descarte depois do destroy;
+  - rede de segurança.
+- **Intocados:** motores ONNX, núcleo Oboe, `.beatmap v5`, sincronia A/V e as correções de áudio/vídeo do PR #19.

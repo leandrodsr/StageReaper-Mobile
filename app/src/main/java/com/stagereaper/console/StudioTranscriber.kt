@@ -690,32 +690,20 @@ object StudioTranscriber {
             if (next != null && tracks.any { it.part == p }) ledger.fellBack(p, TxEngine.MUSCRIPTOR, next, why)
         }
 
-        // 2a) Voz/melodia pelo PESTO: principal (Voz = PESTO) ou fallback DEPOIS do MuScriptor (só se ele não ouviu voz)
+        // 2a) Voz/melodia por f0 neural: principal (Voz = PESTO) ou fallback DEPOIS do MuScriptor (só se ele não ouviu voz).
+        // v7.3: passo extraído do run (método menor no DEX); RMVPE Pro (opcional) no stem de voz isolado.
         val voiceNotes = HashMap<Track, FloatArray>()
+        val voiceEngine = HashMap<Track, String>()
         val pestoRole = plan.pestoRole()
         val pestoNeeded = when (pestoRole) {
             TxPlan.Role.PRIMARY -> true
             TxPlan.Role.FALLBACK -> Part.VOCALS !in muDone
             else -> false
         }
-        if (pestoNeeded && StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) {
+        if (pestoNeeded) {
             val voices = tracks.filter { it.part == Part.VOCALS && it.isolated }
-            if (voices.isNotEmpty()) runCatching {
-                val t0 = SystemClock.elapsedRealtime()
-                StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, req.accel).use { s ->
-                    for (t in voices) {
-                        coroutineContext.ensureActive()
-                        StudioPitchNet.transcribeVoice(s.session, t.path) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
-                            ?.let { voiceNotes[t] = it }
-                    }
-                    val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                    report.add(String.format(Locale.US, "Voz neural PESTO em %.1f s · %s", secs, s.accelerator))
-                    ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "%.1f s", secs))
-                }
-            }.onFailure { e ->
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                report.add("Voz neural indisponível (${e.message ?: e.javaClass.simpleName}).")
-            }
+            val byPath = runVoiceF0(context, voices.map { it.path }.distinct(), req.accel, progress, report, ledger)
+            for (t in voices) byPath[t.path]?.let { (notes, engine) -> voiceNotes[t] = notes; voiceEngine[t] = engine }
         }
         val voiceDone = voiceNotes.isNotEmpty()
         if (pestoRole == TxPlan.Role.PRIMARY && !voiceDone && tracks.any { it.part == Part.VOCALS } && plan.allows(TxPlan.Kind.BASIC_PITCH, Part.VOCALS))
@@ -847,7 +835,7 @@ object StudioTranscriber {
                     k += 4
                 }
                 parts.add(t.part to notes)
-                report.add("${t.part.label} (PESTO): ${notes.size} notas")
+                report.add("${t.part.label} (${voiceEngine[t] ?: "PESTO"}): ${notes.size} notas")
                 continue
             }
             var bp = bpOut[bpPathOf[t] ?: t.path] ?: continue
@@ -990,13 +978,71 @@ object StudioTranscriber {
 
         val built = TxScoreBuilder.build(req.title, req.artist, grid, parts, chordBeats)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
-            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (deslocamento ${built.barOffset})" else "",
+            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
             (SystemClock.elapsedRealtime() - started) / 1000.0))
         // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
         val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
         val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
         report.addAll(topEnd, fb + ledger.reportBlock())
         Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
+    }
+
+    /** v7.3: a pista é o stem de VOZ isolado do separador (não a melodia instrumental lida do stem Outros). */
+    fun isVocalStem(path: String): Boolean = File(path).name.startsWith("vocals")
+
+    /**
+     * v7.3 — Voz/melodia por f0 neural, fora do `run` (método menor no DEX). Stem de voz isolado: RMVPE Pro quando
+     * instalado, senão PESTO calibrado (passa-banda + anti-oitava). Melodia instrumental: PESTO como antes.
+     * Devolve, por stem (caminho 22,05 kHz mono), as quádruplas de notas e o nome do motor que as escreveu.
+     */
+    private suspend fun runVoiceF0(
+        context: Context,
+        voices: List<String>,
+        accel: StudioAccel,
+        progress: (Float, String) -> Unit,
+        report: MutableList<String>,
+        ledger: TxPlan.Ledger
+    ): Map<String, Pair<FloatArray, String>> {
+        val out = HashMap<String, Pair<FloatArray, String>>()
+        if (voices.isEmpty()) return out
+        val rmvpeOn = StudioModelStore.isInstalled(context, StudioModelStore.Pack.RMVPE)
+        val (byRmvpe, byPesto) = voices.partition { rmvpeOn && isVocalStem(it) }
+        if (byRmvpe.isNotEmpty()) runCatching {
+            val t0 = SystemClock.elapsedRealtime()
+            StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.RMVPE).absolutePath, accel).use { s ->
+                for (v in byRmvpe) {
+                    coroutineContext.ensureActive()
+                    RmvpeVocalExtractor.transcribeVoice(s.session, v) { f -> progress(0.66f + 0.02f * f, "Voz neural (RMVPE Pro): ${(100 * f).roundToInt()}%") }
+                        ?.takeIf { it.isNotEmpty() }?.let { out[v] = it to "RMVPE Pro" }
+                }
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                report.add(String.format(Locale.US, "Voz neural RMVPE Pro em %.1f s · %s", secs, s.accelerator))
+                ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "RMVPE Pro · %.1f s", secs))
+            }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            report.add("RMVPE Pro indisponível (${e.message ?: e.javaClass.simpleName}) — voz pelo PESTO.")
+        }
+        val pending = byPesto + byRmvpe.filter { it !in out }
+        if (pending.isEmpty() || !StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)) return out
+        runCatching {
+            val t0 = SystemClock.elapsedRealtime()
+            StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.PESTO).absolutePath, accel).use { s ->
+                for (v in pending) {
+                    coroutineContext.ensureActive()
+                    val vocal = isVocalStem(v)
+                    StudioPitchNet.transcribeVoice(s.session, v, vocal) { f -> progress(0.66f + 0.02f * f, "Voz neural (PESTO): ${(100 * f).roundToInt()}%") }
+                        ?.let { out[v] = it to if (vocal) "PESTO calibrado" else "PESTO" }
+                }
+                val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
+                report.add(String.format(Locale.US, "Voz neural PESTO em %.1f s · %s", secs, s.accelerator))
+                ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "%.1f s", secs))
+            }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            report.add("Voz neural indisponível (${e.message ?: e.javaClass.simpleName}).")
+        }
+        return out
     }
 
     private fun stemLabel(name: String): String = when (name) {

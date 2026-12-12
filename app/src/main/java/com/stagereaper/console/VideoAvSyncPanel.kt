@@ -1,5 +1,11 @@
 package com.stagereaper.console
 
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,15 +42,38 @@ import androidx.compose.ui.window.Dialog
  * Composable próprio (estado próprio) para não crescer o VideoTabScreen (dívida congelada do dexdump).
  */
 
+/** Rótulo da latência da aba Vídeo pela entrada ativa: microfone do aparelho × interface USB conectada. */
+internal fun avLatencyLabel(route: AvRoute): String = if (route == AvRoute.USB) "Latência USB" else "Latência Mic"
+
+/**
+ * v7.3: entrada ativa (interface USB × microfone do aparelho), atualizada ao conectar/desconectar a interface
+ * (AudioDeviceCallback), sem consultar a cada recomposição.
+ */
+@Composable
+internal fun rememberInputRoute(): AvRoute {
+    val context = LocalContext.current
+    var route by remember { mutableStateOf(AvSyncPrefs.currentRoute(context)) }
+    DisposableEffect(context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) { route = AvSyncPrefs.currentRoute(context) }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) { route = AvSyncPrefs.currentRoute(context) }
+        }
+        am?.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+        onDispose { am?.unregisterAudioDeviceCallback(cb) }
+    }
+    return route
+}
+
 /** Pílula do submenu de áudio: mostra o ajuste da entrada/FPS atuais e abre o painel. */
 @Composable
 internal fun VideoAvSyncPill(enabled: Boolean) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var stamp by remember { mutableIntStateOf(0) }
-    val route = remember(stamp, open) { AvSyncPrefs.currentRoute(context) }
+    val route = rememberInputRoute()
     val fps = remember(stamp, open) { StageVideoPrefs.loadFps(context, 60) }
-    val ms = remember(stamp, open) { AvSyncPrefs.load(context, route, fps) }
+    val ms = remember(stamp, open, route) { AvSyncPrefs.load(context, route, fps) }
     val label = "Sincronia A/V: " + avMsLabel(ms)
     val active = ms != AvSyncPrefs.defaultMs(route, fps)
     Surface(

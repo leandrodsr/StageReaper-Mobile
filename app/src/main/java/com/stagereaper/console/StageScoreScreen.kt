@@ -301,6 +301,9 @@ internal fun AlphaTabScoreView(
     var atView by remember { mutableStateOf<AlphaTabView?>(null) }
     // Conta os "player pronto" do alphaTab: o espelho do Play é reaplicado quando a partitura termina de carregar
     var playerReadyCount by remember { mutableIntStateOf(0) }
+    // v7.3: trava de ciclo de vida (renderização em voo × cursor) e geração "pronta" que reaplica Play/sync/velocidade
+    val guard = remember { AlphaTabGuard() }
+    var readyGen by remember { mutableIntStateOf(0) }
     val bgColor = BgDark.toArgb()
     val cursorColor = AccentGreen
 
@@ -343,18 +346,27 @@ internal fun AlphaTabScoreView(
                 frame.addView(frame.freezeView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 view.api.playerReady.on { playerReadyCount++ }
                 view.api.renderFinished.on { _ -> frame.post { frame.unfreeze() } }
+                view.api.renderStarted.on { _ -> guard.onRenderStarted(view, frame) }
+                view.api.postRenderFinished.on { guard.onPostRenderFinished(view, frame) { readyGen++ } }
                 view.api.beatMouseDown.on { beat -> frame.post { currentOnBeat(beat) } }
                 container = frame
                 atView = view
             }
         },
-        onRelease = { frame -> frame.unfreeze() }
+        onRelease = { frame ->
+            // v7.3: pausa e trava o cursor ANTES do destroy da AlphaTabView (tarefas na fila ficam inofensivas)
+            guard.release(atView)
+            frame.unfreeze()
+        }
     )
 
     // Orientação: só as configurações de layout mudam
     LaunchedEffect(atView, landscape, staveMode, scale) {
         val view = atView ?: return@LaunchedEffect
+        guard.beforeReload(view)
         runCatching { view.settings = buildAlphaTabSettings(landscape, staveMode, scale) }
+            .onFailure { guard.loadFailed(view, container ?: view) { readyGen++ } }
+        guard.applyCursorPolicy(view)
     }
 
     // Partitura ou faixa nova: congela a imagem atual e redesenha já (renderTracks), sem passar por tela preta
@@ -363,26 +375,34 @@ internal fun AlphaTabScoreView(
         val frame = container ?: return@LaunchedEffect
         val track = trackOf(score, trackIndex) ?: return@LaunchedEffect
         frame.freeze(view)
+        guard.beforeReload(view)
         runCatching { view.tracks = listOf(track) }
-            .onFailure { frame.unfreeze() }
+            .onFailure { frame.unfreeze(); guard.loadFailed(view, frame) { readyGen++ } }
     }
 
     // Sync points novos (deslocamento/grade) entram sem re-render
-    LaunchedEffect(atView, syncRevision) {
+    LaunchedEffect(atView, syncRevision, readyGen) {
         val view = atView ?: return@LaunchedEffect
+        if (!guard.gate.canControlPlayer) return@LaunchedEffect
         runCatching { view.api.updateSyncPoints() }
     }
 
     // Velocidade de estudo: o alphaTab recebe o tempo do VS (mídia) e só usa a velocidade para animar o cursor
-    LaunchedEffect(atView, playbackSpeed, playerReadyCount) {
+    LaunchedEffect(atView, playbackSpeed, playerReadyCount, readyGen) {
         val view = atView ?: return@LaunchedEffect
+        if (!guard.gate.canControlPlayer) return@LaunchedEffect
         runCatching { view.api.playbackSpeed = playbackSpeed }
     }
 
     // Espelha Play/Pause do motor (cursor animado entre as batidas enquanto toca)
-    LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount) {
+    LaunchedEffect(atView, isVsPlaying, score, trackIndex, playerReadyCount, readyGen) {
         val view = atView ?: return@LaunchedEffect
-        runCatching { if (isVsPlaying) view.api.play() else view.api.pause() }
+        if (!isVsPlaying) {
+            runCatching { view.api.pause() }
+            return@LaunchedEffect
+        }
+        // v7.3: play() só com a partitura pronta (readyGen reaplica quando a renderização termina)
+        if (guard.gate.canControlPlayer) runCatching { view.api.play() }
     }
 
     // Relógio: a cada quadro de tela, posição real do VS -> alphaTab
@@ -401,6 +421,13 @@ internal fun AlphaTabScoreView(
                 if (dt in 4.0..34.0) frameIntervalMs += (dt - frameIntervalMs) * 0.1
             }
             prevFrameNs = frameNs
+            // v7.3: nada de posição para o cursor com renderização em voo ou view desmontada
+            val host = container
+            if (host != null) guard.tick(view, host) { readyGen++ }
+            if (!guard.gate.canFeedCursor) {
+                lastSentMs = Double.NaN   // ao liberar, a posição atual é reenviada mesmo parado
+                continue
+            }
             val output = runCatching { view.api.player?.output as? IExternalMediaSynthOutput }.getOrNull()
                 ?: continue
             if (output.handler !== handler) output.handler = handler
