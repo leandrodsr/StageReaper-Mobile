@@ -167,6 +167,25 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.5 — Palco na grade do Estúdio, relógio mestre e Metrônomo no padrão do Mixer (sem Release)
+- **MAPA DO VS = mesma grade do Estúdio** (Beat This! + ADTOF + `.beatmap v5`):
+  - Nothing Ever Dies passa de 142,9 com "3 mudanças de andamento" para **146,0 fixo + 12/8 nos c. ~80–100**;
+  - roda uma vez por áudio, com cache novo.
+- **Controle manual soberano:**
+  - BPM digitado, Andamento Fixo × Mapa Variável e compasso Auto/4/4/3/4/6/8/12/8;
+  - confiança única: o topo mostra o mesmo número do card.
+- **Auto-Sync:**
+  - com VS tocando segue o mapa (microfone fora); sem VS ouve a entrada IN;
+  - -1/+1/TAP/BPM digitado travam o andamento.
+- **Relógio mestre:**
+  - clique, VS, Cabine e partitura no mesmo relógio de quadros;
+  - cursor da partitura sem os degraus do callback;
+  - MP4 com corretor de deriva (testado em 20 min).
+- **Visual:**
+  - Metrônomo e MAPA DO VS com cards, faders ciano e botões M/S do Mixer;
+  - LEDs e régua binários/ternários;
+  - cabeçalho do modo foco sem truncar o nome da banda.
+
 ## v7.4 — transcrição calibrada (em andamento, PR #20; sem Release)
 - **Ponto de restauração:** Release **V7.3** (v7.3.0) com o APK estável da fase v7.3.
 - **Bancada Nothing Ever Dies × `.mid` do site do MuScriptor:** a decodificação do app já batia com o site (guitarra

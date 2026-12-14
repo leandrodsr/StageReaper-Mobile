@@ -1641,3 +1641,68 @@ Dados do S25: 3 execuções reais (Kiss, Nothing Ever Dies, Spring Yard Zone), p
 | Threads na faixa morna pela medição (Kamelot: 4 thr = 28 ms/token × 6 thr = 32) | **viável, feito** |
 | Contexto contínuo / sobreposição das janelas de 5 s | sem ganho medido (nenhum corte excedente na borda) |
 | MuScriptor large | **inviável**: o medium já levou 1244 s no S25 para o NED |
+
+## v7.5 — Metrônomo, MAPA DO VS, relógio mestre e UI do Palco (13/12/2026)
+Dados do S25: Nothing Ever Dies no Palco dava 142,9 BPM (candidatos 214,3 / 95,2 / 71,4), "3 mudanças de andamento
+— mapa variável ativo", confiança 54% no topo e 76% no card, e o cabeçalho do modo foco cortava "Piet…".
+
+### Etapa 1 — grade única e relógio mestre
+- **Erro 1 (grade):** o Palco só usava o analisador nativo (SmartBeatFlywheel). O Estúdio já tinha a grade certa
+  (Beat This! + refinamento + ADTOF).
+  - Correção: `StageGridUnifier` roda a MESMA cadeia ao carregar o VS, com as mesmas peças: `StudioBeatGrid.detect`,
+    a regra única `StudioBeatRefine.useNeural` (agora usada também pelo Estúdio) e `TxMeterSections.detectOnBeats`.
+  - O resultado é um `.beatmap v5` comum, montado em `UnifiedGrid`/`BeatMapJson`, com batidas reais e compasso por
+    batida, só com campos que o formato já tem.
+  - Cache por fingerprint do PCM em `files/grid_unified_v75/`. Mapas automáticos antigos não têm cache, então a faixa é
+    reanalisada uma vez e o mapa salvo é trocado. Mapa revisado pelo músico nunca é tocado.
+  - Sem o pacote Beat This! o motor nativo continua e o painel avisa.
+- **Bancada (`tools/transcribe-lab/v74/palco75.py`):** ADTOF no MIX completo, sem separação (2,4 s / 286 s no PC).
+  - NED: 146,00 BPM e 12/8 nos c. ~80–100 (mesmo trecho do stem de bateria).
+  - Kiss: nenhum compasso composto.
+  - Spring: 1 par espúrio de 2 compassos, eliminado pelo mínimo de 4 compassos no Palco.
+- **Relógio mestre — auditoria, sem mudar o motor nativo:**
+  - Clique, count-in, VS e gravação da Cabine saem do mesmo callback do Oboe, posicionados por contagem de quadros
+    (relógios 1–4 do `AudioEngine.cpp`). O contador do clique livre é `double` com resto fracionário, sem deriva.
+  - O MP4 segue o timestamp do Oboe com o corretor de deriva da v7.3. Teste novo: 20 min a 120 ppm, erro < 5 ms.
+  - A partitura e o clique leem as mesmas batidas (`beatFrames`).
+- **Erro 2 (cursor):** a posição do VS anda em degraus do bloco do callback, e o cursor tremia até 1 bloco.
+  - Correção: `PlayheadSmoother`. Na simulação com bloco de 10 ms, o tremor cai de ~2,9 ms para ~1 ms, sem deriva em 20 min.
+
+### Etapa 2 — compasso composto, Auto-Sync e controle manual
+- **Erro 3 (falso mapa variável):** a polirritmia 3:2 contava como mudança de andamento.
+  - Correção: `UnifiedGrid.tempoChanges` só conta mudança real, quando o pulso sai ±4% do patamar por ≥ 8 compassos.
+  - O 12/8 vira fórmula por seção: pulso = semínima pontuada, `localSubdivisions` = 3, e o motor já acentua em colcheias.
+  - Com o pulso estável, o mapa fica em Andamento Fixo (`LOCKED_GRID`) a 146,0.
+- **Erro 4 (Auto-Sync):** o Kotlin nunca escolhia a fonte do Auto-Sync, que ficava presa no VS. Sem VS, ele não ouvia a banda.
+  - Correção: `AutoSyncSourcePolicy`/`AutoSyncSourceGuard`. Com VS tocando, o Auto-Sync segue o mapa (microfone fora);
+    sem VS, ouve a entrada IN (análise multibanda nativa intacta).
+  - -1, +1, ÷2, ×2, TAP e BPM digitado passam por `ManualTempoRule` e desligam o Auto-Sync na hora.
+- **MAPA DO VS:** BPM digitado, **Andamento Fixo × Mapa Variável** e compasso **Auto / 4/4 / 3/4 / 6/8 / 12/8**
+  (`StageMapEdits`; trocar o compasso não mexe nas batidas).
+- **Erro 5 (confiança):** o topo e o card mostravam números diferentes.
+  - Correção: `BeatMapTrust`. O número do topo é o do candidato escolhido; o empate 1×/1,5× vira uma explicação.
+
+### Etapa 3 — padrão visual do Mixer
+- `StageMixerKit`:
+  - painel com borda de 1 dp e cantos de 16/14 dp;
+  - botões táteis no estilo M/S;
+  - faders ciano com pegador branco de anel ciano;
+  - números tabulares (`tnum`).
+- `StageMetronomePanel`: LEDs binários e ternários (6/8 e 12/8 em grupos de 3; pulso pontuado com 3 pontinhos).
+  Toque no BPM para digitar. Vol. Click no fader do Mixer.
+- `StageVsMapPanel`:
+  - notas curtas no lugar dos banners amarelos;
+  - régua do Tempo 1 com subdivisões (2 no simples, 3 no composto);
+  - ajuste fino por fader de ±100 ms.
+- `StageFocusBar`: o nome da banda mede primeiro, e o HUD encolhe para "CPU · °C".
+
+### Etapa 4 — testes e DEX
+- `StageMasterClockTest`:
+  - (a) 146,0 + 12/8 sem falso mapa variável; a mudança real 100→130 continua detectada;
+  - (b) grade de 20 min sem arredondamento acumulado; partitura no mesmo frame no início, meio e fim; cursor sem
+    deriva; MP4 a 120 ppm; BPM digitado exato;
+  - (c) -1/+1/TAP/BPM digitado desligam o Auto-Sync; fonte do Auto-Sync com e sem VS.
+- O metrônomo e o MAPA DO VS saíram do `PalcoTab`, que encolhe no DEX. `DownbeatTimelineEditor` (3606 instruções, dívida)
+  foi dividido em régua, controles e editor, cada um abaixo do limite.
+
+**Intocados:** núcleo C++ Oboe, sincronia A/V, hot-plug USB, `.onnx`, formato `.beatmap v5`.
