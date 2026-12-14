@@ -137,9 +137,12 @@ object StudioBeatGrid {
                 if (t in 0 until frames) { beat[t] = b[i]; down[t] = d[i] }
             }
         }
-        val peaks = StudioTranscribeNative.beatThisPeaks(beat)
-        if (peaks.size < 16) return null
+        val rawPeaks = StudioTranscribeNative.beatThisPeaks(beat)
+        if (rawPeaks.size < 16) return null
 
+        // v7.6.1: pico falso (80 ms antes da batida, no meio-tempo do Kamelot) sai ANTES do preenchimento — senão vira
+        // batida a mais e o Tempo 1 escorrega 1 tempo (122–209 s). NED/Kiss/Spring: grade final idêntica (bancada).
+        val peaks = dropSpurious(rawPeaks)
         // Preenche lacunas inteiras (breaks em que a rede não marca batidas): k intervalos médios → k-1 batidas
         val med0 = median(DoubleArray(peaks.size - 1) { peaks[it + 1] - peaks[it] })
         val filled = ArrayList<Double>(peaks.size + 64)
@@ -221,4 +224,28 @@ object StudioBeatGrid {
         val s = v.sortedArray()
         return s[s.size / 2]
     }
+
+    /**
+     * v7.6.1: remove picos falsos (intervalo < 35% do mediano). Do par colado sai o pico que deixa o vizinho mais perto
+     * de um número inteiro de batidas (port 1:1 de `tools/transcribe-lab/v76`).
+     */
+    internal fun dropSpurious(peaks: DoubleArray): DoubleArray {
+        if (peaks.size < 4) return peaks
+        val med0 = median(DoubleArray(peaks.size - 1) { peaks[it + 1] - peaks[it] })
+        if (med0 <= 0.0) return peaks
+        val p = peaks.toMutableList()
+        var i = 1
+        while (i < p.size - 1) {
+            if (p[i + 1] - p[i] < 0.35 * med0) {
+                val ea = offInteger((p[i + 1] - p[i - 1]) / med0)
+                val eb = if (i + 2 < p.size) offInteger((p[i + 2] - p[i]) / med0) else 9.0
+                p.removeAt(if (ea <= eb) i else i + 1)
+                continue
+            }
+            i++
+        }
+        return p.toDoubleArray()
+    }
+
+    private fun offInteger(x: Double): Double = abs(x - Math.rint(x))
 }

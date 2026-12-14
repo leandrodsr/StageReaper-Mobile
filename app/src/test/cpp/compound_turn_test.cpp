@@ -76,6 +76,17 @@ int main() {
     CHECK(!meterForced(false, 3, 4, 4, 4), "sem override: virada");
     Run same = play(m, 4, true, meterForced(true, 4, 4, 4, 4), 2, true);
     CHECK(same.turns == 2 && same.subIn == 3, "Compasso 4/4 no botão: viradas %d sub %d", same.turns, same.subIn);
+    // v7.6.1: aviso prévio só no Tempo 1 do compasso antes da ENTRADA (c. 78), discreto
+    int preCues = 0, preBar = -1;
+    for (size_t i = 0; i + 4 < m.size(); ++i) {
+        size_t j = i + 1;
+        while (j < m.size() && m[j].inBar != 1) ++j;
+        if (j >= m.size()) break;
+        if (isPreCueDownbeat(m[i].inBar, isSection(m[i].den, m[i].sub, 4), isSection(m[j].den, m[j].sub, 4))) { ++preCues; preBar = m[i].bar; }
+    }
+    CHECK(preCues == 1 && preBar == 78, "aviso prévio %d vez(es), c. %d", preCues, preBar);
+    CHECK(kPreCueGain < tickGain(false, true, false) && kPreCueGain < kTurnGain, "aviso prévio discreto");
+    CHECK(!isPreCueDownbeat(2, false, true) && !isPreCueDownbeat(1, true, true), "só no Tempo 1 fora do trecho");
     if (failures == 0) std::printf("compound_turn_test: OK\n");
     return failures == 0 ? 0 : 1;
 }

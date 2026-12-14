@@ -136,3 +136,89 @@ object StageCompoundSmooth {
         return lo
     }
 }
+
+/**
+ * v7.6.1 — Steady-First (padrão Rekordbox/Mixxx): gravação estável vira grade RETA (BPM com 3 casas, 0,000 ms de
+ * jitter); gravação com deriva real fica no Mapa Variável. A deriva é medida pela BATERIA (ADTOF) contra a reta — não
+ * pelas batidas detectadas, que misturam o erro da própria grade com a música (o NED daria "18,8 ms" pelo erro do 12/8).
+ * Bancada (`tools/transcribe-lab/v761`): NED 5,7 ms → 145,999; Kamelot 4,7 → 169,994; Spring 9,0 (já reta);
+ * Kiss 39,0 e ao vivo sintético ±3% 72,6 → Mapa Variável. 12/15/20 ms decidem igual; 15 ms tem a maior folga.
+ */
+object SteadyGrid {
+    const val MAX_DRIFT_MS = 15.0
+    private const val WINDOW = 16
+    private const val MIN_HITS = 6
+    private const val MIN_WINDOWS = 4
+
+    /** Reta robusta tempo × índice da batida (mínimos quadrados com rejeição iterativa: MAD × 3,5, piso 4 ms). */
+    fun line(g: DoubleArray): DoubleArray {
+        val n = g.size
+        val keep = BooleanArray(n) { true }
+        var a = g[0]
+        var b = if (n > 1) (g[n - 1] - g[0]) / (n - 1) else 0.5
+        repeat(8) {
+            var sk = 0.0; var st = 0.0; var c = 0
+            for (i in 0 until n) if (keep[i]) { sk += i; st += g[i]; c++ }
+            if (c < 2) return doubleArrayOf(a, b)
+            val km = sk / c
+            val tm = st / c
+            var num = 0.0; var den = 0.0
+            for (i in 0 until n) if (keep[i]) { num += (i - km) * (g[i] - tm); den += (i - km) * (i - km) }
+            if (den <= 0.0) return doubleArrayOf(a, b)
+            b = num / den
+            a = tm - b * km
+            val r = DoubleArray(n) { g[it] - (a + b * it) }
+            val kept = r.filterIndexed { i, _ -> keep[i] }.sorted()
+            val med = kept[kept.size / 2]
+            val mad = kept.map { abs(it - med) }.sorted()[kept.size / 2]
+            val thr = maxOf(3.5 * mad, 0.004)
+            for (i in 0 until n) keep[i] = abs(r[i] - med) < thr
+        }
+        return doubleArrayOf(a, b)
+    }
+
+    fun lineBeats(g: DoubleArray): DoubleArray {
+        val ab = line(g)
+        return DoubleArray(g.size) { (ab[0] + ab[1] * it).coerceAtLeast(0.0) }
+    }
+
+    /**
+     * Deriva da bateria contra a reta: pior |mediana| dos desvios de bumbo/caixa até a colcheia mais próxima, em janelas
+     * de 4 compassos (≥ 6 golpes). NaN com menos de 4 janelas (sem bateria suficiente → Mapa Variável).
+     */
+    fun drumDriftMs(g: DoubleArray, drumHits: DoubleArray): Double {
+        if (g.size < WINDOW + 2) return Double.NaN
+        val l = lineBeats(g)
+        val h = drumHits.sortedArray()
+        var worst = 0.0
+        var windows = 0
+        var s0 = 0
+        while (s0 + WINDOW + 1 < l.size) {
+            val t0 = l[s0]
+            val t1 = l[s0 + WINDOW]
+            val e = ArrayList<Double>()
+            for (t in h) {
+                if (t < t0 || t >= t1) continue
+                val lo = (lowerBound(l, t) - 1).coerceIn(0, l.size - 2)
+                val p = l[lo + 1] - l[lo]
+                val q = (t - l[lo]) / p
+                e.add((q * 2 - Math.rint(q * 2)) / 2 * p)
+            }
+            if (e.size >= MIN_HITS) {
+                e.sort()
+                val m = if (e.size % 2 == 1) e[e.size / 2] else 0.5 * (e[e.size / 2 - 1] + e[e.size / 2])
+                worst = maxOf(worst, abs(m) * 1000.0)
+                windows++
+            }
+            s0 += WINDOW
+        }
+        return if (windows >= MIN_WINDOWS) worst else Double.NaN
+    }
+
+    private fun lowerBound(a: DoubleArray, x: Double): Int {
+        var lo = 0
+        var hi = a.size
+        while (lo < hi) { val m = (lo + hi) ushr 1; if (a[m] < x) lo = m + 1 else hi = m }
+        return lo
+    }
+}

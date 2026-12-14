@@ -46,7 +46,7 @@ import java.util.Locale
  * Componentes pequenos (DEX ≤ 120 registradores); estado de reprodução lido do motor.
  */
 @Composable
-internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPayload, onMapEdit: (StageMapEdit) -> Unit) {
+internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPayload, onMapEdit: (StageMapEdit) -> Unit, onNudgeMs: (Double) -> Unit) {
     val grid = remember(map.rawJson) { BeatgridOps.grid(map.rawJson) }
     if (grid == null || grid.barHeads.size < 2) {
         Text("Grade sem compassos suficientes para editar.", color = TextSecondary, fontSize = 11.sp)
@@ -68,9 +68,7 @@ internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPaylo
     WaveGridCanvas(grid, review.filePath, viewStart, span, live.pos, onDrag = { dx -> dragging = true; viewStart -= dx },
         onDragEnd = { dragging = false }, onTap = { t -> NativeAudioBridge.seekVs(t.toFloat()) })
     BeatgridTransport(grid, viewStart, live, onMapEdit)
-    BeatgridFine(onMapEdit)
-    QuantLoopRow(grid, live.pos)
-    HotCueRow(grid, review.filePath, live.pos)
+    BeatgridFine(onNudgeMs)
 }
 
 /** Posição e estado do VS lidos do motor a ~30 Hz enquanto o editor está aberto. */
@@ -215,12 +213,12 @@ private fun playVisible(g: BeatgridOps.Grid, viewStart: Double, play: Boolean) {
 
 /** Ajuste fino: arraste e solte (±50 ms); a grade inteira desliza, o BPM não muda. */
 @Composable
-private fun BeatgridFine(onMapEdit: (StageMapEdit) -> Unit) {
+private fun BeatgridFine(onNudgeMs: (Double) -> Unit) {
     var ms by remember { mutableFloatStateOf(0f) }
     MixerValueRow("Ajuste fino", String.format(Locale.US, "%+.0f ms", ms)) { m ->
         MixerRangeSlider(ms, -50f, 50f, onChange = { ms = it }, onCommit = { v ->
             val r = Math.round(v).toDouble()
-            if (r != 0.0) onMapEdit(StageMapEdit.Nudge(r))
+            if (r != 0.0) onNudgeMs(r)
             ms = 0f
         }, modifier = m)
     }
@@ -240,7 +238,7 @@ internal fun QuantLoopRow(grid: BeatgridOps.Grid, pos: Double) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun HotCueRow(grid: BeatgridOps.Grid, path: String, pos: Double) {
+internal fun HotCueRow(grid: BeatgridOps.Grid, path: String, pos: Double, onSeekVs: (Float) -> Unit) {
     LaunchedEffect(path) { StageLoopCues.load(path) }
     val cues by StageLoopCues.cues
     val sections = remember(grid) { QuantLoop.sections(grid) }
@@ -252,7 +250,7 @@ internal fun HotCueRow(grid: BeatgridOps.Grid, path: String, pos: Double) {
         }
         if (cues.any { it != null }) TactileButton("✕ cues", onClick = { StageLoopCues.clearCues(path) }, accent = AccentRed, fontSize = 11)
         for ((name, t) in sections) {
-            TactileButton("⤳ $name", onClick = { NativeAudioBridge.seekVs(t.toFloat()) }, accent = AccentCyan, fontSize = 11)
+            TactileButton("⤳ $name", onClick = { onSeekVs(t.toFloat()) }, accent = AccentCyan, fontSize = 11)
         }
     }
 }

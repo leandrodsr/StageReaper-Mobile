@@ -11,15 +11,15 @@ import java.util.Locale
 /**
  * v7.5 — executor da grade unificada no Palco (MAPA DO VS / Detecção automática), na MESMA cadeia do Estúdio:
  * Beat This! (trava de oitava + refinamento) → golpes do ADTOF no mix → regra única de escolha → `.beatmap v5` com
- * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v76/`.
+ * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v761/`.
  *
  * Caches antigos: o mapa automático salvo antes desta versão (só o analisador nativo) não tem arquivo aqui, então a
  * faixa é reanalisada na próxima carga e o mapa automático salvo é substituído (MainActivity.persistAutoDetection).
  * Mapa revisado pelo músico nunca é tocado.
  */
 object StageGridUnifier {
-    // v7.6: pasta nova = cada áudio é refeito uma vez (oitava e Tempo 1 pelo ADTOF; v7.5.2: Variável + anti-jitter)
-    private const val DIR = "grid_unified_v76"
+    // v7.6.1: pasta nova = cada áudio é refeito uma vez (Steady-First e pico falso; v7.6: oitava/Tempo 1 pelo ADTOF)
+    private const val DIR = "grid_unified_v761"
     private const val TIMEOUT_MS = 150_000L
     private var appContext: Context? = null
 
@@ -159,7 +159,7 @@ object StageGridUnifier {
         val (all, added) = DrumAnchor.projectBack(neural.beatSec)
         val phase = (anchor?.phase ?: neural.downbeatIndex) + added
         val beats = UnifiedGrid.fromDownbeat(all, phase, neural.meter)
-        val r = UnifiedGrid.build(beats, neural.meter, hits, ref.trackFrames, ref.firstAudibleSample) ?: return null
+        val r = UnifiedGrid.build(beats, neural.meter, hits, ref.trackFrames, ref.firstAudibleSample, drumHits = kit?.kickSnare) ?: return null
         extra = (if (octave == 2) String.format(Locale.US, " • oitava pelo ADTOF: %.1f → %.1f BPM", ref.bpm, r.bpm) else "") +
             when (anchor?.source) {
                 "adtof" -> " • Tempo 1 pelo ADTOF"

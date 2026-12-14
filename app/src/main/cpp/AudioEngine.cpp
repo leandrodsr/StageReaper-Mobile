@@ -2633,6 +2633,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 mClickBeepTotal = static_cast<int>(sr * stagereaper::compoundturn::kTurnLenSec);
                 mClickGain = stagereaper::compoundturn::tickGain(true, true, false);
                 mTurnEchoIn = std::max(1, static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoDelaySec));
+                mTurnEchoSoft = false;
             }
         } else {
             mClickFreq = 780.0f;
@@ -2817,6 +2818,20 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                                                              beatMap->localSubdivisions[static_cast<size_t>(idx)],
                                                              beatMap->primaryTimeSigDenominator);
                 };
+                // v7.6.1: trecho composto do PRÓXIMO compasso (aviso prévio 1 compasso antes da entrada)
+                auto nextBarSection = [&]() -> bool {
+                    if (!hasMeterArrays) return false;
+                    const int n = std::min({static_cast<int>(beatMap->beatInBars.size()),
+                                            static_cast<int>(beatMap->timeSigDenominators.size()),
+                                            static_cast<int>(beatMap->localSubdivisions.size())});
+                    for (int j = curMapBeatIdx + 1; j < n && j <= curMapBeatIdx + 16; ++j) {
+                        if (beatMap->beatInBars[static_cast<size_t>(j)] != 1) continue;
+                        return stagereaper::compoundturn::isSection(beatMap->timeSigDenominators[static_cast<size_t>(j)],
+                                                                    beatMap->localSubdivisions[static_cast<size_t>(j)],
+                                                                    beatMap->primaryTimeSigDenominator);
+                    }
+                    return false;
+                };
                 const bool turnOn = mCompoundTurnEnabled.load(std::memory_order_relaxed);
                 // v7.6: Compasso 4/4 escolhido no botão (= fórmula principal do mapa) não desliga a virada
                 const bool meterForced = stagereaper::compoundturn::meterForced(userMeterOverride, userNum, userDen,
@@ -2879,6 +2894,11 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                         curMapBeatIdx >= 1 && playhead >= beat0 &&
                         stagereaper::compoundturn::isTurnDownbeat(beatInBar, sectionAt(curMapBeatIdx - 1), sectionAt(curMapBeatIdx));
                     startClick(mainBeat, beatInBar, turnDownbeat);
+                    if (mainBeat && !turnDownbeat && turnOn && !meterForced && playhead >= beat0 &&
+                        stagereaper::compoundturn::isPreCueDownbeat(beatInBar, sectionAt(curMapBeatIdx), nextBarSection())) {
+                        mTurnEchoIn = std::max(1, static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoDelaySec));
+                        mTurnEchoSoft = true;
+                    }
                     if (!mainBeat && sectionState == 1) mClickGain = stagereaper::compoundturn::tickGain(false, false, true);
                     mClickSubCounter = (subIndex + 1) % activeMapSubdiv;
                 }
@@ -2986,12 +3006,13 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
 
             if (mTurnEchoIn > 0 && --mTurnEchoIn == 0) {
-                // v7.6: 2º golpe do acento duplo da Virada Composta
-                mClickFreq = stagereaper::compoundturn::kTurnEchoFreqHz;
-                mClickBeepTotal = static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoLenSec);
+                // v7.6: 2º golpe do acento duplo da Virada Composta; v7.6.1: ou o "tic" discreto do aviso prévio
+                mClickFreq = mTurnEchoSoft ? stagereaper::compoundturn::kPreCueFreqHz : stagereaper::compoundturn::kTurnEchoFreqHz;
+                mClickBeepTotal = static_cast<int>(sr * (mTurnEchoSoft ? stagereaper::compoundturn::kPreCueLenSec
+                                                                       : stagereaper::compoundturn::kTurnEchoLenSec));
                 mClickBeepRemaining = mClickBeepTotal;
                 mClickPhase = 0.0f;
-                mClickGain = stagereaper::compoundturn::tickGain(true, true, false);
+                mClickGain = mTurnEchoSoft ? stagereaper::compoundturn::kPreCueGain : stagereaper::compoundturn::tickGain(true, true, false);
             }
             if (mClickBeepRemaining > 0) {
                 const int visualSubdiv = (countInRem > 0) ? 1 : userSubdiv;

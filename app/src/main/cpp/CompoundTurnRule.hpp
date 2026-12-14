@@ -58,6 +58,17 @@ constexpr float kTurnGain = 0.95f;          // acento normal 0.75
 // Tercinas do trecho composto com volume equilibrado (subdivisão comum 0.45; pulso 0.75)
 constexpr float kSectionSubGain = 0.62f;
 
+/**
+ * v7.6.1: aviso prévio discreto no Tempo 1 do compasso ANTERIOR à entrada no trecho composto (c. 78 de Nothing Ever
+ * Dies, antes do 12/8 do c. 79): o clique normal + um "tic" agudo e baixo [kPreCueDelaySec] depois. Só na entrada.
+ */
+inline bool isPreCueDownbeat(int beatInBar, bool curSection, bool nextBarSection) {
+    return beatInBar == 1 && !curSection && nextBarSection;
+}
+constexpr float kPreCueFreqHz = 2600.0f;
+constexpr float kPreCueLenSec = 0.030f;
+constexpr float kPreCueGain = 0.45f;        // bem abaixo do acento duplo da virada (0.95)
+
 /** Ganho de um tique: virada > pulso > tercina do trecho > subdivisão comum. */
 inline float tickGain(bool turn, bool mainTick, bool sectionTriplet) {
     if (turn) return kTurnGain;

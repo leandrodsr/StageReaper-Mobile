@@ -41,8 +41,7 @@ internal fun StageVsMapPanel(
 ) {
     val busy by StageGridUnifier.busy
     val map = review?.effective
-    // v7.6 zero-touch: com a grade unificada automática o painel abre limpo (resumo + Ajustar grade)
-    val clean = review != null && map != null && review.unified && !review.isManualActive
+    // v7.6.1: o painel abre SEMPRE limpo (resumo + Ajustar grade), também depois de "Revisado manualmente"
     var adjusting by remember(review?.filePath) { mutableStateOf(false) }
     MixerPanel {
         MixerHeader(
@@ -59,16 +58,19 @@ internal fun StageVsMapPanel(
         if (review == null || map == null) {
             if (busy) MapNote("Grade unificada (Beat This! + ADTOF, a mesma do Estúdio): analisando esta faixa uma única vez…", AccentCyan)
             Text("O VS e o Click já podem ser usados; a revisão aparece aqui quando a análise terminar.", color = TextSecondary, fontSize = 11.sp)
-        } else if (clean && !adjusting) {
+        } else if (!adjusting) {
             MapCleanSummary(review, map, vsPosSec, vsDurSec) { adjusting = true }
         } else {
-            MapFullPanel(review, map, clean, onMapEdit, onResetToAuto) { adjusting = false }
-            MapPlayheadTools(vsPosSec, map, onSaveDownbeat, onSeekVs)
+            // v7.6.1: ajuste fino pelo caminho do Tempo 1 (desliza a grade inteira, BPM mantido)
+            MapFullPanel(review, map, onMapEdit, onResetToAuto, { ms ->
+                onSaveDownbeat(map.downbeatSample + Math.round(ms * BeatMapPayload.SAMPLE_RATE_48K / 1000.0))
+            }) { adjusting = false }
         }
+        // v7.6.1: LOOP 1/2/4/8 e Hot Cues UMA vez só (o editor de grade não repete)
         val loopGrid = remember(map?.rawJson) { map?.let { BeatgridOps.grid(it.rawJson) } }
         if (review != null && loopGrid != null) loopGrid.let { g ->
             QuantLoopRow(g, vsPosSec.toDouble())
-            HotCueRow(g, review.filePath, vsPosSec.toDouble())
+            HotCueRow(g, review.filePath, vsPosSec.toDouble(), onSeekVs)
         }
     }
 }
@@ -76,12 +78,15 @@ internal fun StageVsMapPanel(
 /** Tela principal limpa: "170 BPM • 4/4 • Sincronizado" e o botão Ajustar grade (alertas e candidatos recolhidos). */
 @Composable
 private fun MapCleanSummary(review: BeatMapReviewUiState, map: BeatMapPayload, vsPosSec: Float, vsDurSec: Float, onAdjust: () -> Unit) {
-    val synced = !review.lowConfidence && review.safetyWarning == null
+    val synced = review.isManualActive || (!review.lowConfidence && review.safetyWarning == null)
+    val steady = review.unified && map.lockMode == NativeAudioBridge.MAP_MODE_LOCKED_GRID
     MixerInset {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(String.format(Locale.US, "%s BPM • %s • %s", StageMapEditText.trimBpm(Math.round(StageMapEdits.pulseBpm(map) * 100.0) / 100.0),
-                    review.meterLabel, if (synced) "Sincronizado" else "Confira a grade"),
+                Text(String.format(Locale.US, "%s BPM • %s • %s",
+                    if (steady) String.format(Locale.US, "%.3f", StageMapEdits.pulseBpm(map))
+                    else StageMapEditText.trimBpm(Math.round(StageMapEdits.pulseBpm(map) * 100.0) / 100.0),
+                    review.meterLabel, if (review.isManualActive) "Revisado" else if (synced) "Sincronizado" else "Confira a grade"),
                     color = if (synced) AccentGreen else AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = TabularNums)
                 Text("${formatSecWithMs(vsPosSec)} / ${formatSecWithMs(vsDurSec)} • Tempo 1 em ${formatSecWithMs(map.downbeatSec)}",
                     color = TextSecondary, fontSize = 10.sp, style = TabularNums)
@@ -91,22 +96,27 @@ private fun MapCleanSummary(review: BeatMapReviewUiState, map: BeatMapPayload, v
     }
 }
 
-/** Painel completo (Ajustar grade, revisão manual ou grade do motor): recalcular, controles, candidatos e o editor. */
+/** Ajustar grade: editor com a onda, controles e — recolhidos — os detalhes técnicos e os candidatos de BPM. */
 @Composable
 private fun MapFullPanel(
-    review: BeatMapReviewUiState, map: BeatMapPayload, clean: Boolean, onMapEdit: (StageMapEdit) -> Unit,
-    onResetToAuto: () -> Unit, onClose: () -> Unit
+    review: BeatMapReviewUiState, map: BeatMapPayload, onMapEdit: (StageMapEdit) -> Unit,
+    onResetToAuto: () -> Unit, onNudgeMs: (Double) -> Unit, onClose: () -> Unit
 ) {
     val busy by StageGridUnifier.busy
     val note by StageGridUnifier.note
-    if (clean) TactileButton("▲ Recolher (tela limpa)", onClick = onClose, accent = AccentCyan, fontSize = 11)
+    var details by remember(review.filePath) { mutableStateOf(false) }
+    TactileButton("▲ Recolher (tela limpa)", onClick = onClose, accent = AccentCyan, fontSize = 11)
     if (review.filePath.isNotBlank()) MapRecalcRow(review, busy, onResetToAuto)
     if (busy) MapNote("Grade unificada (Beat This! + ADTOF, a mesma do Estúdio): analisando esta faixa uma única vez…", AccentCyan)
-    else if (note.isNotBlank()) MapNote(note, TextSecondary)
-    MapSummary(review, map)
-    StageBeatgridEditor(review, map, onMapEdit)
+    StageBeatgridEditor(review, map, onMapEdit, onNudgeMs)
     MapManualControls(review, map, onMapEdit)
-    MapCandidates(review, onMapEdit)
+    TactileButton(if (details) "▾ Detalhes técnicos (aderência, confiança, candidatos)" else "▸ Detalhes técnicos (aderência, confiança, candidatos)",
+        onClick = { details = !details }, active = details, accent = AccentCyan, fontSize = 11)
+    if (details) {
+        if (!busy && note.isNotBlank()) MapNote(note, TextSecondary)
+        MapSummary(review, map)
+        MapCandidates(review, onMapEdit)
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             if (review.isManualActive) "Revisão salva só para este áudio; a detecção automática continua guardada."
@@ -130,17 +140,6 @@ private fun MapRecalcRow(review: BeatMapReviewUiState, busy: Boolean, onResetToA
     if (review.filePath in StageGridUnifier.askHeal.value) {
         MapNote("Sua revisão manual foi feita sobre um mapa com BPM errado. Toque em Recalcular grade para trocar pela " +
             "grade unificada (a revisão é descartada).", AccentAmber)
-    }
-}
-
-/** Atalhos pelo playhead (VS parado): marcar o Tempo 1 aqui e ouvir a partir do Tempo 1. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MapPlayheadTools(vsPosSec: Float, map: BeatMapPayload, onSaveDownbeat: (Long) -> Unit, onSeekVs: (Float) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TactileButton("Marcar Tempo 1 no playhead (${formatSecWithMs(vsPosSec)})",
-            onClick = { onSaveDownbeat(Math.round(vsPosSec.toDouble() * BeatMapPayload.SAMPLE_RATE_48K)) }, fontSize = 11)
-        TactileButton("Ouvir do Tempo 1", onClick = { onSeekVs(map.downbeatSec) }, fontSize = 11)
     }
 }
 

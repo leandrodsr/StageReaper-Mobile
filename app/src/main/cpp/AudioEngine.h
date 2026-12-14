@@ -336,6 +336,7 @@ private:
     float mClickFreq = 1000.0f;
     // v7.6 Virada Composta: 2º golpe do acento duplo (amostras de saída até disparar) e ganho do tique em curso
     int mTurnEchoIn = 0;
+    bool mTurnEchoSoft = false;        // v7.6.1: o 2º golpe é o aviso prévio (discreto), não o acento duplo
     float mClickGain = -1.0f;            // < 0 = regra antiga (pulso 0.75 / subdivisão 0.45)
 
     // Motor Híbrido SmartBeatFlywheel (Volante de Inércia + Viterbi + Janela Gaussiana)

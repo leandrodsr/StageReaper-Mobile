@@ -168,7 +168,7 @@ static std::string mapJson(int frames, double p, int bars) {
         "],\"timeSigDenominators\":" + td + "],\"localSubdivisions\":" + ls + "]}";
 }
 
-struct Res { int turnBars[8] = {0}; int turns = 0; int ticksIn = 0, ticksOut = 0; double worstMs = 0; int beatsIn = 0, beatsOut = 0; double dblGapMs = 0; };
+struct Res { int preBar = -1; int preCues = 0; int turnBars[8] = {0}; int turns = 0; int ticksIn = 0, ticksOut = 0; double worstMs = 0; int beatsIn = 0, beatsOut = 0; double dblGapMs = 0; };
 
 static Res runCase(bool turnOn, int sub, bool manual44) {
     Sim s; s.openStreams(false);
@@ -198,6 +198,12 @@ static Res runCase(bool turnOn, int sub, bool manual44) {
             r.dblGapMs = (c - lastTurn) / SR * 1000.0;
             continue;
         }
+        if (i > 0 && c - clk[i - 1] < static_cast<int64_t>(0.09 * SR) && c - clk[i - 1] > static_cast<int64_t>(0.05 * SR) &&
+            beepHz(s.outBuf, 0, c) > 2300) {                     // v7.6.1: "tic" do aviso prévio, 70 ms depois do Tempo 1
+            const double vp = s.playheadAtBlock[static_cast<size_t>(clk[i - 1] / s.burst)] + (clk[i - 1] % s.burst);
+            r.preBar = static_cast<int>(std::floor(((vp / SR - 0.38) / p) / 4)) + 1; r.preCues++;
+            continue;
+        }
         const double vsPos = s.playheadAtBlock[static_cast<size_t>(c / s.burst)] + (c % s.burst);
         const double beat = (vsPos / SR - 0.38) / p;           // batida contínua da grade
         const int bar = static_cast<int>(std::floor(beat / 4)) + 1;
@@ -219,17 +225,18 @@ int main() {
         {"ON  Sub 2x", true, 2, false}, {"ON  Sub 1x", true, 1, false}, {"ON  Sub 2x + Compasso 4/4 no botao", true, 2, true}, {"OFF Sub 2x", false, 2, false}};
     for (auto& c : cs) {
         Res r = runCase(c.on, c.sub, c.m44);
-        std::printf("[%s] viradas=%d (c.", c.name, r.turns);
+        std::printf("[%s] aviso previo=%d (c. %d) viradas=%d (c.", c.name, r.preCues, r.preBar, r.turns);
         for (int i = 0; i < r.turns; ++i) std::printf(" %d", r.turnBars[i]);
         std::printf(") eco=%.0f ms | tiques no 12/8=%d (pulsos %d) fora=%d (pulsos %d) | desvio max %.2f ms\n",
                     r.dblGapMs, r.ticksIn, r.beatsIn, r.ticksOut, r.beatsOut, r.worstMs);
         const int inBars = 29, outBars = 9;
         if (c.on) {
             CHECK(r.turns >= 2 && r.turnBars[0] == 79 && r.turnBars[1] == 108, "virada no c. 79 e no c. 108");
+            CHECK(r.preCues == 1 && r.preBar == 78, "aviso previo so no c. 78 (%d, c. %d)", r.preCues, r.preBar);
             CHECK(r.dblGapMs > 50 && r.dblGapMs < 90, "acento duplo (%.0f ms)", r.dblGapMs);
             CHECK(r.ticksIn == inBars * 4 * (c.sub > 1 ? 3 : 1), "%d tiques no 12/8 (esperado %d)", r.ticksIn, inBars * 4 * (c.sub > 1 ? 3 : 1));
         } else {
-            CHECK(r.turns == 0, "OFF sem virada");
+            CHECK(r.turns == 0 && r.preCues == 0, "OFF sem virada nem aviso");
             CHECK(r.ticksIn == inBars * 4 * c.sub, "OFF: %d tiques no trecho (4/4 Sub %d)", r.ticksIn, c.sub);
         }
         CHECK(r.beatsIn == inBars * 4, "4 pulsos por compasso no 12/8 (%d)", r.beatsIn);

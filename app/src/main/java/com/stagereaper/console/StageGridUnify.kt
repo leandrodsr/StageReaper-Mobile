@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * (`barNumbers`/`beatInBars`/`timeSig*`/`localSubdivisions`) e andamento FIXO quando o pulso não muda.
  */
 object UnifiedGrid {
-    const val ENGINE = "beat_this+adtof/v7.6"
+    const val ENGINE = "beat_this+adtof/v7.6.1"
     /** Golpes do ADTOF no mix (sem separação): trechos compostos de ≥ 4 compassos (bancada v75). */
     const val MIN_RUN_MIX = 4
     /** Mudança real de andamento: o pulso do compasso sai ±4% do patamar e fica assim ≥ 8 compassos. */
@@ -40,10 +40,15 @@ object UnifiedGrid {
         val confidencePct: Double,
         val beatsSec: DoubleArray,
         /** v7.5.2: maior correção do filtro anti-jitter nos trechos compostos (ms). */
-        val smoothMaxMs: Double = 0.0
+        val smoothMaxMs: Double = 0.0,
+        /** v7.6.1: deriva da bateria contra a reta (ms); grade reta quando < [SteadyGrid.MAX_DRIFT_MS]. */
+        val drumDriftMs: Double = Double.NaN,
+        val steady: Boolean = false
     ) {
         val summary: String
-            get() = String.format(Locale.US, "%.1f BPM %s", bpm, if (tempoChanges == 0) "fixo" else "variável ($tempoChanges mudança(s))") +
+            get() = (if (steady) String.format(Locale.US, "%.3f BPM grade reta (bateria a %.1f ms da reta)", bpm, drumDriftMs)
+                else String.format(Locale.US, "%.1f BPM %s", bpm, if (tempoChanges == 0) "fixo" else "variável ($tempoChanges mudança(s))") +
+                    if (drumDriftMs.isFinite()) String.format(Locale.US, " (bateria a %.1f ms da reta: Mapa Variável)", drumDriftMs) else "") +
                 if (compound.isEmpty()) "" else " • 12/8 em " + compound.joinToString { "c. ${it.first + 1}–${it.last + 1}" } +
                     String.format(Locale.US, " (suavizado, máx. %.1f ms)", smoothMaxMs)
     }
@@ -99,13 +104,19 @@ object UnifiedGrid {
         hitsSec: DoubleArray,
         trackFrames: Long,
         firstAudibleSample: Long,
-        minRun: Int = MIN_RUN_MIX
+        minRun: Int = MIN_RUN_MIX,
+        /** v7.6.1: bumbo + caixa do ADTOF (Steady-First); null = sem bateria neural, Mapa Variável. */
+        drumHits: DoubleArray? = null
     ): Result? {
         val detected = beatsSec.filter { it >= 0.0 && (trackFrames <= 0L || it * SR < trackFrames.toDouble()) }.toDoubleArray()
         if (detected.size < 4 * beatsPerBar) return null
         val compound = if (beatsPerBar == 4) TxMeterSections.detectOnBeats(detected, hitsSec, 4, minRun) else emptyList()
         // v7.5.2: filtro anti-jitter da polirritmia 3:2 só nos trechos compostos (fase ancorada nos golpes do ADTOF)
-        val beats = StageCompoundSmooth.smooth(detected, StageCompoundSmooth.beatRanges(compound, beatsPerBar, detected.size), hitsSec)
+        val smoothed = StageCompoundSmooth.smooth(detected, StageCompoundSmooth.beatRanges(compound, beatsPerBar, detected.size), hitsSec)
+        // v7.6.1 Steady-First: gravação estável (bateria a < 15 ms da reta) → grade reta, BPM em 3 casas, jitter zero
+        val drift = drumHits?.let { SteadyGrid.drumDriftMs(smoothed, it) } ?: Double.NaN
+        val steady = drift.isFinite() && drift < SteadyGrid.MAX_DRIFT_MS
+        val beats = if (steady) SteadyGrid.lineBeats(smoothed) else smoothed
         val changes = tempoChanges(beats, beatsPerBar)
         val period = StudioBeatRefine.dominantPeriod(beats)
         val bpm = 60.0 / period
@@ -123,7 +134,8 @@ object UnifiedGrid {
             num = if (beatsPerBar == 3) 3 else 4,
             den = 4,
             // v7.5.2: grade unificada validada abre em Mapa Variável (no S25 superou o Andamento Fixo); Fixo segue manual
-            lockMode = NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
+            // v7.6.1: reta (Steady-First) abre em Andamento Fixo; deriva real da bateria abre em Mapa Variável
+            lockMode = if (steady) NativeAudioBridge.MAP_MODE_LOCKED_GRID else NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
             feel = if (compound.isEmpty()) NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS else NativeAudioBridge.SIX_EIGHT_TWO_DOTTED,
             regularity = (stability / 100.0).coerceIn(0.0, 1.0),
             trusted = confidence >= 55.0,
@@ -141,7 +153,7 @@ object UnifiedGrid {
         val candidates = octaveCandidates(bpm, adherence, stability, confidence, frames[0].toLong())
         val json = BeatMapJson.write(header, frames, layout, candidates, autoBpm = bpm, engine = ENGINE)
         return Result(json, bpm, compound, changes, adherence, stability, confidence, beats,
-            StageCompoundSmooth.maxShiftMs(detected, beats))
+            StageCompoundSmooth.maxShiftMs(detected, smoothed), drift, steady)
     }
 
     /** 1× (escolhido) e as oitavas usáveis pelo motor (45–240), com a mesma conta de confiança (oitava = metade). */
