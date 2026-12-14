@@ -1763,3 +1763,105 @@ unificada cobre (regra da contagem).
 - `StageGridHealTest`: assinatura, AUTO_HEAL/ASK/NONE, Fixo/Variável sem o BPM corrompido, contagem × encaixe,
   remapeamento da cifra, título.
 - dex-guard ≤ 120 registradores, baseline sem crescer.
+
+
+## v7.5.2 — calibração final: Mapa Variável padrão, anti-jitter do 12/8 e Virada Composta (14/12/2026, PR #20)
+Teste real no S25 (run 49196749726): o Mapa Variável superou o Andamento Fixo (~97% em Nothing Ever Dies). Sobrava uma
+oscilação de ~10–15 ms no trecho composto (12/8, c. 79–107).
+
+### Causa da oscilação
+Na polirritmia 3:2 a grade do Beat This! acumula intervalos 1–2 ms mais longos durante ~12 batidas. O clique escorrega
+até 17 ms em relação ao pulso real (c. 87–90) e volta de uma vez (−3,9 ms no c. 90). Não é ruído de batida a batida:
+o serrilhado dos intervalos era de só ≤ 2 ms.
+
+### O que foi calibrado
+- `StageGridUnify.kt`:
+  - a grade unificada abre em `MAP_MODE_VARIABLE_MAP`;
+  - `StageMapEdit.Variable` grava o modo variável (antes herdava o modo travado da grade);
+  - motor `beat_this+adtof/v7.5.2`; resumo com "suavizado, máx. X ms".
+- `StageCompoundSmooth.kt` (novo), só nos trechos compostos:
+  1. fase = mediana dos desvios dos golpes ADTOF às colcheias de tercina em ±2 batidas (≥ 6 golpes), menos a mesma
+     relação fora dos trechos, limitada a ±30 ms;
+  2. reta local nas janelas de 4 batidas que contêm a batida (média das retas);
+  3. rampa de 4 batidas na entrada e na saída.
+- `StageGridUnifier.kt`: cache `grid_unified_v752` (cada áudio é refeito uma vez).
+- `StageGridHeal.kt`: um "Mapa Variável" salvo sobre a grade v7.5 é refeito sozinho na grade nova.
+- `CompoundTurnRule.hpp` (novo) + `AudioEngine.cpp/.h` + `jni_bridge.cpp`, regra do clique:
+  - trecho composto numa faixa simples: Sub ≥ 2 → 3, Sub 1 → 1;
+  - Tempo 1 da entrada/saída a 1850 Hz / 50 ms (acento normal: 1500 Hz / 42 ms);
+  - OFF ou compasso manual: Sub e acentos do 4/4;
+  - faixa inteira em 6/8 ou 12/8: comportamento anterior;
+  - o relógio do mapa, a fase e o BPM não mudam.
+- `StageCompoundTurn.kt` (novo) + `StageMetronomePanel.kt`:
+  - chave **Virada Composta: ON / OFF** (TactileButton ciano) no card Ajustes do Click, com linha de ajuda; o resumo
+    do card mostra "Virada ON/OFF";
+  - preferência salva e enviada ao motor no início;
+  - LEDs: 4 grupos de 3 (12/8) ou 2 de 3 (6/8) com ON; 4/4 com OFF.
+
+### Bancada (`/home/claude/bench/v752`, port 1:1 em `smooth.py`; arquivos protegidos só locais)
+- Pulso real: reta robusta dos golpes ADTOF dos c. 60–135 = **146,004 BPM**.
+- Clique × banda = |mediana dos desvios dos golpes do compasso|. ADTOF em quadros de 10 ms, então esse é o piso de
+  medida (±2–3 ms).
+
+| c. | clique×banda antes | depois | clique×pulso 146,0 antes | depois | oscilação do intervalo antes | depois |
+|---|---|---|---|---|---|---|
+| 75 | 2.4 | 2.4 | 1.9 | 1.9 | 0.4 | 0.4 |
+| 76 | 5.3 | 5.3 | 2.6 | 2.6 | 0.8 | 0.8 |
+| 77 | — | — | 2.9 | 2.9 | 0.8 | 0.8 |
+| 78 | 2.4 | 2.4 | 1.6 | 1.6 | 0.8 | 1.9 |
+| 79 (12/8) | 2.9 | 1.9 | 0.7 | 2.2 | 0.8 | 1.8 |
+| 80 (12/8) | 3.5 | 0.3 | 3.0 | 5.9 | 2.0 | 1.2 |
+| 81 (12/8) | 0.9 | 0.2 | 4.0 | 4.5 | 1.5 | 1.3 |
+| 82 (12/8) | 1.7 | 0.1 | 2.1 | 4.1 | 0.8 | 0.8 |
+| 83 (12/8) | 2.9 | 1.4 | 3.1 | 4.8 | 0.8 | 0.5 |
+| 84 (12/8) | 0.6 | 0.7 | 3.2 | 5.0 | 1.5 | 1.6 |
+| 85 (12/8) | 6.5 | 1.6 | 2.5 | 7.0 | 2.0 | 1.3 |
+| 86 (12/8) | 0.5 | 0.4 | 4.7 | 4.9 | 2.0 | 1.4 |
+| 87 (12/8) | 0.6 | 2.4 | 10.3 | 6.1 | 2.0 | 3.2 |
+| 88 (12/8) | 14.7 | 1.3 | 13.6 | 2.2 | 2.0 | 2.2 |
+| 89 (12/8) | 10.4 | 0.2 | 16.5 | 6.4 | 1.6 | 1.1 |
+| 90 (12/8) | 9.3 | 1.4 | 17.1 | 7.2 | 3.9 | 1.6 |
+| 91 (12/8) | 0.5 | 1.9 | 7.5 | 4.3 | 3.2 | 1.2 |
+| 92 (12/8) | 1.2 | 0.4 | 4.2 | 4.8 | 0.0 | 1.1 |
+| 93 (12/8) | 1.8 | 1.3 | 4.2 | 5.0 | 0.0 | 3.0 |
+| 94 (12/8) | 8.6 | 1.7 | 4.1 | 2.9 | 0.0 | 1.6 |
+| 95 (12/8) | 3.3 | 0.3 | 4.0 | 1.0 | 0.0 | 1.3 |
+| 96 (12/8) | 6.1 | 0.1 | 3.9 | 2.3 | 0.0 | 1.7 |
+| 97 (12/8) | 1.2 | 0.6 | 3.8 | 2.3 | 0.0 | 1.2 |
+| 98 (12/8) | 4.4 | 0.3 | 3.8 | 3.1 | 0.0 | 1.3 |
+| 99 (12/8) | 7.2 | 0.1 | 3.7 | 3.6 | 0.0 | 1.9 |
+| 100 (12/8) | 1.8 | 0.3 | 3.6 | 1.5 | 0.0 | 1.3 |
+| 101 (12/8) | 6.0 | 0.3 | 3.5 | 2.5 | 0.0 | 1.8 |
+| 102 (12/8) | 0.3 | 1.4 | 3.4 | 2.7 | 0.0 | 2.2 |
+| 103 (12/8) | 2.0 | 0.1 | 3.4 | 1.4 | 0.0 | 0.8 |
+| 104 (12/8) | 5.7 | 1.3 | 3.3 | 1.9 | 0.0 | 1.6 |
+| 105 (12/8) | 1.3 | 1.0 | 3.2 | 1.8 | 0.0 | 1.0 |
+| 106 (12/8) | 3.1 | 0.6 | 3.1 | 0.6 | 0.0 | 0.3 |
+| 107 (12/8) | 6.6 | 3.6 | 3.0 | 0.9 | 0.0 | 0.4 |
+| 108 (12/8) | 0.5 | 0.6 | 3.0 | 2.6 | 0.0 | 0.7 |
+| 109 | 4.0 | 4.1 | 2.9 | 2.9 | 0.0 | 0.2 |
+| 110 | 0.7 | 0.7 | 2.8 | 3.0 | 0.0 | 0.9 |
+| 111 | 1.7 | 0.1 | 2.7 | 1.1 | 0.0 | 0.9 |
+| 112 | 5.2 | 1.7 | 2.6 | 1.7 | 0.0 | 1.5 |
+
+- **Resumo do trecho 12/8 (c. 79–108):**
+  - clique × banda: média 3,9 → **0,9 ms**, pior compasso 14,7 → **3,6 ms**;
+  - oscilação do intervalo: pior 3,9 → 3,2 ms;
+  - clique × reta 146,0: média 5,0 → 3,5 ms. Pior: 17,1 → 7,2 ms no c. 90, onde a própria bateria está ~6 ms
+    adiantada em relação à reta. O clique segue a gravação, como pedido.
+- **Fronteiras:**
+  - intervalos no c. 79 e no c. 108 variam ≤ 1,3 ms (sem salto de fase);
+  - c. 110–124 e 126–133 (outros trechos compostos detectados na bancada) também sem salto.
+- **Outras faixas:** Kiss e Spring não têm trecho composto, então a grade fica idêntica (0 batidas alteradas).
+
+### Testes
+- `compound_turn_test.cpp` (host):
+  - com ON + Sub 2x: 12 tiques no compasso 12/8 e virada só nos c. 79 e 108;
+  - com ON + Sub 1x: sem tercina;
+  - OFF e compasso manual = 4/4;
+  - faixa 12/8 inteira inalterada.
+- `StageCompoundSmoothTest`:
+  - (a) sintético com o desvio do S25 (18 ms): resíduo < 3 ms e intervalos < 2,5 ms;
+  - (b) nada muda fora do trecho; intervalos junto ao c. 79/108 < 2 ms; 146 BPM nos dois lados;
+  - (c) LEDs 4×3, 2×3 e 4/4; Mapa Variável padrão; Fixo como opção; refazer o Variável sobre a grade v7.5.
+- `StageMasterClockTest`: a grade unificada do NED agora é Variável, com 0 mudanças de andamento.

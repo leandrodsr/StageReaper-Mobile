@@ -167,6 +167,22 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.5.2 — calibração final do Mapa Variável e Virada Composta (sem Release, PR #20)
+- **Mapa Variável é o padrão da grade unificada** (Beat This! + ADTOF). No S25 ele chegou a ~97% de sincronia em
+  Nothing Ever Dies, acima do Andamento Fixo, que continua como opção manual.
+- **Filtro anti-jitter nos trechos 12/8 e 6/8:**
+  - a fase fica ancorada nos golpes do ADTOF nas tercinas;
+  - cada batida segue uma reta local em janelas de 4 batidas;
+  - rampa de 4 batidas na entrada e na saída do trecho.
+  - NED, c. 79–108 (clique × banda): pior compasso 14,7 → 3,6 ms; média 3,9 → 0,9 ms. Fora dos trechos nada muda.
+- **Chave Virada Composta: ON / OFF** no card Ajustes do Click:
+  - ON (com Compasso Auto): os 4 pulsos seguem iguais, os LEDs viram 4 grupos de 3 (12/8) ou 2 de 3 (6/8), o Sub
+    ligado vira tercina e o Tempo 1 da entrada e da saída tem timbre próprio;
+  - OFF: 4/4 na faixa inteira.
+- **Testes:**
+  - `compound_turn_test.cpp` (host);
+  - `StageCompoundSmoothTest`: oscilação < 3 ms, fase contínua no c. 79 e no c. 108, chave e LEDs.
+
 ## v7.5.1 — grade sem o 142,85: correção no motor, auto-cura e Refazer grade (sem Release, PR #20)
 - **Causa raiz (provada na bancada, bit a bit igual ao S25):** ao carregar um VS, o motor herdava o modo variável do mapa
   anterior (`AudioEngine.cpp`); o rastreador forçado perdia o pulso no trecho 3:2 do Nothing Ever Dies e publicava
