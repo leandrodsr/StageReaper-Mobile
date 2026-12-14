@@ -11,14 +11,15 @@ import java.util.Locale
 /**
  * v7.5 — executor da grade unificada no Palco (MAPA DO VS / Detecção automática), na MESMA cadeia do Estúdio:
  * Beat This! (trava de oitava + refinamento) → golpes do ADTOF no mix → regra única de escolha → `.beatmap v5` com
- * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v75/`.
+ * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v752/`.
  *
  * Caches antigos: o mapa automático salvo antes desta versão (só o analisador nativo) não tem arquivo aqui, então a
  * faixa é reanalisada na próxima carga e o mapa automático salvo é substituído (MainActivity.persistAutoDetection).
  * Mapa revisado pelo músico nunca é tocado.
  */
 object StageGridUnifier {
-    private const val DIR = "grid_unified_v75"
+    // v7.5.2: pasta nova = a grade de cada áudio é refeita uma vez (Mapa Variável + filtro anti-jitter do 12/8)
+    private const val DIR = "grid_unified_v752"
     private const val TIMEOUT_MS = 150_000L
     private var appContext: Context? = null
 
@@ -28,6 +29,7 @@ object StageGridUnifier {
 
     fun attach(context: Context) {
         appContext = context.applicationContext
+        CompoundTurn.attach(context.applicationContext)    // v7.5.2: chave Virada Composta salva → motor
     }
 
     // v7.5.1: o que a carga publicou no motor e o persist deve guardar (sem comparar JSON a cada carga — regressão v7.5)

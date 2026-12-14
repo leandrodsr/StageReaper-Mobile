@@ -61,7 +61,8 @@ class StageMasterClockTest {
         assertTrue("12/8 cobre os c. 81–100: $sec", sec.first in 79..82 && sec.last in 98..101)
         val map = BeatMapPayload.parse(r.json)!!
         assertEquals(146.0f, map.bpm, 0.05f)
-        assertEquals(NativeAudioBridge.MAP_MODE_LOCKED_GRID, map.lockMode)
+        // v7.5.2: a grade unificada abre em Mapa Variável, sem nenhuma "mudança de andamento" falsa
+        assertEquals(NativeAudioBridge.MAP_MODE_VARIABLE_MAP, map.lockMode)
         assertEquals(0, map.tempoChangeCount)
         assertEquals(2, map.meterChangeCount)
         assertTrue(map.hasMeterChanges)

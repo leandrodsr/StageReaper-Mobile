@@ -82,9 +82,11 @@ internal fun StageMetronomePanel(ui: MetronomeUi, act: MetronomeActions) {
     LaunchedEffect(ui.vsPlaying, ui.timeSigNum, ui.timeSigDen) {
         while (true) {
             live = if (ui.vsPlaying && NativeAudioBridge.isVsBeatMapReady()) {
-                val n = NativeAudioBridge.getDetectedTimeSigNumerator().coerceIn(1, 16)
-                val d = NativeAudioBridge.getDetectedTimeSigDenominator()
-                LiveMeter(n, d, NativeAudioBridge.getSixEightFeelMode() == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED, true)
+                // v7.5.2 Virada Composta: trecho 12/8/6/8 → grupos de 3 (ON) ou o 4/4 da faixa (OFF)
+                val m = CompoundTurn.ledMeter(NativeAudioBridge.getCompoundSectionState(),
+                    NativeAudioBridge.getDetectedTimeSigNumerator().coerceIn(1, 16), NativeAudioBridge.getDetectedTimeSigDenominator(),
+                    NativeAudioBridge.getSixEightFeelMode() == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED)
+                LiveMeter(m.num, m.den, m.dotted, true)
             } else {
                 LiveMeter(ui.timeSigNum, ui.timeSigDen, NativeAudioBridge.getSixEightFeelMode() == NativeAudioBridge.SIX_EIGHT_TWO_DOTTED, false)
             }
@@ -151,7 +153,8 @@ internal fun StageMetronomePanel(ui: MetronomeUi, act: MetronomeActions) {
 
         StageSectionToggle(
             title = "Ajustes do Click",
-            summary = "Sub ${ui.clickSubdivision}x • Acento ${if (ui.accentFirstBeat) "ON" else "OFF"} • ${routeShortLabel(ui.clickRouting)}",
+            summary = "Sub ${ui.clickSubdivision}x • Acento ${if (ui.accentFirstBeat) "ON" else "OFF"} • " +
+                "${CompoundTurn.summary(CompoundTurn.enabled.value)} • ${routeShortLabel(ui.clickRouting)}",
             expanded = showClickSettings,
             accent = AccentAmber,
             onToggle = { showClickSettings = !showClickSettings; if (!showClickSettings && openMenu >= 3) openMenu = 0 }
@@ -161,9 +164,11 @@ internal fun StageMetronomePanel(ui: MetronomeUi, act: MetronomeActions) {
                 TactileButton("Sub: ${ui.clickSubdivision}x ▾", onClick = { toggle(3) }, active = openMenu == 3, accent = AccentAmber, fontSize = 12)
                 TactileButton(if (ui.accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF", onClick = act.onToggleAccent,
                     active = ui.accentFirstBeat, accent = AccentAmber, fontSize = 12)
+                CompoundTurnToggle()
                 TactileButton("Saída: ${routeShortLabel(ui.clickRouting)} ▾", onClick = { toggle(4) }, active = openMenu == 4,
                     accent = AccentGreen, fontSize = 12)
             }
+            CompoundTurnHint()
             StageSubmenuReveal(visible = openMenu == 3, topSpacing = 0.dp) {
                 ClickSubdivisionSubmenuBox(selectedSubdivision = ui.clickSubdivision) { sub ->
                     runCatching { NativeAudioBridge.setManualSubdivision(sub) }

@@ -2619,12 +2619,16 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool recDriverInput = mRecDriverInput.load(std::memory_order_relaxed);
 
     // Dispara um tique do clique (batida principal com acento do Tempo 1, ou subdivisao)
-    auto startClick = [&](bool mainBeat, int beatInBar) {
+    auto startClick = [&](bool mainBeat, int beatInBar, bool turnDownbeat) {
         if (mainBeat) {
             mCurrentBeat.store(beatInBar, std::memory_order_relaxed);
             const bool accented = (beatInBar == 1) && accentFirst;
             mClickFreq = accented ? 1500.0f : 1000.0f;
             mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
+            if (turnDownbeat) {  // v7.5.2: Tempo 1 da entrada/saída do trecho composto (Virada Composta ON)
+                mClickFreq = stagereaper::compoundturn::kTurnFreqHz;
+                mClickBeepTotal = static_cast<int>(sr * stagereaper::compoundturn::kTurnLenSec);
+            }
         } else {
             mClickFreq = 780.0f;
             mClickBeepTotal = static_cast<int>(sr * 0.020f);
@@ -2709,7 +2713,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                         const int countInBarBeats = userPulse.pulsesPerBar;
                         const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % countInBarBeats) + 1;
                         mCountInBeatsRemaining.store(countInRem - 1, std::memory_order_relaxed);
-                        startClick(true, nextBeat);
+                        startClick(true, nextBeat, false);
                         mClickSubCounter = 0;
                         mClickSampleCounter += samplesPerBeatCI;
                     } else {
@@ -2797,7 +2801,20 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size()) &&
                     beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)] == 3 &&
                     beatMap->timeSigDenominators[static_cast<size_t>(curMapBeatIdx)] == 8;
-                const int activeMapSubdiv = mapCompoundPulse ? 3 : userSubdiv;
+                // v7.5.2 Virada Composta: trecho 12/8/6/8 numa faixa simples segue a chave (Sub ligado → tercina; OFF → 4/4)
+                const bool hasMeterArrays = beatMap->rhythmicConfidenceHigh &&
+                    curMapBeatIdx < static_cast<int>(beatMap->localSubdivisions.size()) &&
+                    curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size());
+                auto sectionAt = [&](int idx) -> bool {
+                    return hasMeterArrays && idx >= 0 && idx <= curMapBeatIdx &&
+                        stagereaper::compoundturn::isSection(beatMap->timeSigDenominators[static_cast<size_t>(idx)],
+                                                             beatMap->localSubdivisions[static_cast<size_t>(idx)],
+                                                             beatMap->primaryTimeSigDenominator);
+                };
+                const bool turnOn = mCompoundTurnEnabled.load(std::memory_order_relaxed);
+                const int sectionState = stagereaper::compoundturn::sectionState(sectionAt(curMapBeatIdx), turnOn, userMeterOverride);
+                mCompoundSectionState.store(sectionState, std::memory_order_relaxed);
+                const int activeMapSubdiv = stagereaper::compoundturn::activeSubdiv(sectionState, mapCompoundPulse, userSubdiv);
 
                 const double tickPos = continuousBeatPos * static_cast<double>(activeMapSubdiv);
                 const int masterTick = static_cast<int>(std::floor(tickPos + 1e-6));
@@ -2849,7 +2866,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                             }
                         }
                     }
-                    startClick(mainBeat, beatInBar);
+                    const bool turnDownbeat = mainBeat && sectionState != 2 && turnOn && !userMeterOverride &&
+                        curMapBeatIdx >= 1 && playhead >= beat0 &&
+                        stagereaper::compoundturn::isTurnDownbeat(beatInBar, sectionAt(curMapBeatIdx - 1), sectionAt(curMapBeatIdx));
+                    startClick(mainBeat, beatInBar, turnDownbeat);
                     mClickSubCounter = (subIndex + 1) % activeMapSubdiv;
                 }
                 // Mantem o contador livre coerente: se o VS pausar, o clique segue sem salto de fase
@@ -2862,6 +2882,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 // Vindo do relogio do mapa (BPM manual acabou de mudar): reancora a partir da batida do mapa,
                 // sem salto de fase (continueFromMap abaixo).
                 if (gLastClockKind == kClockMap) gGridClock.valid = false;
+                mCompoundSectionState.store(0, std::memory_order_relaxed);  // v7.5.2: fora do relógio do mapa
                 // O clique e funcao da posicao REAL do VS: BPM travado pelo usuario, fase no Tempo 1 do mapa
                 // (ou no inicio do VS sem mapa). Troca de BPM rebaseia sem salto; seek/loop/taxa nao derivam.
                 const double unitFactor = userPulse.unitQuarters;
@@ -2919,7 +2940,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     if (mainBeat && beatWhole >= 0) {
                         mCurrentBarNumber.store(beatWhole / barBeats + 1, std::memory_order_relaxed);
                     }
-                    startClick(mainBeat, beatInBar);
+                    startClick(mainBeat, beatInBar, false);
                     mClickSubCounter = (subIndex + 1) % userSubdiv;
                 }
                 mClickSampleCounter = (std::ceil(tickPos + 1e-9) - tickPos) * tickFrames48k / std::max(1e-9, vsStep);
@@ -2947,7 +2968,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     if (mainBeat) {
                         beatInBar = (mCurrentBeat.load(std::memory_order_relaxed) % userPulse.pulsesPerBar) + 1;
                     }
-                    startClick(mainBeat, beatInBar);
+                    startClick(mainBeat, beatInBar, false);
                     mClickSubCounter = (mClickSubCounter + 1) % userSubdiv;
                     mClickSampleCounter += samplesPerTick;
                 }

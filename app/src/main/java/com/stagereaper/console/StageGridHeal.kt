@@ -41,10 +41,20 @@ object StageGridHeal {
     fun decide(manual: BeatMapPayload?, auto: BeatMapPayload?): Decision {
         if (manual == null) return if (isCorrupted(auto)) Decision.AUTO_HEAL else Decision.NONE
         val corruptedBase = isCorrupted(auto) || isCorrupted(manual)
-        if (!corruptedBase) return Decision.NONE
+        if (!corruptedBase) return if (isOutdatedVariable(manual)) Decision.AUTO_HEAL else Decision.NONE
         val ref = (if (isCorrupted(auto)) auto else manual) ?: return Decision.NONE
         val samePulse = abs(manual.bpm - ref.bpm) <= 0.15f
         return if (samePulse && lastAction(manual) !in INTENTIONAL) Decision.AUTO_HEAL else Decision.ASK
+    }
+
+    /**
+     * v7.5.2: "Mapa Variável" escolhido sobre a grade unificada de uma versão anterior (sem o filtro anti-jitter do 12/8).
+     * Agora o Mapa Variável é o padrão da grade unificada: a escolha é refeita sozinha na grade nova.
+     */
+    fun isOutdatedVariable(manual: BeatMapPayload?): Boolean {
+        if (manual == null || lastAction(manual) != "variableMap") return false
+        val engine = runCatching { JSONObject(manual.rawJson).optString("gridEngine") }.getOrDefault("")
+        return engine.startsWith("beat_this+adtof/") && engine != UnifiedGrid.ENGINE
     }
 
     /** BPM para o Andamento Fixo: o do mapa automático saudável (grade unificada/ajustada), senão o do mapa atual. */

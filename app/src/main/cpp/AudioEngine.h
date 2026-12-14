@@ -10,6 +10,7 @@
 #include <vector>
 #include <oboe/Oboe.h>
 #include "SmartBeatFlywheel.hpp"
+#include "CompoundTurnRule.hpp"
 #include "RecFx.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
@@ -110,6 +111,9 @@ public:
     int getCurrentBeat() const { return mCurrentBeat.load(); }
     bool isMetronomePlaying() const { return mMetronomePlaying.load(); }
     bool isAccentFirstBeat() const { return mAccentFirstBeat.load(); }
+    // v7.5.2: chave "Virada Composta" e estado do trecho composto tocando agora (0/1/2, ver CompoundTurnRule.hpp)
+    void setCompoundTurnEnabled(bool enabled) { mCompoundTurnEnabled.store(enabled, std::memory_order_relaxed); }
+    int getCompoundSectionState() const { return mCompoundSectionState.load(std::memory_order_relaxed); }
 
     // Backing Track / VS (PCM 16-bit interleaved) e Cache .beatmap.json
     void loadVsTrack(const int16_t* interleavedData, int numFrames, int channels);
@@ -312,6 +316,8 @@ private:
     std::atomic<bool> mUserTimeSigOverride{false};
     std::atomic<bool> mUserSubdivOverride{false};
     std::atomic<bool> mAccentFirstBeat{true};
+    std::atomic<bool> mCompoundTurnEnabled{true};
+    std::atomic<int> mCompoundSectionState{0};
     std::atomic<float> mClickVolume{0.85f};
     std::atomic<int> mClickRouting{ROUTE_LR};
     std::atomic<int> mCurrentBeat{0};

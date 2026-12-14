@@ -406,6 +406,15 @@ object NativeAudioBridge {
         runCatching { nativeSetAccentFirstBeat(enabled) }
     }
 
+    /** v7.5.2: chave "Virada Composta" (trechos 12/8/6/8 do mapa numa faixa de compasso simples). */
+    fun setCompoundTurn(enabled: Boolean) {
+        if (!isLoaded) return
+        runCatching { nativeSetCompoundTurn(enabled) }
+    }
+
+    /** 0 = fora de trecho composto, 1 = trecho com Virada Composta ON, 2 = trecho tocado como 4/4 (OFF/compasso manual). */
+    fun getCompoundSectionState(): Int = if (!isLoaded) 0 else runCatching { nativeGetCompoundSectionState() }.getOrDefault(0)
+
     fun setClickVolume(volume: Float) {
         if (!isLoaded) return
         runCatching { nativeSetClickVolume(volume.coerceIn(0f, 1.5f)) }
@@ -929,6 +938,8 @@ object NativeAudioBridge {
     private external fun nativeGetSubdivision(): Int
     private external fun nativeClearManualRhythmOverrides()
     private external fun nativeSetAccentFirstBeat(enabled: Boolean)
+    private external fun nativeSetCompoundTurn(enabled: Boolean)
+    private external fun nativeGetCompoundSectionState(): Int
     private external fun nativeSetClickVolume(volume: Float)
     private external fun nativeSetClickRouting(mode: Int)
     private external fun nativeGetCurrentBeat(): Int

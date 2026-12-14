@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * (`barNumbers`/`beatInBars`/`timeSig*`/`localSubdivisions`) e andamento FIXO quando o pulso não muda.
  */
 object UnifiedGrid {
-    const val ENGINE = "beat_this+adtof/v7.5"
+    const val ENGINE = "beat_this+adtof/v7.5.2"
     /** Golpes do ADTOF no mix (sem separação): trechos compostos de ≥ 4 compassos (bancada v75). */
     const val MIN_RUN_MIX = 4
     /** Mudança real de andamento: o pulso do compasso sai ±4% do patamar e fica assim ≥ 8 compassos. */
@@ -38,11 +38,14 @@ object UnifiedGrid {
         val adherencePct: Double,
         val stabilityPct: Double,
         val confidencePct: Double,
-        val beatsSec: DoubleArray
+        val beatsSec: DoubleArray,
+        /** v7.5.2: maior correção do filtro anti-jitter nos trechos compostos (ms). */
+        val smoothMaxMs: Double = 0.0
     ) {
         val summary: String
             get() = String.format(Locale.US, "%.1f BPM %s", bpm, if (tempoChanges == 0) "fixo" else "variável ($tempoChanges mudança(s))") +
-                if (compound.isEmpty()) "" else " • 12/8 em " + compound.joinToString { "c. ${it.first + 1}–${it.last + 1}" }
+                if (compound.isEmpty()) "" else " • 12/8 em " + compound.joinToString { "c. ${it.first + 1}–${it.last + 1}" } +
+                    String.format(Locale.US, " (suavizado, máx. %.1f ms)", smoothMaxMs)
     }
 
     /** Começa a grade num Tempo 1: descarta a anacruse incompleta (o clique antes da 1ª batida segue modular). */
@@ -98,9 +101,11 @@ object UnifiedGrid {
         firstAudibleSample: Long,
         minRun: Int = MIN_RUN_MIX
     ): Result? {
-        val beats = beatsSec.filter { it >= 0.0 && (trackFrames <= 0L || it * SR < trackFrames.toDouble()) }.toDoubleArray()
-        if (beats.size < 4 * beatsPerBar) return null
-        val compound = if (beatsPerBar == 4) TxMeterSections.detectOnBeats(beats, hitsSec, 4, minRun) else emptyList()
+        val detected = beatsSec.filter { it >= 0.0 && (trackFrames <= 0L || it * SR < trackFrames.toDouble()) }.toDoubleArray()
+        if (detected.size < 4 * beatsPerBar) return null
+        val compound = if (beatsPerBar == 4) TxMeterSections.detectOnBeats(detected, hitsSec, 4, minRun) else emptyList()
+        // v7.5.2: filtro anti-jitter da polirritmia 3:2 só nos trechos compostos (fase ancorada nos golpes do ADTOF)
+        val beats = StageCompoundSmooth.smooth(detected, StageCompoundSmooth.beatRanges(compound, beatsPerBar, detected.size), hitsSec)
         val changes = tempoChanges(beats, beatsPerBar)
         val period = StudioBeatRefine.dominantPeriod(beats)
         val bpm = 60.0 / period
@@ -117,7 +122,8 @@ object UnifiedGrid {
             bpm = bpm,
             num = if (beatsPerBar == 3) 3 else 4,
             den = 4,
-            lockMode = if (changes == 0) NativeAudioBridge.MAP_MODE_LOCKED_GRID else NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
+            // v7.5.2: grade unificada validada abre em Mapa Variável (no S25 superou o Andamento Fixo); Fixo segue manual
+            lockMode = NativeAudioBridge.MAP_MODE_VARIABLE_MAP,
             feel = if (compound.isEmpty()) NativeAudioBridge.SIX_EIGHT_SIX_EIGHTHS else NativeAudioBridge.SIX_EIGHT_TWO_DOTTED,
             regularity = (stability / 100.0).coerceIn(0.0, 1.0),
             trusted = confidence >= 55.0,
@@ -134,7 +140,8 @@ object UnifiedGrid {
         )
         val candidates = octaveCandidates(bpm, adherence, stability, confidence, frames[0].toLong())
         val json = BeatMapJson.write(header, frames, layout, candidates, autoBpm = bpm, engine = ENGINE)
-        return Result(json, bpm, compound, changes, adherence, stability, confidence, beats)
+        return Result(json, bpm, compound, changes, adherence, stability, confidence, beats,
+            StageCompoundSmooth.maxShiftMs(detected, beats))
     }
 
     /** 1× (escolhido) e as oitavas usáveis pelo motor (45–240), com a mesma conta de confiança (oitava = metade). */
@@ -412,8 +419,9 @@ object StageMapEdits {
         is StageMapEdit.TypedBpm -> fixedGrid(base, auto, edit.bpm, trackFrames, "typedBpm")
         // v7.5.1: Fixo no BPM da grade saudável (nunca o 142,85 herdado do mapa corrompido); Variável só sobre ela
         StageMapEdit.Fixed -> StageGridHeal.healthyFixedBpm(base, auto)?.let { fixedGrid(base, auto, it, trackFrames, "fixedTempo") }
+        // v7.5.2: Variável grava o modo variável de fato (a grade unificada antiga vinha marcada como travada)
         StageMapEdit.Variable -> (auto ?: base).takeIf { !StageGridHeal.isCorrupted(it) }?.let { a -> relabel(a, auto, BeatMapJson.frames(a.rawJson), a.timeSigNumerator,
-            a.timeSigDenominator, BeatMapJson.compoundBars(a.rawJson, a.downbeatSample), a.lockMode, pulseBpm(a), "variableMap", trackFrames) }
+            a.timeSigDenominator, BeatMapJson.compoundBars(a.rawJson, a.downbeatSample), NativeAudioBridge.MAP_MODE_VARIABLE_MAP, pulseBpm(a), "variableMap", trackFrames) }
         is StageMapEdit.Meter -> {
             val frames = BeatMapJson.frames(base.rawJson)
             if (edit.num == null) {

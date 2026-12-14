@@ -432,6 +432,21 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeSetAccentFirstBeat(
 }
 
 JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetCompoundTurn(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jboolean enabled) {
+    getEngine().setCompoundTurnEnabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetCompoundSectionState(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jint>(getEngine().getCompoundSectionState());
+}
+
+JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickVolume(
         JNIEnv* /*env*/,
         jobject /*thiz*/,
