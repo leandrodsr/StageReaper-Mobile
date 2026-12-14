@@ -2013,3 +2013,54 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
 - **Veredito:**
   - **4 barras na soma mono: não compensa**;
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
+
+
+## v7.6.2 — correção do fluxo real do app (auditoria de 14/12 no S25, PR #20)
+
+### Causa raiz (comprovada no motor completo, `tools/beatmap-lab/clock_states_sim.cpp`)
+- **(a) Kamelot abria em 85:**
+  - o efeito de carga do VS (`MainActivity`) dava prioridade ao BPM manual salvo na música (85) sobre o mapa;
+  - o Auto-Sync começa desligado (`MainActivity:1098`, `AudioEngine.h:292`);
+  - o motor só segue o mapa (Relógio 2) com Auto-Sync ligado ou com |BPM − mapa| ≤ 0,05, então caía no Relógio 3
+    (grade reta a 85, ancorada no mapa).
+- **(b) Salto para 170:** Cravar e ±1 tempo chamam `lockTempoAfterMapReview(forceBpm = true)` →
+  `setManualBpm(169,994)` → Relógio 2.
+- **(c) Oscilações:**
+  - BPM arredondado fora de 0,05 do mapa cai no Relógio 3 e deriva (D: −55,8 ms/min; Kiss 121 × 121,39: +191,2 ms/min);
+  - o Ajuste fino reconstruía a grade reta sem os trechos 12/8 (`buildLockedGrid` com `barArrays = null`).
+
+### Correções
+| Item | Arquivo | O que faz |
+|---|---|---|
+| 1 | `StageMasterClock.kt` (`StageTempoResolve`), `MainActivity.kt` | Mapa confiável > BPM da música > BPM salvo do VS > banda > 120. A cadeia `?:` do lambda da carga virou uma chamada. Aviso "BPM salvo da música (85) ignorado: mapa 169,994" no MAPA DO VS. |
+| 2 | `MainActivity.saveBeatMapDownbeat` | `forceBpm = true` |
+| 3 | `BeatMapReviewEditor.withDownbeat` | Grade reta → `BeatgridOps.crave` (desliza, mantém barArrays e 12/8); `buildLockedGrid` só de reserva |
+| 4 | `StageGridUnifier.ensureOnIo` | Timeout ≠ decisão: nada vai para o cache e o mapa não é publicado como automático |
+| 5 | `StageStudioExtensions.loadCachedVsToEngine` | `StageLoopCues.clearLoop()` + `setVsLoop(false)` na troca de faixa |
+| 6 | `MapClockRule.hpp` + `AudioEngine.cpp` | Relógio 2 com até 0,5 BPM de diferença; ±1/TAP (≥ 1 BPM) continuam no Relógio 3 |
+
+### Motor completo (60 s, Auto-Sync desligado como ao abrir o app)
+| Caso | v7.6.1 | v7.6.2 |
+|---|---|---|
+| A — Kamelot com 85 salvo | 85,0 BPM (Relógio 3) | 169,994 BPM, desvio 0,0 ms |
+| B — depois de Cravar / Ajuste fino | 169,994 (só Cravar/±1) | 169,994, 0,0 ms (todo ajuste) |
+| C — 170 × mapa 169,994 | 169,994, 0,0 ms | 169,994, 0,0 ms |
+| D — 170 × mapa variável 169,84 | 170,000, **−55,8 ms** | 169,840, **0,0 ms** |
+| Kiss — 121 × 121,39 | 121,000, **+191,2 ms** | 121,390, **0,0 ms** |
+| +1 — 170,994 × 169,994 | Relógio 3 (intencional) | Relógio 3 (intencional) |
+
+`virada_sim`: aviso no c. 78, viradas nos c. 79 e 108, nada com OFF (sem regressão).
+
+### Impacto nas 4 músicas
+| Música | Abertura | Depois de ajustar o Tempo 1 |
+|---|---|---|
+| Nothing Ever Dies | 145,999 (reta), 12/8 c. 79–133, aviso c. 78 | reta, 12/8 e virada preservados (antes o Ajuste fino apagava) |
+| When the Lights Are Down | 169,994 (antes 85 com BPM legado) | 169,994 por qualquer caminho |
+| Creatures of the Night | Mapa Variável 121,39, sem deriva com 121 salvo (antes +191 ms/min) | batidas mantidas |
+| Spring Yard Zone | 99,99 (sem mudança) | sem mudança |
+
+### Testes
+- `mapclock_test.cpp` (host): 0,5 BPM; ±1 troca; 85 não é o mapa.
+- `StageV762Test`:
+  - prioridade do mapa e o aviso;
+  - Ajuste fino na grade reta mantém 12/8, BPM e lockMode e põe o Tempo 1 no ponto pedido.

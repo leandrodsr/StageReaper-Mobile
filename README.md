@@ -167,6 +167,19 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.2 — tempo certo na abertura, Tempo 1 realinhando o motor e relógio do mapa tolerante (sem Release, PR #20)
+- **BPM na abertura:** o mapa confiável do VS vence o BPM antigo salvo na música. No S25, *When the Lights Are Down*
+  abria em 85: havia 85 salvo, o Auto-Sync começa desligado e o motor tocava a grade reta a 85 com o mapa de 169,994
+  carregado. Um aviso discreto no MAPA DO VS diz quando um BPM legado foi ignorado.
+- **Ajustes do Tempo 1:**
+  - todo ajuste (inclusive o Ajuste fino) realinha o BPM do motor ao mapa;
+  - na grade reta a grade desliza inteira, sem perder os trechos 12/8 e a Virada Composta.
+- **Relógio do mapa:** aceita até 0,5 BPM de diferença (170 × 169,994, 121 × 121,39). Antes, BPM arredondado derivava
+  55,8 ms/min no Kamelot de mapa variável e 191 ms/min no Kiss. −1/+1/TAP continuam trocando o andamento de propósito.
+- **Cache e loop:**
+  - um timeout da análise não grava mais a grade nativa como unificada;
+  - trocar de faixa zera o loop.
+
 ## v7.6.1 — pico falso, Steady-First, 12/8 contínuo com aviso prévio e MAPA DO VS sem duplicações (sem Release, PR #20)
 - **Pico falso do Beat This!** sai antes do preenchimento de lacunas: *When the Lights Are Down* sem batidas extras
   (Tempo 1 certo entre 122 s e 209 s). NED, Kiss e Spring ficam com grade idêntica.
