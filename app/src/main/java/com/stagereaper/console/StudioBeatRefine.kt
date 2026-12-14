@@ -75,6 +75,52 @@ object StudioBeatRefine {
     fun useNeural(stable: Boolean, mapIsFallback: Boolean, errNeural: Double, errMap: Double): Boolean =
         (stable && (mapIsFallback || errNeural < 0.75 * errMap)) || errNeural < 0.6 * errMap
 
+    /**
+     * v7.5.1 — batidas perdidas/ganhas por [grid] em relação a [ref], medidas pelos golpes [hitsSec]: cada golpe ganha uma
+     * posição (índice + fração) nas duas grades; a diferença (alinhada no começo) por janela de 10 s, em BATIDAS.
+     * O [fitError] não vê isso (o erro dele dá a volta a cada semicolcheia): o mapa forçado do Nothing Ever Dies perde
+     * ~110 batidas a partir do c. 89 e ainda encaixava 0,158. Devolve o maior |desvio| (0 = mesma contagem).
+     */
+    fun beatCountDrift(ref: DoubleArray, grid: DoubleArray, hitsSec: DoubleArray, windowSec: Double = 10.0): Double {
+        if (ref.size < 8 || grid.size < 8) return 0.0
+        val lo = maxOf(ref[0], grid[0])
+        val hi = minOf(ref[ref.size - 1], grid[grid.size - 1])
+        val h = hitsSec.filter { it > lo && it < hi }.sorted()
+        if (h.size < 16) return 0.0
+        val dq = DoubleArray(h.size) { qpos(ref, h[it]) - qpos(grid, h[it]) }
+        val head = dq.filterIndexed { i, _ -> h[i] < h[0] + 8.0 }.sorted()
+        val base = Math.rint(head[head.size / 2])
+        var worst = 0.0
+        var i = 0
+        while (i < h.size) {
+            val t0 = h[i]
+            var j = i
+            while (j < h.size && h[j] < t0 + windowSec) j++
+            if (j - i >= 3) {
+                val w = DoubleArray(j - i) { dq[i + it] - base }.sorted()
+                worst = maxOf(worst, abs(w[w.size / 2]))
+            }
+            i = j
+        }
+        return worst
+    }
+
+    /** Escolha da grade com a contagem de batidas: a neural estável vence se a do mapa se afastar ≥ meia batida. */
+    fun chooseNeural(stable: Boolean, mapIsFallback: Boolean, errNeural: Double, errMap: Double, driftBeats: Double): Boolean =
+        useNeural(stable, mapIsFallback, errNeural, errMap) || (stable && driftBeats >= 0.5)
+
+    private fun qpos(g: DoubleArray, t: Double): Double {
+        var lo = 0
+        var hi = g.size - 1
+        if (t <= g[0]) return (t - g[0]) / (g[1] - g[0])
+        if (t >= g[hi]) return hi + (t - g[hi]) / (g[hi] - g[hi - 1])
+        while (hi - lo > 1) {
+            val mid = (lo + hi) ushr 1
+            if (g[mid] <= t) lo = mid else hi = mid
+        }
+        return lo + (t - g[lo]) / (g[hi] - g[lo])
+    }
+
     /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */
     fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double {
         if (beatSec.size < 2 || onsetsSec.isEmpty()) return 0.25

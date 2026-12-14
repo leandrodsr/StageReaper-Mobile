@@ -994,10 +994,13 @@ object StudioTranscriber {
                 val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
                 val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
                 val errNeural = StudioBeatGrid.fitError(onsets, neural.beatSec)
-                val useNeural = StudioBeatRefine.useNeural(neural.stable, grid.fallback, errNeural, errMap)
+                // v7.5.1: o encaixe não vê batidas perdidas; a contagem de batidas contra a grade neural vê
+                val drift = StudioBeatRefine.beatCountDrift(neural.beatSec, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 }, onsets)
+                val useNeural = StudioBeatRefine.chooseNeural(neural.stable, grid.fallback, errNeural, errMap, drift)
                 report.add(String.format(Locale.US,
-                    "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório) → %s",
-                    errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não",
+                    "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório; contagem do " +
+                        ".beatmap %.1f batida(s) fora) → %s",
+                    errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não", drift,
                     if (useNeural) "grade neural" else ".beatmap"))
                 if (neural.filled > 0 || neural.dropped > 0) report.add("Grade neural refinada: ${neural.filled} batidas refeitas no pulso " +
                     "dominante (fase contínua) no lugar de ${neural.dropped} de outro nível métrico.")
@@ -1010,7 +1013,7 @@ object StudioTranscriber {
     }
 
     /** v6.7 (F2) Tempo 1 pela bateria + v7.4 seções em 12/8 — fora do run (DEX). */
-    private fun finalizeGrid(grid: TxGrid, drums: List<TxNote>, report: MutableList<String>): TxGrid {
+    internal fun finalizeGrid(grid: TxGrid, drums: List<TxNote>, report: MutableList<String>): TxGrid {
         val (phased, phaseShift) = BarPhase.align(grid, drums)
         if (phaseShift != 0) {
             report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +

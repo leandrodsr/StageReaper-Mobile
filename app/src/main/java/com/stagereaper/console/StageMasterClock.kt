@@ -99,8 +99,8 @@ object StageMapEditText {
     fun failure(edit: StageMapEdit): String = when (edit) {
         is StageMapEdit.Candidate -> String.format(Locale.US, "Não foi possível montar a grade de %.1f BPM para esta faixa.", edit.candidate.bpm)
         is StageMapEdit.TypedBpm -> String.format(Locale.US, "Não foi possível montar a grade de %.2f BPM para esta faixa.", edit.bpm)
-        StageMapEdit.Fixed -> "Não foi possível fixar o andamento desta faixa."
-        StageMapEdit.Variable -> "Não há mapa automático para voltar ao mapa variável."
+        StageMapEdit.Fixed -> "Mapa automático antigo inválido (BPM errado): toque em Recalcular grade antes de fixar o andamento."
+        StageMapEdit.Variable -> "Mapa automático antigo inválido ou ausente: toque em Recalcular grade."
         is StageMapEdit.Meter -> "Não foi possível trocar o compasso (mapa sem batidas)."
     }
 

@@ -463,6 +463,8 @@ internal fun StudioActionsMenu(
     onCalibrate: (() -> Unit)? = null,
     /** v7.4: relatório salvo da última transcrição (Copiar/Compartilhar). */
     onReport: (() -> Unit)? = null,
+    /** v7.5.1: requantiza a partitura na grade atual do VS (sem nova transcrição). */
+    onRegrid: (() -> Unit)? = null,
     /** v7.3: o lápis saiu do cabeçalho — "Editar partitura" fica aqui (null = sem partitura/cifra na tela). */
     editing: Boolean = false,
     onEditScore: (() -> Unit)? = null
@@ -476,6 +478,7 @@ internal fun StudioActionsMenu(
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }
                 if (onCalibrate != null) MenuItem("Calibrar transcrição (perfis e filtros)") { onDismiss(); onCalibrate() }
                 if (onReport != null) MenuItem("Ver relatório da transcrição") { onDismiss(); onReport() }
+                if (onRegrid != null && hasScore) MenuItem("Refazer grade da partitura (BPM/compassos do VS)") { onDismiss(); onRegrid() }
                 if (onEditScore != null) MenuItem(if (editing) "✓ Concluir edição da partitura" else "✎ Editar partitura (notas, letra)") {
                     onDismiss(); onEditScore()
                 }

@@ -64,6 +64,21 @@ internal fun StageVsMapPanel(
             },
             if (review?.isManualActive == true) AccentGreen else AccentCyan
         )
+        // v7.5.1: recalcular sempre à mão, no topo (análise nativa nova + grade unificada; revisão manual descartada)
+        if (review != null && review.filePath.isNotBlank()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (review.corruptedAuto) "Mapa salvo inválido — recalcule." else "Grade errada? Refaça do zero.",
+                    color = if (review.corruptedAuto) AccentAmber else TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                TactileButton("⟳ Recalcular grade", onClick = {
+                    StageGridUnifier.invalidate(review.filePath)
+                    onResetToAuto()
+                }, active = review.corruptedAuto, accent = AccentAmber, fontSize = 12, enabled = !busy)
+            }
+            if (review.filePath in StageGridUnifier.askHeal.value) {
+                MapNote("Sua revisão manual foi feita sobre um mapa com BPM errado. Toque em Recalcular grade para trocar pela " +
+                    "grade unificada (a revisão é descartada).", AccentAmber)
+            }
+        }
         if (busy) MapNote("Grade unificada (Beat This! + ADTOF, a mesma do Estúdio): analisando esta faixa uma única vez…", AccentCyan)
         else if (note.isNotBlank() && review?.unified != true) MapNote(note, TextSecondary)
         if (review == null || map == null) {

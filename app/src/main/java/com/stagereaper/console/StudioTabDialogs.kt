@@ -59,6 +59,11 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         onStems = onStems,
         onCalibrate = { m.calibUi.open(env.vsPcmPath, env.activeVsTrack?.beatMapPayload) },
         onReport = { m.reportUi.open() },
+        onRegrid = {
+            val name = m.meta?.originalFileName?.takeIf { it.isNotBlank() } ?: "Transcrição"
+            m.calibUi.regrid(env.vsPcmPath, env.activeVsTrack?.beatMapPayload, name,
+                TxTitle.full(env.activeSong.title, env.activeVsTrack?.title)) { m.handleImport(it) }
+        },
         editing = m.editing,
         onEditScore = onEditScore
     )

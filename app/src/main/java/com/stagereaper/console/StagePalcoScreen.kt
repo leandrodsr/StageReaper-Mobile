@@ -2372,7 +2372,11 @@ internal data class BeatMapReviewUiState(
     /** v7.5: compasso composto por seção — informação (não é mudança de andamento). */
     val meterInfo: String? = null,
     /** v7.5: seletor de compasso (0 Auto, 1 4/4, 2 3/4, 3 6/8, 4 12/8). */
-    val meterChoice: Int = 0
+    val meterChoice: Int = 0,
+    /** v7.5.1: áudio do VS (Recalcular grade / auto-cura). */
+    val filePath: String = "",
+    /** v7.5.1: o automático guardado é o mapa corrompido (metades concordam, BPM principal fora delas). */
+    val corruptedAuto: Boolean = false
 ) {
     val hasMap: Boolean get() = effective != null
     val needsAttention: Boolean get() = lowConfidence || safetyWarning != null || manualDiscarded
@@ -2410,7 +2414,10 @@ internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: S
     // v7.5: compasso composto por seção é informação; só mudança REAL de andamento (pulso) vira aviso.
     val compound = effective?.let { BeatMapJson.compoundBars(it.rawJson, it.downbeatSample) }.orEmpty()
     val reference = auto ?: effective
-    val safety = reference?.let { ref ->
+    val corrupted = StageGridHeal.isCorrupted(auto)
+    val safety = if (corrupted && auto != null) String.format(Locale.US,
+        "Mapa automático antigo inválido: BPM principal %.2f, mas as duas metades medem %.1f / %.1f. Toque em Recalcular grade.",
+        auto.bpm, auto.firstHalfBpm, auto.secondHalfBpm) else reference?.let { ref ->
         val f = ref.firstHalfBpm
         val s = ref.secondHalfBpm
         val bigChange = f > 0f && s > 0f && abs(f - s) / minOf(f, s) >= BIG_TEMPO_CHANGE_RATIO
@@ -2461,7 +2468,9 @@ internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: S
         unified = unified,
         meterLabel = meterLabel,
         meterInfo = meterInfo,
-        meterChoice = meterChoice
+        meterChoice = meterChoice,
+        filePath = track.filePath,
+        corruptedAuto = corrupted
     )
 }
 

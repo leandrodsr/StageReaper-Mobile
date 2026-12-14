@@ -96,6 +96,14 @@ object TxReportFile {
     fun load(context: Context, songId: String): TxReport? =
         file(context, songId)?.takeIf { it.isFile }?.let { runCatching { TxReport.parse(it.readText(Charsets.UTF_8)) }.getOrNull() }
 
+    /** v7.5.1: "Refazer grade da partitura" — acrescenta as linhas e grava o título completo da faixa. */
+    fun addLines(context: Context, songId: String, title: String, lines: List<String>) {
+        val r = load(context, songId)
+        val next = if (r == null) TxReport(title, "", System.currentTimeMillis(), "", lines, emptyList())
+        else TxReport(title.ifBlank { r.title }, r.artist, r.atMs, r.profile, r.lines + lines, r.post)
+        runCatching { save(context, songId, next) }
+    }
+
     /** Troca de perfil no painel: novo perfil + bloco de pós-processamento; as linhas da transcrição ficam. */
     fun updatePost(context: Context, songId: String, profile: String, post: List<String>) {
         val r = load(context, songId) ?: return

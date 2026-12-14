@@ -1198,8 +1198,20 @@ object StageStudioExtensions {
             // Se o músico já conferiu e salvou um mapa manual (.beatmap.json), restaura esse ajuste fino.
             // O import publica o mapa verificado e descarta a análise automática em andamento.
             if (isUserVerifiedBeatMapPayload(track.beatMapPayload)) {
-                NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
-                return@withContext true
+                // v7.5.1: revisão salva em cima do mapa corrompido (142,85 do modo variável vazado) → auto-cura
+                when (StageGridHeal.decide(BeatMapPayload.parse(track.beatMapPayload), track.autoBeatMap)) {
+                    StageGridHeal.Decision.AUTO_HEAL -> StageGridUnifier.markHealed(track.filePath)
+                    StageGridHeal.Decision.ASK -> {
+                        StageGridUnifier.setAsk(track.filePath, true)
+                        NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                        return@withContext true
+                    }
+                    StageGridHeal.Decision.NONE -> {
+                        StageGridUnifier.setAsk(track.filePath, false)
+                        NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                        return@withContext true
+                    }
+                }
             }
         } catch (_: Exception) {
             NativeAudioBridge.unloadVsTrack()

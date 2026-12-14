@@ -1173,14 +1173,19 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val expectedFrames = VsTrackFingerprint.framesOf(fingerprint) ?: -1L
         if (!parsed.matchesTrackFrames(expectedFrames)) return // o motor está com outro áudio
         val storedAuto = track.autoBeatMap
-        // v7.5: o mapa publicado mudou (grade unificada substituindo a detecção antiga do Palco): salva o novo
+        // v7.5.1: salva só o que a carga publicou de propósito (grade unificada / análise nova) ou o que substitui um
+        // automático corrompido. A v7.5 salvava QUALQUER mapa diferente e deixava o forçado sobrescrever o bom.
+        val healed = StageGridUnifier.consumeHealed(track.filePath)
+        val published = StageGridUnifier.consumePublished(track.filePath) && storedAuto?.rawJson != exported
         val needsSave = storedAuto == null ||
             storedAuto.version < BeatMapPayload.CURRENT_VERSION ||
             fpChanged ||
             !storedAuto.matchesTrackFrames(parsed.trackFrames) ||
-            storedAuto.rawJson != exported
+            published || healed ||
+            (StageGridHeal.isCorrupted(storedAuto) && !StageGridHeal.isCorrupted(parsed))
         if (needsSave) {
-            updateVsTrackInWorkspace(trackId) { it.withAutoBeatMap(exported, fingerprint) }
+            // auto-cura: a revisão herdada do mapa corrompido sai junto (sem edição intencional do músico)
+            updateVsTrackInWorkspace(trackId) { t -> (if (healed) t.clearManualBeatMap() else t).withAutoBeatMap(exported, fingerprint) }
         }
     }
 
@@ -1266,28 +1271,39 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val auto = track.autoBeatMap
         val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
         // v7.5: o automático é a grade unificada (Beat This! + ADTOF) quando ela já foi calculada para este áudio
-        val unified = StageGridUnifier.cached(track.filePath)
+        val recalc = StageGridUnifier.consumeRecalc(track.filePath)
+        val unified = if (recalc) null else StageGridUnifier.cached(track.filePath)
         updateVsTrackInWorkspace(track.id) { t -> t.clearManualBeatMap().let { if (unified != null) it.withAutoBeatMap(unified, fp) else it } }
         if (NativeAudioBridge.isLoaded && NativeAudioBridge.hasVsTrack()) {
-            val restored = (unified != null && NativeAudioBridge.importVsBeatMapJson(unified)) ||
-                (auto != null && NativeAudioBridge.importVsBeatMapJson(auto.rawJson))
+            // v7.5.1: nunca restaura um automático corrompido (142,85 do modo variável vazado)
+            val restored = !recalc && ((unified != null && NativeAudioBridge.importVsBeatMapJson(unified)) ||
+                (auto != null && !StageGridHeal.isCorrupted(auto) && NativeAudioBridge.importVsBeatMapJson(auto.rawJson)))
             if (!restored) {
-                // Sem detecção automática guardada (mapa legado): reanalisa e guarda quando ficar pronta.
+                // Recalcular: análise nativa nova (sem forçar) + grade unificada, e guarda quando ficar pronta.
                 NativeAudioBridge.reanalyzeCurrentVs(false)
                 val trackId = track.id
+                val path = track.filePath
                 scope.launch {
                     StageStudioExtensions.awaitVsBeatMapReady(waitForCurrentAnalysis = true).analysisOrNull ?: return@launch
+                    StageGridUnifier.ensure(path)
+                    StageGridUnifier.markPublished(path)
                     persistAutoDetectionIfNeeded(trackId, fp)
+                    BeatMapPayload.parse(NativeAudioBridge.exportVsBeatMapJson())?.takeIf { it.isTrusted && it.bpm in 30f..300f }?.let { m ->
+                        bpm = m.bpm
+                        NativeAudioBridge.setManualBpm(m.bpm)
+                        updateSongTempoInWorkspace(activeSong?.id, m.bpm)
+                    }
                 }
             }
         }
-        val autoMap = BeatMapPayload.parse(unified) ?: auto
+        val autoMap = BeatMapPayload.parse(unified) ?: auto?.takeIf { !recalc && !StageGridHeal.isCorrupted(it) }
         if (autoMap != null && autoMap.isTrusted && autoMap.bpm in 30f..300f) {
             bpm = autoMap.bpm
             if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(autoMap.bpm)
             updateSongTempoInWorkspace(activeSong?.id, autoMap.bpm)
         }
-        statusToastBanner = "Revisão manual descartada: usando a detecção automática original."
+        statusToastBanner = if (recalc) "Recalculando a grade (análise nova + Beat This! + ADTOF)…"
+            else "Revisão manual descartada: usando a detecção automática original."
     }
 
     LaunchedEffect(activeBand?.id) {

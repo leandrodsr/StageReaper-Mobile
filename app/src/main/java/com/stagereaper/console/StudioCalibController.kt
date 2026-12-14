@@ -66,6 +66,23 @@ internal class StudioCalibController(private val context: Context, private val s
         commit(next, onSaved, displayName)
     }
 
+    /** v7.5.1: "Refazer grade da partitura" na grade atual do VS (sem nova transcrição). */
+    fun regrid(vsPcmPath: String?, beatMapJson: String?, displayName: String, fullTitle: String,
+               onSaved: (Result<ScoreStorage.ImportKind>) -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val r = runCatching {
+                withContext(Dispatchers.Default) { TxRegrid.regrid(context, songId, vsPcmPath, beatMapJson, settings, displayName, fullTitle) }
+            }
+            r.onSuccess { res ->
+                lastReport = res.lines
+                onSaved(Result.success<ScoreStorage.ImportKind>(res.saved))
+            }.onFailure { e -> onSaved(Result.failure(IllegalStateException(e.message ?: "Falha ao refazer a grade"))) }
+            busy = false
+        }
+    }
+
     private fun commit(next: TxCalibSettings, onSaved: (Result<ScoreStorage.ImportKind>) -> Unit, displayName: String) {
         settings = next
         TxCalibPrefs.save(context, next)

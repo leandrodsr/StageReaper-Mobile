@@ -2,6 +2,8 @@ package com.stagereaper.console
 
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -28,6 +30,32 @@ object StageGridUnifier {
         appContext = context.applicationContext
     }
 
+    // v7.5.1: o que a carga publicou no motor e o persist deve guardar (sem comparar JSON a cada carga — regressão v7.5)
+    private val published = HashSet<String>()
+    private val healed = HashSet<String>()
+    /** Áudios com revisão manual intencional em cima de mapa corrompido: o painel pede confirmação. */
+    val askHeal = mutableStateOf<Set<String>>(emptySet())
+
+    @Synchronized fun markPublished(pcmPath: String) { published.add(pcmPath) }
+    @Synchronized fun consumePublished(pcmPath: String): Boolean = published.remove(pcmPath)
+    @Synchronized fun markHealed(pcmPath: String) { healed.add(pcmPath) }
+    @Synchronized fun consumeHealed(pcmPath: String): Boolean = healed.remove(pcmPath)
+    fun setAsk(pcmPath: String, ask: Boolean) {
+        askHeal.value = if (ask) askHeal.value + pcmPath else askHeal.value - pcmPath
+    }
+
+    /** "Recalcular grade": apaga a grade unificada guardada deste áudio (a próxima carga/restauração refaz). */
+    fun invalidate(pcmPath: String) {
+        synchronized(this) { recalc.add(pcmPath) }
+        setAsk(pcmPath, false)
+        val ctx = appContext ?: return
+        runCatching { cacheFile(ctx, pcmPath)?.delete() }
+    }
+
+    private val recalc = HashSet<String>()
+    /** O próximo "Voltar ao automático" deste áudio reanalisa do zero (não restaura nada guardado). */
+    @Synchronized fun consumeRecalc(pcmPath: String): Boolean = recalc.remove(pcmPath)
+
     private fun cacheFile(ctx: Context, pcmPath: String): File? {
         val fp = VsTrackFingerprint.compute(File(pcmPath)) ?: return null
         val dir = File(ctx.filesDir, DIR)
@@ -45,16 +73,22 @@ object StageGridUnifier {
      * Chamado com o PCM já no motor e SEM mapa revisado (thread de IO). Cache: importa na hora. Sem cache: espera o
      * analisador nativo (referência de oitava, tamanho da faixa), roda a cadeia do Estúdio e importa o escolhido.
      */
-    suspend fun ensure(pcmPath: String): Boolean {
+    suspend fun ensure(pcmPath: String): Boolean = withContext(Dispatchers.IO) { ensureOnIo(pcmPath) }
+
+    private suspend fun ensureOnIo(pcmPath: String): Boolean {
         val ctx = appContext ?: return false
         val cache = cacheFile(ctx, pcmPath) ?: return false
         if (cache.isFile) {
             val json = runCatching { cache.readText() }.getOrNull()
-            if (json != null && NativeAudioBridge.importVsBeatMapJson(json)) return true
+            if (json != null && NativeAudioBridge.importVsBeatMapJson(json)) {
+                markPublished(pcmPath)
+                return true
+            }
             cache.delete()
         }
         if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.BEAT_THIS)) {
             note.value = "Grade unificada: baixe o pacote Beat This! no Estúdio para o Palco usar a mesma grade (motor nativo em uso)."
+            markPublished(pcmPath)
             return false
         }
         busy.value = true
@@ -66,6 +100,7 @@ object StageGridUnifier {
             val chosen = withTimeoutOrNull(TIMEOUT_MS) { analyze(ctx, pcmPath, ref) }
             val json = chosen?.json ?: nativeJson
             runCatching { cache.writeText(json) }
+            markPublished(pcmPath)
             note.value = if (chosen != null) "Grade unificada (Beat This! + ADTOF): ${chosen.summary}" else note.value
             return chosen != null && NativeAudioBridge.importVsBeatMapJson(json)
         } finally {
@@ -94,9 +129,11 @@ object StageGridUnifier {
             val nativeBeats = BeatMapJson.frames(ref.rawJson)?.let { f -> DoubleArray(f.size) { f[it] / 48000.0 } } ?: DoubleArray(0)
             val errMap = StudioBeatRefine.fitError(hits, nativeBeats)
             val errNeural = StudioBeatRefine.fitError(hits, neural.beatSec)
-            if (!StudioBeatRefine.useNeural(neural.stable, !ref.isTrusted, errNeural, errMap)) {
-                note.value = String.format(Locale.US, "Grade do motor mantida: encaixe %.3f × Beat This! %.3f (mesma regra do Estúdio).",
-                    errMap, errNeural)
+            // v7.5.1: + contagem de batidas (o motor sem forçar perde 3 batidas no 12/8 do NED e ainda encaixava bem)
+            val drift = StudioBeatRefine.beatCountDrift(neural.beatSec, nativeBeats, hits)
+            if (!StudioBeatRefine.chooseNeural(neural.stable, !ref.isTrusted, errNeural, errMap, drift)) {
+                note.value = String.format(Locale.US, "Grade do motor mantida: encaixe %.3f × Beat This! %.3f, %.1f batida(s) de " +
+                    "diferença (mesma regra do Estúdio).", errMap, errNeural, drift)
                 return null
             }
             val beats = UnifiedGrid.fromDownbeat(neural.beatSec, neural.downbeatIndex, neural.meter)

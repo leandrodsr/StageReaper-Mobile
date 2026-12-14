@@ -480,7 +480,8 @@ internal class StudioSongModel(
         }
         val request = StudioTranscriber.Request(
             songId = songId,
-            title = env.activeSong.title,
+            // v7.5.1: título completo da faixa (o nome curto do Setlist, ex. "nothing", virava o título do relatório)
+            title = TxTitle.full(env.activeSong.title, env.activeVsTrack?.title),
             artist = env.activeSong.artist,
             vsPcmPath = env.vsPcmPath,
             beatMapJson = env.activeVsTrack?.beatMapPayload,

@@ -2065,7 +2065,10 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
         ++mBeatAnalysisGeneration;
         mBeatAnalysisPcm = pcm;
         mBeatAnalysisChannels = channels;
-        mBeatAnalysisForceVariable = (mMapLockMode.load(std::memory_order_relaxed) == MAP_MODE_VARIABLE_MAP);
+        // v7.5.1: carregar um VS NUNCA herda o modo variavel do mapa anterior (de outra faixa ou da deteccao que
+        // escolheu sozinha seguir a deriva). Antes, toda recarga rodava a analise forcada: 142,85 BPM + "3 mudancas"
+        // no Nothing Ever Dies (real 146,0). Modo forcado so por pedido explicito (reanalyzeCurrentVs(true)).
+        mBeatAnalysisForceVariable = false;
         mBeatAnalysisPending = true;
     }
     mBeatAnalysisCv.notify_one();

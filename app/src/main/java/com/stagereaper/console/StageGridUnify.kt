@@ -410,8 +410,9 @@ object StageMapEdits {
     fun build(edit: StageMapEdit, base: BeatMapPayload, auto: BeatMapPayload?, trackFrames: Long): String? = when (edit) {
         is StageMapEdit.Candidate -> BeatMapReviewEditor.withTempoCandidate(base, auto, edit.candidate, trackFrames)
         is StageMapEdit.TypedBpm -> fixedGrid(base, auto, edit.bpm, trackFrames, "typedBpm")
-        StageMapEdit.Fixed -> fixedGrid(base, auto, pulseBpm(base), trackFrames, "fixedTempo")
-        StageMapEdit.Variable -> (auto ?: base).let { a -> relabel(a, auto, BeatMapJson.frames(a.rawJson), a.timeSigNumerator,
+        // v7.5.1: Fixo no BPM da grade saudável (nunca o 142,85 herdado do mapa corrompido); Variável só sobre ela
+        StageMapEdit.Fixed -> StageGridHeal.healthyFixedBpm(base, auto)?.let { fixedGrid(base, auto, it, trackFrames, "fixedTempo") }
+        StageMapEdit.Variable -> (auto ?: base).takeIf { !StageGridHeal.isCorrupted(it) }?.let { a -> relabel(a, auto, BeatMapJson.frames(a.rawJson), a.timeSigNumerator,
             a.timeSigDenominator, BeatMapJson.compoundBars(a.rawJson, a.downbeatSample), a.lockMode, pulseBpm(a), "variableMap", trackFrames) }
         is StageMapEdit.Meter -> {
             val frames = BeatMapJson.frames(base.rawJson)
