@@ -167,6 +167,33 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.5.1 — grade sem o 142,85: correção no motor, auto-cura e Refazer grade (sem Release, PR #20)
+- **Causa raiz (provada na bancada, bit a bit igual ao S25):** ao carregar um VS, o motor herdava o modo variável do mapa
+  anterior (`AudioEngine.cpp`); o rastreador forçado perdia o pulso no trecho 3:2 do Nothing Ever Dies e publicava
+  **142,85 + 3 mudanças**, enquanto o andamento real é 146,0 fixo. Erro de grade, não de relógio: o fixo 142,85 abria
+  +5,9 s até o fim; conversão 44,1→48 kHz, atraso do codificador e relógio Oboe não acumulam.
+- **Motor nativo (aprovado nesta rodada):**
+  - carregar VS nunca herda o modo variável;
+  - BPM pelo aglomerado dominante de intervalos, sem o degrau do hop;
+  - a polirritmia (4:3, 5:3, 5:4…) deixou de contar como mudança de andamento.
+  - NED forçado: 142,85 → **146,30, 0 mudanças, atraso máx. ≤ 10 ms**; Kiss e Spring sem modo forçado inalterados.
+- **Palco:**
+  - mapa salvo corrompido (metades 146,2/146,1 × principal 142,85) é trocado sozinho pela grade unificada quando não
+    há edição intencional; com BPM digitado ou compasso escolhido, o card pede confirmação;
+  - **⟳ Recalcular grade** no topo do MAPA DO VS refaz tudo do zero (análise nova + Beat This! + ADTOF);
+  - Andamento Fixo e Mapa Variável só usam grade saudável;
+  - a grade unificada vale também com revisão salva; corrigida a regressão da v7.5 que deixava de salvar.
+- **Estúdio:**
+  - a escolha da grade conta batidas a cada 10 s: o encaixe por semicolcheia não via batidas perdidas (Kiss forçado
+    perdia 4); a regra vale no Palco também;
+  - **Refazer grade da partitura** no menu ⋯ requantiza as notas salvas na grade atual do VS, sem rodar o MuScriptor,
+    e atualiza `grid.json`, `tx_raw.bin` e `tx_report.txt`;
+  - o relatório mostra o título completo da faixa ("Nothing Ever Dies", não "nothing").
+- **Testes:**
+  - `flywheel_test.cpp` (host, áudio sintético 146 BPM com trecho 3 contra 4) falha no código antigo;
+  - `StageGridHealTest` (auto-cura, contagem de batidas, Refazer grade, título);
+  - dex-guard ≤ 120 registradores.
+
 ## v7.5 — Palco na grade do Estúdio, relógio mestre e Metrônomo no padrão do Mixer (sem Release)
 - **MAPA DO VS = mesma grade do Estúdio** (Beat This! + ADTOF + `.beatmap v5`):
   - Nothing Ever Dies passa de 142,9 com "3 mudanças de andamento" para **146,0 fixo + 12/8 nos c. ~80–100**;

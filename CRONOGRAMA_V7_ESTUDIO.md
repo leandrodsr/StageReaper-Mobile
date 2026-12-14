@@ -1706,3 +1706,60 @@ Dados do S25: Nothing Ever Dies no Palco dava 142,9 BPM (candidatos 214,3 / 95,2
   foi dividido em régua, controles e editor, cada um abaixo do limite.
 
 **Intocados:** núcleo C++ Oboe, sincronia A/V, hot-plug USB, `.onnx`, formato `.beatmap v5`.
+
+
+## v7.5.1 — correção do 142,85 no motor, auto-cura do mapa e Refazer grade (13/12/2026, PR #20)
+Aprovado pelo usuário após a auditoria somente-leitura de 13/12, incluindo mudança no motor nativo, restrita a estes 2 pontos.
+
+### Causa raiz
+- `AudioEngine.cpp` (loadVsTrack) fazia `mBeatAnalysisForceVariable = (mMapLockMode == VARIABLE)`.
+  - A 1ª análise do NED sai 145,94 VARIABLE (segue a deriva), então toda recarga era forçada.
+  - Forçado, o rastreador perde o pulso no trecho 3:2 (razões ~4/3, 5/3, 5/4 do pulso). Mediana 0,420 s (84 hops) → **142,85 + 3 mudanças, conf. 54,2/76,4**, igual ao S25.
+- Tabela por 10 s, NED × ADTOF:
+  - andamento real constante em 146,0 (fase ±6 ms);
+  - Fixo 142,85: +102 ms em 0:05 → +5,9 s no fim;
+  - mapa forçado: certo até o c. 88, diverge em 2:26 → +46 s.
+- Não causam deriva:
+  - `convertToStereo48k` (razão exata);
+  - atraso do codificador MediaCodec (constante ~23 ms);
+  - relógio Oboe (conta quadros).
+- Estúdio:
+  - `fitError` dá a volta a cada semicolcheia e não enxerga batidas perdidas;
+  - o mapa forçado do Kiss (0,118 × 0,107) ficava, mesmo perdendo 4 batidas.
+
+### Correções
+1. **Nativo:**
+   - carregar VS → `mBeatAnalysisForceVariable = false` (forçado só via `reanalyzeCurrentVs(true)`);
+   - `SmartBeatFlywheel::dominantIntervalSec` (janela ±3% mais densa, ≥25% dos intervalos) substitui a mediana
+     quantizada pelo hop quando discordam >1%;
+   - no ramo forçado, razões métricas 4:3/3:4/5:3/3:5/5:4/4:5 (±2%) são dobradas para o pulso.
+2. **Palco:**
+   - `StageGridHeal` (assinatura: metades concordam ≤1,5% e principal >1,5% fora);
+   - `decide`: AUTO_HEAL sem edição intencional; ASK com `typedBpm`/`meter`/`meterAuto` ou outro BPM;
+   - Fixo/Variável via `healthyFixedBpm`;
+   - botão **⟳ Recalcular grade** (`StageGridUnifier.invalidate`), análise em `Dispatchers.IO`;
+   - persistência volta a gravar após publicar/curar.
+3. **Estúdio:**
+   - `StudioBeatRefine.beatCountDrift` (mediana de Δbatidas por janela de 10 s, alinhada nos 8 s iniciais) e
+     `chooseNeural` (grade neural estável ganha com ≥0,5 batida de diferença), no Estúdio e no Palco;
+   - `StudioTxRegrid`: menu "Refazer grade da partitura": requantiza a captura salva (sem MuScriptor), remapeia a cifra
+     no tempo, grava partitura + `grid.json` + `tx_raw.bin` + `tx_report.txt`; recusa mapa ausente, corrompido ou não confiável;
+   - `TxTitle.full`: título completo da faixa no relatório.
+
+### Bancada (`/home/claude/bench/audit75`, arquivos protegidos só locais)
+| Faixa | normal antes → depois | forçado antes → depois | grade escolhida no Palco |
+|---|---|---|---|
+| Nothing Ever Dies | 145,94 → 145,94 | 142,85 (3 mud.) → **146,30 (0 mud., ≤10 ms)** | neural (perde 3 batidas no motor) |
+| Kiss | 121,39 → 121,39 | 3 mud. → 3 mud. (caminho forçado inalcançável) | motor (0 batidas de diferença) |
+| Spring | 100 → 100 | inalterado | motor (Beat This! 3,24× recusado pela trava de oitava) |
+
+Limitação conhecida: o motor sem forçar ainda perde 2–3 batidas no NED c. 73–95. Com o Beat This! instalado, a grade
+unificada cobre (regra da contagem).
+
+### Testes
+- `app/src/test/cpp/flywheel_test.cpp`: 250 s sintéticos a 146 BPM com 60 s de 3 contra 4.
+  - Normal ≈146 ou ≈219 (o sintético é ambíguo); forçado ≈146; 0 mudanças nos dois.
+  - O cabeçalho antigo falha com 6 mudanças.
+- `StageGridHealTest`: assinatura, AUTO_HEAL/ASK/NONE, Fixo/Variável sem o BPM corrompido, contagem × encaixe,
+  remapeamento da cifra, título.
+- dex-guard ≤ 120 registradores, baseline sem crescer.
