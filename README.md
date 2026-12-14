@@ -167,6 +167,25 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6 — Virada Composta audível, oitava e Tempo 1 pelo ADTOF, editor de grade com onda 3 bandas (sem Release, PR #20)
+- **Virada Composta audível:**
+  - acento duplo (2000 + 2600 Hz, 70 ms) no Tempo 1 da entrada e da saída do 12/8;
+  - tercinas equilibradas com Sub ligado;
+  - o botão Compasso em 4/4 (igual ao mapa) não desliga mais a virada;
+  - provado no motor completo (`tools/beatmap-lab/virada_sim.cpp`).
+- **Oitava pelo ADTOF:** *When the Lights Are Down* (Kamelot) passa de 85,0 para **170,0 BPM**. NED, Kiss e Spring
+  ficam inalterados.
+- **Tempo 1 pela bateria (zero-touch):** fase do compasso pela entrada consistente de bumbo/caixa/prato; régua
+  projetada até 0:00.
+- **MAPA DO VS limpo:** com a grade unificada automática mostra só "BPM • compasso • Sincronizado" e **Ajustar grade**.
+- **Editor de grade:**
+  - onda real em 3 bandas (graves, médios, agudos);
+  - Tempo 1 dourado com o nº do compasso, tempos 2–4 em ciano;
+  - agulha do VS em tempo real e arraste com o dedo;
+  - barra de transporte: Tocar/Parar, Loop 2 comp., Cravar Tempo 1 agora, ◀/▶ 1 tempo, Ajuste fino ±50 ms.
+- **Loops quantizados** (1/2/4/8 compassos) e **4 Hot Cues** por áudio, cravados na cabeça do compasso, mais saltos
+  para as seções (ex.: c. 79 12/8, c. 108 4/4).
+
 ## v7.5.2 — calibração final do Mapa Variável e Virada Composta (sem Release, PR #20)
 - **Mapa Variável é o padrão da grade unificada** (Beat This! + ADTOF). No S25 ele chegou a ~97% de sincronia em
   Nothing Ever Dies, acima do Andamento Fixo, que continua como opção manual.

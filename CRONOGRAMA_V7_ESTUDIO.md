@@ -1865,3 +1865,87 @@ o serrilhado dos intervalos era de só ≤ 2 ms.
   - (b) nada muda fora do trecho; intervalos junto ao c. 79/108 < 2 ms; 146 BPM nos dois lados;
   - (c) LEDs 4×3, 2×3 e 4/4; Mapa Variável padrão; Fixo como opção; refazer o Variável sobre a grade v7.5.
 - `StageMasterClockTest`: a grade unificada do NED agora é Variável, com 0 mudanças de andamento.
+
+
+## v7.6 — Fase 2: Virada Composta audível, oitava/Tempo 1 pelo ADTOF e editor de grade (14/12/2026, PR #20)
+
+### 1. Virada Composta (por que não se ouvia no S25)
+- **Causas:**
+  - o botão Compasso em 4/4 ligava o "compasso manual" do motor e cancelava a virada;
+  - com Sub desligado o único sinal era um acento 1850 Hz × 1500 Hz, discreto demais.
+- **Correções em `CompoundTurnRule.hpp` e `AudioEngine.cpp`:**
+  - `meterForced` só cancela com um compasso DIFERENTE do mapa;
+  - acento duplo no Tempo 1 da virada: 2000 Hz / 60 ms + 2600 Hz / 40 ms, 70 ms depois, ganho 0,95;
+  - tercinas do trecho com ganho 0,62 (pulso 0,75; subdivisão comum 0,45);
+  - os LEDs usam o mesmo estado do motor.
+- **`tools/beatmap-lab/virada_sim.cpp`** (motor completo, Oboe simulado, mapa 4/4 + 12/8 nos c. 79–107, c. 75–112):
+
+| Caso | v7.5.2 | v7.6 |
+|---|---|---|
+| ON, Sub 2x | virada c. 79/108 sem 2º golpe | acento duplo c. 79 e 108; 348 tiques (3 por pulso); desvio 0,06 ms |
+| ON, Sub 1x | virada sem 2º golpe | acento duplo c. 79 e 108; 116 pulsos |
+| ON + Compasso 4/4 no botão | **nenhuma virada, 2 por pulso** (o caso do S25) | acento duplo c. 79 e 108; tercinas |
+| OFF | 4/4 | 4/4 (sem mudança) |
+
+### 2. Oitava pelo ADTOF (`StageDrumKit.kt`: `DrumOctave`)
+- **Problema:** o analisador nativo dá 85,01 em *When the Lights Are Down*, e a trava de oitava dobrava o Beat This!
+  (~170) para 85.
+- **Regra:** com a grade lenta S e a rápida F = 2S em 160–195 BPM, F vence quando:
+  - a caixa está em ≥ 60% dos tempos (ou dos "e") de S;
+  - e (a outra fase tem < metade disso ou o bumbo tem ≥ 1,5 golpe por tempo de F).
+- **Kamelot:** caixa 0,69 / 0,49, bumbo 2,74 → **170**.
+- **Outras faixas:** NED (292), Kiss (243) e Spring (200) estão fora da faixa e nem são avaliadas.
+- **No Palco:** o ADTOF roda antes do Beat This!, a trava de oitava usa o BPM dobrado e a grade neural vence a do motor.
+- **Meio-tempo dentro da faixa:** o Beat This! cai em meio-tempo em 118–158 s e no final do Kamelot. O preenchimento
+  de lacunas do `detect` refaz essas batidas e a grade fica em 170,0 de ponta a ponta.
+
+### 3. Tempo 1 pela bateria (`DrumAnchor`)
+- **Regra:**
+  - entrada = 1ª janela com ≥ 6 de 8 tempos com bumbo/caixa;
+  - fase = bumbo no 1/3, caixa no 2/4 e prato no 1;
+  - troca a fase do Beat This! só com folga: paridade 10%, 1 × 3 pelo prato 8%;
+  - régua projetada até 0:00 numa introdução livre.
+- **Bancada:** NED, Kiss e Kamelot concordam com o Beat This!, então 0 mudanças. Com fase errada simulada (2 em vez
+  de 1), a correção é feita.
+
+### 4. MAPA DO VS limpo + editor de grade
+- **`StageVsMapPanel.kt`:**
+  - grade unificada automática: só "170 BPM • 4/4 • Sincronizado" e **Ajustar grade**;
+  - alertas, candidatos e controles ficam dentro dele;
+  - revisão manual ou grade do motor abrem o painel completo.
+- **`StageBeatgridEditor.kt`:**
+  - onda real em 3 bandas (`StageWaveBands.kt`: graves < 150 Hz vermelho-laranja, médios verde-amarelo, agudos
+    > 2,5 kHz azul-branco, pico a cada 10 ms);
+  - linha dourada grossa no Tempo 1 com "c. N" (e "12/8"), linhas ciano nos tempos 2–4;
+  - agulha do VS a ~30 Hz, arraste horizontal, toque para ouvir dali.
+- **Barra de transporte colada na onda:**
+  - ▶ Tocar / ⏹ Parar (VS + Clique do 1º compasso visível);
+  - Loop 2 comp.;
+  - Cravar Tempo 1 agora (a batida mais perto vira Tempo 1 e a grade desliza até o toque);
+  - ◀/▶ 1 tempo (rótulos giram, batidas paradas);
+  - Ajuste fino ±50 ms.
+  - Tudo pelo caminho comum (`StageMapEdit.Rotate/Crave/Nudge` → `BeatgridOps`).
+- **Loops quantizados e Hot Cues (`StageLoopCues.kt`):**
+  - loops de 1/2/4/8 compassos e 4 Hot Cues por áudio, salvos e cravados na cabeça do compasso;
+  - saltos para as seções do mapa;
+  - estado fora do StageReaperApp/PalcoTab, então a dívida do DEX não cresce.
+
+### 5. Bancada das 4 músicas (`tools/transcribe-lab/v76`, áudio só local)
+| Música | Motor nativo | Grade final | BPM | Tempo 1 | Clique × bateria (média / pior, janelas de 4 comp.) | Compasso composto |
+|---|---|---|---|---|---|---|
+| Nothing Ever Dies | 145,94 | Beat This! + ADTOF | 146,1 | 0,397 s (bateria confirma) | 1,3 / 9,0 ms | 12/8 c. 79–108 (+110–124, 126–133); virada c. 79 e 108 |
+| When the Lights Are Down | 85,01 | Beat This! + ADTOF (oitava ×2) | **170,0** | 0,363 s (bateria confirma) | 3,0 / 8,8 ms | — |
+| Creatures of the Night | 121,39 | motor | 121,39 | 1,520 s | 2,3 / 7,3 ms | — |
+| Spring Yard Zone | 99,99 | motor | 99,99 | 1,285 s | 5,1 / 9,0 ms | — |
+
+NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trechos compostos.
+
+### Testes
+- `compound_turn_test.cpp`: `meterForced`, ganhos, eco antes da tercina a 240 BPM.
+- `StageV76Test`:
+  - oitava 85 → 170 só no metal rápido (balada 85 e as outras 3 faixas mantêm);
+  - Tempo 1 pela bateria e régua até 0:00;
+  - girar, deslizar e cravar sem mudar o BPM;
+  - loops 1/2/4/8 e cues na cabeça do compasso;
+  - seções 12/8 e 4/4;
+  - onda separando graves e agudos.
