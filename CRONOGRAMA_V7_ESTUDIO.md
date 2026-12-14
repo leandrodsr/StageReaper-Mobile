@@ -1949,3 +1949,67 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - loops 1/2/4/8 e cues na cabeça do compasso;
   - seções 12/8 e 4/4;
   - onda separando graves e agudos.
+
+
+## v7.6.1 — implementação do que a auditoria de 14/12 comprovou (PR #20)
+
+### Bancada (`tools/transcribe-lab/v761/bench761.py`; áudio só local)
+| Música | Motor | Grade | BPM | Tempo 1 | Deriva bateria × reta | Desvio × bateria (média / pior) | Oscilação máx. | 12/8 |
+|---|---|---|---|---|---|---|---|---|
+| Nothing Ever Dies | 145,94 | **reta (Andamento Fixo)** | **145,999** | 0,397 s | 5,7 ms | 0,92 / 5,7 ms (v7.6: 1,35 / 9,0) | 0 (v7.6: 35,5) | c. 79–133 contínuo; aviso c. 78 |
+| When the Lights Are Down | 85,01 (×2) | **reta (Andamento Fixo)** | **169,994** | 0,379 s | 4,7 ms | 1,40 / 4,7 ms (v7.6: 2,93 / 8,8) | 0 (v7.6: 309) | — |
+| Creatures of the Night | 121,39 | Mapa Variável (motor) | 121,39 | 1,520 s | 39,0 ms | 2,35 / 7,3 ms (igual) | 17,0 (igual) | — |
+| Spring Yard Zone | 99,99 | motor (já reta) | 99,99 | 1,285 s | 9,0 ms | 5,07 / 9,0 ms (igual) | 0,02 | — |
+| Sintético ao vivo ±3% | — | Mapa Variável | 120 ±3% | — | 72,6 ms | 0,55 / 1,2 ms (a reta seria 72,6) | — | — |
+
+### O que mudou
+- **`StudioBeatGrid.dropSpurious`:**
+  - remove do par colado (< 35% do intervalo mediano) o pico que deixa o vizinho mais perto de um número inteiro
+    de batidas;
+  - Kamelot: 620 → 618 batidas brutas;
+  - NED (11 picos no 3:2 bruto) e Kiss: grade final idêntica (0,000 ms).
+- **`SteadyGrid` (`StageCompoundSmooth.kt`):**
+  - reta robusta (rejeição MAD × 3,5, piso 4 ms);
+  - deriva = pior |mediana| de bumbo/caixa até a colcheia, em janelas de 4 compassos.
+  - < 15 ms → `MAP_MODE_LOCKED_GRID` com a reta.
+  - Medir pela bateria (não pelas batidas) evita que o erro da própria grade (calombo de 17 ms no 3:2 do NED)
+    pareça deriva da música.
+- **`CompoundTurnRule.isPreCueDownbeat` + `AudioEngine`:**
+  - Tempo 1 do compasso anterior à entrada no trecho composto: clique normal + tic de 2600 Hz / 30 ms, ganho 0,45,
+    70 ms depois;
+  - só na entrada; desliga com Virada Composta OFF ou compasso manual diferente;
+  - `virada_sim.cpp`: aviso só no c. 78, viradas nos c. 79 e 108, 0 com OFF.
+- **12/8 contínuo:** a regra de ponte de 1 compasso já unia o c. 109 (virada reta) aos vizinhos ternários.
+  `StageV761Test` agora garante c. 79–133 contínuo.
+- **UI (`StageVsMapPanel.kt`, `StageBeatgridEditor.kt`):**
+  - sem LOOP/cues duplicados e sem os botões legados;
+  - o ajuste fino usa o caminho do Tempo 1;
+  - os cues de seção usam o seek do Palco;
+  - o painel abre recolhido em qualquer estado.
+
+### Auditoria (simulação, nada no app): Modo Passagem de Som + 4 barras espectrais
+- **Simulação:**
+  - stems HTDemucs de NED, Kiss e Spring, 20 s do trecho mais forte;
+  - soma mono como a Joyo Momix;
+  - 4 bandas Butterworth (40–140 / 140–500 / 0,5–3,5k / 3,5–10,5k, limitada pelo Nyquist dos stems);
+  - alvo ruído rosa;
+  - desequilíbrios de ±6 dB por instrumento.
+- **Alvo absoluto:**
+  - masters profissionais já ficam a −5,5 / −6,5 / −10,3 dB do rosa em Brilho e até +4,8 dB em Graves;
+  - a dispersão entre músicas é do tamanho do efeito a detectar;
+  - resultado: falso positivo garantido.
+- **Antes × Depois por banda:**
+  - acerta bumbo e pratos;
+  - baixo +6 aparece mais em 140–500 que em 40–140 (a crista dos graves separa bumbo de baixo: +0,8 a +1,0 × −0,4
+    a −1,7 dB);
+  - voz e guitarra sobem as mesmas bandas e são indistinguíveis na soma mono;
+  - acerto 8/15 casos válidos.
+- **Clipagem (> −1,5 dBFS) e medidor individual em −12 dBFS:** confiáveis, mas não trazem ganho prático sobre os
+  medidores da XR12.
+- **Alternativa testada: HTDemucs (já no app) na captura de 20 s** (14 s de CPU na bancada):
+  - Voz −6 → vocal −8,2 dB;
+  - Guitarra +6 → guitarra +7,4 dB;
+  - Baixo +6 → baixo +5,6 dB (stem "outros" quase vazio pulou +12,3: precisa de piso de energia).
+- **Veredito:**
+  - **4 barras na soma mono: não compensa**;
+  - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.

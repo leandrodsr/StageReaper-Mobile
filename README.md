@@ -167,6 +167,22 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.1 — pico falso, Steady-First, 12/8 contínuo com aviso prévio e MAPA DO VS sem duplicações (sem Release, PR #20)
+- **Pico falso do Beat This!** sai antes do preenchimento de lacunas: *When the Lights Are Down* sem batidas extras
+  (Tempo 1 certo entre 122 s e 209 s). NED, Kiss e Spring ficam com grade idêntica.
+- **Steady-First:**
+  - bateria (ADTOF) a menos de 15 ms da reta → grade reta, BPM com 3 casas, oscilação zero, Andamento Fixo
+    (NED 145,999, Kamelot 169,994);
+  - deriva real → Mapa Variável (Creatures of the Night 39 ms; faixa ao vivo ±3%).
+- **12/8 contínuo e aviso prévio:**
+  - 12/8 contínuo nos c. 79–133 do NED, sem quebrar na virada de bateria do c. 109;
+  - **aviso prévio** discreto (tic agudo, ganho 0,45) no Tempo 1 do c. 78, 1 compasso antes da entrada do 12/8.
+- **MAPA DO VS:**
+  - LOOP e Hot Cues aparecem uma vez só;
+  - saem "Marcar Tempo 1 no playhead" e "Ouvir do Tempo 1";
+  - painel sempre recolhido (também depois de revisado), com detalhes técnicos e candidatos atrás de
+    "▸ Detalhes técnicos".
+
 ## v7.6 — Virada Composta audível, oitava e Tempo 1 pelo ADTOF, editor de grade com onda 3 bandas (sem Release, PR #20)
 - **Virada Composta audível:**
   - acento duplo (2000 + 2600 Hz, 70 ms) no Tempo 1 da entrada e da saída do 12/8;
