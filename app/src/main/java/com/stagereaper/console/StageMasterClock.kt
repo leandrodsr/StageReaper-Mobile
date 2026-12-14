@@ -47,6 +47,31 @@ object ManualTempoRule {
         Decision(if (requested.isFinite()) requested.coerceIn(30f, 300f) else 120f, autoSync = false, announce = autoSyncWasOn)
 }
 
+/**
+ * v7.6.2 — BPM do motor ao carregar a música. O .beatmap confiável do VS vence o BPM antigo salvo na música: no S25
+ * o Kamelot tinha "85" salvo, o Auto-Sync começa desligado e o motor tocava o Relógio 3 a 85 com o mapa de 169,994
+ * carregado. Sem mapa confiável: BPM da música > BPM salvo do VS > padrão da banda > 120.
+ */
+object StageTempoResolve {
+    const val IGNORE_DIFF_BPM = 0.5f
+    private val PT_BR: Locale = Locale.forLanguageTag("pt-BR")
+
+    /** Aviso discreto do Palco quando um BPM legado da música foi ignorado (null = nada a avisar). */
+    val notice = androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    fun resolve(songManual: Float?, trustedMap: Float?, savedTrack: Float?, bandDefault: Float?): Float {
+        val map = trustedMap?.takeIf { it in 30f..300f }
+        val song = songManual?.takeIf { it in 30f..300f }
+        notice.value = if (map != null && song != null && abs(song - map) > IGNORE_DIFF_BPM) {
+            "BPM salvo da música (${trim(song)}) ignorado: mapa ${String.format(PT_BR, "%.3f", map)}"
+        } else null
+        return map ?: song ?: savedTrack?.takeIf { it in 30f..300f } ?: bandDefault?.takeIf { it in 30f..300f } ?: 120f
+    }
+
+    private fun trim(v: Float): String =
+        if (abs(v - Math.round(v)) < 0.005f) Math.round(v).toString() else String.format(PT_BR, "%.2f", v)
+}
+
 /** TAP: média dos últimos 4 toques dentro de 2,5 s (mesma regra da v7.4); 1º toque só trava. */
 object TapTempo {
     const val WINDOW_MS = 2500L

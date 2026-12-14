@@ -592,7 +592,10 @@ internal object BeatMapReviewEditor {
         return if (base.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP) {
             shiftVariableMap(base, auto, downbeatSample, trackFrames, action)
         } else {
-            buildLockedGrid(base, auto, base.bpm, downbeatSample, trackFrames, action, stats = null)
+            // v7.6.2: grade reta desliza inteira (batidas, BPM em 3 casas, trechos 12/8 e Virada Composta preservados);
+            // a reconstrução antiga (barArrays = null) só fica de reserva
+            BeatgridOps.crave(base.rawJson, downbeatSample, resolveTotalFrames(base, trackFrames))
+                ?: buildLockedGrid(base, auto, base.bpm, downbeatSample, trackFrames, action, stats = null)
         }
     }
 
@@ -1261,7 +1264,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val applied = applyManualBeatMapEdit("Não foi possível posicionar o Tempo 1 nesse ponto.") { base, auto, frames ->
             BeatMapReviewEditor.withDownbeat(base, auto, downbeatSample, frames)
         } ?: return
-        val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = false)
+        // v7.6.2: toda edição do Tempo 1 realinha o BPM do motor ao mapa (antes o ajuste fino deixava um BPM antigo valendo)
+        val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = true)
         statusToastBanner = "Tempo 1 salvo em ${formatSecWithMs(applied.downbeatSec)} (BPM mantido)" +
             if (wasAutoSync) " • Auto-Sync desligado" else ""
     }
@@ -2028,16 +2032,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             savedTrackTempoTrusted && it in 30f..300f
         }
 
-        // Prioridade do MOTOR: BPM/compasso manual da música > .beatmap confiável > padrão da banda.
-        // Metadado vazio (null / "") não é "4/4 de fábrica": simplesmente pula para a próxima fonte.
-        val bandDefaultBpm = activeBand?.defaultBpm ?: 120f
-        val songManualBpm = songMeta?.manualBpm
+        // v7.6.2: o .beatmap confiável do VS vence o BPM antigo salvo na música (StageTempoResolve); compasso manual
+        // da música continua valendo. Metadado vazio (null / "") pula para a próxima fonte.
         val songManualNum = songMeta?.manualTimeSigNum
         val songManualDen = songMeta?.manualTimeSigDen
-        val resolvedBpm = songManualBpm
-            ?: trustedThreePass?.bpm?.takeIf { it in 30f..300f }
-            ?: savedTrackBpm
-            ?: bandDefaultBpm
+        val resolvedBpm = StageTempoResolve.resolve(songMeta?.manualBpm, trustedThreePass?.bpm, savedTrackBpm, activeBand?.defaultBpm)
 
         val resolvedNum = songManualNum
             ?: trustedThreePass?.timeSigNumerator?.takeIf { it in 1..16 }

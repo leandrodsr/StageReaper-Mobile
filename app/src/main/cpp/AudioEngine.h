@@ -11,6 +11,7 @@
 #include <oboe/Oboe.h>
 #include "SmartBeatFlywheel.hpp"
 #include "CompoundTurnRule.hpp"
+#include "MapClockRule.hpp"
 #include "RecFx.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,

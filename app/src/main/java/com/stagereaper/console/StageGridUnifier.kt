@@ -100,7 +100,13 @@ object StageGridUnifier {
             val nativeJson = NativeAudioBridge.exportVsBeatMapJson()
             val ref = BeatMapPayload.parse(nativeJson) ?: return false
             if (ref.isManual) return false
-            val chosen = withTimeoutOrNull(TIMEOUT_MS) { analyze(ctx, pcmPath, ref) }
+            // v7.6.2: timeout ≠ decisão. Sem terminar, nada vai para o cache (antes o 85 nativo ficava salvo para sempre)
+            var finished = false
+            val chosen = withTimeoutOrNull(TIMEOUT_MS) { analyze(ctx, pcmPath, ref).also { finished = true } }
+            if (!finished) {
+                note.value = "A análise da grade não terminou a tempo: o motor segue na grade nativa. Reabra a música para tentar de novo."
+                return false
+            }
             val json = chosen?.json ?: nativeJson
             runCatching { cache.writeText(json) }
             markPublished(pcmPath)

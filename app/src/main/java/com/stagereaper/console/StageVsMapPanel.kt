@@ -60,6 +60,7 @@ internal fun StageVsMapPanel(
             Text("O VS e o Click já podem ser usados; a revisão aparece aqui quando a análise terminar.", color = TextSecondary, fontSize = 11.sp)
         } else if (!adjusting) {
             MapCleanSummary(review, map, vsPosSec, vsDurSec) { adjusting = true }
+            StageTempoResolve.notice.value?.let { MapNote(it, TextSecondary) }
         } else {
             // v7.6.1: ajuste fino pelo caminho do Tempo 1 (desliza a grade inteira, BPM mantido)
             MapFullPanel(review, map, onMapEdit, onResetToAuto, { ms ->

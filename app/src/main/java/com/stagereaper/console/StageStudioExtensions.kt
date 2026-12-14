@@ -1183,6 +1183,9 @@ object StageStudioExtensions {
             NativeAudioBridge.unloadVsTrack()
             return@withContext false
         }
+        // v7.6.2: troca de faixa zera o loop (quantizado e do motor) — antes o VS novo repetia o trecho do anterior
+        StageLoopCues.clearLoop()
+        NativeAudioBridge.setVsLoop(false, 0f, 0f)
         try {
             val totalShorts = (file.length() / 2L).toInt()
             if (totalShorts <= 0) return@withContext false

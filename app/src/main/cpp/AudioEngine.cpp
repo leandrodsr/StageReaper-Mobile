@@ -2684,8 +2684,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             const bool mapTrusted = mapExists && (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified);
             const bool autoSyncOnVs = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                                       mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT;
+            // v7.6.2: até 0,5 BPM do mapa (170 × 169,994) continua no relógio do mapa; ±1 / TAP mudam de relógio
             const bool lockedAtMapTempo = mapExists &&
-                std::abs(mBpm.load(std::memory_order_relaxed) - beatMap->bpm) <= 0.05f;
+                stagereaper::mapclock::lockedAtMapTempo(mBpm.load(std::memory_order_relaxed), beatMap->bpm);
             const bool autoMapActive = mapTrusted && (autoSyncOnVs || lockedAtMapTempo);
             const bool countInFinishing = (countInRem <= 0) && mStartVsAfterCountIn.load(std::memory_order_relaxed);
 
