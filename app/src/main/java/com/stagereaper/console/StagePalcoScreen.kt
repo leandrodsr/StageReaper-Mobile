@@ -302,25 +302,12 @@ internal fun PalcoTab(
     onChangeAutoSyncBandMode: (Int) -> Unit = {},
     // Etapa 3: revisão do mapa do VS (candidatos de BPM + Tempo 1). Opcionais para não quebrar chamadas antigas.
     beatMapReview: BeatMapReviewUiState? = null,
-    onSelectBeatMapCandidate: (BeatMapTempoCandidate) -> Unit = {},
+    // v7.5: candidato, BPM digitado, Fixo × Variável e compasso (revisão manual soberana)
+    onMapEdit: (StageMapEdit) -> Unit = {},
     onSaveBeatMapDownbeat: (Long) -> Unit = {},
     onResetBeatMapToAuto: () -> Unit = {}
 ) {
-    var tapTimes by remember { mutableStateOf(listOf<Long>()) }
     var karaokeMode by remember { mutableStateOf(true) }
-    var showTimeSigSubmenu by remember { mutableStateOf(false) }
-    var showClickRouteSubmenu by remember { mutableStateOf(false) }
-    var showSubdivisionSubmenu by remember { mutableStateOf(false) }
-    var showAutoSyncBandSubmenu by remember { mutableStateOf(false) }
-    // Etapa 4 (UI): submenu recolhível com Subdivisão / Acento / Saída do Click
-    var showClickSettings by remember { mutableStateOf(false) }
-
-    var localSubdivision by remember(clickSubdivision) {
-        mutableIntStateOf(clickSubdivision.coerceIn(1, 4))
-    }
-    var localAutoSyncBandMode by remember(autoSyncBandMode) {
-        mutableIntStateOf(autoSyncBandMode.coerceIn(0, 3))
-    }
 
     var showVsManagerSubmenu by remember { mutableStateOf(false) }
     var showVsOptionsSubmenu by remember { mutableStateOf(false) }
@@ -356,332 +343,22 @@ internal fun PalcoTab(
         }
     }
 
-    val closeMetronomeSubmenus = {
-        showTimeSigSubmenu = false
-        showClickRouteSubmenu = false
-        showSubdivisionSubmenu = false
-        showAutoSyncBandSubmenu = false
-    }
-
-    // Etapa 4 (UI): cartão do metrônomo único para retrato e paisagem (no deitado ele ocupa o painel
-    // esquerdo inteiro). Título em linha própria; ajustes secundários do Click num submenu recolhível.
+    // v7.5: metrônomo no padrão do Mixer (StageMetronomePanel.kt); o estado dele mora lá (PalcoTab menor no DEX)
     val metronomeCard = @Composable {
-        ConsoleCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "METRÔNOMO",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    maxLines = 1
-                )
-                Text(
-                    text = if (isMetronomePlaying) "● tocando" else "parado",
-                    color = if (isMetronomePlaying) AccentGreen else TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SubmenuPill(
-                    text = if (autoSyncBpmEnabled) "Auto-Sync: ON" else "Auto-Sync",
-                    active = autoSyncBpmEnabled,
-                    activeColor = AccentCyan,
-                    onClick = onToggleAutoSyncBpm
-                )
-                SubmenuPill(
-                    text = "Banda: ${autoSyncBandShortLabel(localAutoSyncBandMode)}",
-                    active = showAutoSyncBandSubmenu || localAutoSyncBandMode != 0,
-                    activeColor = AccentCyan,
-                    showArrow = true,
-                    onClick = {
-                        val next = !showAutoSyncBandSubmenu
-                        closeMetronomeSubmenus()
-                        showAutoSyncBandSubmenu = next
-                    }
-                )
-                if (detectedBpm >= 45f) {
-                    val beatPulse = (detectedBeatCounter % 2) == 1
-                    SubmenuPill(
-                        text = String.format(Locale.US, "Det: %.0f", detectedBpm),
-                        active = beatPulse || autoSyncBpmEnabled,
-                        activeColor = AccentGreen,
-                        onClick = { onChangeBpm(detectedBpm) }
-                    )
-                }
-                SubmenuPill(
-                    text = "Compasso: $timeSigNum/$timeSigDen",
-                    active = showTimeSigSubmenu,
-                    activeColor = AccentCyan,
-                    showArrow = true,
-                    onClick = {
-                        val next = !showTimeSigSubmenu
-                        closeMetronomeSubmenus()
-                        showTimeSigSubmenu = next
-                    }
-                )
-            }
-
-            StageSubmenuReveal(visible = showAutoSyncBandSubmenu) {
-                AutoSyncBandSubmenuBox(
-                    selectedBand = localAutoSyncBandMode,
-                    onSelectBand = { mode ->
-                        localAutoSyncBandMode = mode
-                        onChangeAutoSyncBandMode(mode)
-                        showAutoSyncBandSubmenu = false
-                    }
-                )
-            }
-
-            StageSubmenuReveal(visible = showTimeSigSubmenu) {
-                TimeSignatureSubmenuBox(
-                    timeSigNum = timeSigNum,
-                    timeSigDen = timeSigDen,
-                    onSelect = { n, d ->
-                        onChangeTimeSig(n, d)
-                        showTimeSigSubmenu = false
-                    }
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Beat LEDs: FlowRow centralizado (12/8 quebra de linha em vez de sair da tela)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for (b in 1..timeSigNum) {
-                    BeatLedPad(
-                        beat = b,
-                        active = isMetronomePlaying && currentBeat == b,
-                        accented = b == 1 && accentFirstBeat,
-                        padSize = 30.dp
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
-            ) {
-                SmallSquareButton("÷2") {
-                    tapTimes = emptyList()
-                    onChangeBpm((bpm * 0.5f).coerceAtLeast(30f))
-                }
-                SmallSquareButton("-1") {
-                    tapTimes = emptyList()
-                    onChangeBpm(bpm - 1f)
-                }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.0f", bpm),
-                        color = TextPrimary,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = if (localSubdivision > 1) "BPM • ${localSubdivision}x" else "BPM",
-                        color = if (localSubdivision > 1) AccentCyan else TextSecondary,
-                        fontSize = 10.sp,
-                        fontWeight = if (localSubdivision > 1) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1
-                    )
-                }
-                SmallSquareButton("+1") {
-                    tapTimes = emptyList()
-                    onChangeBpm(bpm + 1f)
-                }
-                SmallSquareButton("×2") {
-                    tapTimes = emptyList()
-                    onChangeBpm((bpm * 2f).coerceAtMost(300f))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val tapInteraction = remember { MutableInteractionSource() }
-                val tapPressed by tapInteraction.collectIsPressedAsState()
-                val tapBg by animateColorAsState(
-                    targetValue = if (tapPressed) AccentCyan.copy(alpha = 0.28f) else Color.Transparent,
-                    animationSpec = tween(90),
-                    label = "tap_flash"
-                )
-                OutlinedButton(
-                    onClick = {
-                        onManualTempoLock()
-                        val now = System.currentTimeMillis()
-                        val recent = (tapTimes + now).filter { now - it < 2500L }.takeLast(4)
-                        tapTimes = recent
-                        if (recent.size >= 2) {
-                            val avgMs = (recent.last() - recent.first()).toFloat() / (recent.size - 1)
-                            if (avgMs > 180f) onChangeBpm(60000f / avgMs)
-                        }
-                    },
-                    border = BorderStroke(1.dp, AccentCyan),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = tapBg),
-                    interactionSource = tapInteraction,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .pressScale(tapInteraction, 0.93f)
-                ) {
-                    Text("TAP", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                val clickInteraction = remember { MutableInteractionSource() }
-                val clickColor by animateColorAsState(
-                    targetValue = if (isMetronomePlaying) AccentRed else AccentGreen,
-                    animationSpec = tween(220),
-                    label = "click_transport"
-                )
-                Button(
-                    onClick = safeToggleMetronome,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = clickColor,
-                        contentColor = Color.Black
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    interactionSource = clickInteraction,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .pressScale(clickInteraction, 0.93f)
-                ) {
-                    Text(
-                        text = if (isMetronomePlaying) "PARAR" else "CLICK",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Vol. Click", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(68.dp))
-                Slider(
-                    value = clickVolume,
-                    onValueChange = onChangeClickVolume,
-                    valueRange = 0f..1.3f,
-                    colors = SliderDefaults.colors(thumbColor = AccentGreen, activeTrackColor = AccentGreen),
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${(clickVolume * 100).toInt()}%",
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    modifier = Modifier.width(42.dp),
-                    textAlign = TextAlign.End
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Submenu recolhível: Subdivisão / Acento / Saída. O seletor de Sub abre marcando o valor atual
-            // do motor (1x semínima por padrão desde a Etapa 2/3) e só muda por toque explícito.
-            StageSectionToggle(
-                title = "Ajustes do Click",
-                summary = "Sub ${localSubdivision}x • Acento ${if (accentFirstBeat) "ON" else "OFF"} • ${routeShortLabel(clickRouting)}",
-                expanded = showClickSettings,
-                accent = AccentAmber,
-                onToggle = {
-                    val next = !showClickSettings
-                    if (!next) {
-                        showSubdivisionSubmenu = false
-                        showClickRouteSubmenu = false
-                    }
-                    showClickSettings = next
-                }
+        StageMetronomePanel(
+            MetronomeUi(
+                autoSync = autoSyncBpmEnabled, detectedBpm = detectedBpm, detectedBeatCounter = detectedBeatCounter,
+                playing = isMetronomePlaying, bpm = bpm, timeSigNum = timeSigNum, timeSigDen = timeSigDen,
+                accentFirstBeat = accentFirstBeat, currentBeat = currentBeat, clickVolume = clickVolume, clickRouting = clickRouting,
+                clickSubdivision = clickSubdivision.coerceIn(1, 4), autoSyncBandMode = autoSyncBandMode.coerceIn(0, 3), vsPlaying = isVsPlaying
+            ),
+            MetronomeActions(
+                onToggleAutoSync = onToggleAutoSyncBpm, onToggleMetronome = safeToggleMetronome, onToggleAccent = onToggleAccentFirstBeat,
+                onChangeBpm = onChangeBpm, onManualLock = onManualTempoLock, onChangeTimeSig = onChangeTimeSig,
+                onChangeClickVolume = onChangeClickVolume, onChangeClickRouting = onChangeClickRouting,
+                onChangeClickSubdivision = onChangeClickSubdivision, onChangeAutoSyncBand = onChangeAutoSyncBandMode
             )
-
-            StageSubmenuReveal(visible = showClickSettings) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SubmenuPill(
-                        text = "Sub: ${localSubdivision}x",
-                        active = showSubdivisionSubmenu || localSubdivision > 1,
-                        activeColor = AccentAmber,
-                        showArrow = true,
-                        onClick = {
-                            val next = !showSubdivisionSubmenu
-                            closeMetronomeSubmenus()
-                            showSubdivisionSubmenu = next
-                        }
-                    )
-                    SubmenuPill(
-                        text = if (accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF",
-                        active = accentFirstBeat,
-                        activeColor = AccentAmber,
-                        onClick = onToggleAccentFirstBeat
-                    )
-                    SubmenuPill(
-                        text = "Saída: ${routeShortLabel(clickRouting)}",
-                        active = showClickRouteSubmenu,
-                        activeColor = AccentGreen,
-                        showArrow = true,
-                        onClick = {
-                            val next = !showClickRouteSubmenu
-                            closeMetronomeSubmenus()
-                            showClickRouteSubmenu = next
-                        }
-                    )
-                }
-
-                StageSubmenuReveal(visible = showSubdivisionSubmenu, topSpacing = 0.dp) {
-                    ClickSubdivisionSubmenuBox(
-                        selectedSubdivision = localSubdivision,
-                        onSelectSubdivision = { sub ->
-                            localSubdivision = sub
-                            runCatching { NativeAudioBridge.setManualSubdivision(sub) }
-                            onChangeClickSubdivision(sub)
-                            showSubdivisionSubmenu = false
-                        }
-                    )
-                }
-
-                StageSubmenuReveal(visible = showClickRouteSubmenu, topSpacing = 0.dp) {
-                    RoutingSelectorRow(
-                        label = "Saída Click:",
-                        selectedMode = clickRouting,
-                        onSelectMode = {
-                            onChangeClickRouting(it)
-                            showClickRouteSubmenu = false
-                        }
-                    )
-                }
-            }
-        }
+        )
     }
 
     val vsCard = @Composable {
@@ -1030,11 +707,11 @@ internal fun PalcoTab(
             }
 
             StageSubmenuReveal(visible = showBeatMapPanel && activeVsTrack != null) {
-                BeatMapReviewPanel(
+                StageVsMapPanel(
                     review = beatMapReview,
                     vsPosSec = vsPosSec,
                     vsDurSec = vsDurSec,
-                    onSelectCandidate = onSelectBeatMapCandidate,
+                    onMapEdit = onMapEdit,
                     onSaveDownbeat = onSaveBeatMapDownbeat,
                     onResetToAuto = onResetBeatMapToAuto,
                     onSeekVs = onSeekVs
@@ -1347,7 +1024,7 @@ internal fun PalcoTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ClickSubdivisionSubmenuBox(
+internal fun ClickSubdivisionSubmenuBox(
     selectedSubdivision: Int,
     onSelectSubdivision: (Int) -> Unit
 ) {
@@ -1394,7 +1071,7 @@ private fun ClickSubdivisionSubmenuBox(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AutoSyncBandSubmenuBox(
+internal fun AutoSyncBandSubmenuBox(
     selectedBand: Int,
     onSelectBand: (Int) -> Unit
 ) {
@@ -1441,7 +1118,7 @@ private fun AutoSyncBandSubmenuBox(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TimeSignatureSubmenuBox(
+internal fun TimeSignatureSubmenuBox(
     timeSigNum: Int,
     timeSigDen: Int,
     onSelect: (Int, Int) -> Unit
@@ -2684,8 +2361,18 @@ internal data class BeatMapReviewUiState(
     val manualDiscarded: Boolean,
     val candidates: List<BeatMapTempoCandidate>,
     val lowConfidence: Boolean,
-    /** Aviso de segurança (mudança grande de BPM/compasso). Informativo: nunca trava o uso ao vivo. */
-    val safetyWarning: String?
+    /** Aviso de segurança (mudança REAL de andamento). Informativo: nunca trava o uso ao vivo. */
+    val safetyWarning: String?,
+    /** v7.5: confiança única (topo = card do candidato escolhido) + explicação. */
+    val trust: BeatMapTrust.View,
+    /** v7.5: mapa da grade unificada (Beat This! + ADTOF), o mesmo do Estúdio. */
+    val unified: Boolean = false,
+    /** v7.5: "4/4", "4/4 + 12/8 (c. 80–101)", "12/8"… */
+    val meterLabel: String = "4/4",
+    /** v7.5: compasso composto por seção — informação (não é mudança de andamento). */
+    val meterInfo: String? = null,
+    /** v7.5: seletor de compasso (0 Auto, 1 4/4, 2 3/4, 3 6/8, 4 12/8). */
+    val meterChoice: Int = 0
 ) {
     val hasMap: Boolean get() = effective != null
     val needsAttention: Boolean get() = lowConfidence || safetyWarning != null || manualDiscarded
@@ -2693,6 +2380,20 @@ internal data class BeatMapReviewUiState(
 
 /** Variação relativa entre 1ª e 2ª metade a partir da qual a mudança de BPM é considerada grande. */
 private const val BIG_TEMPO_CHANGE_RATIO = 0.04f
+
+/** "c. 80–101, 120–124" a partir dos compassos (0-based) compostos. */
+internal fun compoundBarsLabel(bars: Set<Int>): String {
+    if (bars.isEmpty()) return ""
+    val sorted = bars.sorted()
+    val parts = ArrayList<String>()
+    var a = sorted[0]
+    var b = a
+    for (k in 1 until sorted.size) {
+        if (sorted[k] == b + 1) b = sorted[k] else { parts += "${a + 1}–${b + 1}"; a = sorted[k]; b = a }
+    }
+    parts += "${a + 1}–${b + 1}"
+    return "c. " + parts.joinToString(", ")
+}
 
 internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: String): BeatMapReviewUiState {
     val fp = currentFingerprint.ifBlank { track.audioFingerprint }
@@ -2706,30 +2407,45 @@ internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: S
         .map { c -> c.copy(selected = effective != null && abs(c.bpm - effective.bpm) < 0.05f) }
         .sortedWith(compareByDescending<BeatMapTempoCandidate> { it.scorePct }.thenByDescending { it.confidencePct })
 
-    // A revisão de segurança olha a detecção ORIGINAL: uma grade manual fixa não corrige mudança real de andamento.
+    // v7.5: compasso composto por seção é informação; só mudança REAL de andamento (pulso) vira aviso.
+    val compound = effective?.let { BeatMapJson.compoundBars(it.rawJson, it.downbeatSample) }.orEmpty()
     val reference = auto ?: effective
     val safety = reference?.let { ref ->
-        val parts = mutableListOf<String>()
         val f = ref.firstHalfBpm
         val s = ref.secondHalfBpm
         val bigChange = f > 0f && s > 0f && abs(f - s) / minOf(f, s) >= BIG_TEMPO_CHANGE_RATIO
-        if (bigChange) {
-            parts += String.format(Locale.US, "BPM muda de %.1f (1ª metade) para %.1f (2ª metade)", f, s)
-        } else if (ref.tempoChangeCount > 0) {
-            parts += "${ref.tempoChangeCount} mudança(s) de andamento detectada(s)"
+        val text = when {
+            bigChange -> String.format(Locale.US, "BPM muda de %.1f (1ª metade) para %.1f (2ª metade)", f, s)
+            ref.tempoChangeCount > 0 -> "${ref.tempoChangeCount} mudança(s) real(is) de andamento"
+            else -> null
         }
-        if (ref.hasMeterChanges || ref.meterChangeCount > 0) parts += "mudança de compasso detectada"
-        if (parts.isEmpty()) {
-            null
-        } else {
-            val tail = if (effective?.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP) {
-                "Mapa variável ativo: confira os trechos de transição."
-            } else {
-                "Com grade fixa o Click pode se afastar do VS nesses trechos — confira antes de gravar."
-            }
-            "Atenção: ${parts.joinToString("; ")}. $tail"
+        text?.let {
+            if (effective?.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP) "$it: Mapa Variável ativo, o Click segue as batidas reais."
+            else "$it: com Andamento Fixo o Click pode se afastar do VS nesses trechos — use Mapa Variável."
         }
     }
+    val unified = runCatching { org.json.JSONObject(effective?.rawJson ?: "").optString("gridEngine") }.getOrDefault("").isNotBlank() ||
+        (effective != null && (compound.isNotEmpty() || effective.candidates.any {
+            it.ratio == 1f && it.firstHalfBpm == it.bpm && it.secondHalfBpm == it.bpm && it.bpm > 0f
+        }))
+    val meterLabel = when {
+        effective == null -> "4/4"
+        compound.isNotEmpty() && effective.timeSigDenominator == 4 -> "${effective.timeSigNumerator}/4 + 12/8 (${compoundBarsLabel(compound)})"
+        else -> "${effective.timeSigNumerator}/${effective.timeSigDenominator}"
+    }
+    val meterInfo = if (compound.isNotEmpty() && effective != null) {
+        String.format(Locale.US, "Compasso composto em %s: andamento fixo (%.1f BPM), só a fórmula e a acentuação do Click viram 12/8.",
+            compoundBarsLabel(compound), StageMapEdits.pulseBpm(effective))
+    } else null
+    val meterChoice = when {
+        effective == null || compound.isNotEmpty() || !manualValid -> 0
+        effective.timeSigDenominator == 8 && effective.timeSigNumerator == 6 -> 3
+        effective.timeSigDenominator == 8 && effective.timeSigNumerator == 12 -> 4
+        effective.timeSigNumerator == 3 -> 2
+        else -> 1
+    }
+    val trust = if (effective != null) BeatMapTrust.of(effective, candidates) else
+        BeatMapTrust.View(0f, 0f, 0f, null, needsReview = false)
 
     return BeatMapReviewUiState(
         trackId = track.id,
@@ -2739,8 +2455,13 @@ internal fun buildBeatMapReviewUiState(track: VsTrackItem, currentFingerprint: S
         isManualActive = manualValid,
         manualDiscarded = manual != null && !manualValid,
         candidates = candidates,
-        lowConfidence = effective?.needsReview == true,
-        safetyWarning = safety
+        lowConfidence = effective != null && trust.needsReview,
+        safetyWarning = safety,
+        trust = trust,
+        unified = unified,
+        meterLabel = meterLabel,
+        meterInfo = meterInfo,
+        meterChoice = meterChoice
     )
 }
 
@@ -2759,7 +2480,7 @@ internal fun BeatMapAttentionStrip(review: BeatMapReviewUiState, onOpenReview: (
     val text: String? = when {
         review.manualDiscarded -> "O áudio da faixa mudou: a revisão manual anterior foi ignorada. Toque para revisar."
         review.lowConfidence -> {
-            val conf = review.effective?.confidencePct ?: 0f
+            val conf = review.trust.confidencePct
             "Confiança baixa no mapa (${conf.toInt()}%). Uso ao vivo liberado — toque para escolher o BPM e o Tempo 1."
         }
         else -> review.safetyWarning
@@ -2779,465 +2500,6 @@ internal fun BeatMapAttentionStrip(review: BeatMapReviewUiState, onOpenReview: (
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun BeatMapReviewPanel(
-    review: BeatMapReviewUiState?,
-    vsPosSec: Float,
-    vsDurSec: Float,
-    onSelectCandidate: (BeatMapTempoCandidate) -> Unit,
-    onSaveDownbeat: (Long) -> Unit,
-    onResetToAuto: () -> Unit,
-    onSeekVs: (Float) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF0B1115))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        val map = review?.effective
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("MAPA DO VS", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            when {
-                review == null || map == null -> BadgePill("Analisando…", TextSecondary)
-                review.isManualActive -> BadgePill("Revisado manualmente", AccentGreen)
-                else -> BadgePill("Detecção automática", AccentCyan)
-            }
-        }
-
-        if (review == null || map == null) {
-            Text(
-                text = "O mapa desta faixa ainda está sendo analisado. O VS e o Click continuam utilizáveis; " +
-                    "a revisão aparece aqui assim que a análise terminar.",
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
-        } else {
-            BeatMapReviewBody(
-                review = review,
-                map = map,
-                vsPosSec = vsPosSec,
-                vsDurSec = vsDurSec,
-                onSelectCandidate = onSelectCandidate,
-                onSaveDownbeat = onSaveDownbeat,
-                onResetToAuto = onResetToAuto,
-                onSeekVs = onSeekVs
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BeatMapReviewBody(
-    review: BeatMapReviewUiState,
-    map: BeatMapPayload,
-    vsPosSec: Float,
-    vsDurSec: Float,
-    onSelectCandidate: (BeatMapTempoCandidate) -> Unit,
-    onSaveDownbeat: (Long) -> Unit,
-    onResetToAuto: () -> Unit,
-    onSeekVs: (Float) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-
-        Text(
-            text = String.format(
-                Locale.US,
-                "%.1f BPM • %d/%d • Tempo 1 em %s",
-                map.bpm, map.timeSigNumerator, map.timeSigDenominator, formatSecWithMs(map.downbeatSec)
-            ),
-            color = TextPrimary,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp
-        )
-        Text(
-            text = String.format(
-                Locale.US,
-                "Aderência %.0f%% • Estabilidade %.0f%% • Confiança %.0f%%",
-                map.adherencePct, map.stabilityPct, map.confidencePct
-            ),
-            color = TextSecondary,
-            fontSize = 11.sp
-        )
-        if (map.lockMode == NativeAudioBridge.MAP_MODE_VARIABLE_MAP && map.autoFollowsDrift) {
-            // Etapa 4 — banda ao vivo (sem click na gravação): o BPM exibido é a mediana; o Click segue o VS
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "Andamento ao vivo: varia até %.0f ms de uma grade fixa — o Click acompanha o VS batida a batida.",
-                    map.tempoDriftMs
-                ),
-                color = AccentCyan,
-                fontSize = 11.sp
-            )
-        }
-
-        if (review.needsAttention) {
-            if (review.manualDiscarded) {
-                WarningNote("A revisão manual salva era de outro áudio (fingerprint diferente) e foi ignorada para não desalinhar o Click.")
-            }
-            if (review.lowConfidence) {
-                WarningNote("Confiança baixa: escolha abaixo o BPM que bate com a música e confira o Tempo 1. O uso ao vivo não fica travado.")
-            }
-            review.safetyWarning?.let { WarningNote(it) }
-        }
-
-        // --- Candidatos de BPM ---
-        Text("Candidatos de BPM (toque para usar)", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-        if (review.candidates.isEmpty()) {
-            Text(
-                text = "Esta análise não trouxe candidatos alternativos (mapa legado). Use ÷2 / ×2 do metrônomo ou reimporte o VS.",
-                color = TextSecondary,
-                fontSize = 11.sp
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                review.candidates.forEach { c ->
-                    TempoCandidateChip(candidate = c, onClick = { onSelectCandidate(c) })
-                }
-            }
-        }
-
-        // --- Linha do tempo do Tempo 1 ---
-        Text("Tempo 1 (downbeat) — não altera o BPM", color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-        DownbeatTimelineEditor(
-            trackId = review.trackId,
-            map = map,
-            vsPosSec = vsPosSec,
-            vsDurSec = vsDurSec,
-            onSaveDownbeat = onSaveDownbeat,
-            onSeekVs = onSeekVs
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (review.isManualActive) {
-                    "Revisão salva nesta faixa. A detecção automática original continua guardada."
-                } else {
-                    "Ao escolher um BPM ou salvar o Tempo 1, a revisão é salva só para este áudio."
-                },
-                color = TextSecondary,
-                fontSize = 10.sp,
-                modifier = Modifier.weight(1f)
-            )
-            if (review.isManualActive) {
-                TextButton(onClick = onResetToAuto) {
-                    Text("Voltar ao automático", color = AccentRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WarningNote(text: String) {
-    Text(
-        text = "⚠ $text",
-        color = AccentAmber,
-        fontSize = 11.sp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(AccentAmber.copy(alpha = 0.10f))
-            .padding(horizontal = 8.dp, vertical = 5.dp)
-    )
-}
-
-@Composable
-private fun TempoCandidateChip(candidate: BeatMapTempoCandidate, onClick: () -> Unit) {
-    val usable = BeatMapReviewEditor.isCandidateUsable(candidate)
-    val accent = if (candidate.selected) AccentGreen else AccentCyan
-    Surface(
-        onClick = { if (usable && !candidate.selected) onClick() },
-        enabled = usable,
-        shape = RoundedCornerShape(8.dp),
-        color = if (candidate.selected) AccentGreen.copy(alpha = 0.16f) else CardElevated,
-        border = BorderStroke(1.dp, if (candidate.selected) AccentGreen else BorderSubtle),
-        modifier = Modifier.alpha(if (usable) 1f else 0.45f)
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "%s%.1f BPM  %s  •  %.0f%%",
-                    if (candidate.selected) "✓ " else "",
-                    candidate.bpm,
-                    candidate.ratioLabel,
-                    candidate.scorePct
-                ),
-                color = accent,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
-            )
-            Text(
-                text = String.format(
-                    Locale.US,
-                    "Ader. %.0f%% • Estab. %.0f%% • Conf. %.0f%%",
-                    candidate.adherencePct, candidate.stabilityPct, candidate.confidencePct
-                ),
-                color = TextSecondary,
-                fontSize = 10.sp
-            )
-            if (!usable) {
-                Text("fora da faixa do motor (45–240)", color = AccentRed, fontSize = 9.sp)
-            }
-        }
-    }
-}
-
-/**
- * Linha do tempo com zoom de ~4 compassos em torno do Tempo 1. Toque ou arraste para mover o rascunho;
- * os botões fazem ajuste fino. Nada é enviado ao motor até "Salvar Tempo 1".
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DownbeatTimelineEditor(
-    trackId: String,
-    map: BeatMapPayload,
-    vsPosSec: Float,
-    vsDurSec: Float,
-    onSaveDownbeat: (Long) -> Unit,
-    onSeekVs: (Float) -> Unit
-) {
-    val sr = BeatMapPayload.SAMPLE_RATE_48K.toFloat()
-    val durationSec = maxOf(
-        vsDurSec,
-        if (map.trackFrames > 0L) map.trackFrames / sr else 0f,
-        map.downbeatSec + 1f
-    )
-    // Etapa 4 — a grade desenhada é a MESMA que o metrônomo toca: pulso do clique pela semântica única
-    // (BPM em semínimas; 6/8 em colcheias = 6 pulsos) e, com mapa confiável, as batidas reais do mapa
-    // (inclusive o mapa variável que acompanha a deriva de andamento) com a numeração de compasso dele.
-    val beatSec = if (map.bpm > 0f) {
-        (BeatMapReviewEditor.periodFrames(map.bpm, map.timeSigNumerator, map.timeSigDenominator, map.compoundSixEightFeel) / sr).toFloat()
-    } else 0.5f
-    val beatsPerBar = BeatMapReviewEditor.beatsPerBar(map.timeSigNumerator, map.timeSigDenominator, map.compoundSixEightFeel)
-    val barSec = beatSec * beatsPerBar
-    val mapBeats = remember(map.rawJson) {
-        runCatching {
-            val obj = org.json.JSONObject(map.rawJson)
-            val frames = obj.optJSONArray("beatFrames")
-            val inBar = obj.optJSONArray("beatInBars")
-            if (frames == null || frames.length() < 4) {
-                null
-            } else {
-                val secs = FloatArray(frames.length()) { (frames.optDouble(it, 0.0) / sr).toFloat() }
-                val bars = IntArray(frames.length()) { i ->
-                    if (inBar != null && inBar.length() == frames.length()) inBar.optInt(i, 0) else 0
-                }
-                secs to bars
-            }
-        }.getOrNull()
-    }
-    // O relógio do mapa só roda com mapa confiável (senão o clique usa a grade reta a partir do Tempo 1)
-    val drawMapBeats = mapBeats != null && map.isTrusted
-    val spanSec = (barSec * 4f).coerceIn(2f, 20f).coerceAtMost(maxOf(2f, durationSec))
-
-    val savedSec = map.downbeatSec
-    var draftSec by remember(trackId, map.downbeatSample, map.bpm) { mutableStateOf(savedSec) }
-    var windowCenter by remember(trackId, map.downbeatSample, map.bpm) { mutableStateOf(savedSec) }
-
-    fun setDraft(sec: Float) {
-        draftSec = sec.coerceIn(0f, maxOf(0f, durationSec - 0.001f))
-    }
-
-    val windowStart = (windowCenter - spanSec / 2f).coerceIn(0f, maxOf(0f, durationSec - spanSec))
-    // Recentraliza só quando o rascunho sai da janela (nunca durante o arraste dentro dela).
-    LaunchedEffect(draftSec) {
-        if (draftSec < windowStart || draftSec > windowStart + spanSec) windowCenter = draftSec
-    }
-
-    val latestStart by rememberUpdatedState(windowStart)
-    val latestSpan by rememberUpdatedState(spanSec)
-
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(CardElevated)
-            .pointerInput(trackId, map.downbeatSample, map.bpm, durationSec) {
-                detectTapGestures { off ->
-                    if (size.width > 0) setDraft(latestStart + off.x / size.width * latestSpan)
-                }
-            }
-            .pointerInput(trackId, map.downbeatSample, map.bpm, durationSec) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    if (size.width > 0) {
-                        setDraft(latestStart + change.position.x.coerceIn(0f, size.width.toFloat()) / size.width * latestSpan)
-                    }
-                }
-            }
-    ) {
-        val w = size.width
-        val h = size.height
-        fun xOf(t: Float): Float = (t - windowStart) / spanSec * w
-
-        // Grade prevista a partir do rascunho (mesmo BPM): compassos em destaque.
-        val beatsToDraw = mapBeats?.takeIf { drawMapBeats }
-        if (beatsToDraw != null) {
-            val (secs, inBars) = beatsToDraw
-            val shift = draftSec - savedSec
-            // Índice da batida do Tempo 1 salvo: numeração de reserva quando o mapa não traz beatInBars
-            var anchorIdx = 0
-            var bestDist = Float.MAX_VALUE
-            for (i in secs.indices) {
-                val d = abs(secs[i] - savedSec)
-                if (d < bestDist) { bestDist = d; anchorIdx = i }
-            }
-            for (i in secs.indices) {
-                val t = secs[i] + shift
-                if (t < windowStart || t > windowStart + spanSec || t < 0f || t > durationSec) continue
-                val isBar = if (inBars[i] > 0) inBars[i] == 1 else Math.floorMod(i - anchorIdx, beatsPerBar) == 0
-                val x = xOf(t)
-                drawLine(
-                    color = if (isBar) AccentCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.35f),
-                    start = Offset(x, if (isBar) h * 0.15f else h * 0.45f),
-                    end = Offset(x, h * 0.85f),
-                    strokeWidth = if (isBar) 3f else 1.5f
-                )
-            }
-        } else if (beatSec > 0f) {
-            val kStart = kotlin.math.ceil(((windowStart - draftSec) / beatSec).toDouble()).toInt()
-            val kEnd = kotlin.math.floor(((windowStart + spanSec - draftSec) / beatSec).toDouble()).toInt()
-            for (k in kStart..kEnd) {
-                val t = draftSec + k * beatSec
-                if (t < 0f || t > durationSec) continue
-                val isBar = Math.floorMod(k, beatsPerBar) == 0
-                val x = xOf(t)
-                drawLine(
-                    color = if (isBar) AccentCyan.copy(alpha = 0.75f) else TextSecondary.copy(alpha = 0.35f),
-                    start = Offset(x, if (isBar) h * 0.15f else h * 0.45f),
-                    end = Offset(x, h * 0.85f),
-                    strokeWidth = if (isBar) 3f else 1.5f
-                )
-            }
-        }
-        // Tempo 1 salvo (referência) x rascunho
-        if (abs(savedSec - draftSec) > 0.0005f && savedSec in windowStart..(windowStart + spanSec)) {
-            val xs = xOf(savedSec)
-            drawLine(TextPrimary.copy(alpha = 0.55f), Offset(xs, 0f), Offset(xs, h), strokeWidth = 2f)
-        }
-        val xd = xOf(draftSec)
-        drawLine(AccentAmber, Offset(xd, 0f), Offset(xd, h), strokeWidth = 5f)
-        // Playhead do VS
-        if (vsPosSec in windowStart..(windowStart + spanSec)) {
-            val xp = xOf(vsPosSec)
-            drawLine(AccentRed, Offset(xp, 0f), Offset(xp, h), strokeWidth = 2f)
-        }
-    }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(formatSecWithMs(windowStart), color = TextSecondary, fontSize = 10.sp)
-        Text(
-            text = "Tempo 1: ${formatSecWithMs(draftSec)}" + if (abs(draftSec - savedSec) > 0.0005f) " (não salvo)" else "",
-            color = AccentAmber,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp
-        )
-        Text(formatSecWithMs(windowStart + spanSec), color = TextSecondary, fontSize = 10.sp)
-    }
-
-    // Etapa 4 (UI): passos de 1 tempo sempre à mão; o ajuste fino em ms fica num submenu recolhível.
-    var showFineMs by remember(trackId) { mutableStateOf(false) }
-    FlowRow(
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        SmallSquareButton("◀ 1 tempo") { setDraft(draftSec - beatSec) }
-        SmallSquareButton("1 tempo ▶") { setDraft(draftSec + beatSec) }
-        SubmenuPill(
-            text = "Ajuste fino (ms)",
-            active = showFineMs,
-            activeColor = AccentAmber,
-            showArrow = true,
-            onClick = { showFineMs = !showFineMs }
-        )
-    }
-
-    StageSubmenuReveal(visible = showFineMs, topSpacing = 0.dp) {
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(AccentAmber.copy(alpha = 0.06f))
-                .border(1.dp, AccentAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            SmallSquareButton("−20 ms") { setDraft(draftSec - 0.020f) }
-            SmallSquareButton("−5 ms") { setDraft(draftSec - 0.005f) }
-            SmallSquareButton("+5 ms") { setDraft(draftSec + 0.005f) }
-            SmallSquareButton("+20 ms") { setDraft(draftSec + 0.020f) }
-        }
-    }
-
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        SubmenuPill(
-            text = "Marcar no playhead (${formatSecWithMs(vsPosSec)})",
-            active = false,
-            activeColor = AccentCyan,
-            onClick = {
-                setDraft(vsPosSec)
-                windowCenter = vsPosSec
-            }
-        )
-        SubmenuPill(
-            text = "Ouvir do Tempo 1",
-            active = false,
-            activeColor = AccentCyan,
-            onClick = { onSeekVs((savedSec - barSec).coerceAtLeast(0f)) }
-        )
-        val dirty = abs(draftSec - savedSec) > 0.0005f
-        if (dirty) {
-            SubmenuPill(
-                text = "Descartar",
-                active = false,
-                activeColor = AccentRed,
-                onClick = {
-                    draftSec = savedSec
-                    windowCenter = savedSec
-                }
-            )
-            Button(
-                onClick = { onSaveDownbeat(Math.round(draftSec.toDouble() * BeatMapPayload.SAMPLE_RATE_48K)) },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = Color.Black),
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text("Salvar Tempo 1", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
         }
     }
 }

@@ -1199,12 +1199,16 @@ object StageStudioExtensions {
             // O import publica o mapa verificado e descarta a análise automática em andamento.
             if (isUserVerifiedBeatMapPayload(track.beatMapPayload)) {
                 NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                return@withContext true
             }
-            true
         } catch (_: Exception) {
             NativeAudioBridge.unloadVsTrack()
-            false
+            return@withContext false
         }
+        // v7.5: Palco na MESMA grade do Estúdio (Beat This! + ADTOF + .beatmap v5), uma vez por áudio. Fora do try:
+        // cancelamento (troca de música) não pode cair no catch acima e descarregar o VS da carga seguinte.
+        StageGridUnifier.ensure(track.filePath)
+        true
     }
 
     /** Lê o payload salvo como JSON (o C++ exporta `"isUserVerified": true` com espaço). */

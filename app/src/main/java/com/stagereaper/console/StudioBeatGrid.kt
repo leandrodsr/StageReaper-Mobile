@@ -213,25 +213,8 @@ object StudioBeatGrid {
         return Neural(beats, bpm, meter, phase, stable, json, octave, refined.filled, refined.dropped)
     }
 
-    /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */
-    fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double {
-        if (beatSec.size < 2 || onsetsSec.isEmpty()) return 0.25
-        var sum = 0.0
-        var n = 0
-        for (t in onsetsSec) {
-            if (t <= beatSec[0] || t >= beatSec[beatSec.size - 1]) continue
-            var lo = 0
-            var hi = beatSec.size - 1
-            while (hi - lo > 1) {
-                val mid = (lo + hi) ushr 1
-                if (beatSec[mid] <= t) lo = mid else hi = mid
-            }
-            val q = lo + (t - beatSec[lo]) / (beatSec[hi] - beatSec[lo])
-            sum += abs(q * 4 - Math.rint(q * 4))
-            n++
-        }
-        return if (n == 0) 0.25 else sum / n
-    }
+    /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (v7.5: mesma conta do Palco). */
+    fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double = StudioBeatRefine.fitError(onsetsSec, beatSec)
 
     private fun median(v: DoubleArray): Double {
         if (v.isEmpty()) return 0.5

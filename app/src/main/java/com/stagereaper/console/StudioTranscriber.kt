@@ -994,7 +994,7 @@ object StudioTranscriber {
                 val onsets = DoubleArray(raw.size / 3) { raw[it * 3] - shift }
                 val errMap = StudioBeatGrid.fitError(onsets, DoubleArray(grid.frames.size) { grid.frames[it] / 48000.0 })
                 val errNeural = StudioBeatGrid.fitError(onsets, neural.beatSec)
-                val useNeural = (neural.stable && (grid.fallback || errNeural < 0.75 * errMap)) || errNeural < 0.6 * errMap
+                val useNeural = StudioBeatRefine.useNeural(neural.stable, grid.fallback, errNeural, errMap)
                 report.add(String.format(Locale.US,
                     "Grade: .beatmap erro %.3f × Beat This! %.3f (%.1f BPM, %d/4, estável=%s; 0,25 = aleatório) → %s",
                     errMap, errNeural, neural.bpm, neural.meter, if (neural.stable) "sim" else "não",

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -58,9 +60,10 @@ internal fun StageFocusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // v7.5: o nome da banda mede primeiro (até 168 dp) e só o HUD encolhe — "Piet…" no S25 acabou
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f).clip(stageShape(8.dp)).stagePress(onClick = onOpenBands).padding(end = 4.dp)
+            modifier = Modifier.widthIn(max = 168.dp).clip(stageShape(8.dp)).stagePress(onClick = onOpenBands).padding(end = 4.dp)
         ) {
             Box(
                 Modifier.size(26.dp).clip(stageShape(7.dp)).background(CardElevated).border(1.dp, AccentGreen, stageShape(7.dp)),
@@ -74,8 +77,13 @@ internal fun StageFocusBar(
         FocusIoChip("OUT", outputEnabled, isOutStreamActive, AccentGreen, onToggleOutput)
         val s = sample
         if (hudOn && !hudFloating && s != null) {
-            Text(HardwareTelemetryMonitor.compactLine(s), color = LedAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1.2f, fill = false))
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                Text(if (maxWidth < 190.dp) HardwareTelemetryMonitor.tinyLine(s) else HardwareTelemetryMonitor.compactLine(s),
+                    color = LedAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
         }
         Icon(
             Icons.Default.Person, contentDescription = "Perfil", tint = AccentCyan,

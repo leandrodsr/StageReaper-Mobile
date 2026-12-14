@@ -449,6 +449,7 @@ private fun AlphaTabScoreViewBody(
         var lastLatencyQueryNs = 0L
         var prevFrameNs = 0L
         var frameIntervalMs = 16.7
+        val smoother = PlayheadSmoother()
         while (isActive) {
             val frameNs = withFrameNanos { it }
             if (prevFrameNs != 0L) {
@@ -472,8 +473,10 @@ private fun AlphaTabScoreViewBody(
                 val lat = NativeAudioBridge.getAudioClockInfo().outputLatencyMs.toDouble()
                 outLatencyMs = if (lat.isFinite()) lat.coerceIn(0.0, 500.0) else 0.0
             }
-            val rawMs = NativeAudioBridge.getVsPositionSec().toDouble() * 1000.0
             val playing = NativeAudioBridge.isVsPlaying()
+            // v7.5: sem os degraus do bloco do callback (o cursor tremia até 1 bloco); deriva zero (preso ao motor)
+            val rawMs = smoother.update(NativeAudioBridge.getVsPositionSec().toDouble() * 1000.0, frameNs, playing,
+                currentSpeed.coerceIn(0.25, 2.0))
             // O que o músico OUVE quando ESTE quadro chegar à tela: playhead renderizado, menos a latência até o
             // fone, mais ~2 quadros do pipeline de exibição, menos o atraso visual calibrado (positivo = cursor
             // mais tarde). Tudo isso é tempo real; na linha do tempo do VS vale × velocidade de estudo.

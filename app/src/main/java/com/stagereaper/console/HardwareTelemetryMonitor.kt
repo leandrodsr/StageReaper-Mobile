@@ -147,6 +147,13 @@ object HardwareTelemetryMonitor {
         s.tempC?.let { append(String.format(Locale.US, " · %.0f°C", it)) }
     }
 
+    /** v7.5: versão curta para cabeçalhos estreitos (S25 em pé): CPU e temperatura, sem a RAM. */
+    fun tinyLine(s: Sample): String = buildString {
+        s.cpuPct?.let { append(String.format(Locale.US, "CPU %.0f%%", it)) }
+        s.tempC?.let { if (isNotEmpty()) append(" · "); append(String.format(Locale.US, "%.0f°C", it)) }
+        if (isEmpty()) append("RAM ").append(gb(s.rssBytes)).append(" GB")
+    }
+
     fun detailLines(s: Sample): List<String> = listOf(
         "App (RSS nativo+JVM) ${gb(s.rssBytes)} GB",
         String.format(Locale.US, "Sistema %s / %s GB livres (%.0f%% em uso)", gb(s.availRamBytes), gb(s.totalRamBytes), s.systemUsedPct),

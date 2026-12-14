@@ -157,6 +157,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // v6.1: perfil de desempenho (detecção na primeira abertura; escolha manual fica salva)
         DevicePerformanceProfile.init(this)
+        // v7.5: grade unificada do Palco (mesma cadeia do Estúdio) precisa dos pacotes de modelo
+        StageGridUnifier.attach(this)
         // v6.3: monitor de hardware (HUD) — só lê /proc quando ligado no Perfil
         HardwareTelemetryMonitor.init(this)
         ensurePermissions()
@@ -1171,10 +1173,12 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val expectedFrames = VsTrackFingerprint.framesOf(fingerprint) ?: -1L
         if (!parsed.matchesTrackFrames(expectedFrames)) return // o motor está com outro áudio
         val storedAuto = track.autoBeatMap
+        // v7.5: o mapa publicado mudou (grade unificada substituindo a detecção antiga do Palco): salva o novo
         val needsSave = storedAuto == null ||
             storedAuto.version < BeatMapPayload.CURRENT_VERSION ||
             fpChanged ||
-            !storedAuto.matchesTrackFrames(parsed.trackFrames)
+            !storedAuto.matchesTrackFrames(parsed.trackFrames) ||
+            storedAuto.rawJson != exported
         if (needsSave) {
             updateVsTrackInWorkspace(trackId) { it.withAutoBeatMap(exported, fingerprint) }
         }
@@ -1234,20 +1238,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         return wasAutoSync
     }
 
-    fun selectBeatMapCandidate(candidate: BeatMapTempoCandidate) {
-        if (!BeatMapReviewEditor.isCandidateUsable(candidate)) {
+    /** v7.5: candidato, BPM digitado, Andamento Fixo × Mapa Variável e compasso — tudo vira revisão manual soberana. */
+    fun applyMapEdit(edit: StageMapEdit) {
+        if (edit is StageMapEdit.Candidate && !BeatMapReviewEditor.isCandidateUsable(edit.candidate)) {
             statusToastBanner = "Candidato fora da faixa do motor (45–240 BPM)."
             return
         }
-        val applied = applyManualBeatMapEdit(
-            failureMessage = String.format(Locale.US, "Não foi possível montar a grade de %.1f BPM para esta faixa.", candidate.bpm)
-        ) { base, auto, frames ->
-            BeatMapReviewEditor.withTempoCandidate(base, auto, candidate, frames)
+        val applied = applyManualBeatMapEdit(failureMessage = StageMapEditText.failure(edit)) { base, auto, frames ->
+            StageMapEdits.build(edit, base, auto, frames)
         } ?: return
         val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = true)
         updateSongTempoInWorkspace(activeSong?.id, applied.bpm)
-        statusToastBanner = String.format(Locale.US, "Mapa revisado: %.1f BPM (%s) salvo nesta faixa", applied.bpm, candidate.ratioLabel) +
-            if (wasAutoSync) " • Auto-Sync desligado" else ""
+        statusToastBanner = StageMapEditText.done(edit, applied) + if (wasAutoSync) " • Auto-Sync desligado" else ""
     }
 
     fun saveBeatMapDownbeat(downbeatSample: Long) {
@@ -1263,9 +1265,12 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val track = activeVsTrack ?: return
         val auto = track.autoBeatMap
         val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
-        updateVsTrackInWorkspace(track.id) { it.clearManualBeatMap() }
+        // v7.5: o automático é a grade unificada (Beat This! + ADTOF) quando ela já foi calculada para este áudio
+        val unified = StageGridUnifier.cached(track.filePath)
+        updateVsTrackInWorkspace(track.id) { t -> t.clearManualBeatMap().let { if (unified != null) it.withAutoBeatMap(unified, fp) else it } }
         if (NativeAudioBridge.isLoaded && NativeAudioBridge.hasVsTrack()) {
-            val restored = auto != null && NativeAudioBridge.importVsBeatMapJson(auto.rawJson)
+            val restored = (unified != null && NativeAudioBridge.importVsBeatMapJson(unified)) ||
+                (auto != null && NativeAudioBridge.importVsBeatMapJson(auto.rawJson))
             if (!restored) {
                 // Sem detecção automática guardada (mapa legado): reanalisa e guarda quando ficar pronta.
                 NativeAudioBridge.reanalyzeCurrentVs(false)
@@ -1276,10 +1281,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 }
             }
         }
-        if (auto != null && auto.isTrusted && auto.bpm in 30f..300f) {
-            bpm = auto.bpm
-            if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(auto.bpm)
-            updateSongTempoInWorkspace(activeSong?.id, auto.bpm)
+        val autoMap = BeatMapPayload.parse(unified) ?: auto
+        if (autoMap != null && autoMap.isTrusted && autoMap.bpm in 30f..300f) {
+            bpm = autoMap.bpm
+            if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(autoMap.bpm)
+            updateSongTempoInWorkspace(activeSong?.id, autoMap.bpm)
         }
         statusToastBanner = "Revisão manual descartada: usando a detecção automática original."
     }
@@ -2070,6 +2076,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 vsDurSec = NativeAudioBridge.getVsDurationSec()
                 val nativeAutoSync = NativeAudioBridge.isAutoSyncBpmEnabled()
                 autoSyncBpmEnabled = nativeAutoSync
+                // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
+                AutoSyncSourceGuard.tick(nativeAutoSync, NativeAudioBridge.isVsPlaying())
                 detectedBpm = NativeAudioBridge.getDetectedBpm()
                 detectedBeatCounter = NativeAudioBridge.getDetectedBeatCounter()
                 if (nativeAutoSync) {
@@ -2644,11 +2652,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     NativeAudioBridge.setAutoSyncBpmEnabled(next)
                                 }
                                 autoSyncBpmEnabled = next
-                                statusToastBanner = if (next) {
-                                    "Auto-Sync BPM ativado (sem ativar o microfone)"
-                                } else {
-                                    "Auto-Sync BPM desativado (tempo manual)"
-                                }
+                                statusToastBanner = AutoSyncSourcePolicy.toggleMessage(
+                                    next, NativeAudioBridge.isVsPlaying(), NativeAudioBridge.isInputStreamActive()
+                                )
                             },
                             onToggleSyncLink = {
                                 val next = !syncLinkEnabled
@@ -2684,12 +2690,13 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             onChangeBpm = { newBpm ->
                                 // -1, +1, TAP (e demais ajustes manuais) travam o BPM: o Auto-Sync
                                 // é desligado imediatamente, antes de aplicar o novo tempo no motor.
-                                val clamped = newBpm.coerceIn(30f, 300f)
-                                val wasAutoSync = autoSyncBpmEnabled
-                                autoSyncBpmEnabled = false
+                                val decision = ManualTempoRule.decide(newBpm, autoSyncBpmEnabled)
+                                val clamped = decision.bpm
+                                val wasAutoSync = decision.announce
+                                autoSyncBpmEnabled = decision.autoSync
                                 bpm = clamped
                                 if (NativeAudioBridge.isLoaded) {
-                                    NativeAudioBridge.setAutoSyncBpmEnabled(false)
+                                    NativeAudioBridge.setAutoSyncBpmEnabled(decision.autoSync)
                                     NativeAudioBridge.setManualBpm(clamped)
                                 }
                                 if (wasAutoSync) {
@@ -2898,7 +2905,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             beatMapReview = beatMapReviewState,
-                            onSelectBeatMapCandidate = { candidate -> selectBeatMapCandidate(candidate) },
+                            onMapEdit = { edit -> applyMapEdit(edit) },
                             onSaveBeatMapDownbeat = { sample -> saveBeatMapDownbeat(sample) },
                             onResetBeatMapToAuto = { resetBeatMapToAuto() }
                         )

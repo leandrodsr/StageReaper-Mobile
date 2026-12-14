@@ -1,0 +1,123 @@
+package com.stagereaper.console
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.util.Locale
+
+/**
+ * v7.5 — executor da grade unificada no Palco (MAPA DO VS / Detecção automática), na MESMA cadeia do Estúdio:
+ * Beat This! (trava de oitava + refinamento) → golpes do ADTOF no mix → regra única de escolha → `.beatmap v5` com
+ * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v75/`.
+ *
+ * Caches antigos: o mapa automático salvo antes desta versão (só o analisador nativo) não tem arquivo aqui, então a
+ * faixa é reanalisada na próxima carga e o mapa automático salvo é substituído (MainActivity.persistAutoDetection).
+ * Mapa revisado pelo músico nunca é tocado.
+ */
+object StageGridUnifier {
+    private const val DIR = "grid_unified_v75"
+    private const val TIMEOUT_MS = 150_000L
+    private var appContext: Context? = null
+
+    /** Lido pelo painel do MAPA DO VS (fora do StageReaperApp: o DEX dele não cresce). */
+    val busy = mutableStateOf(false)
+    val note = mutableStateOf("")
+
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun cacheFile(ctx: Context, pcmPath: String): File? {
+        val fp = VsTrackFingerprint.compute(File(pcmPath)) ?: return null
+        val dir = File(ctx.filesDir, DIR)
+        if (!dir.isDirectory && !dir.mkdirs()) return null
+        return File(dir, fp.replace(':', '_') + ".json")
+    }
+
+    /** Mapa unificado já calculado para este áudio (ou null). Usado pelo "Voltar ao automático". */
+    fun cached(pcmPath: String): String? {
+        val ctx = appContext ?: return null
+        return cacheFile(ctx, pcmPath)?.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
+    }
+
+    /**
+     * Chamado com o PCM já no motor e SEM mapa revisado (thread de IO). Cache: importa na hora. Sem cache: espera o
+     * analisador nativo (referência de oitava, tamanho da faixa), roda a cadeia do Estúdio e importa o escolhido.
+     */
+    suspend fun ensure(pcmPath: String): Boolean {
+        val ctx = appContext ?: return false
+        val cache = cacheFile(ctx, pcmPath) ?: return false
+        if (cache.isFile) {
+            val json = runCatching { cache.readText() }.getOrNull()
+            if (json != null && NativeAudioBridge.importVsBeatMapJson(json)) return true
+            cache.delete()
+        }
+        if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.BEAT_THIS)) {
+            note.value = "Grade unificada: baixe o pacote Beat This! no Estúdio para o Palco usar a mesma grade (motor nativo em uso)."
+            return false
+        }
+        busy.value = true
+        try {
+            StageStudioExtensions.awaitVsBeatMapReady(waitForCurrentAnalysis = true)
+            val nativeJson = NativeAudioBridge.exportVsBeatMapJson()
+            val ref = BeatMapPayload.parse(nativeJson) ?: return false
+            if (ref.isManual) return false
+            val chosen = withTimeoutOrNull(TIMEOUT_MS) { analyze(ctx, pcmPath, ref) }
+            val json = chosen?.json ?: nativeJson
+            runCatching { cache.writeText(json) }
+            note.value = if (chosen != null) "Grade unificada (Beat This! + ADTOF): ${chosen.summary}" else note.value
+            return chosen != null && NativeAudioBridge.importVsBeatMapJson(json)
+        } finally {
+            busy.value = false
+        }
+    }
+
+    private suspend fun analyze(ctx: Context, pcmPath: String, ref: BeatMapPayload): UnifiedGrid.Result? {
+        val work = File(ctx.cacheDir, DIR).apply { mkdirs() }
+        val mid = File(work, "mid.f32")
+        val side = File(work, "side.f32")
+        val mix44 = File(work, "mix44.f32")
+        try {
+            if (!StudioTranscribeNative.midSide(pcmPath, 2, mid.absolutePath, side.absolutePath)) return null
+            val neural = runCatching {
+                StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioAccel.AUTO).use { s ->
+                    StudioBeatGrid.detect(s.session, mid.absolutePath, ref.bpm.toDouble().takeIf { ref.isTrusted && it > 0.0 })
+                }
+            }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
+            if (neural == null || neural.octave?.fold == BpmOctaveLock.Fold.REJECTED || neural.beatSec.size < 16) {
+                note.value = "Grade do motor mantida (Beat This! fora da oitava do mapa ou sem batidas)."
+                return null
+            }
+            val hits = drumHits(ctx, pcmPath, mix44) ?: StudioTranscribeNative.drums(mid.absolutePath, false, 1f)
+                .let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
+            val nativeBeats = BeatMapJson.frames(ref.rawJson)?.let { f -> DoubleArray(f.size) { f[it] / 48000.0 } } ?: DoubleArray(0)
+            val errMap = StudioBeatRefine.fitError(hits, nativeBeats)
+            val errNeural = StudioBeatRefine.fitError(hits, neural.beatSec)
+            if (!StudioBeatRefine.useNeural(neural.stable, !ref.isTrusted, errNeural, errMap)) {
+                note.value = String.format(Locale.US, "Grade do motor mantida: encaixe %.3f × Beat This! %.3f (mesma regra do Estúdio).",
+                    errMap, errNeural)
+                return null
+            }
+            val beats = UnifiedGrid.fromDownbeat(neural.beatSec, neural.downbeatIndex, neural.meter)
+            return UnifiedGrid.build(beats, neural.meter, hits, ref.trackFrames, ref.firstAudibleSample)
+        } finally {
+            mid.delete()
+            side.delete()
+            mix44.delete()
+        }
+    }
+
+    /** Golpes do ADTOF no mix (bateria neural da v7.4.11), se o pacote estiver instalado. */
+    private suspend fun drumHits(ctx: Context, pcmPath: String, mix44: File): DoubleArray? {
+        if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.ADTOF)) return null
+        if (!StudioTranscribeNative.pcmToMono44k(pcmPath, 2, mix44.absolutePath)) return null
+        val raw = runCatching {
+            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.ADTOF).absolutePath, StudioAccel.AUTO).use { s ->
+                StudioDrumNet.transcribe(s.session, mix44.absolutePath)
+            }
+        }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull() ?: return null
+        if (raw.size < 48) return null
+        return DoubleArray(raw.size / 3) { raw[it * 3].toDouble() }
+    }
+}

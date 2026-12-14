@@ -69,6 +69,51 @@ object TxMeterSections {
         return out
     }
 
+    /**
+     * v7.5 — a MESMA regra de [detect] direto sobre as batidas (Palco, `.beatmap` unificado): [beatsSec] começa num
+     * Tempo 1 e cada compasso tem [beatsPerBar] batidas. Compassos 0-based; nunca o 1º nem os 2 últimos. [minRun]: o
+     * Palco usa 4 (golpes do ADTOF no MIX completo, sem separação — bancada v75: Spring Yard Zone teve 1 par espúrio).
+     */
+    fun detectOnBeats(beatsSec: DoubleArray, hitsSec: DoubleArray, beatsPerBar: Int = 4, minRun: Int = MIN_RUN): List<IntRange> {
+        val n = beatsSec.size
+        if (beatsPerBar < 2 || n < beatsPerBar * (minRun + 3) || hitsSec.size < 16) return emptyList()
+        val byBeat = HashMap<Int, MutableList<Double>>()
+        for (t in hitsSec) {
+            if (t <= beatsSec[0] || t >= beatsSec[n - 1]) continue
+            var lo = 0
+            var hi = n - 1
+            while (hi - lo > 1) {
+                val mid = (lo + hi) ushr 1
+                if (beatsSec[mid] <= t) lo = mid else hi = mid
+            }
+            val q = lo + (t - beatsSec[lo]) / (beatsSec[hi] - beatsSec[lo])
+            val beat = floor(q + LOOK).toInt()
+            byBeat.getOrPut(beat) { ArrayList() }.add(q - beat)
+        }
+        val lastBar = (n - 1) / beatsPerBar - 2
+        if (lastBar < minRun) return emptyList()
+        val flags = BooleanArray(lastBar + 1) { bar ->
+            if (bar == 0) return@BooleanArray false
+            var cnt = 0
+            var tern = 0
+            for (j in 0 until beatsPerBar) {
+                val v = ternary(byBeat[bar * beatsPerBar + j]) ?: continue
+                cnt++
+                if (v) tern++
+            }
+            cnt >= 2 && tern >= FRAC_MIN * cnt
+        }
+        for (i in 1 until flags.size - 1) if (!flags[i] && flags[i - 1] && flags[i + 1]) flags[i] = true
+        val out = ArrayList<IntRange>()
+        var s = -1
+        for (i in 0..flags.size) {
+            val f = i < flags.size && flags[i]
+            if (f && s < 0) s = i
+            if (!f && s >= 0) { if (i - s >= minRun) out.add(s until i); s = -1 }
+        }
+        return out
+    }
+
     /** Semínima ternária: ≥ 2 ataques, algum em ⅙/⅓/⅔/⅚ fora da semicolcheia e erro da tercina < metade do reto. */
     internal fun ternary(f: List<Double>?): Boolean? {
         if (f == null || f.size < 2) return null

@@ -68,6 +68,33 @@ object StudioBeatRefine {
         return Result(DoubleArray(clean.size) { clean[it] - latencySec }, filled, dropped, p)
     }
 
+    /**
+     * v7.5 — regra ÚNICA de escolha da grade (Estúdio e Palco): a grade neural vence a do motor com encaixe 25% melhor
+     * quando é estável (ou quando o `.beatmap` é só reserva), ou com 40% de folga em qualquer caso.
+     */
+    fun useNeural(stable: Boolean, mapIsFallback: Boolean, errNeural: Double, errMap: Double): Boolean =
+        (stable && (mapIsFallback || errNeural < 0.75 * errMap)) || errNeural < 0.6 * errMap
+
+    /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */
+    fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double {
+        if (beatSec.size < 2 || onsetsSec.isEmpty()) return 0.25
+        var sum = 0.0
+        var n = 0
+        for (t in onsetsSec) {
+            if (t <= beatSec[0] || t >= beatSec[beatSec.size - 1]) continue
+            var lo = 0
+            var hi = beatSec.size - 1
+            while (hi - lo > 1) {
+                val mid = (lo + hi) ushr 1
+                if (beatSec[mid] <= t) lo = mid else hi = mid
+            }
+            val q = lo + (t - beatSec[lo]) / (beatSec[hi] - beatSec[lo])
+            sum += abs(q * 4 - Math.rint(q * 4))
+            n++
+        }
+        return if (n == 0) 0.25 else sum / n
+    }
+
     /** Média dos intervalos a ±12% da mediana (o "pulso" da música). */
     fun dominantPeriod(beats: DoubleArray): Double {
         if (beats.size < 2) return 0.5
