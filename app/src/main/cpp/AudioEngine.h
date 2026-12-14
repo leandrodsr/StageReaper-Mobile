@@ -334,6 +334,9 @@ private:
     int mClickBeepTotal = 1;
     float mClickPhase = 0.0f;
     float mClickFreq = 1000.0f;
+    // v7.6 Virada Composta: 2º golpe do acento duplo (amostras de saída até disparar) e ganho do tique em curso
+    int mTurnEchoIn = 0;
+    float mClickGain = -1.0f;            // < 0 = regra antiga (pulso 0.75 / subdivisão 0.45)
 
     // Motor Híbrido SmartBeatFlywheel (Volante de Inércia + Viterbi + Janela Gaussiana)
     stagereaper::SmartBeatFlywheel mFlywheel;

@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  * (`barNumbers`/`beatInBars`/`timeSig*`/`localSubdivisions`) e andamento FIXO quando o pulso não muda.
  */
 object UnifiedGrid {
-    const val ENGINE = "beat_this+adtof/v7.5.2"
+    const val ENGINE = "beat_this+adtof/v7.6"
     /** Golpes do ADTOF no mix (sem separação): trechos compostos de ≥ 4 compassos (bancada v75). */
     const val MIN_RUN_MIX = 4
     /** Mudança real de andamento: o pulso do compasso sai ±4% do patamar e fica assim ≥ 8 compassos. */
@@ -389,6 +389,12 @@ sealed class StageMapEdit {
     object Variable : StageMapEdit()
     /** null = automático (seções detectadas). */
     class Meter(val num: Int?, val den: Int) : StageMapEdit()
+    /** v7.6 editor de grade: Tempo 1 ±[beats] tempos (as batidas não se movem). */
+    class Rotate(val beats: Int) : StageMapEdit()
+    /** v7.6: "Cravar Tempo 1 agora" no quadro [tapFrame] do VS (só a fase da grade). */
+    class Crave(val tapFrame: Long) : StageMapEdit()
+    /** v7.6: ajuste fino de fase (±50 ms) da grade inteira. */
+    class Nudge(val ms: Double) : StageMapEdit()
 
     companion object {
         /** "146", "146.0", "146,05" → 146.05; fora de 30–300 ou ilegível → null. */
@@ -422,6 +428,9 @@ object StageMapEdits {
         // v7.5.2: Variável grava o modo variável de fato (a grade unificada antiga vinha marcada como travada)
         StageMapEdit.Variable -> (auto ?: base).takeIf { !StageGridHeal.isCorrupted(it) }?.let { a -> relabel(a, auto, BeatMapJson.frames(a.rawJson), a.timeSigNumerator,
             a.timeSigDenominator, BeatMapJson.compoundBars(a.rawJson, a.downbeatSample), NativeAudioBridge.MAP_MODE_VARIABLE_MAP, pulseBpm(a), "variableMap", trackFrames) }
+        is StageMapEdit.Rotate -> BeatgridOps.rotate(base.rawJson, edit.beats)
+        is StageMapEdit.Crave -> BeatgridOps.crave(base.rawJson, edit.tapFrame, trackFrames)
+        is StageMapEdit.Nudge -> BeatgridOps.shift(base.rawJson, Math.round(edit.ms * 48.0), trackFrames)
         is StageMapEdit.Meter -> {
             val frames = BeatMapJson.frames(base.rawJson)
             if (edit.num == null) {

@@ -102,6 +102,7 @@ object StageMapEditText {
         StageMapEdit.Fixed -> "Mapa automático antigo inválido (BPM errado): toque em Recalcular grade antes de fixar o andamento."
         StageMapEdit.Variable -> "Mapa automático antigo inválido ou ausente: toque em Recalcular grade."
         is StageMapEdit.Meter -> "Não foi possível trocar o compasso (mapa sem batidas)."
+        is StageMapEdit.Rotate, is StageMapEdit.Crave, is StageMapEdit.Nudge -> "Não foi possível mover a grade (mapa sem batidas suficientes)."
     }
 
     fun done(edit: StageMapEdit, applied: BeatMapPayload): String = when (edit) {
@@ -110,6 +111,9 @@ object StageMapEditText {
         StageMapEdit.Fixed -> String.format(Locale.US, "Andamento Fixo: %.1f BPM (grade reta a partir do Tempo 1)", applied.bpm)
         StageMapEdit.Variable -> "Mapa Variável: o Click segue as batidas reais do VS"
         is StageMapEdit.Meter -> "Compasso: " + (edit.num?.let { "$it/${edit.den}" } ?: "automático (4/4 + 12/8 por seção)") + " — andamento mantido"
+        is StageMapEdit.Rotate -> "Tempo 1 ${if (edit.beats < 0) "1 tempo antes" else "1 tempo depois"} — batidas e BPM mantidos"
+        is StageMapEdit.Crave -> "Tempo 1 cravado no toque (${formatSecWithMs((edit.tapFrame / 48000.0).toFloat())}) — BPM mantido"
+        is StageMapEdit.Nudge -> String.format(Locale.US, "Grade deslocada %+.0f ms — BPM mantido", edit.ms)
     }
 
     fun trimBpm(v: Double): String = if (abs(v - Math.rint(v)) < 1e-9) String.format(Locale.US, "%.1f", v) else String.format(Locale.US, "%.2f", v)

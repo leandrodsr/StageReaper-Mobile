@@ -11,15 +11,15 @@ import java.util.Locale
 /**
  * v7.5 — executor da grade unificada no Palco (MAPA DO VS / Detecção automática), na MESMA cadeia do Estúdio:
  * Beat This! (trava de oitava + refinamento) → golpes do ADTOF no mix → regra única de escolha → `.beatmap v5` com
- * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v752/`.
+ * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v76/`.
  *
  * Caches antigos: o mapa automático salvo antes desta versão (só o analisador nativo) não tem arquivo aqui, então a
  * faixa é reanalisada na próxima carga e o mapa automático salvo é substituído (MainActivity.persistAutoDetection).
  * Mapa revisado pelo músico nunca é tocado.
  */
 object StageGridUnifier {
-    // v7.5.2: pasta nova = a grade de cada áudio é refeita uma vez (Mapa Variável + filtro anti-jitter do 12/8)
-    private const val DIR = "grid_unified_v752"
+    // v7.6: pasta nova = cada áudio é refeito uma vez (oitava e Tempo 1 pelo ADTOF; v7.5.2: Variável + anti-jitter)
+    private const val DIR = "grid_unified_v76"
     private const val TIMEOUT_MS = 150_000L
     private var appContext: Context? = null
 
@@ -30,6 +30,7 @@ object StageGridUnifier {
     fun attach(context: Context) {
         appContext = context.applicationContext
         CompoundTurn.attach(context.applicationContext)    // v7.5.2: chave Virada Composta salva → motor
+        StageLoopCues.attach(context.applicationContext)   // v7.6: Hot Cues por áudio
     }
 
     // v7.5.1: o que a carga publicou no motor e o persist deve guardar (sem comparar JSON a cada carga — regressão v7.5)
@@ -103,7 +104,7 @@ object StageGridUnifier {
             val json = chosen?.json ?: nativeJson
             runCatching { cache.writeText(json) }
             markPublished(pcmPath)
-            note.value = if (chosen != null) "Grade unificada (Beat This! + ADTOF): ${chosen.summary}" else note.value
+            note.value = if (chosen != null) "Grade unificada (Beat This! + ADTOF): ${chosen.summary}$extra" else note.value
             return chosen != null && NativeAudioBridge.importVsBeatMapJson(json)
         } finally {
             busy.value = false
@@ -117,29 +118,34 @@ object StageGridUnifier {
         val mix44 = File(work, "mix44.f32")
         try {
             if (!StudioTranscribeNative.midSide(pcmPath, 2, mid.absolutePath, side.absolutePath)) return null
+            // v7.6: ADTOF ANTES do Beat This! — a oitava (85 × 170) e o Tempo 1 saem dos golpes de bumbo/caixa/prato
+            val drums = drumTriples(ctx, pcmPath, mix44)
+            val kit = drums?.let { DrumKit.fromTriples(it) }
+            val nativeBeats = BeatMapJson.frames(ref.rawJson)?.let { f -> DoubleArray(f.size) { f[it] / 48000.0 } } ?: DoubleArray(0)
+            val octave = if (kit != null) DrumOctave.factor(ref.bpm.toDouble(), nativeBeats, kit) else 1
+            val refBpm = (ref.bpm.toDouble() * octave).takeIf { (ref.isTrusted || octave == 2) && it > 0.0 }
             val neural = runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioAccel.AUTO).use { s ->
-                    StudioBeatGrid.detect(s.session, mid.absolutePath, ref.bpm.toDouble().takeIf { ref.isTrusted && it > 0.0 })
+                    StudioBeatGrid.detect(s.session, mid.absolutePath, refBpm)
                 }
             }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
             if (neural == null || neural.octave?.fold == BpmOctaveLock.Fold.REJECTED || neural.beatSec.size < 16) {
                 note.value = "Grade do motor mantida (Beat This! fora da oitava do mapa ou sem batidas)."
                 return null
             }
-            val hits = drumHits(ctx, pcmPath, mix44) ?: StudioTranscribeNative.drums(mid.absolutePath, false, 1f)
-                .let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
-            val nativeBeats = BeatMapJson.frames(ref.rawJson)?.let { f -> DoubleArray(f.size) { f[it] / 48000.0 } } ?: DoubleArray(0)
+            val hits = drums?.let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
+                ?: StudioTranscribeNative.drums(mid.absolutePath, false, 1f).let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
             val errMap = StudioBeatRefine.fitError(hits, nativeBeats)
             val errNeural = StudioBeatRefine.fitError(hits, neural.beatSec)
             // v7.5.1: + contagem de batidas (o motor sem forçar perde 3 batidas no 12/8 do NED e ainda encaixava bem)
             val drift = StudioBeatRefine.beatCountDrift(neural.beatSec, nativeBeats, hits)
-            if (!StudioBeatRefine.chooseNeural(neural.stable, !ref.isTrusted, errNeural, errMap, drift)) {
+            // v7.6: com a oitava corrigida pelo ADTOF a grade do motor está no meio-tempo: a neural vence sempre
+            if (octave == 1 && !StudioBeatRefine.chooseNeural(neural.stable, !ref.isTrusted, errNeural, errMap, drift)) {
                 note.value = String.format(Locale.US, "Grade do motor mantida: encaixe %.3f × Beat This! %.3f, %.1f batida(s) de " +
                     "diferença (mesma regra do Estúdio).", errMap, errNeural, drift)
                 return null
             }
-            val beats = UnifiedGrid.fromDownbeat(neural.beatSec, neural.downbeatIndex, neural.meter)
-            return UnifiedGrid.build(beats, neural.meter, hits, ref.trackFrames, ref.firstAudibleSample)
+            return buildAnchored(neural, kit, hits, ref, octave)
         } finally {
             mid.delete()
             side.delete()
@@ -147,8 +153,26 @@ object StageGridUnifier {
         }
     }
 
-    /** Golpes do ADTOF no mix (bateria neural da v7.4.11), se o pacote estiver instalado. */
-    private suspend fun drumHits(ctx: Context, pcmPath: String, mix44: File): DoubleArray? {
+    /** v7.6: Tempo 1 pelo ADTOF + régua até 0:00, e a nota do painel com a oitava/âncora usadas. */
+    private fun buildAnchored(neural: StudioBeatGrid.Neural, kit: DrumKit?, hits: DoubleArray, ref: BeatMapPayload, octave: Int): UnifiedGrid.Result? {
+        val anchor = kit?.let { DrumAnchor.anchor(neural.beatSec, neural.downbeatIndex, it, neural.meter) }
+        val (all, added) = DrumAnchor.projectBack(neural.beatSec)
+        val phase = (anchor?.phase ?: neural.downbeatIndex) + added
+        val beats = UnifiedGrid.fromDownbeat(all, phase, neural.meter)
+        val r = UnifiedGrid.build(beats, neural.meter, hits, ref.trackFrames, ref.firstAudibleSample) ?: return null
+        extra = (if (octave == 2) String.format(Locale.US, " • oitava pelo ADTOF: %.1f → %.1f BPM", ref.bpm, r.bpm) else "") +
+            when (anchor?.source) {
+                "adtof" -> " • Tempo 1 pelo ADTOF"
+                "agree" -> " • Tempo 1 confirmado pela bateria"
+                else -> ""
+            }
+        return r
+    }
+
+    @Volatile private var extra = ""
+
+    /** Golpes do ADTOF no mix (triplas tempo/tecla GM/ativação; bateria neural da v7.4.11), se o pacote estiver instalado. */
+    private suspend fun drumTriples(ctx: Context, pcmPath: String, mix44: File): FloatArray? {
         if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.ADTOF)) return null
         if (!StudioTranscribeNative.pcmToMono44k(pcmPath, 2, mix44.absolutePath)) return null
         val raw = runCatching {
@@ -156,7 +180,6 @@ object StageGridUnifier {
                 StudioDrumNet.transcribe(s.session, mix44.absolutePath)
             }
         }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull() ?: return null
-        if (raw.size < 48) return null
-        return DoubleArray(raw.size / 3) { raw[it * 3].toDouble() }
+        return if (raw.size < 48) null else raw
     }
 }

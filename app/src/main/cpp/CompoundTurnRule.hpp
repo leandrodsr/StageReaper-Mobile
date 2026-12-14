@@ -38,9 +38,32 @@ inline bool isTurnDownbeat(int beatInBar, bool prevSection, bool curSection) {
     return beatInBar == 1 && prevSection != curSection;
 }
 
-// Timbre do Tempo 1 da virada: entre o acento (1500 Hz) e um sino curto, um pouco mais longo que o acento.
-constexpr float kTurnFreqHz = 1850.0f;
-constexpr float kTurnLenSec = 0.050f;
+/**
+ * v7.6: compasso escolhido à mão só cancela a virada quando é DIFERENTE da fórmula principal do mapa. No S25 o botão
+ * Compasso em 4/4 (igual ao mapa) desligava a virada.
+ */
+inline bool meterForced(bool userMeterOverride, int userNum, int userDen, int primaryNum, int primaryDen) {
+    return userMeterOverride && (userNum != primaryNum || userDen != primaryDen);
+}
+
+// v7.6: Tempo 1 da virada com ACENTO DUPLO inconfundível ("ding-ding"): 1º golpe agudo e mais longo que o acento
+// normal (1500 Hz / 42 ms) e um 2º golpe ainda mais agudo [kTurnEchoDelaySec] depois (antes da tercina seguinte
+// até ~240 BPM com Sub 3).
+constexpr float kTurnFreqHz = 2000.0f;
+constexpr float kTurnLenSec = 0.060f;
+constexpr float kTurnEchoFreqHz = 2600.0f;
+constexpr float kTurnEchoLenSec = 0.040f;
+constexpr float kTurnEchoDelaySec = 0.070f;
+constexpr float kTurnGain = 0.95f;          // acento normal 0.75
+// Tercinas do trecho composto com volume equilibrado (subdivisão comum 0.45; pulso 0.75)
+constexpr float kSectionSubGain = 0.62f;
+
+/** Ganho de um tique: virada > pulso > tercina do trecho > subdivisão comum. */
+inline float tickGain(bool turn, bool mainTick, bool sectionTriplet) {
+    if (turn) return kTurnGain;
+    if (mainTick) return 0.75f;
+    return sectionTriplet ? kSectionSubGain : 0.45f;
+}
 
 }  // namespace compoundturn
 }  // namespace stagereaper

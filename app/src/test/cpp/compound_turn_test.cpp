@@ -64,7 +64,18 @@ int main() {
     Run whole = play(all, 8, true, false, 1, true);
     CHECK(whole.turns == 0, "12/8 inteiro: viradas %d", whole.turns);
     CHECK(activeSubdiv(sectionState(isSection(8, 3, 8), true, false), true, 1) == 3, "12/8 inteiro: tercina do pulso");
-    CHECK(kTurnFreqHz > 1500.0f && kTurnLenSec > 0.042f && kTurnLenSec < 0.08f, "timbre da virada discreto");
+    // v7.6: virada inconfundível — acento duplo mais agudo e mais forte que o acento normal (1500 Hz / 0.75)
+    CHECK(kTurnFreqHz >= 1900.0f && kTurnEchoFreqHz > kTurnFreqHz && kTurnLenSec > 0.042f, "timbre da virada destacado");
+    CHECK(tickGain(true, true, false) > tickGain(false, true, false), "virada mais forte que o pulso");
+    CHECK(tickGain(false, false, true) > 0.45f && tickGain(false, false, true) < 0.75f, "tercina do trecho equilibrada");
+    // 2º golpe antes da tercina seguinte até 240 BPM (tercina = 60/240/3 = 83 ms)
+    CHECK(kTurnEchoDelaySec + 0.0f < 60.0f / 240.0f / 3.0f, "eco antes da tercina");
+    // v7.6: botão Compasso em 4/4 (igual ao mapa) NÃO desliga a virada; 3/4 escolhido à mão desliga
+    CHECK(!meterForced(true, 4, 4, 4, 4), "4/4 = mapa: virada continua");
+    CHECK(meterForced(true, 3, 4, 4, 4), "3/4 manual: virada desligada");
+    CHECK(!meterForced(false, 3, 4, 4, 4), "sem override: virada");
+    Run same = play(m, 4, true, meterForced(true, 4, 4, 4, 4), 2, true);
+    CHECK(same.turns == 2 && same.subIn == 3, "Compasso 4/4 no botão: viradas %d sub %d", same.turns, same.subIn);
     if (failures == 0) std::printf("compound_turn_test: OK\n");
     return failures == 0 ? 0 : 1;
 }
