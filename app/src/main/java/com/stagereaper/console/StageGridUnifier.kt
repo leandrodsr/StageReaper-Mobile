@@ -11,15 +11,16 @@ import java.util.Locale
 /**
  * v7.5 — executor da grade unificada no Palco (MAPA DO VS / Detecção automática), na MESMA cadeia do Estúdio:
  * Beat This! (trava de oitava + refinamento) → golpes do ADTOF no mix → regra única de escolha → `.beatmap v5` com
- * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v761/`.
+ * compasso por seção. Roda uma vez por áudio (fingerprint do PCM); o resultado fica em `files/grid_unified_v763/`
+ * (v7.6.3: só grade unificada entra no cache; regras em [StageGridCache]).
  *
  * Caches antigos: o mapa automático salvo antes desta versão (só o analisador nativo) não tem arquivo aqui, então a
  * faixa é reanalisada na próxima carga e o mapa automático salvo é substituído (MainActivity.persistAutoDetection).
  * Mapa revisado pelo músico nunca é tocado.
  */
 object StageGridUnifier {
-    // v7.6.1: pasta nova = cada áudio é refeito uma vez (Steady-First e pico falso; v7.6: oitava/Tempo 1 pelo ADTOF)
-    private const val DIR = "grid_unified_v761"
+    // v7.6.3: pasta nova — a v761 podia guardar o JSON nativo (85 do Kamelot); as antigas são apagadas uma vez
+    private const val DIR = StageGridCache.DIR
     private const val TIMEOUT_MS = 150_000L
     private var appContext: Context? = null
 
@@ -50,6 +51,7 @@ object StageGridUnifier {
     /** "Recalcular grade": apaga a grade unificada guardada deste áudio (a próxima carga/restauração refaz). */
     fun invalidate(pcmPath: String) {
         synchronized(this) { recalc.add(pcmPath) }
+        session.forget(pcmPath)
         setAsk(pcmPath, false)
         val ctx = appContext ?: return
         runCatching { cacheFile(ctx, pcmPath)?.delete() }
@@ -59,8 +61,10 @@ object StageGridUnifier {
     /** O próximo "Voltar ao automático" deste áudio reanalisa do zero (não restaura nada guardado). */
     @Synchronized fun consumeRecalc(pcmPath: String): Boolean = recalc.remove(pcmPath)
 
-    private fun cacheFile(ctx: Context, pcmPath: String): File? {
-        val fp = VsTrackFingerprint.compute(File(pcmPath)) ?: return null
+    private fun cacheFile(ctx: Context, pcmPath: String): File? =
+        VsTrackFingerprint.compute(File(pcmPath))?.let { cacheFileFor(ctx, it) }
+
+    private fun cacheFileFor(ctx: Context, fp: String): File? {
         val dir = File(ctx.filesDir, DIR)
         if (!dir.isDirectory && !dir.mkdirs()) return null
         return File(dir, fp.replace(':', '_') + ".json")
@@ -70,49 +74,89 @@ object StageGridUnifier {
     fun cached(pcmPath: String): String? {
         val ctx = appContext ?: return null
         return cacheFile(ctx, pcmPath)?.takeIf { it.isFile }?.let { runCatching { it.readText() }.getOrNull() }
+            ?.takeIf { StageGridCache.isUnified(it) }
     }
 
     /**
      * Chamado com o PCM já no motor e SEM mapa revisado (thread de IO). Cache: importa na hora. Sem cache: espera o
      * analisador nativo (referência de oitava, tamanho da faixa), roda a cadeia do Estúdio e importa o escolhido.
+     * v7.6.3: [savedAuto]/[savedFingerprint] = automático salvo na faixa, reserva para timeout ou análise sem resultado.
      */
-    suspend fun ensure(pcmPath: String): Boolean = withContext(Dispatchers.IO) { ensureOnIo(pcmPath) }
+    suspend fun ensure(pcmPath: String, savedAuto: String? = null, savedFingerprint: String = ""): Boolean =
+        withContext(Dispatchers.IO) { ensureOnIo(pcmPath, savedAuto, savedFingerprint) }
 
-    private suspend fun ensureOnIo(pcmPath: String): Boolean {
+    private val session = StageGridCache.Session()
+    @Volatile private var legacyPurged = false
+    @Volatile private var pendingBpm: Float? = null
+
+    /** v7.6.3: Play durante a análise da grade usa o BPM do mapa salvo (o motor ainda está no nativo). */
+    fun bpmDuringAnalysis(engineMapBpm: Float): Float = StageGridCache.playBpm(engineMapBpm, pendingBpm)
+
+    private fun purgeLegacy(ctx: Context) {
+        if (legacyPurged) return
+        legacyPurged = true
+        ctx.filesDir.listFiles()?.forEach { f ->
+            if (f.isDirectory && StageGridCache.isLegacyDir(f.name)) runCatching { f.deleteRecursively() }
+        }
+    }
+
+    private fun importReserve(reserve: String?): Boolean {
+        if (reserve == null || !NativeAudioBridge.importVsBeatMapJson(reserve)) return false
+        note.value = "Grade unificada salva desta faixa em uso" + (BeatMapPayload.parse(reserve)?.let {
+            String.format(Locale.US, " (%.3f BPM)", it.bpm) } ?: "") + ". Recalcular grade refaz a análise."
+        return true
+    }
+
+    private suspend fun ensureOnIo(pcmPath: String, savedAuto: String?, savedFingerprint: String): Boolean {
         val ctx = appContext ?: return false
-        val cache = cacheFile(ctx, pcmPath) ?: return false
+        purgeLegacy(ctx)
+        val fp = VsTrackFingerprint.compute(File(pcmPath)) ?: return false
+        val cache = cacheFileFor(ctx, fp) ?: return false
         if (cache.isFile) {
             val json = runCatching { cache.readText() }.getOrNull()
-            if (json != null && NativeAudioBridge.importVsBeatMapJson(json)) {
+            // v7.6.3: só grade unificada; JSON nativo (85) ou ilegível é apagado e a faixa é reanalisada
+            if (json != null && StageGridCache.isUnified(json) && NativeAudioBridge.importVsBeatMapJson(json)) {
                 markPublished(pcmPath)
                 return true
             }
             cache.delete()
         }
+        val reserve = StageGridCache.fallback(savedAuto, savedFingerprint, fp)
         if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.BEAT_THIS)) {
             note.value = "Grade unificada: baixe o pacote Beat This! no Estúdio para o Palco usar a mesma grade (motor nativo em uso)."
             markPublished(pcmPath)
             return false
         }
+        // já analisado sem resultado nesta sessão: não refaz a cada carga (sem laço); "Recalcular grade" libera
+        if (session.skip(pcmPath)) return importReserve(reserve)
         busy.value = true
+        pendingBpm = BeatMapPayload.parse(reserve)?.bpm
         try {
             StageStudioExtensions.awaitVsBeatMapReady(waitForCurrentAnalysis = true)
             val nativeJson = NativeAudioBridge.exportVsBeatMapJson()
             val ref = BeatMapPayload.parse(nativeJson) ?: return false
             if (ref.isManual) return false
-            // v7.6.2: timeout ≠ decisão. Sem terminar, nada vai para o cache (antes o 85 nativo ficava salvo para sempre)
+            // v7.6.2: timeout ≠ decisão. Sem terminar, nada vai para o cache
             var finished = false
             val chosen = withTimeoutOrNull(TIMEOUT_MS) { analyze(ctx, pcmPath, ref).also { finished = true } }
             if (!finished) {
                 note.value = "A análise da grade não terminou a tempo: o motor segue na grade nativa. Reabra a música para tentar de novo."
+                return importReserve(reserve)
+            }
+            // v7.6.3: nunca grava o nativeJson; sem resultado → reserva salva (o persist só guarda o nativo sem reserva)
+            val json = StageGridCache.cacheable(chosen?.json)
+            if (json == null) {
+                session.markNoResult(pcmPath)
+                if (importReserve(reserve)) return true
+                markPublished(pcmPath)
                 return false
             }
-            val json = chosen?.json ?: nativeJson
             runCatching { cache.writeText(json) }
             markPublished(pcmPath)
-            note.value = if (chosen != null) "Grade unificada (Beat This! + ADTOF): ${chosen.summary}$extra" else note.value
-            return chosen != null && NativeAudioBridge.importVsBeatMapJson(json)
+            note.value = "Grade unificada (Beat This! + ADTOF): ${chosen?.summary}$extra"
+            return NativeAudioBridge.importVsBeatMapJson(json)
         } finally {
+            pendingBpm = null
             busy.value = false
         }
     }

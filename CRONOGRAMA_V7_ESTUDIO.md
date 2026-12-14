@@ -2015,6 +2015,32 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.3 — mapa unificado no motor em todos os caminhos de carga (auditoria de 14/12, 16:12, PR #20)
+
+### Causa raiz do 85 que sobrou na v7.6.2
+- `MainActivity` (efeito de carga do VS) resolve o BPM pelo mapa **do motor** (`trustedThreePass`). O painel MAPA DO VS
+  mostra o mapa **salvo na faixa**.
+- Três caminhos de `StageGridUnifier.ensureOnIo` deixavam no motor o nativo de 85 (confiável):
+  1. import do cache sem conferir `gridEngine`, com a pasta `grid_unified_v761` mantida (caches envenenados pela v7.6.1);
+  2. `chosen?.json ?: nativeJson` gravando o nativo no cache quando a análise não dava resultado;
+  3. timeout, que só saía.
+- Além disso, o BPM inicial vinha do `manualBpm` legado (85) e o Play durante a análise pegava o 85 do motor.
+
+### Correção (Kotlin; C++ e algoritmos de grade intactos)
+| Item | Mudança |
+|---|---|
+| 1 | `DIR = grid_unified_v763`; pastas `grid_unified_*` antigas apagadas uma vez por processo; o cache só importa JSON com `gridEngine` começando por `beat_this+adtof/`, e o resto é apagado e reanalisado |
+| 2 | o cache grava só o `chosen` (`StageGridCache.cacheable`); o `nativeJson` nunca é gravado |
+| 3 | timeout ou sem resultado: o automático unificado salvo com o mesmo fingerprint é importado como reserva (sem `markPublished`, então o persist não regrava); sem reserva, mantém o comportamento anterior |
+| 4 | `bpm` inicial = `StageGridCache.initialBpm` (revisão manual válida > automático unificado confiável > música > banda); Play durante a análise usa `StageGridUnifier.bpmDuringAnalysis` |
+
+### Efeitos colaterais revisados
+- **Laço de reanálise:** `StageGridCache.Session` marca a análise sem resultado e a carga seguinte na mesma sessão vai
+  direto à reserva. "Recalcular grade" (`invalidate`) libera.
+- **UI no Play:** o Play já roda em `scope.launch`. A troca só lê um `@Volatile`, e o JSON do BPM inicial é lido uma
+  vez por composição (`remember`).
+- **`UnifiedGrid.ENGINE` mantido:** mudar o nome do motor faria a auto-cura descartar revisões manuais "Mapa Variável".
+
 ## v7.6.2 — correção do fluxo real do app (auditoria de 14/12 no S25, PR #20)
 
 ### Causa raiz (comprovada no motor completo, `tools/beatmap-lab/clock_states_sim.cpp`)

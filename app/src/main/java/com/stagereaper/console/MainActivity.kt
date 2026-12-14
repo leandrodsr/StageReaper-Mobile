@@ -1079,7 +1079,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var isMetronomePlaying by remember { mutableStateOf(false) }
     // Estado do MOTOR (clique): precisa de um valor. Metadado vazio da música cai no padrão da banda,
     // mas esse padrão nunca é gravado de volta no Setlist.
-    var bpm by remember { mutableFloatStateOf(activeSong?.manualBpm ?: activeBand?.defaultBpm ?: 120f) }
+    var bpm by remember { mutableFloatStateOf(StageGridCache.initialBpm(activeSong, activeBand, activeVsTrack)) }
     var timeSigNum by remember { mutableIntStateOf(activeSong?.manualTimeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
     var timeSigDen by remember { mutableIntStateOf(activeSong?.manualTimeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
     // Semínima padrão (1x) ao abrir o app; só o seletor "Sub" da UI muda a subdivisão do clique
@@ -1695,7 +1695,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 val trustedMap = map?.takeIf { it.isConfidenceHigh || it.isUserVerified }
 
                 if (trustedMap != null) {
-                    bpm = trustedMap.bpm
+                    // v7.6.3: durante a análise da grade o motor está no nativo (85); vale o BPM do mapa salvo
+                    bpm = StageGridUnifier.bpmDuringAnalysis(trustedMap.bpm)
                     timeSigNum = trustedMap.timeSigNumerator
                     timeSigDen = trustedMap.timeSigDenominator
                 } else if (keepClickRunning) {

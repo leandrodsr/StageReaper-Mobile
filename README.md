@@ -167,6 +167,28 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.3 — Palco no mapa unificado mesmo com cache antigo, timeout ou análise sem resultado (sem Release, PR #20)
+- **Causa (auditoria de 14/12, 16:12):** na v7.6.2 o Palco ainda abria *When the Lights Are Down* em 85. O BPM vem do
+  mapa que está **no motor**, e o `StageGridUnifier` deixava lá o mapa nativo de 85 em três caminhos:
+  - cache antigo `grid_unified_v761` com o JSON nativo (gravado pela v7.6.1);
+  - análise sem resultado, que ainda gravava o `nativeJson` no cache;
+  - timeout, que não importava nada.
+
+  O painel mostrava o automático unificado salvo (169,994, 74%), o Palco abria em 85.
+- **Correção (só Kotlin, `StageGridCache.kt`):**
+  - a pasta passa a ser `grid_unified_v763` e as antigas são apagadas uma vez (só cache: revisões manuais ficam no
+    workspace e não são tocadas);
+  - o cache aceita e grava só a grade unificada (`gridEngine` = `beat_this+adtof/…`);
+  - em timeout ou análise sem resultado, o automático unificado salvo para o mesmo áudio (fingerprint) volta ao motor
+    como reserva;
+  - o BPM inicial do Palco e o Play durante a análise usam o BPM do mapa salvo da faixa, não o `manualBpm` legado.
+- **Blindagem:**
+  - análise sem resultado não se repete a cada carga na mesma sessão (só com "Recalcular grade");
+  - o Play continua numa corrotina e não espera a análise da grade;
+  - motor C++ e algoritmos de grade sem mudança.
+- **Testes:** `StageV763Test.kt` (cache só unificado, `nativeJson` nunca no cache, reserva por fingerprint, BPM inicial
+  e de Play, sem laço de reanálise).
+
 ## v7.6.2 — tempo certo na abertura, Tempo 1 realinhando o motor e relógio do mapa tolerante (sem Release, PR #20)
 - **BPM na abertura:** o mapa confiável do VS vence o BPM antigo salvo na música. No S25, *When the Lights Are Down*
   abria em 85: havia 85 salvo, o Auto-Sync começa desligado e o motor tocava a grade reta a 85 com o mapa de 169,994

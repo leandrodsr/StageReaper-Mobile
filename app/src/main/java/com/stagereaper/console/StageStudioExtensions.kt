@@ -1222,7 +1222,8 @@ object StageStudioExtensions {
         }
         // v7.5: Palco na MESMA grade do Estúdio (Beat This! + ADTOF + .beatmap v5), uma vez por áudio. Fora do try:
         // cancelamento (troca de música) não pode cair no catch acima e descarregar o VS da carga seguinte.
-        StageGridUnifier.ensure(track.filePath)
+        // v7.6.3: o automático salvo da faixa é a reserva se a análise não terminar ou não der resultado
+        StageGridUnifier.ensure(track.filePath, track.autoBeatMapPayload, track.audioFingerprint)
         true
     }
 
