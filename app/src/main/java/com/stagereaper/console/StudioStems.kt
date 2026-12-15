@@ -121,6 +121,8 @@ object StudioStems {
 
     private const val STAGING = "stems_staging"
     private const val STAGING_PACK = "pack.txt"
+    /** v7.6.6: marca "não coube" (bytes necessários), para o relatório explicar por que os stems não saíram. */
+    private const val NO_ROOM = "stems_staging.noroom"
 
     /**
      * Pasta provisória (cache da transcrição) para a saída estéreo 44,1 kHz do HTDemucs. Null = sem espaço livre para
@@ -131,7 +133,11 @@ object StudioStems {
         val vs = File(vsPcmPath)
         val dir = File(workDir, STAGING)
         dir.deleteRecursively()
-        if (!StemsPublish.hasRoom(workDir.usableSpace, vs.length(), pack.sources.size)) return null
+        File(workDir, NO_ROOM).delete()
+        if (!StemsPublish.hasRoom(workDir.usableSpace, vs.length(), pack.sources.size)) {
+            runCatching { File(workDir, NO_ROOM).writeText(StemsPublish.needBytes(vs.length(), pack.sources.size).toString()) }
+            return null
+        }
         if (!dir.mkdirs()) return null
         File(dir, STAGING_PACK).writeText(pack.name)
         return pack.sources.map { File(dir, "$it.s16") }
@@ -142,35 +148,67 @@ object StudioStems {
     }
 
     /**
+     * v7.6.6: no início de cada transcrição/separação (nenhum outro trabalho rodando) apaga, de QUALQUER música, as
+     * pastas provisórias e `.part` que um processo morto deixou para trás. Devolve os bytes liberados.
+     */
+    fun sweepOrphans(context: Context): Long {
+        var freed = 0L
+        fun drop(f: File) {
+            freed += f.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            f.deleteRecursively()
+        }
+        File(context.cacheDir, "studio_tx").listFiles()?.forEach { song ->
+            song.listFiles()?.forEach { f -> if (StemsPublish.isOrphan(f.name, f.isDirectory, inStemsRoot = false)) drop(f) }
+        }
+        root(context).listFiles()?.forEach { f -> if (StemsPublish.isOrphan(f.name, f.isDirectory, inStemsRoot = true)) drop(f) }
+        return freed
+    }
+
+    /** Resultado da publicação: stems prontos (ou null) e a linha do relatório que explica o que aconteceu. */
+    class Published(val ready: Ready?, val note: String)
+
+    /**
      * Chamado SÓ depois que a transcrição foi salva: monta os stems 48 kHz numa pasta `.part` e troca pela pasta final
      * com um rename (nada pela metade aparece na tela). Stems de reprodução já prontos para este VS não são refeitos.
      */
-    fun publishFromTranscription(context: Context, songId: String, vsPcmPath: String?): Ready? {
+    fun publishFromTranscription(context: Context, songId: String, vsPcmPath: String?): Published {
         val work = StudioTranscriber.workDir(context, songId)
         val staging = File(work, STAGING)
+        val noRoom = File(work, NO_ROOM)
         try {
-            val vs = vsPcmPath?.let { File(it) }?.takeIf { it.isFile } ?: return null
-            ready(context, songId, vsPcmPath)?.let { return it }
-            val pack = runCatching { StudioModelStore.Pack.valueOf(File(staging, STAGING_PACK).readText().trim()) }.getOrNull() ?: return null
+            val vs = vsPcmPath?.let { File(it) }?.takeIf { it.isFile } ?: return Published(null, StemsPublish.why(StemsPublish.Why.NO_VS))
+            ready(context, songId, vsPcmPath)?.let { return Published(it, StemsPublish.why(StemsPublish.Why.ALREADY, it.names.size)) }
+            if (noRoom.isFile) {
+                val need = noRoom.readText().trim().toLongOrNull() ?: 0L
+                return Published(null, StemsPublish.why(StemsPublish.Why.NO_ROOM, need = need))
+            }
+            val pack = runCatching { StudioModelStore.Pack.valueOf(File(staging, STAGING_PACK).readText().trim()) }.getOrNull()
+                ?: return Published(null, StemsPublish.why(StemsPublish.Why.REUSED))
             val in44 = pack.sources.map { File(staging, "$it.s16") }
-            if (!StemsPublish.complete(in44.map { it.length() })) return null
-            val final = dir(context, songId)
-            val part = File(final.parentFile, final.name + ".part")
-            part.deleteRecursively()
-            part.mkdirs()
-            val out48 = pack.sources.map { File(part, "$it.s16") }
-            val clipped = StudioTranscribeNative.buildPlaybackStems(in44.map { it.absolutePath }, vs.absolutePath,
-                out48.map { it.absolutePath }, pack.sources.indexOf("other"))
-            if (clipped < 0) { part.deleteRecursively(); return null }
-            writeManifest(part, vs, pack.sources, (vs.length() / 4).toInt(), pack.name, clipped)
-            if (readyIn(part, vsPcmPath) == null) { part.deleteRecursively(); return null }
-            final.deleteRecursively()
-            if (!part.renameTo(final)) { part.deleteRecursively(); return null }
-            saveMix(context, songId, Mix.unity(pack.sources.size))
-            return readyIn(final, vsPcmPath)
+            if (!StemsPublish.complete(in44.map { it.length() })) return Published(null, StemsPublish.why(StemsPublish.Why.INCOMPLETE))
+            val r = buildFinal(context, songId, vs, pack, in44) ?: return Published(null, StemsPublish.why(StemsPublish.Why.FAILED))
+            return Published(r, StemsPublish.why(StemsPublish.Why.PUBLISHED, r.names.size))
         } finally {
             staging.deleteRecursively()
+            noRoom.delete()
         }
+    }
+
+    private fun buildFinal(context: Context, songId: String, vs: File, pack: StudioModelStore.Pack, in44: List<File>): Ready? {
+        val final = dir(context, songId)
+        val part = File(final.parentFile, final.name + ".part")
+        part.deleteRecursively()
+        part.mkdirs()
+        val out48 = pack.sources.map { File(part, "$it.s16") }
+        val clipped = StudioTranscribeNative.buildPlaybackStems(in44.map { it.absolutePath }, vs.absolutePath,
+            out48.map { it.absolutePath }, pack.sources.indexOf("other"))
+        if (clipped < 0) { part.deleteRecursively(); return null }
+        writeManifest(part, vs, pack.sources, (vs.length() / 4).toInt(), pack.name, clipped)
+        if (readyIn(part, vs.absolutePath) == null) { part.deleteRecursively(); return null }
+        final.deleteRecursively()
+        if (!part.renameTo(final)) { part.deleteRecursively(); return null }
+        saveMix(context, songId, Mix.unity(pack.sources.size))
+        return readyIn(final, vs.absolutePath)
     }
 
     fun cacheBytes(context: Context): Long =
@@ -241,8 +279,29 @@ internal object StemsPublish {
     /** Cabe 44,1 kHz provisório + 48 kHz final (fontes × VS) com 300 MB de folga? */
     fun hasRoom(freeBytes: Long, vsBytes: Long, sources: Int): Boolean {
         if (vsBytes <= 0 || sources <= 0) return false
-        val need = vsBytes * sources * 2
-        return freeBytes > need + MARGIN
+        return freeBytes > needBytes(vsBytes, sources)
+    }
+
+    fun needBytes(vsBytes: Long, sources: Int): Long = vsBytes * sources * 2 + MARGIN
+
+    /** v7.6.6: sobra de processo morto — provisório da transcrição (no cache) ou `.part` (na pasta dos stems). */
+    fun isOrphan(name: String, isDirectory: Boolean, inStemsRoot: Boolean): Boolean =
+        if (inStemsRoot) isDirectory && name.endsWith(".part")
+        else (isDirectory && name == "stems_staging") || (!isDirectory && (name == "stems_staging.noroom" || name.endsWith(".f32.tmp")))
+
+    enum class Why { PUBLISHED, ALREADY, NO_VS, NO_ROOM, REUSED, INCOMPLETE, FAILED }
+
+    /** Linha do relatório sobre os stems de reprodução depois de uma transcrição pelo separador. */
+    fun why(w: Why, stems: Int = 0, need: Long = 0L): String = when (w) {
+        Why.PUBLISHED -> "Stems de reprodução: $stems prontos a partir da separação desta transcrição (sem separar de novo)."
+        Why.ALREADY -> "Stems de reprodução: os $stems já prontos para este VS foram mantidos."
+        Why.NO_VS -> "Stems de reprodução não publicados: VS ausente."
+        Why.NO_ROOM -> String.format(java.util.Locale.US, "Stems de reprodução não publicados: faltou espaço livre para a cópia " +
+            "estéreo (precisa de %.1f GB). Libere espaço e gere os stems no painel de stems.", need / 1_073_741_824.0)
+        Why.REUSED -> "Stems de reprodução não publicados: esta transcrição reaproveitou a separação do cache (sem cópia " +
+            "estéreo nova). Gere os stems no painel de stems."
+        Why.INCOMPLETE -> "Stems de reprodução não publicados: a separação provisória ficou incompleta (stems de tamanhos diferentes)."
+        Why.FAILED -> "Stems de reprodução não publicados: falha ao montar os stems 48 kHz (espaço cheio?)."
     }
 
     /** Todas as fontes gravadas, do mesmo tamanho e não vazias (separação inteira, sem corte no meio). */

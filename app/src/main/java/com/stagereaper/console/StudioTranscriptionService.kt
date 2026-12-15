@@ -136,6 +136,8 @@ object TranscriptionJobs {
         val previous = _state.value
         _state.value = State(request.songId, request.title)
         val ok = queue.launch(work = {
+            // v7.6.6: sobras de processo morto (provisórios, .part, .tmp) de qualquer música — nenhum outro trabalho roda
+            withContext(Dispatchers.IO) { runCatching { StudioStems.sweepOrphans(app) } }
             val outcome = StudioTranscriber.run(app, request) { p, phase ->
                 _state.value = _state.value?.copy(progress = p, phase = phase)
             }
@@ -148,12 +150,10 @@ object TranscriptionJobs {
                 }
             }
             // v7.6.5: só agora (transcrição inteira salva) os stems da mesma separação viram stems de reprodução
-            _state.value = _state.value?.copy(progress = 0.99f, phase = "Publicando os stems da separação…")
-            val stems = withContext(Dispatchers.IO) {
-                runCatching { StudioStems.publishFromTranscription(app, request.songId, request.vsPcmPath) }.getOrNull()
-            }
-            val report = if (stems == null) outcome.report else outcome.report +
-                "Stems de reprodução: ${stems.names.size} prontos a partir da separação desta transcrição (sem separar de novo)."
+            // v7.6.6: o relatório diz sempre o que aconteceu (publicados, já prontos, sem espaço, separação reaproveitada…)
+            val published = publishStems(app, request)
+            val stems = published?.ready
+            val report = if (published == null) outcome.report else outcome.report + published.note
             _state.value = _state.value?.copy(running = false, finished = true, progress = 1f, phase = "Concluída",
                 report = report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
                 resultId = System.nanoTime(), stems = stems)
@@ -175,6 +175,7 @@ object TranscriptionJobs {
         val previous = _state.value
         _state.value = State(songId, title, kind = Kind.STEMS)
         val ok = queue.launch(work = {
+            withContext(Dispatchers.IO) { runCatching { StudioStems.sweepOrphans(app) } }
             val r = StudioStems.generate(app, songId, vsPcmPath, pack, StudioAccel.AUTO) { p, phase ->
                 _state.value = _state.value?.copy(progress = p, phase = phase)
             }
@@ -185,6 +186,16 @@ object TranscriptionJobs {
         if (!ok) { _state.value = previous; return false }
         TranscriptionService.start(app)
         return true
+    }
+
+    /** Só para transcrição pelo separador (as outras fontes não geram stems de reprodução). */
+    private suspend fun publishStems(app: Context, request: StudioTranscriber.Request): StudioStems.Published? {
+        if (request.source != StudioTranscriber.Source.NEURAL_HD && request.source != StudioTranscriber.Source.NEURAL_FAST) return null
+        _state.value = _state.value?.copy(progress = 0.99f, phase = "Publicando os stems da separação…")
+        return withContext(Dispatchers.IO) {
+            runCatching { StudioStems.publishFromTranscription(app, request.songId, request.vsPcmPath) }
+                .getOrElse { e -> StudioStems.Published(null, "Stems de reprodução não publicados: ${e.message ?: e.javaClass.simpleName}.") }
+        }
     }
 
     private fun finish(t: Throwable?, cancelled: String, failed: String) {

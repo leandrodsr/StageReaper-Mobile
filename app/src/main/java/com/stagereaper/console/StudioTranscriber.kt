@@ -328,6 +328,13 @@ object StudioTranscriber {
     }
 
     /** v7.0: temperatura da bateria e primeiro plano, lidos antes de cada bloco do MuScriptor (governador térmico). */
+    /** v7.6.6: RAM livre, limite de memória baixa e total do aparelho (para o orçamento do MuScriptor). */
+    private fun muMem(am: android.app.ActivityManager): MuBudget.Mem {
+        val mi = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        return MuBudget.Mem(mi.availMem, mi.threshold, mi.totalMem)
+    }
+
     private fun muSense(context: Context): MuThreads.Reading {
         val tempC = runCatching {
             context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
@@ -846,8 +853,8 @@ object StudioTranscriber {
         for (part in plan.hpssParts(bpParts) { p -> tracks.any { it.part == p && it.isolated } }) {
             val t = tracks.first { it.part == part && it.isolated }
             coroutineContext.ensureActive()
-            val out = File(work, File(t.path).nameWithoutExtension + "_harm.f32")
-            if (out.isFile || StudioTranscribeNative.hpss(t.path, out.absolutePath)) {
+            val out = TxDerived.harm(work, t.path)
+            if (TxDerived.ensure(out) { StudioTranscribeNative.hpss(t.path, it) }) {
                 bpPathOf[t] = out.absolutePath
                 ledger.ran(TxPlan.Kind.HPSS, part)
             }
@@ -941,8 +948,8 @@ object StudioTranscriber {
         // v6.1: portão de vazamento na guitarra separada pela IA — trecho em que o stem soa < 10% do VS completo
         // é resto do separador (Spring Yard Zone, sem guitarra: 271 → 110 notas; Kiss: F1 0,266 → 0,264)
         if (t.part == Part.GUITAR && t.isolated && t.shiftSec == 0.0 && vsPcm != null && notes.isNotEmpty()) {
-            val vs22 = File(work, "vs22.f32")
-            if (vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) {
+            val vs22 = TxDerived.vs22(work, vsPcm)
+            if (TxDerived.ensure(vs22) { StudioTranscribeNative.pcmToMono22k(vsPcm, 2, it) }) {
                 val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
                 val keep = StudioTranscribeNative.leakGate(t.path, vs22.absolutePath, 22050, se, 0.1f)
                 val before = notes.size
@@ -1056,17 +1063,17 @@ object StudioTranscriber {
             } else {
                 // V6.8: nenhuma sessão ONNX (HTDemucs, PESTO, Beat This!) pode seguir aberta quando o MuScriptor abre
                 if (StudioOnnx.openSessions > 0) report.add("Aviso: ${StudioOnnx.openSessions} sessão(ões) ONNX ainda abertas antes do MuScriptor.")
-                val vs22 = File(work, "vs22.f32")
+                val vs22 = TxDerived.vs22(work, vsPcm)
                 val audio16 = runCatching {
-                    check(vs22.isFile || StudioTranscribeNative.pcmToMono22k(vsPcm, 2, vs22.absolutePath)) { "VS ilegível" }
+                    check(TxDerived.ensure(vs22) { StudioTranscribeNative.pcmToMono22k(vsPcm, 2, it) }) { "VS ilegível" }
                     StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
                 }.getOrElse { e -> report.add("MuScriptor: ${e.message ?: "VS ilegível"} — motores embutidos."); null }
                 val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
                 val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
                 val cores = Runtime.getRuntime().availableProcessors()
-                // V6.8: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ estimativa + 1,2 GB
+                // V6.8/v7.6.6: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ pesos ×2 + KV + folga do Android
                 val used = if (audio16 == null) null else MuBudget.runChain(chain,
-                    avail = { android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem },
+                    mem = { muMem(am) },
                     log = { report.add(it) }
                 ) { v ->
                     muNotes.clear()
@@ -1074,13 +1081,10 @@ object StudioTranscriber {
                     val t0 = SystemClock.elapsedRealtime()
                     StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
                         MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
-                        // v7.6.5: corte preventivo — metade da música sem nenhuma nota das pistas pedidas = para ali
-                        val cut = MuEarlyCut(muParts, MuEarlyCut.blocksOf(audio16.size))
-                        val notes = MuEarlyCut.guard(report) {
-                            mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
-                                progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
-                            }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)); cut.feed(toks) })
-                        }
+                        // v7.6.6: sem corte preventivo (o da v7.6.5 perdia baixo/guitarra/voz que entram depois da metade)
+                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
+                            progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
+                        }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)) })
                         val hasVoice = notes.any { it.program in 52..54 }
                         voiceFound = hasVoice
                         var outOfRange = 0
@@ -1095,6 +1099,7 @@ object StudioTranscriber {
                         report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
                             muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
+                        report.add(MuPost.programSummary(notes))
                         report.addAll(mu.runNotes)
                         report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
                             mu.kvPeakBytes / 1_048_576.0))
@@ -1155,7 +1160,7 @@ object StudioTranscriber {
                 }
                 val secs = (SystemClock.elapsedRealtime() - t0) / 1000.0
                 report.add(String.format(Locale.US, "Voz neural RMVPE Pro em %.1f s · %s", secs, s.accelerator))
-                ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "RMVPE Pro · %.1f s", secs))
+                ledger.ran(TxPlan.Kind.PESTO, Part.VOCALS, String.format(Locale.US, "%.1f s", secs), engine = "RMVPE Pro")
             }
         }.onFailure { e ->
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1638,5 +1643,45 @@ internal object TxGridSource {
         val p = BeatMapPayload.parse(beatMapJson) ?: return false
         if (!p.isTrusted && !p.isUserVerified) return false
         return p.isUserVerified || StageGridCache.isUnified(beatMapJson)
+    }
+}
+
+/**
+ * v7.6.6 — arquivos derivados do cache da transcrição (`vs22.f32` do MuScriptor/portão de vazamento e `<stem>_harm.f32`
+ * do HPSS) carimbados pela ORIGEM (tamanho + data do VS ou do stem — nova separação = stem novo = carimbo novo).
+ * Antes eram reaproveitados só por existirem: VS trocado ou stems re-separados liam o áudio antigo, e um arquivo
+ * truncado por morte do processo era reaproveitado. Gravação em `.tmp` + rename; versões antigas e `.tmp` são apagados.
+ */
+internal object TxDerived {
+    fun stampOf(src: File): String = "${src.length()}_${src.lastModified()}"
+
+    fun vs22(work: File, vsPcm: String): File = File(work, "vs22_${stampOf(File(vsPcm))}.f32")
+
+    fun harm(work: File, stemPath: String): File {
+        val s = File(stemPath)
+        return File(work, "${s.nameWithoutExtension}_harm_${stampOf(s)}.f32")
+    }
+
+    /** Base do nome sem o carimbo ("vs22", "guitar_harm"). */
+    fun baseOf(name: String): String = name.removeSuffix(".tmp").removeSuffix(".f32").replace(Regex("_\\d+_\\d+$"), "")
+
+    /** Versões do mesmo derivado que não são [keep]: nome legado sem carimbo, outro carimbo ou `.tmp` interrompido. */
+    fun isStale(name: String, keep: String): Boolean {
+        if (name == keep) return false
+        if (!name.endsWith(".f32") && !name.endsWith(".f32.tmp")) return false
+        return baseOf(name) == baseOf(keep)
+    }
+
+    /** Garante [target]: reaproveita só o carimbado; senão grava em `.tmp` e renomeia. Apaga as versões antigas. */
+    fun ensure(target: File, write: (String) -> Boolean): Boolean {
+        target.parentFile?.listFiles()?.forEach { if (isStale(it.name, target.name)) it.delete() }
+        if (target.isFile && target.length() > 0) return true
+        val tmp = File(target.parentFile, target.name + ".tmp")
+        tmp.delete()
+        if (!write(tmp.absolutePath) || !tmp.isFile || !tmp.renameTo(target)) {
+            tmp.delete()
+            return false
+        }
+        return true
     }
 }

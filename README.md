@@ -167,6 +167,29 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.6 — Estúdio: MuScriptor com RAM realista, sem corte, caches carimbados (sem Release, PR #20)
+- **MuScriptor sem corte:** o corte preventivo da v7.6.5 saiu. Na bancada, em *Abandoned*, baixo, guitarra e voz só
+  aparecem depois de 180 s (73% da música), e o corte na metade jogaria tudo fora.
+- **RAM realista:**
+  - estimativa = pesos ×2 (cópia do XNNPACK) + cache KV, cerca de 0,97 GB no medium;
+  - folga = limite de memória baixa do Android, mínimo 512 MB (antes, 1,2 GB fixo);
+  - 3 leituras com 2 s de intervalo antes de desistir;
+  - no relatório: livre, exigido, folga, limite e total, com 2 casas decimais.
+
+  O S25 com 1,8 GB livres agora roda o medium (exige 1,47 GB).
+- **Diagnóstico:** linha "MuScriptor ouviu: piano · bateria · voz · guitarra · baixo…" com o que ele transcreveu antes
+  do filtro por pista.
+- **Tela apagada:** 6 threads, e não mais 4. O corte térmico de 46 °C (4 threads) continua.
+- **Caches carimbados:** `vs22_<tamanho>_<data>.f32` e `<stem>_harm_<tamanho>_<data>.f32` gravados via `.tmp` →
+  rename. Versões antigas, legadas e `.tmp` interrompidos são apagadas. VS trocado ou stems re-separados não são mais
+  lidos do arquivo velho.
+- **Limpeza:** no início de cada transcrição/separação, sobras de processo morto (provisórios, `.noroom`, `.part`,
+  `.tmp`) de qualquer música são apagadas.
+- **Relatório:** a transcrição pelo separador sempre diz o que houve com os stems de reprodução (publicados, já
+  prontos, sem espaço, separação reaproveitada, incompleta, falha). O motor de voz aparece como "RMVPE Pro" quando é
+  ele que roda.
+- **Testes:** `StageV766Test.kt`, `MuMemoryTest` atualizado, `StageV765Test` sem o corte.
+
 ## v7.6.5 — Estúdio: tela acesa, stems da transcrição, MuScriptor sem desperdício e partitura na grade do Palco (sem Release, PR #20)
 - **Tela acesa:** a flag já era aplicada na raiz do app (`StageReaperApp`), mas a regra **soltava** a tela durante a
   transcrição/stems com o player parado, mesmo com "Tela:ON". Agora a tela fica acesa:

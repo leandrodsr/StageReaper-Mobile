@@ -2015,6 +2015,18 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.6 — varredura do Estúdio: MuScriptor, RAM, caches e sobras (15/12, PR #20)
+
+| # | Achado | Correção (Kotlin; `AudioEngine.cpp` e Palco intactos) |
+|---|---|---|
+| 1 | O corte da v7.6.5 jogaria fora baixo/guitarra/voz que entram depois da metade (*Abandoned*: MuScriptor medium na bancada → Baixo 102, Guitarra 114, Voz 141, a partir de 180 s) | `MuEarlyCut` removido |
+| 2 | Folga fixa de 1,2 GB (maior que o medium): "RAM livre 1.8 GB < 1.8 GB" barrou o medium no *When the Lights Are Down* | pesos ×2 + KV (0,97 GB) + max(limite de memória baixa, 512 MB); 3 leituras / 2 s; 2 casas decimais + total/limite |
+| 3 | Relatório sem saber o que o MuScriptor ouviu (S25: 1895 notas, 0 nas pistas; não reproduzido na bancada) | `MuPost.programSummary`: contagem por família GM |
+| 4 | `vs22.f32` e `*_harm.f32` reaproveitados só por existir (VS trocado / nova separação / arquivo truncado) | `TxDerived`: carimbo da origem no nome, `.tmp` → rename, órfãos apagados |
+| 5 | Provisório (~230 MB) e `.part` sobravam se o processo morresse | `StudioStems.sweepOrphans` no início de cada trabalho |
+| 6 | "6 stems" × "sem stems" sem explicação; RMVPE rotulado "PESTO" | `StudioStems.Published` com o motivo; `Ledger.Entry.engine` |
+| 7 | Tela apagada travava em 4 threads (299 s em *Abandoned*) | segundo plano → 6 threads; ≥ 46 °C → 4 (inalterado) |
+
 ## v7.6.5 — Estúdio no S25: tela, segundo plano, MuScriptor e sincronia (15/12, PR #20)
 
 | # | Achado na auditoria | Correção (Kotlin; C++ e grade do Palco intactos) |

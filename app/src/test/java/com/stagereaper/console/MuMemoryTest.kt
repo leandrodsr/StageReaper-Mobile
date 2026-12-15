@@ -174,12 +174,14 @@ class MuMemoryTest {
         val need = Variant.entries.associateWith { MuBudget.requiredAvailBytes(it) / gb }
         println("V6.8 orçamento (RAM livre exigida): " + need.entries.joinToString { "${it.key.name} %.2f GB".format(java.util.Locale.US, it.value) })
         assertTrue(need[Variant.SMALL]!! < need[Variant.MEDIUM]!! && need[Variant.MEDIUM]!! < need[Variant.LARGE]!!)
-        assertTrue(need[Variant.LARGE]!! in 3.2..3.8)
-        assertTrue(need[Variant.MEDIUM]!! in 1.7..2.0)
-        assertTrue(need[Variant.SMALL]!! in 1.3..1.5)
-        assertFalse(MuBudget.fits(Variant.LARGE, (3.0 * gb).toLong()))
-        assertTrue(MuBudget.fits(Variant.LARGE, (4.0 * gb).toLong()))
-        assertTrue(MuBudget.fits(Variant.MEDIUM, (3.0 * gb).toLong()))
+        // v7.6.6: pesos ×2 (cópia do XNNPACK) + KV + folga mínima de 512 MB (o limite do Android, se maior)
+        assertTrue(need[Variant.LARGE]!! in 4.1..4.3)
+        assertTrue(need[Variant.MEDIUM]!! in 1.4..1.5)
+        assertTrue(need[Variant.SMALL]!! in 0.8..0.9)
+        fun mem(g: Double) = MuBudget.Mem((g * gb).toLong(), 0L, (12 * gb).toLong())
+        assertFalse(MuBudget.fits(Variant.LARGE, mem(4.0)))
+        assertTrue(MuBudget.fits(Variant.LARGE, mem(4.3)))
+        assertTrue(MuBudget.fits(Variant.MEDIUM, mem(3.0)))
     }
 
     @Test
@@ -194,7 +196,8 @@ class MuMemoryTest {
     private fun simulate(chain: List<Variant>, availGb: Double, failing: Set<Variant>): Triple<Variant?, List<Variant>, List<String>> = runBlocking {
         val tried = ArrayList<Variant>()
         val log = ArrayList<String>()
-        val used = MuBudget.runChain(chain, avail = { (availGb * 1_073_741_824.0).toLong() }, log = { log.add(it) }) { v ->
+        val used = MuBudget.runChain(chain, mem = { MuBudget.Mem((availGb * 1_073_741_824.0).toLong(), 0L, 12L shl 30) },
+            log = { log.add(it) }, pause = {}) { v ->
             tried.add(v)
             if (v in failing) throw OutOfMemoryError("Failed to allocate a 261881875 byte allocation")
         }
@@ -213,20 +216,20 @@ class MuMemoryTest {
         simulate(chain, 6.0, setOf(Variant.LARGE)).let { (used, tried, log) ->
             assertEquals(Variant.MEDIUM, used); assertEquals(listOf(Variant.LARGE, Variant.MEDIUM), tried)
             assertEquals(MuBudget.Alert.AMBER, MuBudget.alert(Variant.LARGE, used))
-            assertTrue(log.single().contains("tentando MuScriptor medium"))
+            assertTrue(log.single { "tentando" in it }.contains("tentando MuScriptor medium"))
         }
         // pouca RAM livre: large nem abre (pulado antes de carregar 1,4 GB), medium roda
         simulate(chain, 2.5, emptySet()).let { (used, tried, log) ->
             assertEquals(Variant.MEDIUM, used); assertEquals(listOf(Variant.MEDIUM), tried)
-            assertTrue(log.single().contains("pulado"))
+            assertTrue(log.single { "pulado" in it }.contains("RAM livre 2.50 GB < 4.22 GB"))
         }
         // só cabe o small
-        simulate(chain, 1.6, emptySet()).let { (used, tried, _) ->
+        simulate(chain, 1.2, emptySet()).let { (used, tried, _) ->
             assertEquals(Variant.SMALL, used); assertEquals(listOf(Variant.SMALL), tried)
             assertEquals(MuBudget.Alert.AMBER, MuBudget.alert(Variant.LARGE, used))
         }
         // nada cabe / tudo falha → Basic Pitch, aviso vermelho
-        simulate(chain, 1.0, emptySet()).let { (used, tried, log) ->
+        simulate(chain, 0.7, emptySet()).let { (used, tried, log) ->
             assertNull(used); assertTrue(tried.isEmpty()); assertEquals(3, log.size)
             assertEquals(MuBudget.Alert.RED, MuBudget.alert(Variant.LARGE, used))
             assertTrue(log.last().contains("tentando Basic Pitch"))
@@ -236,7 +239,7 @@ class MuMemoryTest {
         }
         // Cancelar não vira queda de variante
         try {
-            runBlocking { MuBudget.runChain(chain, { Long.MAX_VALUE }, {}) { throw CancellationException("cancelado") } }
+            runBlocking { MuBudget.runChain(chain, { MuBudget.Mem(Long.MAX_VALUE / 2, 0L, Long.MAX_VALUE / 2) }, {}, {}) { throw CancellationException("cancelado") } }
             fail("cancelamento devia subir")
         } catch (_: CancellationException) {
         }
@@ -289,10 +292,10 @@ class MuMemoryTest {
         assertEquals(listOf(W, W, F), listOf(43.0, 42.5, 42.4).map { step(it) })
         // 46 °C → 4 sem spin; em 45,6 continua 4; abaixo de 45,5 sobe para 6; abaixo de 42,5 volta à melhor contagem
         assertEquals(listOf(H, H, W, W, F), listOf(46.0, 45.6, 45.4, 43.0, 42.0).map { step(it) })
-        // segundo plano → 4; de volta ao primeiro plano frio → sobe de novo (V6.8 travava até o fim)
-        assertEquals(H, step(38.0, bg = true))
+        // v7.6.6: segundo plano (tela apagada) → 6, não 4; de volta ao primeiro plano frio → sobe de novo
+        assertEquals(W, step(38.0, bg = true))
         assertEquals(F, step(38.0))
-        assertEquals(H, step(43.0, bg = true))
+        assertEquals(W, step(43.0, bg = true))
         assertEquals(W, step(43.0))        // primeiro plano, morno: 6
         assertEquals(F, step(null))        // sem leitura de temperatura = frio
         assertEquals(46.0, g.maxTempC!!, 1e-9)

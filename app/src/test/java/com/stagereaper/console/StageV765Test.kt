@@ -2,13 +2,11 @@ package com.stagereaper.console
 
 import com.stagereaper.console.StudioTranscriber.Part
 import com.stagereaper.console.StudioTranscriber.TxNote
-import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import kotlin.math.abs
 
@@ -49,69 +47,6 @@ class StageV765Test {
         assertFalse("stem vazio", StemsPublish.complete(List(5) { full } + 0L))
         assertFalse(StemsPublish.complete(listOf(full)))
         assertFalse("tamanho fora do quadro estéreo s16", StemsPublish.complete(List(4) { full + 2 }))
-    }
-
-    // ------------------------------------------------------------------ 3. MuScriptor: corte preventivo
-
-    private fun pianoBlock(notes: Int, program: Int = 0): IntArray {
-        val out = ArrayList<Int>()
-        out.add(MuVocab.PROGRAM0 + program)
-        out.add(MuVocab.VELOCITY0 + 1)
-        repeat(notes) { out.add(MuVocab.SHIFT0 + 10 * (it + 1)); out.add(MuVocab.PITCH0 + 60 + it % 12) }
-        out.add(MuVocab.EOS)
-        return out.toIntArray()
-    }
-
-    @Test
-    fun muScriptorStopsAtHalfWhenNoRequestedPartAppears() {
-        val wanted = setOf(Part.GUITAR, Part.BASS, Part.VOCALS)
-        val total = MuEarlyCut.blocksOf(247 * 16_000)
-        assertEquals(50, total)
-        val cut = MuEarlyCut(wanted, total)
-        var stoppedAt = -1
-        try {
-            for (b in 0 until total) cut.feed(if (b % 7 == 3) IntArray(0) else pianoBlock(12))
-        } catch (s: MuEarlyCut.Stop) {
-            stoppedAt = cut.blocks
-            assertTrue(s.message!!.contains("0 notas para Guitarra"))
-        }
-        assertEquals("para na metade (25 de 50 blocos), não no fim", 25, stoppedAt)
-        assertEquals(0, cut.hits)
-    }
-
-    @Test
-    fun muScriptorKeepsRunningWhenARequestedPartShowsUp() {
-        val wanted = setOf(Part.GUITAR, Part.BASS, Part.VOCALS)
-        val cut = MuEarlyCut(wanted, 50)
-        try {
-            for (b in 0 until 50) cut.feed(if (b == 40) pianoBlock(3, program = 33) else pianoBlock(12))
-            fail("baixo no bloco 41 não pode ser cortado antes")
-        } catch (s: MuEarlyCut.Stop) {
-            assertEquals(25, cut.blocks)   // metade sem nenhuma nota pedida: o corte vale (mesma regra)
-        }
-        val early = MuEarlyCut(wanted, 50)
-        for (b in 0 until 50) early.feed(if (b == 2) pianoBlock(4, program = 26) else pianoBlock(12))   // guitarra no início
-        assertEquals("qualquer nota de pista pedida desarma o corte", 50, early.blocks)
-        assertTrue(early.hits > 0)
-        // bateria pedida: golpes de bateria contam como pista pedida
-        val drums = MuEarlyCut(setOf(Part.DRUMS), 10)
-        for (b in 0 until 10) drums.feed(intArrayOf(MuVocab.DRUM0 + 36) + pianoBlock(20))
-        assertEquals(10, drums.blocks)
-        // regra pura
-        assertFalse(MuEarlyCut.shouldStop(24, 50, 0, 1000))
-        assertTrue(MuEarlyCut.shouldStop(25, 50, 0, 150))
-        assertFalse("poucas notas: música calma, não corta", MuEarlyCut.shouldStop(25, 50, 0, 149))
-        assertFalse(MuEarlyCut.shouldStop(49, 50, 1, 5000))
-    }
-
-    @Test
-    fun guardTurnsTheStopIntoAnEmptyResultAndAReportLine() = runBlocking {
-        val report = ArrayList<String>()
-        val notes = MuEarlyCut.guard(report) { throw MuEarlyCut.Stop("MuScriptor interrompido em 25 de 50 blocos") }
-        assertTrue(notes.isEmpty())
-        assertEquals(listOf("MuScriptor interrompido em 25 de 50 blocos"), report)
-        val ok = MuEarlyCut.guard(report) { listOf(MuNote(24, 52, 1.0, 1.5)) }
-        assertEquals(1, ok.size)
     }
 
     // ------------------------------------------------------------------ 4/5. grade do Palco → partitura → cursor → synth
