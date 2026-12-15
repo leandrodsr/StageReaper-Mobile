@@ -179,6 +179,11 @@ object StageGridUnifier {
                     StudioBeatGrid.detect(s.session, mid.absolutePath, refBpm)
                 }
             }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
+            // v7.6.4: Beat This! fora de qualquer oitava do motor (Abandoned: 111,3 × 135) → refaz sem a referência e só
+            // aceita se os golpes do ADTOF encaixarem claramente melhor que na grade nativa ([RejectRescue])
+            if (neural?.octave?.fold == BpmOctaveLock.Fold.REJECTED && drums != null && kit != null) {
+                return rescueRejected(ctx, mid.absolutePath, drums, kit, nativeBeats, ref)
+            }
             if (neural == null || neural.octave?.fold == BpmOctaveLock.Fold.REJECTED || neural.beatSec.size < 16) {
                 note.value = "Grade do motor mantida (Beat This! fora da oitava do mapa ou sem batidas)."
                 return null
@@ -221,6 +226,28 @@ object StageGridUnifier {
 
     @Volatile private var extra = ""
 
+    /** v7.6.4: segunda passada do Beat This! SEM refBpm; vale só com o ADTOF confirmando (senão, grade do motor mantida). */
+    private suspend fun rescueRejected(
+        ctx: Context, midPath: String, drums: FloatArray, kit: DrumKit, nativeBeats: DoubleArray, ref: BeatMapPayload
+    ): UnifiedGrid.Result? {
+        val free = runCatching {
+            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioAccel.AUTO).use { s ->
+                StudioBeatGrid.detect(s.session, midPath, null)
+            }
+        }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
+        val hits = DoubleArray(drums.size / 3) { drums[it * 3].toDouble() }
+        val errMap = StudioBeatRefine.fitError(hits, nativeBeats)
+        val errFree = if (free != null && free.beatSec.size >= 16) StudioBeatRefine.fitError(hits, free.beatSec) else RejectRescue.RANDOM
+        if (free == null || !RejectRescue.accept(errFree, errMap, hits.size, free.bpm)) {
+            note.value = String.format(Locale.US, "Grade do motor mantida: Beat This! fora da oitava do mapa e sem confirmação " +
+                "do ADTOF (encaixe %.3f × %.3f).", errMap, errFree)
+            return null
+        }
+        val r = buildAnchored(free, kit, hits, ref, 1) ?: return null
+        extra += String.format(Locale.US, " • Beat This! sem a referência de %.1f BPM do motor (ADTOF: %.3f × %.3f)", ref.bpm, errFree, errMap)
+        return r
+    }
+
     /** Golpes do ADTOF no mix (triplas tempo/tecla GM/ativação; bateria neural da v7.4.11), se o pacote estiver instalado. */
     private suspend fun drumTriples(ctx: Context, pcmPath: String, mix44: File): FloatArray? {
         if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.ADTOF)) return null
@@ -232,4 +259,21 @@ object StageGridUnifier {
         }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull() ?: return null
         return if (raw.size < 48) null else raw
     }
+}
+
+/**
+ * v7.6.4 — quando o Beat This! cai fora de qualquer oitava do mapa nativo (REJECTED), a grade neural SEM referência só
+ * substitui a do motor se os golpes do ADTOF provarem: erro ≤ metade do da grade nativa e ≤ 0,10 (0 = perfeito,
+ * 0,25 = aleatório), com bateria suficiente. Bancada: Abandoned 0,054 × 0,233 (aceita, 135 BPM no lugar de 111,3);
+ * Spring Yard Zone (único REJECTED entre as calibradas) 0,248 × 0,194 (recusa, motor mantido). NED, Kamelot e Kiss não
+ * chegam ao REJECTED (razões 1,028 / 1,008 / 0,989).
+ */
+object RejectRescue {
+    const val MAX_RATIO = 0.5
+    const val MAX_ERR = 0.10
+    const val MIN_HITS = 64
+    const val RANDOM = 0.25
+
+    fun accept(errFree: Double, errMap: Double, hits: Int, freeBpm: Double): Boolean =
+        hits >= MIN_HITS && freeBpm in 40.0..250.0 && errFree <= MAX_ERR && errFree <= MAX_RATIO * errMap
 }

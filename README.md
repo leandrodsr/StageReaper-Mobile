@@ -167,6 +167,30 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.4 — Beat This! fora da oitava do motor, validado pelo ADTOF (sem Release, PR #20)
+- **Caso:** em *Abandoned* (Kamelot) o motor nativo trava em 111,3 BPM, sem relação com o pulso real de 135.
+  - A introdução de cerca de 140 s não tem bateria (rubato); depois vêm trechos em 3/4 e em 4/4 a 135.
+  - O Beat This! (130–135) caía fora de qualquer oitava do mapa (`BpmOctaveLock` REJECTED, razão 1,17–1,22).
+  - A grade do motor era mantida, com 72% dos golpes a mais de 30 ms da colcheia.
+- **Correção (só Kotlin, `StageGridUnifier`):** no REJECTED com ADTOF disponível, o Beat This! roda de novo **sem**
+  `refBpm`. A grade neural só substitui a do motor se o encaixe dos golpes do ADTOF for:
+  - ≤ metade do erro da grade nativa;
+  - ≤ 0,10;
+  - com ≥ 64 golpes e BPM entre 40 e 250 (`RejectRescue`).
+- **Bancada:**
+
+  | Faixa | Encaixe Beat This! livre × nativa | Resultado |
+  |---|---|---|
+  | *Abandoned* | 0,054 × 0,233 | aceita, 135 BPM |
+  | *Spring Yard Zone* (única calibrada que chega ao REJECTED) | 0,248 × 0,194 | recusa, motor mantido como antes |
+
+  NED, Kamelot e Kiss nem chegam ao REJECTED (razões 1,028 / 1,008 / 0,989).
+- **Limites (sem mudança nesta entrega):**
+  - a grade neural tem um compasso só para a faixa inteira;
+  - a régua da introdução sem bateria continua reta;
+  - 7/8 e 5/8 foram descartados (*Abandoned* não tem compasso ímpar).
+- **Testes:** `StageV764Test.kt`.
+
 ## v7.6.3 — Palco no mapa unificado mesmo com cache antigo, timeout ou análise sem resultado (sem Release, PR #20)
 - **Causa (auditoria de 14/12, 16:12):** na v7.6.2 o Palco ainda abria *When the Lights Are Down* em 85. O BPM vem do
   mapa que está **no motor**, e o `StageGridUnifier` deixava lá o mapa nativo de 85 em três caminhos:

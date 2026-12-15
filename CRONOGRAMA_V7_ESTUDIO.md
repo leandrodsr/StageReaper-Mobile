@@ -2015,6 +2015,43 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.4 — fallback do REJECTED para o Beat This! validado pelo ADTOF (auditoria de *Abandoned*, 14/12, PR #20)
+
+### Diagnóstico (offline, áudio só local)
+- O analisador nativo reproduz a tela do S25: 111,3 (71%), 222,6, 167,0, 74,2 e 55,7 BPM, todos sem relação com o
+  pulso real.
+- ADTOF e Beat This! mostram:
+  - nenhum golpe de bateria em 0–140 s (rubato);
+  - pulso de 0,444 s (135 BPM);
+  - ciclo de 3 pulsos em 150–186 s (3/4) e de 4 pulsos em 189–219 s (4/4);
+  - 7/8 nunca vence (concentração ≤ 0,45 contra 1,20–1,39).
+- Na grade nativa, 72% dos golpes ficam a mais de 30 ms da colcheia, com mediana de 60 ms.
+- Caminho no app:
+  1. `refBpm` 111,3;
+  2. Beat This! 130,4 de mediana, razão 1,172 → `BpmOctaveLock` REJECTED;
+  3. `DrumOctave` fora da faixa 160–195;
+  4. grade do motor mantida.
+- O Steady-First nem roda, e a Virada Composta (tercinas dentro do 4/4) não se aplica.
+
+### Correção (Kotlin, `StageGridUnifier.rescueRejected` + `RejectRescue`)
+| Regra | Valor |
+|---|---|
+| Quando | `fold == REJECTED` e ADTOF instalado |
+| Segunda passada | `StudioBeatGrid.detect(…, refBpm = null)` |
+| Aceita se | erro ADTOF livre ≤ 0,5 × erro da grade nativa **e** ≤ 0,10, ≥ 64 golpes, BPM 40–250 |
+| Senão | "Grade do motor mantida" (como antes) |
+
+| Faixa | fold | ADTOF livre × nativa | Resultado |
+|---|---|---|---|
+| Nothing Ever Dies | SAME (1,028) | — | inalterado |
+| When the Lights Are Down | SAME (1,008, oitava ×2) | — | inalterado |
+| Creatures of the Night | SAME (0,989) | — | inalterado |
+| Spring Yard Zone | REJECTED (3,53) | 0,248 × 0,194 | recusa → motor (inalterado) |
+| Abandoned | REJECTED (1,225) | 0,054 × 0,233 | **aceita → 135 BPM** |
+
+- **Custo:** uma segunda passada do Beat This! só nas faixas REJECTED, dentro do limite de 150 s. Uma análise sem
+  resultado não se repete na sessão (`StageGridCache.Session`).
+
 ## v7.6.3 — mapa unificado no motor em todos os caminhos de carga (auditoria de 14/12, 16:12, PR #20)
 
 ### Causa raiz do 85 que sobrou na v7.6.2
