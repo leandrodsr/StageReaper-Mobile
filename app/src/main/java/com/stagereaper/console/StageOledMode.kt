@@ -85,9 +85,12 @@ object OledRules {
      * Tela acesa (FLAG_KEEP_SCREEN_ON), decidida na raiz do app (vale em todas as abas). v7.6.5: "Tela:ON" segura em
      * qualquer aba e a transcrição/stems em andamento também seguram (antes a flag era SOLTA durante o processamento com
      * o player parado: com "Tela:ON" a tela apagava no meio da transcrição no S25). Terminou o trabalho, volta a valer
-     * só a escolha "Tela" (o Modo OLED continua escurecendo a tela durante o processamento).
+     * só a escolha "Tela" (o Modo OLED continua escurecendo a tela durante o processamento). [playing] não decide mais
+     * nada; fica na assinatura para não mexer no `StageReaperApp` (dívida do dex-guard congelada na catraca).
      */
-    fun keepScreenOn(userKeep: Boolean, recordingVideo: Boolean, jobRunning: Boolean, oled: Boolean): Boolean = when {
+    fun keepScreenOn(
+        userKeep: Boolean, recordingVideo: Boolean, jobRunning: Boolean, @Suppress("UNUSED_PARAMETER") playing: Boolean, oled: Boolean
+    ): Boolean = when {
         oled -> true
         recordingVideo -> true
         jobRunning -> true

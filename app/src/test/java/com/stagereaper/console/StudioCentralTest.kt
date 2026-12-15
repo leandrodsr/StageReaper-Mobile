@@ -152,11 +152,11 @@ class StudioCentralTest {
         assertEquals(45_000L, OledRules.SHIFT_MS)
         assertEquals(0.01f, OledRules.DIM_BRIGHTNESS, 1e-6f)
         // tela acesa (v7.6.5): transcrição/stems seguram a tela; fora disso vale a escolha "Tela" (StageV765Test)
-        assertTrue(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, oled = false))
-        assertTrue(OledRules.keepScreenOn(false, false, true, oled = true))
-        assertTrue(OledRules.keepScreenOn(false, recordingVideo = true, jobRunning = true, oled = false))
+        assertTrue(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, playing = false, oled = false))
+        assertTrue(OledRules.keepScreenOn(false, false, true, playing = false, oled = true))
+        assertTrue(OledRules.keepScreenOn(false, recordingVideo = true, jobRunning = true, playing = false, oled = false))
         assertArrayEquals(booleanArrayOf(false, true), booleanArrayOf(
-            OledRules.keepScreenOn(false, false, false, false), OledRules.keepScreenOn(true, false, false, false)))
+            OledRules.keepScreenOn(false, false, false, false, false), OledRules.keepScreenOn(true, false, false, false, false)))
     }
 
     @Test

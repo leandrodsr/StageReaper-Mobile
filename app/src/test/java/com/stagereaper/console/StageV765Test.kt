@@ -24,15 +24,15 @@ class StageV765Test {
     @Test
     fun screenStaysOnWithTelaOnOrWhileTranscribing() {
         // "Tela:ON" segura em qualquer aba, com ou sem trabalho pesado
-        assertTrue(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = false, oled = false))
+        assertTrue(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = false, playing = false, oled = false))
         assertTrue("Tela:ON durante a transcrição (antes a flag era solta)",
-            OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, oled = false))
+            OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, playing = false, oled = false))
         // transcrição em andamento segura mesmo com "Tela" desligada...
-        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = true, oled = false))
+        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = true, playing = false, oled = false))
         // ...e solta sozinha quando termina
-        assertFalse(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = false, oled = false))
-        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = true, jobRunning = false, oled = false))
-        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = false, oled = true))
+        assertFalse(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = false, playing = false, oled = false))
+        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = true, jobRunning = false, playing = false, oled = false))
+        assertTrue(OledRules.keepScreenOn(userKeep = false, recordingVideo = false, jobRunning = false, playing = false, oled = true))
     }
 
     // ------------------------------------------------------------------ 2. stems da transcrição (atômico)
