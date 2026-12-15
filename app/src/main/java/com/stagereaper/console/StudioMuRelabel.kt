@@ -1,0 +1,131 @@
+package com.stagereaper.console
+
+import com.stagereaper.console.StudioTranscriber.Part
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.channels.FileChannel
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * v7.6.8 (A) — rótulo das notas do MuScriptor pelo stem que realmente soa. O MuScriptor medium põe a banda quase
+ * toda no "piano" (Abandoned: teclado 1762 notas contra 1185 do gabarito; voz F1 0,08, baixo 0,18). Para cada nota
+ * não percussiva mede a energia da fundamental + 2º harmônico (±3%) em cada stem do Estúdio HD (baixo, guitarra, voz,
+ * piano, outros): se um stem domina ≥ [DOMINANCE]× o segundo, a nota vai para a pista dele (se a altura couber na
+ * extensão dela e a pista estiver na transcrição); senão o rótulo do MuScriptor fica. Bancada (Abandoned): teclado
+ * 1762 → 1113 (gabarito 1185), voz F1 0,08 → 0,32, baixo 0,18 → 0,33.
+ */
+internal object MuRelabel {
+    const val DOMINANCE = 1.3
+    const val SAMPLE_RATE = 22050
+    private const val MAX_WIN_SEC = 0.3
+    private const val MAX_WIN = 4096
+    private const val MIN_WIN = 1024
+    private const val MIN_AVAILABLE = 512
+    private const val BAND = 0.03
+
+    /** Stem do Estúdio HD → pista (outros = nenhuma pista: só conta como concorrente). */
+    val STEMS = listOf("bass" to Part.BASS, "guitar" to Part.GUITAR, "vocals" to Part.VOCALS, "piano" to Part.KEYS, "other" to Part.OTHER)
+
+    /** Stems mapeados (float32 LE mono 22,05 kHz), sem copiar para o heap. */
+    class Stems(val buffers: Map<Part, FloatBuffer>) {
+        companion object {
+            fun open(dir: File): Stems? {
+                val map = LinkedHashMap<Part, FloatBuffer>()
+                for ((name, part) in STEMS) {
+                    val f = File(dir, "$name.f32")
+                    if (!f.isFile || f.length() < 4) return null
+                    map[part] = RandomAccessFile(f, "r").use { raf ->
+                        raf.channel.map(FileChannel.MapMode.READ_ONLY, 0, raf.channel.size()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                    }
+                }
+                return Stems(map)
+            }
+        }
+    }
+
+    class Assigned(val notes: HashMap<Part, MutableList<StudioTranscriber.TxNote>>, val outOfRange: Int, val moved: Map<String, Int>) {
+        /** Linha do relatório com as trocas de pista (null = nenhuma). */
+        fun report(): String? = if (moved.isEmpty()) null else
+            "MuScriptor: rótulo pelo stem HD (fundamental + 2º harmônico, dominância ${String.format(Locale.US, "%.1f", DOMINANCE)}×): " +
+                moved.entries.sortedByDescending { it.value }.joinToString { "${it.key} ${it.value}" } + "."
+    }
+
+    fun midiHz(pitch: Int): Double = 440.0 * 2.0.pow((pitch - 69) / 12.0)
+
+    /** Magnitude de Goertzel de [freq] Hz em [n] amostras a partir de [from], com janela de Hann. */
+    fun goertzel(buf: FloatBuffer, from: Int, n: Int, freq: Double, sr: Int = SAMPLE_RATE): Double {
+        val w = 2.0 * PI * freq / sr
+        val c = 2.0 * cos(w)
+        var s1 = 0.0
+        var s2 = 0.0
+        for (i in 0 until n) {
+            val hann = 0.5 - 0.5 * cos(2.0 * PI * i / (n - 1))
+            val s0 = buf.get(from + i) * hann + c * s1 - s2
+            s2 = s1
+            s1 = s0
+        }
+        return sqrt(max(0.0, s1 * s1 + s2 * s2 - c * s1 * s2))
+    }
+
+    /** Energia da fundamental + 2º harmônico (banda ±3%, 3 pontos) da nota no stem; 0 sem áudio suficiente. */
+    fun energy(buf: FloatBuffer, pitch: Int, start: Double, end: Double, sr: Int = SAMPLE_RATE): Double {
+        val from = (start * sr).toInt().coerceAtLeast(0)
+        val want = ((min(end, start + MAX_WIN_SEC) - start) * sr).toInt().coerceIn(MIN_WIN, MAX_WIN)
+        val n = min(want, buf.limit() - from)
+        if (n < MIN_AVAILABLE) return 0.0
+        val f0 = midiHz(pitch)
+        var total = 0.0
+        for (h in 1..2) {
+            val f = f0 * h
+            if (f * (1 + BAND) >= sr / 2.0) break
+            val band = goertzel(buf, from, n, f * (1 - BAND), sr) + goertzel(buf, from, n, f, sr) + goertzel(buf, from, n, f * (1 + BAND), sr)
+            total += band * band / h
+        }
+        return total
+    }
+
+    /**
+     * Regra pura: o stem mais forte leva a nota se for ≥ [dominance]× o segundo, não for "outros" e a altura couber
+     * na pista; senão fica o rótulo [original].
+     */
+    fun choose(energies: Map<Part, Double>, original: Part, pitch: Int, dominance: Double = DOMINANCE): Part {
+        val ranked = energies.entries.sortedByDescending { it.value }
+        val top = ranked.firstOrNull() ?: return original
+        if (top.value <= 0.0 || top.key == Part.OTHER) return original
+        val second = ranked.getOrNull(1)?.value ?: 0.0
+        if (top.value < dominance * second) return original
+        return if (MuPost.inRange(top.key, pitch)) top.key else original
+    }
+
+    /** Notas do MuScriptor → pistas da transcrição (filtro de extensão da v6.3 + rótulo pelo stem quando há HD). */
+    fun assign(notes: List<MuNote>, hasVoice: Boolean, parts: Set<Part>, stems: Stems?): Assigned {
+        val out = HashMap<Part, MutableList<StudioTranscriber.TxNote>>()
+        val moved = LinkedHashMap<String, Int>()
+        var outOfRange = 0
+        for (n in notes) {
+            val label = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
+            val part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems)
+            if (part != label) moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
+            if (part !in parts) continue
+            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
+            val vel = if (n.isDrum) 100 else 90
+            out.getOrPut(part) { ArrayList() }.add(StudioTranscriber.TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+        }
+        return Assigned(out, outOfRange, moved)
+    }
+
+    private fun relabel(n: MuNote, label: Part, parts: Set<Part>, stems: Stems): Part {
+        val e = HashMap<Part, Double>()
+        for ((part, buf) in stems.buffers) e[part] = energy(buf, n.pitch, n.start, n.end)
+        val chosen = choose(e, label, n.pitch)
+        return if (chosen in parts) chosen else label
+    }
+}

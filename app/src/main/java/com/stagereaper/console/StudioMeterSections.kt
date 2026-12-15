@@ -185,26 +185,55 @@ object TxMeterSections {
     }
 
     /**
-     * v7.4 (c): andamento por compasso a partir da grade (semínimas por minuto), só quando muda ≥ 1 BPM. A sincronia
-     * real continua nos sync points por compasso; isto deixa o `.gp`/MIDI exportado e o cursor dentro do compasso
-     * seguindo o andamento real (antes: um BPM inteiro para a música toda).
+     * v7.4 (c): andamento por compasso a partir da grade (semínimas por minuto). A sincronia real continua nos sync
+     * points por compasso; isto deixa o `.gp`/MIDI exportado e o cursor dentro do compasso seguindo o andamento real.
+     * v7.6.8 (D): à prova de rubato — compasso fora de 0,5×–2× do BPM da grade vale o BPM da grade (fim do "♩ = 400");
+     * antes de [holdUntilSec] (entrada da bateria) vale o BPM da grade; mudança só se ≥ [MIN_CHANGE] e sustentada
+     * por ≥ 2 compassos (antes: qualquer 1 BPM virava automação).
      */
-    fun tempoMap(grid: TxGrid, q0: Double, endQ: Double, ticksPerQuarter: Int): List<Pair<Long, Double>> {
-        val out = ArrayList<Pair<Long, Double>>()
+    fun tempoMap(grid: TxGrid, q0: Double, endQ: Double, ticksPerQuarter: Int, holdUntilSec: Double? = null): List<Pair<Long, Double>> {
+        val base = grid.bpm.coerceIn(30.0, 300.0)
+        val starts = ArrayList<Double>()
+        val bpms = ArrayList<Double>()
         var q = q0
-        var last = Double.NaN
         var guard = 0
         while (q < endQ && guard++ < 10000) {
             val len = grid.barLengthAt(q)
-            val dt = grid.secAtQuarter(q + len) - grid.secAtQuarter(q)
+            val t0 = grid.secAtQuarter(q)
+            val dt = grid.secAtQuarter(q + len) - t0
             if (dt > 1e-3) {
-                val bpm = (60.0 * len / dt).coerceIn(30.0, 400.0)
-                val r = Math.round(bpm * 10.0) / 10.0
-                if (last.isNaN() || abs(r - last) >= 1.0) { out.add(((q - q0) * ticksPerQuarter).toLong() to r); last = r }
+                starts.add(q)
+                bpms.add(barBpm(60.0 * len / dt, base, holdUntilSec != null && t0 + dt <= holdUntilSec))
             }
             q += max(len, 0.25)
         }
-        if (out.isEmpty()) out.add(0L to grid.bpm.coerceIn(30.0, 300.0))
+        return emitTempos(starts, bpms, base) { ((it - q0) * ticksPerQuarter).toLong() }
+    }
+
+    /** BPM de um compasso: fora de 0,5×–2× da grade ou na introdução segurada = BPM da grade; 1 casa decimal. */
+    internal fun barBpm(raw: Double, base: Double, held: Boolean): Double {
+        val v = if (held || raw < base * MIN_RATIO || raw > base * MAX_RATIO) base else raw
+        return Math.round(v * 10.0) / 10.0
+    }
+
+    /** Emite o 1º compasso e depois só mudanças ≥ [MIN_CHANGE] sustentadas também no compasso seguinte. */
+    internal fun emitTempos(starts: List<Double>, bpms: List<Double>, base: Double, tick: (Double) -> Long): List<Pair<Long, Double>> {
+        val out = ArrayList<Pair<Long, Double>>()
+        var last = Double.NaN
+        for (i in bpms.indices) {
+            val r = bpms[i]
+            val emit = if (last.isNaN()) true else {
+                i + 1 < bpms.size && changed(r, last) && changed(bpms[i + 1], last)
+            }
+            if (emit) { out.add(tick(starts[i]) to r); last = r }
+        }
+        if (out.isEmpty()) out.add(0L to Math.round(base * 10.0) / 10.0)
         return out
     }
+
+    private fun changed(v: Double, ref: Double): Boolean = abs(v - ref) >= ref * MIN_CHANGE
+
+    const val MIN_CHANGE = 0.03
+    private const val MIN_RATIO = 0.5
+    private const val MAX_RATIO = 2.0
 }

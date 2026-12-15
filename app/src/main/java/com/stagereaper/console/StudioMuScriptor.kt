@@ -746,6 +746,8 @@ class StudioMuScriptor(
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
                 val c = chunk(mel, prompt)
+                // v7.6.8 (G): assinatura do 1º bloco com som (mel + 32 tokens) para comparar com a bancada no PC
+                if (runNotes.none { it.startsWith(MuDiag.PREFIX) }) runNotes.add(MuDiag.line(i * 5.0, mel, c.tokens))
                 for (t in c.tokens) tracker.feed(t)
                 onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, c.tokens)
                 val key = "$threads${if (spin) "+spin" else ""}"
@@ -814,4 +816,30 @@ class StudioMuScriptor(
 object MuAccel {
     @Suppress("UNUSED_PARAMETER")
     fun lm(requested: StudioAccel): StudioAccel = StudioAccel.CPU
+}
+
+/**
+ * v7.6.8 (G) — diagnóstico do MuScriptor no relatório: CRC32 dos bits do mel do 1º bloco não silencioso (+ média e
+ * pico) e os 32 primeiros tokens dele. Com isso o mesmo bloco pode ser reproduzido na bancada do PC e a diferença
+ * isolada em mel (entrada) ou decodificação (tokens).
+ */
+internal object MuDiag {
+    const val PREFIX = "MuScriptor diag:"
+    const val TOKENS = 32
+
+    fun checksum(mel: FloatArray): Long {
+        val crc = java.util.zip.CRC32()
+        val bytes = java.nio.ByteBuffer.allocate(mel.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (v in mel) bytes.putInt(java.lang.Float.floatToRawIntBits(v))
+        crc.update(bytes.array())
+        return crc.value
+    }
+
+    fun line(seekSec: Double, mel: FloatArray, tokens: IntArray): String {
+        val mean = if (mel.isEmpty()) 0.0 else mel.sumOf { it.toDouble() } / mel.size
+        val peak = mel.maxOrNull() ?: 0f
+        return String.format(java.util.Locale.US, "%s bloco %.0f s · mel crc32 %08x (%d valores, média %.4f, pico %.4f) · " +
+            "%d tokens, 1os %d: %s", PREFIX, seekSec, checksum(mel), mel.size, mean, peak, tokens.size, min(TOKENS, tokens.size),
+            tokens.take(TOKENS).joinToString(" "))
+    }
 }

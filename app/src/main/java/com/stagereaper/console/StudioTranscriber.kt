@@ -9,6 +9,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -18,6 +19,7 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -987,15 +989,21 @@ object StudioTranscriber {
         // v7.6.5: grade validada no Palco (unificada Beat This! + ADTOF ou revisão manual) = grade da partitura. Antes o
         // Estúdio refazia o Beat This! sozinho e trocava por ela (Abandoned: intro rubato sem bateria virou compassos a
         // 151,9 / 214,3 / 266,7 BPM fora do áudio). Partitura, cursor, synth e Palco passam a usar a MESMA grade.
-        if (TxGridSource.lockToPalco(req.beatMapJson, grid.fallback)) {
+        // v7.6.8: também o cache da grade unificada do Palco para este VS (o mapa salvo da faixa pode não ser o unificado)
+        val palco = TxGridSource.palcoGrid(req.beatMapJson, grid.fallback, vsPcm?.let { StageGridUnifier.cached(it) })
+        if (palco != null) {
             report.add(TxGridSource.REPORT)
             if (plan.allows(TxPlan.Kind.BEAT_THIS, null)) ledger.ran(TxPlan.Kind.BEAT_THIS, null, "grade do Palco reaproveitada")
-            return grid
+            return if (palco == req.beatMapJson) grid else TxGrid.from(palco)
         }
         if (plan.allows(TxPlan.Kind.BEAT_THIS, null) && vsPcm != null) {
             progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
-            val mid = File(work, "mid.f32")
-            if (!mid.isFile) StudioTranscribeNative.midSide(vsPcm, 2, mid.absolutePath, File(work, "side.f32").absolutePath)
+            // v7.6.8: centro/lados da grade carimbados pelo VS (antes "mid.f32" só era gerado se não existisse: o Beat This!
+            // podia ler o áudio de outra execução/VS)
+            val mid = TxDerived.gridMid(work, vsPcm)
+            val side = TxDerived.gridSide(work, vsPcm)
+            TxDerived.ensure(mid) { m -> StudioTranscribeNative.midSide(vsPcm, 2, m, side.absolutePath) }
+            TxDerived.prune(side)
             val neural = runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.BEAT_THIS).absolutePath, req.accel).use { s ->
                     StudioBeatGrid.detect(s.session, mid.absolutePath, grid.bpm.takeIf { !grid.fallback && it > 0.0 })
@@ -1027,7 +1035,8 @@ object StudioTranscriber {
                 if (neural.filled > 0 || neural.dropped > 0) report.add("Grade neural refinada: ${neural.filled} batidas refeitas no pulso " +
                     "dominante (fase contínua) no lugar de ${neural.dropped} de outro nível métrico.")
                 if (useNeural) {
-                    grid = TxGrid.from(neural.json)
+                    // v7.6.8: introdução sem bateria (rubato) recebe a régua estável do groove, projetada para trás
+                    grid = TxGrid.from(TxGridSource.neuralJson(neural.json, neural.stable, onsets.takeIf { drumsTrack != null }, report))
                 }
             }
         }
@@ -1050,6 +1059,13 @@ object StudioTranscriber {
                          val used: StudioMuScriptorStore.Variant?, val chunks: List<TxRaw.Chunk>)
 
     /** v6.2/v7.4: MuScriptor no VS completo — extraído do `run` (método menor no DEX), mesma lógica da v7.3. */
+    /** v7.6.8 (A): stems do Estúdio HD válidos para este VS (rótulo das notas do MuScriptor) ou null. */
+    private fun muStems(context: Context, req: Request, vsPcm: String, report: MutableList<String>): MuRelabel.Stems? {
+        if (!cachedNeuralStems(context, req.songId, StudioModelStore.Pack.HD, vsPcm)) return null
+        return runCatching { MuRelabel.Stems.open(File(workDir(context, req.songId), "neural_hd")) }
+            .onFailure { report.add("MuScriptor: stems HD ilegíveis — rótulos do modelo mantidos.") }.getOrNull()
+    }
+
     private suspend fun runMuScriptor(
         context: Context, req: Request, muParts: Set<Part>, vsPcm: String?, work: File,
         report: MutableList<String>, ledger: TxPlan.Ledger, progress: (Float, String) -> Unit
@@ -1073,6 +1089,7 @@ object StudioTranscriber {
                 val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
                 val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
                 val cores = Runtime.getRuntime().availableProcessors()
+                val stems = muStems(context, req, vsPcm, report)
                 // V6.8/v7.6.6: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ pesos ×2 + KV + folga do Android
                 val used = if (audio16 == null) null else MuBudget.runChain(chain,
                     mem = { muMem(am) },
@@ -1089,19 +1106,16 @@ object StudioTranscriber {
                         }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)) })
                         val hasVoice = notes.any { it.program in 52..54 }
                         voiceFound = hasVoice
-                        var outOfRange = 0
-                        for (n in notes) {
-                            val part = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
-                            if (part !in muParts) continue
-                            // v6.3: filtro estrito por pista — programa GM do grupo certo E altura dentro da extensão dela
-                            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
-                            val vel = if (n.isDrum) 100 else 90
-                            muNotes.getOrPut(part) { ArrayList() }.add(TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
-                        }
+                        // v6.3: filtro estrito por pista (programa GM do grupo certo E altura na extensão dela);
+                        // v7.6.8 (A): com stems HD, rótulo pelo stem que soa (fundamental + 2º harmônico, dominância 1,3×)
+                        val assigned = MuRelabel.assign(notes, hasVoice, muParts, stems)
+                        muNotes.putAll(assigned.notes)
+                        val outOfRange = assigned.outOfRange
                         report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
                             muParts.joinToString { "${it.label} ${muNotes[it]?.size ?: 0}" }))
                         report.add(MuPost.programSummary(notes))
+                        assigned.report()?.let { report.add(it) }
                         report.addAll(mu.runNotes)
                         report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
                             mu.kvPeakBytes / 1_048_576.0))
@@ -1520,7 +1534,9 @@ object TxScoreBuilder {
         val programs = HashMap<Pair<Int, Int>, Int>()
         var channel = 0
         val legato = HashMap<Int, StudioMidiImport.LegatoRule>()
-        parts.forEachIndexed { trackIdx, (part, list) ->
+        parts.forEachIndexed { trackIdx, (part, raw) ->
+            // v7.6.8 (F): teclado limpo (acordes num ataque só, harmônicos de pedal curtos e fracos fora)
+            val list = if (part == StudioTranscriber.Part.KEYS) KeysClean.apply(raw) else raw
             if (list.isEmpty()) return@forEachIndexed
             legato[trackIdx] = legatoFor(part)
             val ch = if (part == StudioTranscriber.Part.DRUMS) 9 else { if (channel == 9) channel++; channel++.coerceAtMost(15) }
@@ -1547,7 +1563,9 @@ object TxScoreBuilder {
             notes = notes,
             // v7.4 (c): andamento por compasso pela grade real (antes 1 BPM para a música toda); a sincronia segue nos
             // sync points por compasso. Fórmula de compasso por seção (12/8 do TxMeterSections) na mesma grade.
-            tempos = TxMeterSections.tempoMap(grid, q0, q0 + (notes.maxOfOrNull { it.end } ?: 0L).toDouble() / TPQ + barQ, TPQ),
+            // v7.6.8 (D): BPM fixo da grade na introdução sem bateria
+            tempos = TxMeterSections.tempoMap(grid, q0, q0 + (notes.maxOfOrNull { it.end } ?: 0L).toDouble() / TPQ + barQ, TPQ,
+                KeysClean.drumEntry(parts)),
             timeSigs = timeSigsOf(grid, q0),
             trackNames = names,
             programs = programs
@@ -1635,6 +1653,34 @@ object TxScoreBuilder {
 }
 
 /** v7.6.5 — a partitura usa a grade validada no Palco quando ela existe (testes JVM em StageV765Test). */
+/**
+ * v7.6.8 (F) — limpeza do Teclado do MuScriptor: ataques a ≤ [CHORD_SEC] do 1º ataque do grupo viram um acorde só
+ * (antes cada nota do acorde caía numa semicolcheia própria: "apojaturas" e quiálteras falsas) e notas curtas
+ * (< [SHORT_SEC]) e fracas (velocidade < [WEAK_VEL]) — harmônicos do pedal — saem.
+ */
+internal object KeysClean {
+    const val CHORD_SEC = 0.035
+    const val SHORT_SEC = 0.06
+    const val WEAK_VEL = 45
+
+    fun apply(notes: List<StudioTranscriber.TxNote>): List<StudioTranscriber.TxNote> {
+        val kept = notes.filter { it.end - it.start >= SHORT_SEC || it.velocity >= WEAK_VEL }.sortedBy { it.start }
+        val out = ArrayList<StudioTranscriber.TxNote>(kept.size)
+        var anchor = Double.NEGATIVE_INFINITY
+        for (n in kept) {
+            if (n.start - anchor > CHORD_SEC) anchor = n.start
+            out.add(if (n.start == anchor) n else StudioTranscriber.TxNote(anchor, max(n.end, anchor + SHORT_SEC), n.key, n.velocity, n.expr))
+        }
+        return out
+    }
+
+    /** Entrada da bateria (s) nas notas da faixa DRUMS, para segurar o BPM da grade na introdução. */
+    fun drumEntry(parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>): Double? {
+        val drums = parts.firstOrNull { it.first == StudioTranscriber.Part.DRUMS }?.second ?: return null
+        return TxGridSource.drumEntry(DoubleArray(drums.size) { drums[it].start })
+    }
+}
+
 internal object TxGridSource {
     const val REPORT = "Grade: a mesma do Palco (unificada Beat This! + ADTOF ou revisada) — Beat This! não refeito; " +
         "notas, compassos, cursor e synth seguem o áudio por essa grade."
@@ -1646,6 +1692,74 @@ internal object TxGridSource {
         if (!p.isTrusted && !p.isUserVerified) return false
         return p.isUserVerified || StageGridCache.isUnified(beatMapJson)
     }
+
+    /**
+     * v7.6.8 (C): grade do Palco para a partitura — o mapa da faixa travado ([lockToPalco]) ou, senão, o cache da grade
+     * unificada (`grid_unified_v763`) do mesmo VS. null = o Estúdio escolhe a grade (Beat This! × .beatmap).
+     */
+    fun palcoGrid(beatMapJson: String?, fallback: Boolean, cachedUnified: String?): String? = when {
+        lockToPalco(beatMapJson, fallback) -> beatMapJson
+        lockToPalco(cachedUnified, false) -> cachedUnified
+        else -> null
+    }
+
+    /** Entrada da bateria: 1º ataque com ≥ [ENTRY_HITS] ataques nos [ENTRY_WINDOW] s seguintes (null = não achou). */
+    fun drumEntry(onsets: DoubleArray): Double? {
+        val sorted = onsets.sorted()
+        var j = 0
+        for (i in sorted.indices) {
+            if (j < i) j = i
+            while (j + 1 < sorted.size && sorted[j + 1] - sorted[i] <= ENTRY_WINDOW) j++
+            if (j - i + 1 >= ENTRY_HITS) return sorted[i]
+        }
+        return null
+    }
+
+    /**
+     * v7.6.8 (C): batidas antes da entrada da bateria (introdução sem bateria, rubato) trocadas pela régua estável do
+     * groove (mediana dos [RULER_BEATS] intervalos seguintes), projetada para trás. Abandoned: a intro virava compassos
+     * a 151,9 / 214,3 / 266,7 BPM — com a régua, a intro fica no BPM do groove. Retorna o par (batidas, nº trocadas).
+     */
+    fun straightenIntro(beats: DoubleArray, entrySec: Double): Pair<DoubleArray, Int> {
+        val e = beats.indexOfFirst { it >= entrySec - ENTRY_TOL }
+        if (e < MIN_INTRO_BEATS || e + RULER_BEATS >= beats.size) return beats to 0
+        val ibi = (e until e + RULER_BEATS).map { beats[it + 1] - beats[it] }.sorted()[RULER_BEATS / 2]
+        if (ibi <= 0.0) return beats to 0
+        val out = beats.copyOf()
+        for (k in 0 until e) out[k] = beats[e] - (e - k) * ibi
+        val first = out.indexOfFirst { it >= 0.0 }.coerceAtLeast(0)
+        return out.copyOfRange(first, out.size) to e - first
+    }
+
+    /** Aplica [straightenIntro] ao JSON da grade neural (frames a 48 kHz; Tempo 1 segue a mesma batida). */
+    fun neuralJson(json: String, stable: Boolean, onsets: DoubleArray?, report: MutableList<String>): String {
+        if (!stable || onsets == null) return json
+        val entry = drumEntry(onsets) ?: return json
+        return runCatching {
+            val obj = JSONObject(json)
+            val arr = obj.getJSONArray("beatFrames")
+            val beats = DoubleArray(arr.length()) { arr.getDouble(it) / 48000.0 }
+            val (fixed, n) = straightenIntro(beats, entry)
+            if (n == 0) return json
+            val dropped = beats.size - fixed.size
+            val down = obj.optLong("downbeatSample", 0L) / 48000.0
+            val di = beats.indices.minByOrNull { abs(beats[it] - down) } ?: 0
+            val newDown = fixed[(di - dropped).coerceIn(0, fixed.size - 1)]
+            obj.put("beatFrames", JSONArray().apply { for (b in fixed) put(floor(b * 48000.0)) })
+            obj.put("gridAnchorSample", (fixed[0] * 48000).toLong())
+            obj.put("downbeatSample", (newDown * 48000).toLong())
+            obj.put("firstBeatSample", (newDown * 48000).toLong())
+            report.add(String.format(Locale.US, "Grade neural: %d batida(s) da introdução sem bateria (até %.1f s) na régua " +
+                "estável do groove (rubato não vira mudança de andamento).", n, entry))
+            obj.toString()
+        }.getOrDefault(json)
+    }
+
+    private const val ENTRY_HITS = 8
+    private const val ENTRY_WINDOW = 4.0
+    private const val ENTRY_TOL = 0.08
+    private const val MIN_INTRO_BEATS = 4
+    private const val RULER_BEATS = 16
 }
 
 /**
@@ -1658,6 +1772,16 @@ internal object TxDerived {
     fun stampOf(src: File): String = "${src.length()}_${src.lastModified()}"
 
     fun vs22(work: File, vsPcm: String): File = File(work, "vs22_${stampOf(File(vsPcm))}.f32")
+
+    /** v7.6.8: centro e lados (22,05 kHz) da grade neural do Estúdio, carimbados pelo VS. */
+    fun gridMid(work: File, vsPcm: String): File = File(work, "gridmid_${stampOf(File(vsPcm))}.f32")
+
+    fun gridSide(work: File, vsPcm: String): File = File(work, "gridside_${stampOf(File(vsPcm))}.f32")
+
+    /** Apaga as versões antigas de [target] (outro carimbo, legado ou `.tmp`). */
+    fun prune(target: File) {
+        target.parentFile?.listFiles()?.forEach { if (isStale(it.name, target.name)) it.delete() }
+    }
 
     fun harm(work: File, stemPath: String): File {
         val s = File(stemPath)
@@ -1676,7 +1800,7 @@ internal object TxDerived {
 
     /** Garante [target]: reaproveita só o carimbado; senão grava em `.tmp` e renomeia. Apaga as versões antigas. */
     fun ensure(target: File, write: (String) -> Boolean): Boolean {
-        target.parentFile?.listFiles()?.forEach { if (isStale(it.name, target.name)) it.delete() }
+        prune(target)
         if (target.isFile && target.length() > 0) return true
         val tmp = File(target.parentFile, target.name + ".tmp")
         tmp.delete()

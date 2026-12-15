@@ -317,6 +317,7 @@ object StudioMidiImport {
                 percussion -> Kind.DRUMS
                 program in 24..31 -> Kind.GUITAR
                 program in 32..39 -> Kind.BASS
+                program in 0..7 -> Kind.KEYS
                 else -> Kind.OTHER
             }
             val track = Track()
@@ -327,45 +328,60 @@ object StudioMidiImport {
             track.playbackInfo.primaryChannel = outCh.toDouble()
             track.playbackInfo.secondaryChannel = outCh.toDouble()
             score.addTrack(track)
-            val staff = Staff()
-            when (kind) {
-                Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
-                // v6.6 (E2): afinação pela nota mais grave da pista — com a afinação padrão fixa, acorde com nota abaixo
-                // da 6ª corda virava só a nota aguda e nota solta subia 1 oitava (Kiss: 65 notas perdidas; Spring: 33
-                // notas do baixo uma oitava acima)
-                Kind.GUITAR -> StudioTabTuning.tuningFor(6, notes.minOf { it.key })?.let { staff.stringTuning = it }
-                Kind.BASS -> StudioTabTuning.tuningFor(4, notes.minOf { it.key })?.let { staff.stringTuning = it }
-                Kind.OTHER -> staff.showTablature = false
-            }
-            track.addStaff(staff)
-
-            val tuning = if (kind == Kind.GUITAR || kind == Kind.BASS) {
-                val t = staff.tuning
-                val n = t.length.toInt()
-                IntArray(n) { t[n - 1 - it].toInt() }
-            } else IntArray(0)
-            // v7.4 (f): sustentação sobre os ataques seguintes vai para a Voz 2 inteira (só nas pautas; na TAB é Let Ring)
-            val second = if (kind == Kind.OTHER) notes.filter { it.expr?.voice2 == true } else emptyList()
-            val layers = if (second.isEmpty()) listOf(notes) else listOf(notes.filter { it.expr?.voice2 != true }, second)
             val rule = legatoByTrack[trackIdx]
-            val segLists = layers.mapIndexed { li, ns -> segmentsOf(ns, qz, kind, tuning, endSlot, legatoSlots, rule, li > 0) }
-            for (b in bars) {
-                val bar = Bar()
-                if (kind == Kind.BASS) bar.clef = Clef.F4
-                if (kind == Kind.DRUMS) bar.clef = Clef.Neutral
-                staff.addBar(bar)
-                segLists.forEachIndexed { li, segs ->
-                    val voice = Voice()
-                    bar.addVoice(voice)
-                    writeBar(voice, b.start, b.start + b.length, segs, kind, track, qz, hideRests = li > 0)
-                }
+            // v7.6.8: teclado em pauta dupla (Sol + Fá, divisão em C4 = MIDI 60); as outras pistas seguem numa pauta
+            val split = if (kind == Kind.KEYS) KeysStaff.split(notes.map { it.key }) else null
+            if (split == null) fillStaff(track, kind, notes, bars, qz, endSlot, legatoSlots, rule, null)
+            else {
+                fillStaff(track, kind, notes.filter { it.key >= split }, bars, qz, endSlot, legatoSlots, rule, Clef.G2)
+                fillStaff(track, kind, notes.filter { it.key < split }, bars, qz, endSlot, legatoSlots, rule, Clef.F4)
             }
         }
         score.finish(Settings())
         return score
     }
 
-    private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), OTHER("Instrumento") }
+    private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), KEYS("Teclado"), OTHER("Instrumento") }
+
+    /** Uma pauta da faixa (v7.6.8: extraído do toScore; o teclado chama duas vezes, uma por clave). */
+    private fun fillStaff(track: Track, kind: Kind, notes: List<MidiNote>, bars: List<BarSlot>, qz: Quant, endSlot: Int,
+                          legatoSlots: Int, rule: LegatoRule?, clef: Clef?) {
+        val staff = Staff()
+        when (kind) {
+            Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
+            // v6.6 (E2): afinação pela nota mais grave da pista — com a afinação padrão fixa, acorde com nota abaixo
+            // da 6ª corda virava só a nota aguda e nota solta subia 1 oitava (Kiss: 65 notas perdidas; Spring: 33
+            // notas do baixo uma oitava acima)
+            Kind.GUITAR -> StudioTabTuning.tuningFor(6, notes.minOf { it.key })?.let { staff.stringTuning = it }
+            Kind.BASS -> StudioTabTuning.tuningFor(4, notes.minOf { it.key })?.let { staff.stringTuning = it }
+            Kind.KEYS, Kind.OTHER -> staff.showTablature = false
+        }
+        track.addStaff(staff)
+        val tuning = if (kind == Kind.GUITAR || kind == Kind.BASS) {
+            val t = staff.tuning
+            val n = t.length.toInt()
+            IntArray(n) { t[n - 1 - it].toInt() }
+        } else IntArray(0)
+        // v7.4 (f): sustentação sobre os ataques seguintes vai para a Voz 2 inteira (só nas pautas; na TAB é Let Ring)
+        val second = if (kind == Kind.OTHER || kind == Kind.KEYS) notes.filter { it.expr?.voice2 == true } else emptyList()
+        val layers = if (second.isEmpty()) listOf(notes) else listOf(notes.filter { it.expr?.voice2 != true }, second)
+        val segLists = layers.mapIndexed { li, ns -> segmentsOf(ns, qz, kind, tuning, endSlot, legatoSlots, rule, li > 0) }
+        val barClef = clef ?: when (kind) {
+            Kind.BASS -> Clef.F4
+            Kind.DRUMS -> Clef.Neutral
+            else -> null
+        }
+        for (b in bars) {
+            val bar = Bar()
+            if (barClef != null) bar.clef = barClef
+            staff.addBar(bar)
+            segLists.forEachIndexed { li, segs ->
+                val voice = Voice()
+                bar.addVoice(voice)
+                writeBar(voice, b.start, b.start + b.length, segs, kind, track, qz, hideRests = li > 0)
+            }
+        }
+    }
 
     private fun addNotes(beat: Beat, kind: Kind, seg: Segment, tied: Boolean, track: Track) {
         val keys = seg.keys ?: return
@@ -387,7 +403,7 @@ object StudioMidiImport {
                     beat.addNote(n)
                 }
             }
-            Kind.OTHER -> for (k in keys) {
+            Kind.KEYS, Kind.OTHER -> for (k in keys) {
                 val n = Note()
                 n.octave = (k / 12).toDouble()
                 n.tone = (k % 12).toDouble()
@@ -621,5 +637,20 @@ object StudioChordPro {
         if (idx < 0) return text
         val n = ((idx + semitones) % 12 + 12) % 12
         return (if (preferFlats) FLATS[n] else SHARPS[n]) + text.substring(rootLen)
+    }
+}
+
+/**
+ * v7.6.8 — pauta dupla do teclado (Sol + Fá). Divide em C4 (MIDI 60) quando há notas dos dois lados; teclado todo
+ * agudo ou todo grave fica numa pauta só (null). Antes o piano de *Abandoned* saía inteiro na clave de sol, com a mão
+ * esquerda 5 linhas suplementares abaixo, por cima das dinâmicas.
+ */
+internal object KeysStaff {
+    const val SPLIT = 60
+
+    fun split(keys: List<Int>): Int? {
+        if (keys.isEmpty()) return null
+        val low = keys.count { it < SPLIT }
+        return if (low == 0 || low == keys.size) null else SPLIT
     }
 }

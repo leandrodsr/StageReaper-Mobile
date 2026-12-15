@@ -2015,6 +2015,32 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (15/12, PR #20)
+- **(A) Rótulo das notas do MuScriptor pelo stem:** o medium põe a banda quase toda no "piano". Com os stems do
+  Estúdio HD válidos para o VS, cada nota não percussiva mede a fundamental + 2º harmônico (±3%, Goertzel com Hann)
+  em baixo, guitarra, voz, piano e outros. Se um stem domina ≥ 1,3× o segundo e a altura cabe na pista, a nota vai
+  para ela; senão fica o rótulo do modelo. "Outros" dominante nunca vira pista. Na bancada (*Abandoned*): teclado
+  1762 → 1113 notas (gabarito 1185), voz F1 0,08 → 0,32, baixo 0,18 → 0,33. O relatório lista as trocas
+  ("Teclado→Baixo N").
+- **(B) Centro/lados da grade carimbados pelo VS:** `gridmid_<carimbo>.f32` / `gridside_<carimbo>.f32` (gravação em
+  `.tmp` + rename, versões antigas apagadas). Antes o `mid.f32` só era gerado se não existisse, e o Beat This! podia
+  ler o áudio de outro VS.
+- **(C) Grade do Palco na partitura:** além do mapa travado da faixa, o cache `grid_unified_v763` do mesmo VS
+  (confiável) passa a ser a grade da partitura, sem refazer o Beat This! nem mover o Tempo 1. Quando a grade neural é
+  escolhida, as batidas da introdução sem bateria (antes da 1ª sequência densa de golpes) são trocadas pela régua do
+  groove (mediana de 16 intervalos), projetada para trás; o Tempo 1 continua na mesma batida.
+- **(D) Mapa de andamento à prova de rubato:** compasso fora de 0,5×–2× do BPM da grade vale o BPM da grade (fim do
+  "♩ = 400"); antes da entrada da bateria vale o BPM da grade; mudança só se ≥ 3% e sustentada por ≥ 2 compassos. A
+  sincronia continua nos sync points por compasso.
+- **(E) Teclado em pauta dupla:** programas GM 0–7 viram `Kind.KEYS`, com clave de sol + clave de fá, divisão em C4
+  (MIDI 60), quando há notas dos dois lados. A pauta foi extraída para um helper privado (`fillStaff`), que deixa o
+  `toScore` menor no DEX.
+- **(F) Teclado limpo:** ataques a ≤ 35 ms do 1º do grupo viram um acorde só (antes: "apojaturas" e quiálteras
+  falsas). Notas < 60 ms com velocidade < 45 (harmônicos do pedal) saem.
+- **(G) Diagnóstico:** o relatório traz o CRC32 do mel do 1º bloco com som (com média e pico) e os 32 primeiros tokens
+  dele, para reproduzir o mesmo bloco na bancada.
+- **Testes:** `StageV768Test.kt`, todos sintéticos, sem áudio nem MIDI protegido.
+
 ## v7.6.7 — MuScriptor fp32 e isolamento entre músicas (15/12, PR #20)
 
 | # | Achado | Correção (Kotlin; `AudioEngine.cpp` e Palco intactos) |
