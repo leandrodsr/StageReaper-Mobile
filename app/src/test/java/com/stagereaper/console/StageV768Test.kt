@@ -279,7 +279,7 @@ class StageV768Test {
         assertFalse(treble.showTablature)
         assertEquals(Clef.G2, treble.bars[0].clef)
         assertEquals(Clef.F4, bass.bars[0].clef)
-        assertEquals(treble.bars.length, bass.bars.length)
+        assertEquals(treble.bars.length.toInt(), bass.bars.length.toInt())
         assertEquals(listOf(60, 67, 72, 76), pitchesOf(treble).sorted())
         assertEquals(listOf(36, 43, 48, 59), pitchesOf(bass).sorted())
         // só mão direita (ou outro programa): uma pauta só, como antes
