@@ -257,9 +257,13 @@ object StudioTranscriber {
         progress(0.02f, "Preparando o áudio para o separador (${pack.label})…")
         val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources)
         check(handle != 0L) { "Memória insuficiente para separar esta música." }
+        // v7.6.5: na transcrição, a MESMA separação grava também os stems de reprodução numa pasta provisória; eles só
+        // são publicados (StudioStems.publishFromTranscription) depois que a transcrição inteira for salva
+        val sink = stereoSink ?: StudioStems.stagingSink(outDir.parentFile, pack, vsPcm)
         try {
-            if (stereoSink != null) check(StudioTranscribeNative.demucsSetStereoSink(handle, stereoSink.map { it.absolutePath })) {
-                "Não foi possível criar os arquivos dos stems."
+            if (sink != null && !StudioTranscribeNative.demucsSetStereoSink(handle, sink.map { it.absolutePath })) {
+                check(stereoSink == null) { "Não foi possível criar os arquivos dos stems." }
+                StudioStems.dropStaging(outDir.parentFile)
             }
             val model = StudioModelStore.file(context, pack).absolutePath
             StudioOnnx.open(null, model, accel, lowMemory = true).use { s ->
@@ -303,8 +307,9 @@ object StudioTranscriber {
                     buffers.forEach { StudioTranscribeNative.directFree(it) }
                 }
             }
-            if (stereoSink != null) check(StudioTranscribeNative.demucsCloseStereoSink(handle)) {
-                "Falha ao gravar os stems (espaço cheio?)."
+            if (sink != null && !StudioTranscribeNative.demucsCloseStereoSink(handle)) {
+                check(stereoSink == null) { "Falha ao gravar os stems (espaço cheio?)." }
+                StudioStems.dropStaging(outDir.parentFile)
             }
             outDir.mkdirs()
             pack.sources.forEachIndexed { i, name ->
@@ -970,6 +975,14 @@ object StudioTranscriber {
         progress: (Float, String) -> Unit, vsPcm: String?, work: File, tracks: List<Track>, current: TxGrid
     ): TxGrid {
         var grid = current
+        // v7.6.5: grade validada no Palco (unificada Beat This! + ADTOF ou revisão manual) = grade da partitura. Antes o
+        // Estúdio refazia o Beat This! sozinho e trocava por ela (Abandoned: intro rubato sem bateria virou compassos a
+        // 151,9 / 214,3 / 266,7 BPM fora do áudio). Partitura, cursor, synth e Palco passam a usar a MESMA grade.
+        if (TxGridSource.lockToPalco(req.beatMapJson, grid.fallback)) {
+            report.add(TxGridSource.REPORT)
+            if (plan.allows(TxPlan.Kind.BEAT_THIS, null)) ledger.ran(TxPlan.Kind.BEAT_THIS, null, "grade do Palco reaproveitada")
+            return grid
+        }
         if (plan.allows(TxPlan.Kind.BEAT_THIS, null) && vsPcm != null) {
             progress(0.66f, "Grade neural (Beat This!): procurando batidas e Tempo 1…")
             val mid = File(work, "mid.f32")
@@ -1014,7 +1027,8 @@ object StudioTranscriber {
 
     /** v6.7 (F2) Tempo 1 pela bateria + v7.4 seções em 12/8 — fora do run (DEX). */
     internal fun finalizeGrid(grid: TxGrid, drums: List<TxNote>, report: MutableList<String>): TxGrid {
-        val (phased, phaseShift) = BarPhase.align(grid, drums)
+        // v7.6.5: na grade do Palco o Tempo 1 já veio da bateria (DrumAnchor) — não move de novo (Palco = partitura)
+        val (phased, phaseShift) = if (TxGridSource.lockToPalco(grid.json, grid.fallback)) grid to 0 else BarPhase.align(grid, drums)
         if (phaseShift != 0) {
             report.add("Compasso: Tempo 1 movido ${if (phaseShift > 0) "+" else ""}$phaseShift tempo pela bateria " +
                 "(caixa nos tempos 1 e 3 da grade do .beatmap).")
@@ -1060,9 +1074,13 @@ object StudioTranscriber {
                     val t0 = SystemClock.elapsedRealtime()
                     StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
                         MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
-                        val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
-                            progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
-                        }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)) })
+                        // v7.6.5: corte preventivo — metade da música sem nenhuma nota das pistas pedidas = para ali
+                        val cut = MuEarlyCut(muParts, MuEarlyCut.blocksOf(audio16.size))
+                        val notes = MuEarlyCut.guard(report) {
+                            mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
+                                progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
+                            }, onChunk = { seek, next, toks -> chunks.add(TxRaw.Chunk(seek, next, toks)); cut.feed(toks) })
+                        }
                         val hasVoice = notes.any { it.program in 52..54 }
                         voiceFound = hasVoice
                         var outOfRange = 0
@@ -1606,5 +1624,19 @@ object TxScoreBuilder {
         }
         if (line.isNotEmpty()) out.add(line.append("|").toString())
         return out
+    }
+}
+
+/** v7.6.5 — a partitura usa a grade validada no Palco quando ela existe (testes JVM em StageV765Test). */
+internal object TxGridSource {
+    const val REPORT = "Grade: a mesma do Palco (unificada Beat This! + ADTOF ou revisada) — Beat This! não refeito; " +
+        "notas, compassos, cursor e synth seguem o áudio por essa grade."
+
+    /** Mapa do VS confiável que já é a grade unificada do Palco ou uma revisão manual do músico. */
+    fun lockToPalco(beatMapJson: String?, fallback: Boolean): Boolean {
+        if (fallback || beatMapJson.isNullOrBlank()) return false
+        val p = BeatMapPayload.parse(beatMapJson) ?: return false
+        if (!p.isTrusted && !p.isUserVerified) return false
+        return p.isUserVerified || StageGridCache.isUnified(beatMapJson)
     }
 }

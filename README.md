@@ -167,6 +167,31 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.5 — Estúdio: tela acesa, stems da transcrição, MuScriptor sem desperdício e partitura na grade do Palco (sem Release, PR #20)
+- **Tela acesa:** a flag já era aplicada na raiz do app (`StageReaperApp`), mas a regra **soltava** a tela durante a
+  transcrição/stems com o player parado, mesmo com "Tela:ON". Agora a tela fica acesa:
+  - com "Tela:ON", em qualquer aba;
+  - enquanto houver transcrição/stems em andamento, liberando sozinha ao terminar.
+
+  O Modo OLED segue escurecendo a tela no processamento.
+- **Segundo plano / stems:**
+  - A transcrição já rodava num ForegroundService `dataSync` com `PARTIAL_WAKE_LOCK` e gravação atômica.
+  - "6 stems" no relatório × "sem stems" na pílula não era estado corrompido: a separação da transcrição ficava só no
+    cache da transcrição (22,05 kHz), e a pílula mostra os stems de **reprodução**.
+  - Agora a mesma separação grava a saída estéreo numa pasta provisória. Depois que a transcrição inteira foi salva, os
+    stems 48 kHz são montados numa pasta `.part` e trocados com um rename: interrompida, nada é publicado.
+  - A `grid.json` antiga é apagada quando a nova transcrição não tem grade própria.
+- **MuScriptor:** novo corte preventivo (`MuEarlyCut`). Com metade da música decodificada, ≥ 150 notas de outros
+  instrumentos e nenhuma das pistas pedidas, para ali e as pistas vão direto aos motores embutidos.
+  - *Abandoned*: o medium gastou 299 s para devolver 0 notas de Guitarra/Baixo/Voz.
+- **Partitura × grade:** quando o mapa do VS é a grade unificada do Palco (Beat This! + ADTOF) ou uma revisão manual, a
+  transcrição usa essa grade, sem refazer o Beat This! nem mover o Tempo 1. Partitura, cursor, synth e Palco passam a
+  usar a mesma grade.
+  - Antes, em *Abandoned*, a intro rubato virava compassos a 151,9 / 214,3 / 266,7 BPM.
+- **Player:** o synth é convertido para quadros do VS pelos mesmos sync points do cursor e toca no playhead nativo
+  junto com o VS e os stems; o ajuste fino move cursor e synth juntos (testado).
+- **Testes:** `StageV765Test.kt`.
+
 ## v7.6.4 — Beat This! fora da oitava do motor, validado pelo ADTOF (sem Release, PR #20)
 - **Caso:** em *Abandoned* (Kamelot) o motor nativo trava em 111,3 BPM, sem relação com o pulso real de 135.
   - A introdução de cerca de 140 s não tem bateria (rubato); depois vêm trechos em 3/4 e em 4/4 a 135.

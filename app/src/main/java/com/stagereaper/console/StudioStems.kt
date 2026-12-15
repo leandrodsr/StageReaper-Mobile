@@ -117,6 +117,62 @@ object StudioStems {
         }
     }
 
+    // ---------------- v7.6.5: stems de reprodução a partir da separação da TRANSCRIÇÃO (publicação atômica) ----------------
+
+    private const val STAGING = "stems_staging"
+    private const val STAGING_PACK = "pack.txt"
+
+    /**
+     * Pasta provisória (cache da transcrição) para a saída estéreo 44,1 kHz do HTDemucs. Null = sem espaço livre para
+     * os dois passos (44,1 kHz + 48 kHz) com 300 MB de folga: a transcrição segue normal, só sem stems de reprodução.
+     */
+    fun stagingSink(workDir: File?, pack: StudioModelStore.Pack, vsPcmPath: String): List<File>? {
+        if (workDir == null) return null
+        val vs = File(vsPcmPath)
+        val dir = File(workDir, STAGING)
+        dir.deleteRecursively()
+        if (!StemsPublish.hasRoom(workDir.usableSpace, vs.length(), pack.sources.size)) return null
+        if (!dir.mkdirs()) return null
+        File(dir, STAGING_PACK).writeText(pack.name)
+        return pack.sources.map { File(dir, "$it.s16") }
+    }
+
+    fun dropStaging(workDir: File?) {
+        if (workDir != null) File(workDir, STAGING).deleteRecursively()
+    }
+
+    /**
+     * Chamado SÓ depois que a transcrição foi salva: monta os stems 48 kHz numa pasta `.part` e troca pela pasta final
+     * com um rename (nada pela metade aparece na tela). Stems de reprodução já prontos para este VS não são refeitos.
+     */
+    fun publishFromTranscription(context: Context, songId: String, vsPcmPath: String?): Ready? {
+        val work = StudioTranscriber.workDir(context, songId)
+        val staging = File(work, STAGING)
+        try {
+            val vs = vsPcmPath?.let { File(it) }?.takeIf { it.isFile } ?: return null
+            ready(context, songId, vsPcmPath)?.let { return it }
+            val pack = runCatching { StudioModelStore.Pack.valueOf(File(staging, STAGING_PACK).readText().trim()) }.getOrNull() ?: return null
+            val in44 = pack.sources.map { File(staging, "$it.s16") }
+            if (!StemsPublish.complete(in44.map { it.length() })) return null
+            val final = dir(context, songId)
+            val part = File(final.parentFile, final.name + ".part")
+            part.deleteRecursively()
+            part.mkdirs()
+            val out48 = pack.sources.map { File(part, "$it.s16") }
+            val clipped = StudioTranscribeNative.buildPlaybackStems(in44.map { it.absolutePath }, vs.absolutePath,
+                out48.map { it.absolutePath }, pack.sources.indexOf("other"))
+            if (clipped < 0) { part.deleteRecursively(); return null }
+            writeManifest(part, vs, pack.sources, (vs.length() / 4).toInt(), pack.name, clipped)
+            if (readyIn(part, vsPcmPath) == null) { part.deleteRecursively(); return null }
+            final.deleteRecursively()
+            if (!part.renameTo(final)) { part.deleteRecursively(); return null }
+            saveMix(context, songId, Mix.unity(pack.sources.size))
+            return readyIn(final, vsPcmPath)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
     fun cacheBytes(context: Context): Long =
         root(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
@@ -176,4 +232,20 @@ object StudioStems {
     fun saveMix(context: Context, songId: String, mix: Mix) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(songId, mix.toJson()).apply()
     }
+}
+
+/** v7.6.5 — regras puras da publicação dos stems da transcrição (testes JVM em StageV765Test). */
+internal object StemsPublish {
+    private const val MARGIN = 300L * 1024 * 1024
+
+    /** Cabe 44,1 kHz provisório + 48 kHz final (fontes × VS) com 300 MB de folga? */
+    fun hasRoom(freeBytes: Long, vsBytes: Long, sources: Int): Boolean {
+        if (vsBytes <= 0 || sources <= 0) return false
+        val need = vsBytes * sources * 2
+        return freeBytes > need + MARGIN
+    }
+
+    /** Todas as fontes gravadas, do mesmo tamanho e não vazias (separação inteira, sem corte no meio). */
+    fun complete(lengths: List<Long>): Boolean =
+        lengths.size >= 2 && lengths.all { it > 0 && it == lengths[0] } && lengths[0] % 4 == 0L
 }

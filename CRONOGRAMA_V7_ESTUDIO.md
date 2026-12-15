@@ -2015,6 +2015,24 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.5 — Estúdio no S25: tela, segundo plano, MuScriptor e sincronia (15/12, PR #20)
+
+| # | Achado na auditoria | Correção (Kotlin; C++ e grade do Palco intactos) |
+|---|---|---|
+| 1 | `OledRules.keepScreenOn` soltava a flag com transcrição rodando e player parado, mesmo com "Tela:ON" (a flag já ficava na raiz `StageReaperApp`) | regra nova: OLED ou vídeo ou **transcrição/stems** ou "Tela:ON" ⇒ acesa; termina o trabalho, volta só o "Tela" |
+| 2 | ForegroundService `dataSync` + `PARTIAL_WAKE_LOCK` + gravação atômica já existiam (v7.3). "6 stems" × "sem stems" = cache da transcrição × stems de reprodução | a separação da transcrição grava também a saída estéreo (pasta provisória); só depois da transcrição salva vira stems 48 kHz (`.part` → rename). Cancelada ou falha: provisório apagado. Sem espaço: segue sem stems. `grid.json` antiga apagada quando não há grade nova |
+| 3 | MuScriptor medium 299 s → 0 notas das pistas pedidas (*Abandoned*: o que ele ouviu era teclado, que vem do Transkun) | `MuEarlyCut`: metade dos blocos, ≥ 150 notas de outros e 0 das pedidas ⇒ para; as pistas vão direto ao Basic Pitch/PESTO/RMVPE |
+| 4 | O Estúdio refazia o Beat This! e trocava a grade validada pela neural crua; na intro rubato, compassos a 151,9–266,7 BPM | `TxGridSource.lockToPalco`: grade unificada do Palco ou revisão manual = grade da partitura (sem Beat This! de novo, sem `BarPhase` mexendo no Tempo 1). Todos os motores já convertiam segundos → ticks pela mesma `grid.quarterAt` |
+| 5 | Synth: eventos em quadros do VS pelos sync points do cursor (`StudioMidi.TickMapper`), no mesmo playhead nativo do VS e dos stems | sem mudança de código; testado: o ajuste fino move cursor e synth juntos, e com a grade do Palco nenhuma nota passa de 60 ms do áudio |
+
+- **Limites:**
+  - Velocidade (Tempo %) e loop agem no playhead nativo e não foram alterados nem medidos nesta entrega.
+  - O corte do MuScriptor perde uma pista que só entra depois da metade da música; ela vai ao motor embutido, como já
+    acontecia quando o MuScriptor devolvia 0 notas.
+- **Calibradas:**
+  - Kiss e Spring usam o mapa do motor (não unificado): fluxo de grade inalterado.
+  - NED e Kamelot passam a transcrever na grade unificada do Palco.
+
 ## v7.6.4 — fallback do REJECTED para o Beat This! validado pelo ADTOF (auditoria de *Abandoned*, 14/12, PR #20)
 
 ### Diagnóstico (offline, áudio só local)

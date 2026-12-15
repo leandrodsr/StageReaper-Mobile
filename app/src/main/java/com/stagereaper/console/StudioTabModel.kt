@@ -533,6 +533,8 @@ internal class StudioSongModel(
             }
             return
         }
+        // v7.6.5: stems de reprodução publicados ao fim da transcrição (mesma separação) acendem a pílula na hora
+        j.stems?.let { r -> if (j.finished && stemsReady == null) { stemsReady = r; stemsMix = StudioStems.Mix.unity(r.names.size) } }
         txState.songId = j.songId
         txState.running = j.running
         txState.progress = j.progress

@@ -147,10 +147,21 @@ object TranscriptionJobs {
                         System.currentTimeMillis(), request.calib.profile.label, outcome.report, emptyList())) }
                 }
             }
+            // v7.6.5: só agora (transcrição inteira salva) os stems da mesma separação viram stems de reprodução
+            _state.value = _state.value?.copy(progress = 0.99f, phase = "Publicando os stems da separação…")
+            val stems = withContext(Dispatchers.IO) {
+                runCatching { StudioStems.publishFromTranscription(app, request.songId, request.vsPcmPath) }.getOrNull()
+            }
+            val report = if (stems == null) outcome.report else outcome.report +
+                "Stems de reprodução: ${stems.names.size} prontos a partir da separação desta transcrição (sem separar de novo)."
             _state.value = _state.value?.copy(running = false, finished = true, progress = 1f, phase = "Concluída",
-                report = outcome.report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
-                resultId = System.nanoTime())
-        }, onDone = { t -> finish(t, "Transcrição cancelada.", "Falha na transcrição") })
+                report = report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
+                resultId = System.nanoTime(), stems = stems)
+        }, onDone = { t ->
+            // interrompida: nada da separação provisória é publicado (e o cache não guarda ~300 MB à toa)
+            if (t != null) runCatching { StudioStems.dropStaging(StudioTranscriber.workDir(app, request.songId)) }
+            finish(t, "Transcrição cancelada.", "Falha na transcrição")
+        })
         if (!ok) { _state.value = previous; return false }
         TranscriptionService.start(app)
         return true

@@ -749,3 +749,69 @@ class StudioMuScriptor(
         }
     }
 }
+
+/**
+ * v7.6.5 — corte preventivo do MuScriptor. *Abandoned* (balada piano + voz): o medium rodou 299 s a 42 °C e devolveu
+ * 1895 notas, todas de programas que NÃO são das pistas pedidas (Guitarra 0, Baixo 0, Voz 0) — o teclado vem do
+ * Transkun — e as pistas caíram no Basic Pitch/RMVPE do mesmo jeito. Lendo os tokens de cada bloco: com metade da
+ * música decodificada, ≥ [MIN_OTHER] notas de outros instrumentos e NENHUMA das pistas pedidas, para ali (economiza
+ * a outra metade) e as pistas seguem direto para os motores embutidos. Qualquer nota de pista pedida desarma o corte.
+ */
+internal class MuEarlyCut(private val wanted: Set<StudioTranscriber.Part>, private val totalBlocks: Int) {
+    class Stop(message: String) : RuntimeException(message)
+
+    var blocks = 0
+        private set
+    var hits = 0
+        private set
+    var others = 0
+        private set
+    private val t0 = System.nanoTime()
+
+    /** Tokens de um bloco (vazio = bloco mudo). Lança [Stop] quando o corte vale. */
+    fun feed(tokens: IntArray) {
+        blocks++
+        var program = -1
+        var velocity = 0
+        for (t in tokens) {
+            when (t) {
+                in MuVocab.PROGRAM0 until MuVocab.DRUM0 -> program = t - MuVocab.PROGRAM0
+                in MuVocab.VELOCITY0 until MuVocab.TIE -> velocity = t - MuVocab.VELOCITY0
+                in MuVocab.DRUM0 until MuVocab.SIZE -> count(MuVocab.DRUM_PROGRAM)
+                in MuVocab.PITCH0 until MuVocab.VELOCITY0 -> if (velocity > 0 && program >= 0) count(program)
+            }
+        }
+        if (shouldStop(blocks, totalBlocks, hits, others)) {
+            val sec = (System.nanoTime() - t0) / 1e9
+            throw Stop(String.format(java.util.Locale.US, "MuScriptor interrompido em %d de %d blocos: 0 notas para %s entre %d " +
+                "notas de outros instrumentos — as pistas seguem para os motores embutidos (economia estimada de ~%.0f s).",
+                blocks, totalBlocks, wanted.joinToString { it.label }, others, sec * (totalBlocks - blocks) / blocks.coerceAtLeast(1)))
+        }
+    }
+
+    private fun count(program: Int) {
+        val a = StudioMuScriptor.partOf(program, false)
+        val b = StudioMuScriptor.partOf(program, true)
+        if (a in wanted || b in wanted) hits++ else others++
+    }
+
+    companion object {
+        const val MIN_FRACTION = 0.5
+        const val MIN_OTHER = 150
+
+        fun shouldStop(blocks: Int, total: Int, hits: Int, others: Int): Boolean =
+            total > 0 && hits == 0 && others >= MIN_OTHER && blocks >= total * MIN_FRACTION
+
+        /** Blocos de 5 s do MuScriptor para [samples16k] amostras a 16 kHz (mesma conta do transcribe). */
+        fun blocksOf(samples16k: Int): Int = (samples16k + 80_000 - 1) / 80_000
+
+        /** [block] roda o transcribe; um [Stop] vira lista vazia + aviso no relatório (as pistas caem no fallback). */
+        suspend fun guard(report: MutableList<String>, block: suspend () -> List<MuNote>): List<MuNote> =
+            try {
+                block()
+            } catch (s: Stop) {
+                report.add(s.message ?: "MuScriptor interrompido.")
+                emptyList()
+            }
+    }
+}

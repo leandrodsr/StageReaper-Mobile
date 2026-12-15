@@ -993,8 +993,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     val oledActive by OledMode.active.collectAsState()
     val oledAuto by OledMode.auto.collectAsState()
     val heavyRunning = heavyJob?.running == true
-    var playingForScreen by remember { mutableStateOf(false) }
-    val effectiveKeepScreenOn = OledRules.keepScreenOn(keepScreenOn, isVideoRecordingActive, heavyRunning, playingForScreen, oledActive)
+    val effectiveKeepScreenOn = OledRules.keepScreenOn(keepScreenOn, isVideoRecordingActive, heavyRunning, oledActive)
     LaunchedEffect(heavyRunning, oledAuto) {
         OledMode.touched(android.os.SystemClock.uptimeMillis())
         while (heavyRunning && oledAuto) {
@@ -1091,7 +1090,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
     var isVsPlaying by remember { mutableStateOf(false) }
-    LaunchedEffect(isVsPlaying) { playingForScreen = isVsPlaying }
     var isVsStartPending by remember { mutableStateOf(false) }
     var vsPosSec by remember { mutableFloatStateOf(0f) }
     var vsDurSec by remember { mutableFloatStateOf(0f) }
