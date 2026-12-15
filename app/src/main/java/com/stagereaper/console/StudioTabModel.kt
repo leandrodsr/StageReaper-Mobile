@@ -473,6 +473,7 @@ internal class StudioSongModel(
 
     // ---------------- transcrição / stems (fila única em segundo plano) ----------------
     fun startTranscription(choice: StudioTranscribeChoice, env: StudioEnv) {
+        StudioVsGuard.block(env.activeSong.vsTrackId, env.activeVsTrack?.id)?.let { onStatusMessage(it); return }
         if (txState.running || TranscriptionJobs.isRunning) {
             if (TranscriptionJobs.isRunning && TranscriptionJobs.state.value?.songId != songId)
                 onStatusMessage("Já existe uma transcrição em andamento em outra música.")
@@ -494,7 +495,8 @@ internal class StudioSongModel(
             engines = choice.engines,
             muVariant = choice.muVariant,
             soloBars = choice.soloBars,
-            calib = calibUi.settings
+            calib = calibUi.settings,
+            vsTitle = env.activeVsTrack?.title
         )
         txState.reset()
         txState.running = true
@@ -503,6 +505,7 @@ internal class StudioSongModel(
     }
 
     fun generateStems(pack: StudioModelStore.Pack, env: StudioEnv) {
+        StudioVsGuard.block(env.activeSong.vsTrackId, env.activeVsTrack?.id)?.let { onStatusMessage(it); return }
         val pcm = env.vsPcmPath ?: return
         // v7.3: gerenciador de processo + ForegroundService; uma tarefa pesada por vez (RAM e calor)
         if (TranscriptionJobs.isRunning || txState.running) {
@@ -802,4 +805,36 @@ internal class StudioSongModel(
             editBusy = false
         }
     }
+}
+
+/**
+ * v7.6.7 — isolamento entre músicas no Estúdio. Tudo do Estúdio (partitura, relatório, cache da transcrição, stems)
+ * fica na pasta da MÚSICA do Setlist. O VS escolhido direto na biblioteca do Palco ("override", sem vínculo) tocava
+ * no lugar do VS da música e era transcrito/separado como se fosse dela: *When the Lights Are Down* saiu com as
+ * contagens exatas de *Abandoned* (MuScriptor 1895, ADTOF 289, Transkun 1021, RMVPE 322 — motores determinísticos
+ * sobre o MESMO áudio). Agora transcrição e stems só rodam com o VS vinculado à música, e o relatório abre com a
+ * identidade do áudio transcrito.
+ */
+internal object StudioVsGuard {
+    /** Mensagem de bloqueio (null = liberado): o VS ativo precisa ser o vinculado à música. */
+    fun block(songVsTrackId: String?, activeVsTrackId: String?): String? = when {
+        activeVsTrackId == null -> null
+        songVsTrackId == null -> "Este VS foi escolhido na biblioteca do Palco e não está vinculado a esta música. " +
+            "Vincule-o à música (Setlist → Vincular VS) antes de transcrever ou separar."
+        activeVsTrackId != songVsTrackId -> "O VS tocando no Palco não é o vinculado a esta música. Volte ao VS da música " +
+            "(ou vincule este) antes de transcrever ou separar — senão o resultado de outra faixa seria salvo aqui."
+        else -> null
+    }
+
+    /** Primeira linha do relatório: qual áudio foi de fato transcrito (nome + duração + impressão digital). */
+    fun reportLine(vsTitle: String?, vsPcmPath: String?): String {
+        val f = vsPcmPath?.let { java.io.File(it) }?.takeIf { it.isFile } ?: return "VS transcrito: nenhum (fonte sem VS)."
+        val sec = f.length() / 4 / 48_000.0
+        val fp = runCatching { VsTrackFingerprint.compute(f) }.getOrNull() ?: "?"
+        return identity(vsTitle ?: f.name, sec, fp)
+    }
+
+    fun identity(title: String, seconds: Double, fingerprint: String): String =
+        String.format(java.util.Locale.US, "VS transcrito: %s · %d:%02d · %s", title, (seconds / 60).toInt(),
+            (seconds % 60).toInt(), fingerprint)
 }

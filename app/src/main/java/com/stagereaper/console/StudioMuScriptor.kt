@@ -225,7 +225,7 @@ object MuPost {
     fun inRange(part: StudioTranscriber.Part, pitch: Int): Boolean = when (part) {
         StudioTranscriber.Part.GUITAR -> pitch in 36..91
         StudioTranscriber.Part.BASS -> pitch in 23..67
-        StudioTranscriber.Part.VOCALS -> pitch in 36..88
+        StudioTranscriber.Part.VOCALS -> pitch in 34..88
         StudioTranscriber.Part.KEYS -> pitch in 21..108
         else -> true
     }
@@ -380,7 +380,7 @@ class MuKvCache(private val mem: MuKvMemory, layers: Int, heads: Int, headDim: I
 /**
  * V6.8 — orçamento de memória e ordem de queda do MuScriptor (regras puras, testadas na JVM).
  *
- * Estimativa por variante = pesos ×2 (o XNNPACK guarda uma cópia reempacotada) + pico do cache KV num bloco (teto =
+ * Estimativa por variante = pesos ×2 (o ONNX Runtime guarda uma cópia reempacotada dos pesos) + pico do cache KV num bloco (teto =
  * prefixo 503 + 1 + 2000 tokens + 1, com o cache anterior ainda vivo durante o último crescimento).
  * v7.6.6: a folga deixou de ser 1,2 GB fixo (maior que o próprio medium: o S25 pulava o medium com 1,8 GB livres) e
  * passou a ser o limite de memória baixa do Android ([android.app.ActivityManager.MemoryInfo.threshold]), no mínimo
@@ -440,7 +440,7 @@ object MuBudget {
     fun describe(v: StudioMuScriptorStore.Variant, m: Mem, reads: Int): String {
         val ok = fits(v, m)
         return "${v.label}: RAM livre ${gb(m.avail)} ${if (ok) "≥" else "<"} ${gb(requiredAvailBytes(v, m.threshold))} exigidos " +
-            "(pesos ×2 p/ XNNPACK + cache KV ${gb(estimateBytes(v))} + folga ${gb(headroomBytes(m.threshold))}; " +
+            "(pesos ×2 reempacotados + cache KV ${gb(estimateBytes(v))} + folga ${gb(headroomBytes(m.threshold))}; " +
             "limite de memória baixa do Android ${gb(m.threshold)}, RAM total ${gb(m.total)}" +
             (if (reads > 1) ", $reads leituras" else "") + ")"
     }
@@ -623,7 +623,7 @@ class StudioMuScriptor(
     val accelerator: String get() = lm.accelerator
 
     private fun openLm(threads: Int, spinning: Boolean) =
-        StudioOnnx.open(null, lmPath, accel, exactThreads = threads, spinning = spinning)
+        StudioOnnx.open(null, lmPath, MuAccel.lm(accel), exactThreads = threads, spinning = spinning)
 
     private fun reopenLm(threads: Int, spinning: Boolean) {
         if (threads == lmThreads && spinning == lmSpin) return
@@ -803,4 +803,15 @@ class StudioMuScriptor(
             else -> StudioTranscriber.Part.OTHER
         }
     }
+}
+
+/**
+ * v7.6.7 — o decodificador do MuScriptor roda SEMPRE no CPUExecutionProvider em fp32 puro (sem XNNPACK).
+ * No Galaxy S25 a sessão XNNPACK colapsou as classes de instrumento: "piano 1873 · bateria 22", Guitarra 0, Baixo 0
+ * em *Abandoned*. O mesmo medium em CPU fp32 (bancada) ouve piano, bateria, voz, guitarra e baixo, como o MIDI do site
+ * oficial (piano elétrico 1185, voz 414, guitarra distorcida 389, bateria 413, baixo 186). O codificador já era CPU.
+ */
+object MuAccel {
+    @Suppress("UNUSED_PARAMETER")
+    fun lm(requested: StudioAccel): StudioAccel = StudioAccel.CPU
 }

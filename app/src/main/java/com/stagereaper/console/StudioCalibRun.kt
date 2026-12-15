@@ -34,8 +34,9 @@ object TxCalibRun {
 
     internal suspend fun finish(context: Context, req: StudioTranscriber.Request, x: Inputs, report: MutableList<String>): TxScoreBuilder.Built {
         val curve = x.voiceCurve ?: if (req.calib.expression && x.vocalPath != null) extractCurve(context, req.accel, x.vocalPath) else null
-        val vs22 = File(x.work, "vs22.f32")
-        val haveVs22 = x.vsPcm != null && (vs22.isFile || StudioTranscribeNative.pcmToMono22k(x.vsPcm, 2, vs22.absolutePath))
+        // v7.6.7: mesmo vs22 carimbado pelo VS da transcrição (antes reaproveitava o "vs22.f32" de outro VS)
+        val vs22 = if (x.vsPcm != null) TxDerived.vs22(x.work, x.vsPcm) else File(x.work, "vs22.f32")
+        val haveVs22 = x.vsPcm != null && TxDerived.ensure(vs22) { StudioTranscribeNative.pcmToMono22k(x.vsPcm, 2, it) }
         val onsets = if (haveVs22) StudioTranscribeNative.onsets(vs22.absolutePath, 2.0f).map { it.toDouble() }.toDoubleArray() else null
         val env = if (haveVs22) envelope(StudioTranscriber.readF32Public(vs22.absolutePath)) else null
         val engines = enginesKey(context, req, x.mu.used)

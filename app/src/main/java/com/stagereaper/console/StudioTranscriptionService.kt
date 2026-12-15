@@ -153,7 +153,8 @@ object TranscriptionJobs {
             // v7.6.6: o relatório diz sempre o que aconteceu (publicados, já prontos, sem espaço, separação reaproveitada…)
             val published = publishStems(app, request)
             val stems = published?.ready
-            val report = if (published == null) outcome.report else outcome.report + published.note
+            val withVs = listOf(StudioVsGuard.reportLine(request.vsTitle, request.vsPcmPath)) + outcome.report
+            val report = if (published == null) withVs else withVs + published.note
             _state.value = _state.value?.copy(running = false, finished = true, progress = 1f, phase = "Concluída",
                 report = report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
                 resultId = System.nanoTime(), stems = stems)

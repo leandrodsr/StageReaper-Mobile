@@ -2015,6 +2015,18 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
+## v7.6.7 — MuScriptor fp32 e isolamento entre músicas (15/12, PR #20)
+
+| # | Achado | Correção (Kotlin; `AudioEngine.cpp` e Palco intactos) |
+|---|---|---|
+| 1 | S25 com XNNPACK: "MuScriptor ouviu: piano 1873 · bateria 22" (0 guitarra/baixo/voz). Bancada em CPU fp32 com o mesmo medium e MIDI oficial do site: voz, guitarra, baixo e bateria presentes | `MuAccel.lm`: decodificador sempre em CPUExecutionProvider fp32 (sem XNNPACK) |
+| 2 | MIDI oficial: 5 faixas (programas 2, 52, 29, 33, bateria), 2587 notas; o app mapeia todas, só a voz perdia 2 notas na nota 34 | extensão da voz 34–88 |
+| 3 | Relatório de *When the Lights Are Down* idêntico ao de *Abandoned*: mesmo áudio transcrito. VS da biblioteca do Palco ("override", sem vínculo) entrava no Estúdio da música ativa | `StudioVsGuard`: transcrição/stems só com o VS vinculado à música; relatório abre com nome · duração · impressão digital do VS |
+| 4 | `StudioCalibRun` ainda lia `vs22.f32` sem carimbo | `TxDerived.vs22` também na recalibração |
+
+- **Desempenho:** em CPU fp32, a bancada (x86, 2 threads) leva ~8 s por bloco de 5 s. O tempo no S25 em CPU fp32 com
+  6 threads ainda precisa ser medido no aparelho; a linha do motor no relatório mostra "CPU (n threads)".
+
 ## v7.6.6 — varredura do Estúdio: MuScriptor, RAM, caches e sobras (15/12, PR #20)
 
 | # | Achado | Correção (Kotlin; `AudioEngine.cpp` e Palco intactos) |

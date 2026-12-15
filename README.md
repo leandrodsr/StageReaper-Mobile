@@ -167,6 +167,23 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
+## v7.6.7 — MuScriptor em CPU fp32 e isolamento entre músicas no Estúdio (sem Release, PR #20)
+- **MuScriptor:**
+  - no S25, a sessão XNNPACK colapsou as classes de instrumento: "piano 1873 · bateria 22", Guitarra 0, Baixo 0;
+  - o decodificador agora roda sempre no CPUExecutionProvider em fp32 puro, sem XNNPACK (o codificador já era CPU),
+    como na bancada, que ouve piano, bateria, voz, guitarra e baixo no mesmo medium;
+  - o mapeamento foi conferido com o MIDI do site oficial para *Abandoned*: piano elétrico (programa 2) 1185, voz (52)
+    414, guitarra distorcida (29) 389, bateria 413, baixo (33) 186;
+  - todas as faixas caem na pista certa. Só a extensão da voz descartava 2 notas (34); agora ela vai de 34 a 88.
+- **Isolamento:** as contagens idênticas (MuScriptor 1895, ADTOF 289, Transkun 1021, RMVPE 322) são de motores
+  determinísticos rodando sobre o **mesmo áudio**. Os caches já são chaveados pelo VS (carimbo da separação, `vs22`
+  carimbado, hash do cache bruto); o furo era o VS escolhido na biblioteca do Palco sem vínculo, que o Estúdio
+  transcrevia e salvava na música ativa. Agora:
+  - transcrição e stems só rodam com o VS vinculado à música;
+  - o relatório abre com "VS transcrito: nome · duração · impressão digital";
+  - o `vs22` da recalibração também passou a ser carimbado.
+- **Testes:** `StageV767Test.kt`.
+
 ## v7.6.6 — Estúdio: MuScriptor com RAM realista, sem corte, caches carimbados (sem Release, PR #20)
 - **MuScriptor sem corte:** o corte preventivo da v7.6.5 saiu. Na bancada, em *Abandoned*, baixo, guitarra e voz só
   aparecem depois de 180 s (73% da música), e o corte na metade jogaria tudo fora.

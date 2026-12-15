@@ -92,7 +92,9 @@ object StudioTranscriber {
         /** v7.1 (6b): compassos (1 = primeiro da partitura) marcados como solo para o re-scan cirúrgico. */
         val soloBars: List<IntRange> = emptyList(),
         /** v7.4: perfil/chaves do pós-processamento (as redes rodam igual; ver [TxCalibPipeline]). */
-        val calib: TxCalibSettings = TxCalibSettings.CALIBRATED
+        val calib: TxCalibSettings = TxCalibSettings.CALIBRATED,
+        /** v7.6.7: nome do VS transcrito (vai no topo do relatório junto com a impressão digital do áudio). */
+        val vsTitle: String? = null
     )
 
     /** [gridJson]: grade usada na transcrição (.beatmap, neural ou fixa), salva em `grid.json` para a sincronia do cursor. */
