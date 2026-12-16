@@ -183,10 +183,31 @@ object CymbalCalib {
         }
     }.getOrNull()
 
+    /** Linha do relatório com o filtro desligado (pico do modelo, como antes da V7.5). */
+    fun standardReport(raw: FloatArray): String {
+        val n = (0 until raw.size / 3).count { raw[it * 3 + 1].toInt() == CRASH }
+        return "Pratos (ADTOF padrão): $n picos de prato do modelo (filtro de 4 etapas desligado)."
+    }
+
     /** Linha do relatório. */
     fun report(r: Result): String =
         "Pratos (ADTOF calibrado): ${r.crashes} crash · ${r.rides} ride; ${r.washDropped} de ${r.picked} picos descartados " +
             "como cauda (sem transiente 5–16 kHz)."
+}
+
+/** V7.5: chave "Filtro Pratos: ON / OFF" do Estúdio (preferências do Estúdio; ligado por padrão). */
+object CymbalFilterPrefs {
+    private const val PREFS = "stagereaper_studio_prefs"
+    private const val KEY = "cymbal_filter_on"
+
+    fun isOn(context: android.content.Context): Boolean =
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(KEY, true)
+
+    fun set(context: android.content.Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
+
+    fun label(on: Boolean): String = if (on) "Filtro Pratos: ON" else "Filtro Pratos: OFF"
 }
 
 /** Filtro biquad (RBJ) de 2ª ordem, forma direta I. */

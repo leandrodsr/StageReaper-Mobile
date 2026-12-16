@@ -283,4 +283,69 @@ class StageV75Test {
         assertTrue(bpmIsWhole(120.02f))
         assertFalse(bpmIsWhole(120.5f))
     }
+
+    // ------------------------------------------------------------------ rolagem (ajuste do teste no S25)
+
+    /** Janelas úteis do S25: em pé ~640 dp abaixo do cabeçalho; deitado ~300 dp. */
+    private val portraitDp = 640f
+    private val landscapeDp = 300f
+
+    @Test
+    fun portraitPalcoScrollsAndTheSubTabsCardIsNeverCrushed() {
+        assertTrue(PalcoLayout.PORTRAIT_COLUMN_SCROLLS)
+        val tabs = PalcoLayout.subTabsHeightDp(portraitDp)
+        assertTrue("card das sub-abas ≥ 340 dp (era ~35 dp): $tabs", tabs >= 340f)
+        assertEquals(340f, PalcoLayout.subTabsHeightDp(200f), 0f)
+        for (drawer in listOf(false, true)) {
+            val content = PalcoLayout.portraitContentDp(portraitDp, drawer)
+            assertTrue("Cockpit + sub-abas passam da tela em pé (drawer=$drawer): rola", content > portraitDp)
+            assertTrue(PalcoLayout.scrollRangeDp(content, portraitDp, PalcoLayout.PORTRAIT_COLUMN_SCROLLS) > 0f)
+            assertTrue("todos os controles alcançáveis em pé", PalcoLayout.allReachable(content, portraitDp, PalcoLayout.PORTRAIT_COLUMN_SCROLLS))
+            assertFalse("sem rolagem ficariam cortados", PalcoLayout.allReachable(content, portraitDp, false))
+        }
+    }
+
+    @Test
+    fun landscapeCockpitScrollsDownToFadersAndAjustes() {
+        assertTrue(PalcoLayout.LANDSCAPE_COCKPIT_SCROLLS)
+        assertTrue("espaçamento enxuto em paisagem", PalcoLayout.cockpitSpacingDp(true) < PalcoLayout.cockpitSpacingDp(false))
+        for (drawer in listOf(false, true)) {
+            val content = PalcoLayout.cockpitContentDp(compact = true, drawerOpen = drawer)
+            assertTrue("deitado o Cockpit ($content dp) passa de $landscapeDp dp", content > landscapeDp)
+            assertTrue("Vol. Click, Vol. VS e Ajustes alcançáveis deitado",
+                PalcoLayout.allReachable(content, landscapeDp, PalcoLayout.LANDSCAPE_COCKPIT_SCROLLS))
+        }
+        assertTrue(PalcoLayout.cockpitContentDp(true, false) < PalcoLayout.cockpitContentDp(false, false))
+        assertTrue("em pé, também com a coluna rolando", PalcoLayout.allReachable(PalcoLayout.cockpitContentDp(false, true), portraitDp, true))
+    }
+
+    @Test
+    fun bpmStepsShowTheirDigitsInLandscape() {
+        // coluna do Cockpit deitado ~300 dp: 4 passos peso 1 + BPM peso 1,4 + 4 espaços de 6 dp
+        val step = (300f - 2 * 10f - 4 * 6f) / (4 + 1.4f)
+        for (label in listOf("÷2", "-1", "+1", "×2")) {
+            assertTrue("$label cabe inteiro em ${step}dp", PalcoLayout.bpmLabelFits(label, step))
+        }
+        assertEquals("mínimo garantido mesmo em coluna estreita", 48, PalcoLayout.BPM_STEP_MIN_DP)
+        assertEquals(76, PalcoLayout.METER_MIN_DP)
+    }
+
+    @Test
+    fun ioRoutingSheetScrollsInPortraitAndLandscape() {
+        assertTrue(PalcoLayout.IO_SHEET_SCROLLS)
+        assertTrue("abre inteiro, sem meia altura", PalcoLayout.IO_SHEET_SKIP_PARTIAL)
+        val content = PalcoLayout.ioSheetContentDp()
+        val landscapeSheet = 360f - 48f            // altura deitado menos a barra de arrastar do sheet
+        assertTrue("deitado os 4 botões de baixo passam da tela ($content dp)", content > landscapeSheet)
+        assertTrue(PalcoLayout.allReachable(content, landscapeSheet, PalcoLayout.IO_SHEET_SCROLLS))
+        assertTrue("em pé cabe sem rolar", PalcoLayout.allReachable(content, 700f, false))
+    }
+
+    @Test
+    fun cymbalFilterOffReportsTheModelPeaks() {
+        val raw = floatArrayOf(1.0f, 36f, 0.8f, 2.0f, 49f, 0.31f, 2.4f, 49f, 0.5f)
+        assertEquals("Pratos (ADTOF padrão): 2 picos de prato do modelo (filtro de 4 etapas desligado).", CymbalCalib.standardReport(raw))
+        assertEquals("Filtro Pratos: ON", CymbalFilterPrefs.label(true))
+        assertEquals("Filtro Pratos: OFF", CymbalFilterPrefs.label(false))
+    }
 }

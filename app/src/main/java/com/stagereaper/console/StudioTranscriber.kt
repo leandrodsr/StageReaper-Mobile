@@ -898,12 +898,13 @@ object StudioTranscriber {
         progress: (Float, String) -> Unit, t: Track, adtofOn: Boolean
     ): List<TxNote> {
         var neural = false
+        val cymbalOn = CymbalFilterPrefs.isOn(context)
         val raw = t.path44?.takeIf { adtofOn && File(it).isFile }?.let { p44 ->
             val t0 = SystemClock.elapsedRealtime()
             runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
                     StudioDrumNet.transcribeDetailed(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
-                        ?.let { d -> calibratedCymbals(d, p44, report) }
+                        ?.let { d -> calibratedCymbals(d, p44, cymbalOn, report) }
                         ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
                 }
@@ -930,7 +931,7 @@ object StudioTranscriber {
         for (k in 0 until n3) {
             val start = raw[k * 3] - t.shiftSec
             // V7.5: pratos calibrados levam a velocity da ativação (55–127); o resto, o pico RMS real
-            val vel = if (neural && CymbalCalib.isCymbal(raw[k * 3 + 1].toInt())) CymbalCalib.velocity(raw[k * 3 + 2])
+            val vel = if (neural && cymbalOn && CymbalCalib.isCymbal(raw[k * 3 + 1].toInt())) CymbalCalib.velocity(raw[k * 3 + 2])
                 else realVel?.get(k) ?: (30 + raw[k * 3 + 2] * 97f).roundToInt().coerceIn(1, 127)
             hits.add(TxNote(start, start + 0.1, raw[k * 3 + 1].toInt(), vel))
         }
@@ -942,7 +943,12 @@ object StudioTranscriber {
     }
 
     /** V7.5: pratos do ADTOF pelas 4 etapas do [CymbalCalib] (só no Estúdio; a grade do Palco usa o pico em C++). */
-    private fun calibratedCymbals(d: StudioDrumNet.Detailed, p44: String, report: MutableList<String>): FloatArray {
+    private fun calibratedCymbals(d: StudioDrumNet.Detailed, p44: String, on: Boolean, report: MutableList<String>): FloatArray {
+        // V7.5: "Filtro Pratos: OFF" no Estúdio = pico do modelo, como antes
+        if (!on) {
+            report.add(CymbalCalib.standardReport(d.triples))
+            return d.triples
+        }
         val r = CymbalCalib.refine(d.triples, d.act, d.frames, CymbalCalib.mapAudio(p44), 44100)
         report.add(CymbalCalib.report(r))
         return r.triples

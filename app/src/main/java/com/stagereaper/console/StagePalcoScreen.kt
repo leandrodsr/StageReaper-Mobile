@@ -78,6 +78,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -349,22 +353,42 @@ private fun PalcoScreen(isLandscape: Boolean, m: MetronomeUi, ma: MetronomeActio
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH &&
             (isLandscape || maxWidth > maxHeight || stageWindow.width == StageSizeClass.EXPANDED)
-        if (twoPane) PalcoTwoPane(maxHeight < 420.dp, m, ma, v, va, s) else PalcoSinglePane(maxHeight < 640.dp, m, ma, v, va, s)
+        if (twoPane) PalcoTwoPane(maxHeight < 420.dp, m, ma, v, va, s)
+        else PalcoSinglePane(maxHeight < 640.dp, PalcoLayout.subTabsHeightDp(maxHeight.value).dp, m, ma, v, va, s)
     }
 }
 
+/**
+ * Retrato (ajuste do S25): a coluna inteira rola; o card das sub-abas tem altura própria (≥ 340 dp, ~85% da janela) e
+ * rola por dentro. Tocar em Letra / Loops / Mapa / VS rola suavemente até o card.
+ */
 @Composable
-private fun PalcoSinglePane(compact: Boolean, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun PalcoSinglePane(
+    compact: Boolean, tabsHeight: androidx.compose.ui.unit.Dp, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions,
+    s: PalcoSongUi
+) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var tabsTop by remember { mutableIntStateOf(0) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 10.dp).padding(top = 8.dp, bottom = PalcoLayout.SCROLL_BOTTOM_PAD_DP.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         PalcoCockpitDeck(m, ma, v, va, compact)
-        PalcoSubTabs(v, va, s, Modifier.fillMaxWidth().weight(1f))
+        PalcoSubTabs(
+            v, va, s,
+            Modifier.fillMaxWidth().heightIn(min = PalcoLayout.SUBTABS_MIN_DP.dp).height(tabsHeight)
+                .onGloballyPositioned { tabsTop = it.positionInParent().y.toInt() },
+            onTabSelected = { scope.launch { scroll.animateScrollTo(tabsTop) } }
+        )
     }
 }
 
 @Composable
 private fun PalcoTwoPane(compact: Boolean, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
     Row(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+        // Paisagem (ajuste do S25): a coluna do Cockpit rola até Vol. Click, Vol. VS e Ajustes
+        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = PalcoLayout.SCROLL_BOTTOM_PAD_DP.dp)) {
             PalcoCockpitDeck(m, ma, v, va, compact)
         }
         PalcoSubTabs(v, va, s, Modifier.weight(1.25f).fillMaxHeight())

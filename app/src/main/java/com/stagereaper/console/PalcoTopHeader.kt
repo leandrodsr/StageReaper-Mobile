@@ -23,6 +23,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -108,9 +111,10 @@ internal fun PalcoLandscapeBar(io: HeaderIo, id: HeaderIdentity) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         IdentityChip(StageRegistry.bandChip(id.bandName), id.bandLogo, AccentCyan, id.onOpenBands, 170.dp)
-        InChip(io, Modifier.widthIn(max = 150.dp))
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f), barHeight = 11.dp)
-        OutChip(io, Modifier.widthIn(max = 210.dp)) { sheet = true }
+        InChip(io, Modifier.widthIn(max = 130.dp))
+        // Ajuste do S25: barra dBFS + leitura + LED CLIP nunca espremidos entre IN e OUT
+        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f).widthIn(min = PalcoLayout.METER_MIN_DP.dp), barHeight = 11.dp)
+        OutChip(io, Modifier.widthIn(max = 180.dp)) { sheet = true }
         ScreenChip(io)
         TempPill()
         SkinPaletteButton(onClick = id.onOpenSkins, buttonSize = 30.dp)
@@ -267,9 +271,12 @@ private fun TelemetryPanel() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun IoRoutingSheet(io: HeaderIo, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = CardDark) {
+    // Ajuste do S25: abre inteiro (sem meia altura) e o conteúdo rola — em paisagem os 4 botões de baixo cortavam
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = PalcoLayout.IO_SHEET_SKIP_PARTIAL)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = CardDark) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).navigationBarsPadding(),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)
+                .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             IoSheetHeader(io)

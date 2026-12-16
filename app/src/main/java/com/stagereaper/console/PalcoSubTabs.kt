@@ -70,10 +70,13 @@ internal object PalcoTabsState {
 
 /** Sub-abas com pílula deslizante (mola) e conteúdo animado; o conteúdo rola por dentro, o Cockpit fica fixo. */
 @Composable
-internal fun PalcoSubTabs(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, modifier: Modifier = Modifier) {
+internal fun PalcoSubTabs(
+    v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, modifier: Modifier = Modifier, onTabSelected: (PalcoSubTab) -> Unit = {}
+) {
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SegmentedPillRow(PalcoTabsState.fromIndex(selected), v.review) { selected = it.ordinal }
+        // Toque numa sub-aba: troca o conteúdo e (em retrato) rola a coluna do Palco até o card
+        SegmentedPillRow(PalcoTabsState.fromIndex(selected), v.review) { selected = it.ordinal; onTabSelected(it) }
         AnimatedContent(
             targetState = PalcoTabsState.fromIndex(selected),
             transitionSpec = {

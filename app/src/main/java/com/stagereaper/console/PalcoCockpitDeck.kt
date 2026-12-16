@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -112,7 +113,7 @@ internal fun barProgress(grid: BeatgridOps.Grid?, posSec: Float): Pair<Int, Int>
 internal fun PalcoCockpitDeck(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, compact: Boolean) {
     val taps = remember { TapHolder() }
     var drawer by rememberSaveable { mutableStateOf(false) }
-    MixerPanel {
+    CockpitPanel(compact) {
         CockpitVisor(m, compact)
         CockpitBpmRow(m, ma, taps, compact)
         CockpitProgress(v, va)
@@ -165,7 +166,7 @@ private fun CockpitBpmRow(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder,
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         BpmStep("÷2", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm((m.bpm * 0.5f).coerceAtLeast(30f)) }
         BpmStep("-1", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm(m.bpm - 1f) }
-        BpmReadout(m, compact, Modifier.weight(1.7f)) { typing = true }
+        BpmReadout(m, compact, Modifier.weight(if (compact) 1.4f else 1.7f)) { typing = true }
         BpmStep("+1", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm(m.bpm + 1f) }
         BpmStep("×2", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm((m.bpm * 2f).coerceAtMost(300f)) }
     }
@@ -178,10 +179,32 @@ private fun CockpitBpmRow(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder,
     }
 }
 
-/** Passo de BPM: largura mínima de 48 dp garantida (o ×2 não corta mais em paisagem). */
+/**
+ * Passo de BPM: ≥ 48 dp, uma linha sem quebra e padding enxuto (2 dp) — em paisagem o "÷2"/"×2" não perde o dígito
+ * (o TactileButton tem 10 dp de padding de cada lado).
+ */
 @Composable
 private fun BpmStep(label: String, modifier: Modifier, onClick: () -> Unit) {
-    TactileButton(label, onClick = onClick, modifier = modifier, minWidth = StageUi.TOUCH_MIN_DP.dp, height = 44.dp, fontSize = 15)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.widthIn(min = PalcoLayout.BPM_STEP_MIN_DP.dp).height(44.dp).clip(stageShape(10.dp)).background(BgDark)
+            .border(1.dp, AccentCyan.copy(alpha = 0.45f), stageShape(10.dp)).stagePress(onClick = onClick)
+            .padding(horizontal = PalcoLayout.BPM_STEP_PAD_DP.dp)
+    ) {
+        Text(label, color = AccentCyan, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, softWrap = false,
+            style = TabularNums)
+    }
+}
+
+/** Painel do Cockpit: como o do Mixer, mas com espaçamento vertical enxuto no modo compacto (paisagem). */
+@Composable
+private fun CockpitPanel(compact: Boolean, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(stageShape(16.dp)).background(CardDark).border(1.dp, BorderSubtle, stageShape(16.dp))
+            .padding(if (compact) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(PalcoLayout.cockpitSpacingDp(compact).dp),
+        content = content
+    )
 }
 
 @Composable

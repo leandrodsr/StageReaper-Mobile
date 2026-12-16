@@ -610,6 +610,20 @@ internal fun OptionalModelPack(
             Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)
         }
     }
+    if (installed && pack == StudioModelStore.Pack.ADTOF) CymbalFilterChip()
+}
+
+/** V7.5: liga/desliga o filtro de 4 etapas dos pratos do ADTOF (salvo nas preferências do Estúdio). */
+@Composable
+private fun CymbalFilterChip() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(CymbalFilterPrefs.isOn(context)) }
+    Chip(CymbalFilterPrefs.label(on), active = on, color = AccentAmber) {
+        on = !on
+        CymbalFilterPrefs.set(context, on)
+    }
+    Text(if (on) "Pratos calibrados: refratário 130 ms, transiente 5–16 kHz, limiar perto do bumbo/caixa, crash × ride."
+        else "Pratos pelo pico do modelo (sem o filtro de 4 etapas).", color = TextSecondary, fontSize = 10.sp)
 }
 
 /** v6.1: selo discreto do perfil de desempenho (Transcrever e Mixer). */
