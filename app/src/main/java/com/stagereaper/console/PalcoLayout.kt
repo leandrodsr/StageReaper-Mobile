@@ -13,6 +13,9 @@ internal object PalcoLayout {
     /** Fração da altura visível dada às sub-abas em retrato (a coluna inteira rola). */
     const val SUBTABS_VIEWPORT_FRACTION = 0.85f
     const val BPM_STEP_MIN_DP = 48
+    /** Anel de BPM: teto no Modo A/C e no centro do Modo B. */
+    const val RING_MAX_DP = 220
+    const val RING_B_MAX_DP = 170
     const val BPM_STEP_PAD_DP = 2
     /** Medidor de pico no cabeçalho em paisagem: barra + leitura + LED CLIP sem espremer. */
     const val METER_MIN_DP = 76
@@ -30,9 +33,15 @@ internal object PalcoLayout {
     /** Altura do card das sub-abas em retrato: ≥ 340 dp e ~85% da janela visível. */
     fun subTabsHeightDp(viewportDp: Float): Float = maxOf(SUBTABS_MIN_DP, viewportDp * SUBTABS_VIEWPORT_FRACTION)
 
-    /** Alturas (dp) dos blocos do Cockpit, na ordem da tela: visor, BPM, VS, disparos, faders, Ajustes. */
+    /** Alturas (dp) dos blocos do Cockpit em pilha (Modos A/C): anel com passos, VS, disparos, faders, Ajustes. */
     fun cockpitBlocksDp(compact: Boolean): FloatArray =
-        if (compact) floatArrayOf(28f, 48f, 62f, 56f, 52f, 40f) else floatArrayOf(34f, 54f, 66f, 56f, 52f, 40f)
+        if (compact) floatArrayOf(200f, 62f, 56f, 52f, 40f) else floatArrayOf(RING_MAX_DP.toFloat(), 66f, 56f, 52f, 40f)
+
+    /** Modo B — coluna central (anel, VS, 2 mini-faders) e direita (2×2, CLICK, TAP + VS, Ajustes). */
+    fun modeBCenterDp(): Float = RING_B_MAX_DP + 62f + 2 * 46f + 3 * 6f + 20f
+
+    fun modeBRightDp(drawerOpen: Boolean): Float =
+        2 * 44f + 6f + 56f + 56f + 40f + 4 * 6f + 20f + (if (drawerOpen) DRAWER_DP else 0f)
 
     /** Altura do conteúdo do Cockpit (com a gaveta Ajustes aberta ou não). */
     fun cockpitContentDp(compact: Boolean, drawerOpen: Boolean): Float {

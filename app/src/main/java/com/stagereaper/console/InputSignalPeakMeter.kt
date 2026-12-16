@@ -99,9 +99,10 @@ internal class PeakMeterModel {
     }
 }
 
-private val MeterGreen = Color(0xFF00C878)
-private val MeterAmber = Color(0xFFFFB300)
-private val MeterRed = Color(0xFFFF2D2D)
+// V7.5: cores do medidor pela skin ativa (seletor 🎨): faixas VU da paleta
+private val MeterGreen: Color get() = StageSkinState.palette.vuLow
+private val MeterAmber: Color get() = StageSkinState.palette.vuMid
+private val MeterRed: Color get() = StageSkinState.palette.vuHigh
 
 private fun zoneColor(zone: Int): Color = when (zone) {
     2 -> MeterRed
@@ -158,7 +159,7 @@ private fun MeterBar(level: Float, peak: Float, live: Boolean, barHeight: Dp, mo
             val x = size.width * PeakMeterModel.fraction(peak)
             drawRect(zoneColor(PeakMeterModel.zone(peak)).copy(alpha = 1f), Offset((x - 2.dp.toPx()).coerceAtLeast(0f), 0f),
                 Size(2.dp.toPx(), size.height))
-            drawRect(Color.White.copy(alpha = 0.85f), Offset((x - 1.dp.toPx()).coerceAtLeast(0f), 0f), Size(1.dp.toPx(), size.height))
+            drawRect(TextPrimary.copy(alpha = 0.85f), Offset((x - 1.dp.toPx()).coerceAtLeast(0f), 0f), Size(1.dp.toPx(), size.height))
         }
     }
 }
@@ -199,7 +200,7 @@ private fun ClipLed(clip: Boolean, onClear: () -> Unit) {
             .stagePress(enabled = clip, onClick = onClear)
             .padding(horizontal = 5.dp, vertical = 1.dp)
     ) {
-        Text("CLIP", color = if (clip) Color.White else MeterRed.copy(alpha = 0.45f), fontSize = 9.sp,
+        Text("CLIP", color = if (clip) TextPrimary else MeterRed.copy(alpha = 0.45f), fontSize = 9.sp,
             fontWeight = FontWeight.Black, maxLines = 1)
     }
 }

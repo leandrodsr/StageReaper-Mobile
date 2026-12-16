@@ -243,6 +243,7 @@ internal fun estimateWavDurationMs(file: File): Int {
 // ============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun PalcoTab(
     isLandscape: Boolean,
@@ -312,87 +313,36 @@ internal fun PalcoTab(
     onSaveBeatMapDownbeat: (Long) -> Unit = {},
     onResetBeatMapToAuto: () -> Unit = {}
 ) {
-    // V7.5: o Palco virou Cockpit fixo + 4 sub-abas (PalcoCockpitDeck.kt, PalcoSubTabs.kt, PalcoPanes.kt). Aqui só se
-    // agrupa o estado em objetos pequenos — a assinatura fica igual para o StageReaperApp não mudar no DEX.
-    PalcoScreen(
-        isLandscape,
+    // V7.5: o arranjo (Modo A / B / C) sai do espaço real que o Palco recebe — PalcoAdaptiveLayout.kt. A assinatura do
+    // PalcoTab fica igual (isLandscape incluso) para o StageReaperApp não mudar no DEX.
+    PalcoAdaptiveScreen(
+        PalcoUiState(
         MetronomeUi(
             autoSync = autoSyncBpmEnabled, detectedBpm = detectedBpm, detectedBeatCounter = detectedBeatCounter,
             playing = isMetronomePlaying, bpm = bpm, timeSigNum = timeSigNum, timeSigDen = timeSigDen,
             accentFirstBeat = accentFirstBeat, currentBeat = currentBeat, clickVolume = clickVolume, clickRouting = clickRouting,
             clickSubdivision = clickSubdivision.coerceIn(1, 4), autoSyncBandMode = autoSyncBandMode.coerceIn(0, 3), vsPlaying = isVsPlaying
         ),
+        PalcoVsUi(
+            activeVsTrack, activeStageAudioTitle, hasStageAudio, vsLibrary, isVsPlaying, vsPosSec, vsDurSec, vsVolume, vsRouting,
+            vsRate, countInEnabled, countInRemaining, loopEnabled, loopStartSec, loopEndSec, syncLinkEnabled, beatMapReview
+        ),
+        PalcoSongUi(activeBand, activeSong, spotifyPlayerExpanded, onToggleSpotifyPlayerExpanded, onSaveSpotifyUrl, onGoToSetlist,
+            onNotifyNoVsForLyricJump)
+        ),
+        PalcoActions(
         MetronomeActions(
             onToggleAutoSync = onToggleAutoSyncBpm, onToggleMetronome = onToggleMetronome, onToggleAccent = onToggleAccentFirstBeat,
             onChangeBpm = onChangeBpm, onManualLock = onManualTempoLock, onChangeTimeSig = onChangeTimeSig,
             onChangeClickVolume = onChangeClickVolume, onChangeClickRouting = onChangeClickRouting,
             onChangeClickSubdivision = onChangeClickSubdivision, onChangeAutoSyncBand = onChangeAutoSyncBandMode
         ),
-        PalcoVsUi(
-            activeVsTrack, activeStageAudioTitle, hasStageAudio, vsLibrary, isVsPlaying, vsPosSec, vsDurSec, vsVolume, vsRouting,
-            vsRate, countInEnabled, countInRemaining, loopEnabled, loopStartSec, loopEndSec, syncLinkEnabled, beatMapReview
-        ),
         PalcoVsActions(
             onToggleVsPlay, onSeekVs, onToggleCountIn, onToggleLoop, onChangeVsRouting, onChangeVsRate, onChangeVsVolume, onImportVs,
             onSelectVsFromLibrary, onRenameVsTrack, onDeleteVsTrack, onToggleSyncLink, onMapEdit, onSaveBeatMapDownbeat, onResetBeatMapToAuto
-        ),
-        PalcoSongUi(activeBand, activeSong, spotifyPlayerExpanded, onToggleSpotifyPlayerExpanded, onSaveSpotifyUrl, onGoToSetlist,
-            onNotifyNoVsForLyricJump)
-    )
-}
-
-/**
- * V7.5 — Palco responsivo. Retrato: Cockpit fixo no topo e as sub-abas ocupando o resto (só o conteúdo delas rola).
- * Paisagem / tela larga: Cockpit na coluna da esquerda (ao lado do rail de navegação) e as sub-abas em largura plena
- * na coluna da direita.
- */
-@Composable
-private fun PalcoScreen(isLandscape: Boolean, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
-    SideEffect { StageRegistry.publishRouting(v.routing, m.clickRouting, va.onRouting, ma.onChangeClickRouting) }
-    val stageWindow = LocalStageWindow.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH &&
-            (isLandscape || maxWidth > maxHeight || stageWindow.width == StageSizeClass.EXPANDED)
-        if (twoPane) PalcoTwoPane(maxHeight < 420.dp, m, ma, v, va, s)
-        else PalcoSinglePane(maxHeight < 640.dp, PalcoLayout.subTabsHeightDp(maxHeight.value).dp, m, ma, v, va, s)
-    }
-}
-
-/**
- * Retrato (ajuste do S25): a coluna inteira rola; o card das sub-abas tem altura própria (≥ 340 dp, ~85% da janela) e
- * rola por dentro. Tocar em Letra / Loops / Mapa / VS rola suavemente até o card.
- */
-@Composable
-private fun PalcoSinglePane(
-    compact: Boolean, tabsHeight: androidx.compose.ui.unit.Dp, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions,
-    s: PalcoSongUi
-) {
-    val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
-    var tabsTop by remember { mutableIntStateOf(0) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 10.dp).padding(top = 8.dp, bottom = PalcoLayout.SCROLL_BOTTOM_PAD_DP.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        PalcoCockpitDeck(m, ma, v, va, compact)
-        PalcoSubTabs(
-            v, va, s,
-            Modifier.fillMaxWidth().heightIn(min = PalcoLayout.SUBTABS_MIN_DP.dp).height(tabsHeight)
-                .onGloballyPositioned { tabsTop = it.positionInParent().y.toInt() },
-            onTabSelected = { scope.launch { scroll.animateScrollTo(tabsTop) } }
         )
-    }
-}
-
-@Composable
-private fun PalcoTwoPane(compact: Boolean, m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
-    Row(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Paisagem (ajuste do S25): a coluna do Cockpit rola até Vol. Click, Vol. VS e Ajustes
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = PalcoLayout.SCROLL_BOTTOM_PAD_DP.dp)) {
-            PalcoCockpitDeck(m, ma, v, va, compact)
-        }
-        PalcoSubTabs(v, va, s, Modifier.weight(1.25f).fillMaxHeight())
-    }
+        )
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

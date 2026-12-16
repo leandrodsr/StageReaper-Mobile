@@ -21,6 +21,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,7 +48,9 @@ internal class CalibToggle(
     val subtitle: String,
     val get: (TxCalibSettings) -> Boolean,
     val set: (TxCalibSettings, Boolean) -> TxCalibSettings,
-    val experimental: Boolean = false
+    val experimental: Boolean = false,
+    /** V7.5: o cartão da calibração de pratos do ADTOF entra logo acima desta chave. */
+    val adtofAbove: Boolean = false
 )
 
 internal val CALIB_TOGGLES = listOf(
@@ -63,7 +71,7 @@ internal val CALIB_TOGGLES = listOf(
         { it.expression }, { s, v -> s.copy(expression = v) }),
     CalibToggle("Bateria: disparo duplo de pratos",
         "Janela de 35 ms por peça (chimbal, ataque, condução): o segundo golpe da mesma peça logo em seguida é eco do detector. Peças diferentes nunca se anulam.",
-        { it.drumRefractory }, { s, v -> s.copy(drumRefractory = v) }),
+        { it.drumRefractory }, { s, v -> s.copy(drumRefractory = v) }, adtofAbove = true),
     CalibToggle("Harmônicos de distorção (+12 / +19)",
         "Remove a oitava/quinta fantasma que a distorção gera junto da nota grave, só quando ela começa junto (±30 ms) e é claramente mais fraca. Power chord com oitava real fica.",
         { it.harmonics }, { s, v -> s.copy(harmonics = v) }),
@@ -114,7 +122,10 @@ internal fun StudioCalibrationSheet(
                 SectionTitle("Perfil")
                 CalibProfiles(settings.profile, onProfile)
                 SectionTitle("Filtros (Liga / Desliga)")
-                for (t in CALIB_TOGGLES) CalibToggleRow(t, t.get(settings)) { v -> onToggle(t, v) }
+                for (t in CALIB_TOGGLES) {
+                    if (t.adtofAbove) AdtofCymbalCard()
+                    CalibToggleRow(t, t.get(settings)) { v -> onToggle(t, v) }
+                }
                 if (report.isNotEmpty()) CalibReport(report)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Fechar", color = AccentCyan) }
@@ -143,17 +154,53 @@ private fun CalibProfiles(current: TxCalibSettings.Profile, onProfile: (TxCalibS
     }
 }
 
+/** V7.5: título + subtítulo do perfil ("Calibrado" / "Recomendado"), cada um numa linha sem quebrar palavra. */
+internal fun profileTitles(p: TxCalibSettings.Profile): Pair<String, String> = when (p) {
+    TxCalibSettings.Profile.RAW -> "Cru" to "IA Pura"
+    TxCalibSettings.Profile.CALIBRATED -> "Calibrado" to "Recomendado"
+    TxCalibSettings.Profile.CUSTOM -> "Personalizado" to "Suas chaves"
+}
+
 @Composable
 private fun CalibProfileChip(p: TxCalibSettings.Profile, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Text(
-        p.label, color = if (selected) TextPrimary else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+    val (title, sub) = profileTitles(p)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .clip(stageShape(10.dp))
             .background(if (selected) AccentCyan.copy(alpha = 0.18f) else BgDark)
             .border(1.dp, if (selected) AccentCyan else BorderSubtle, stageShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp)
-    )
+            .padding(horizontal = 4.dp, vertical = 8.dp)
+    ) {
+        Text(title, color = if (selected) TextPrimary else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(sub, color = if (selected) AccentCyan else TextSecondary, fontSize = 10.sp, maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * V7.5: chave da calibração de pratos do ADTOF (4 etapas) — preferência do Estúdio ([CymbalFilterPrefs]). Atua na
+ * detecção da bateria, então vale na próxima transcrição (o cache guarda as notas já detectadas).
+ */
+@Composable
+private fun AdtofCymbalCard() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(CymbalFilterPrefs.isOn(context)) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().clip(stageShape(12.dp)).background(BgDark)
+            .border(1.dp, AccentAmber.copy(alpha = 0.6f), stageShape(12.dp)).padding(10.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Calibração de pratos (ADTOF 4 etapas)", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text(CymbalFilterPrefs.CARD_SUBTITLE, color = TextSecondary, fontSize = 11.sp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(checked = on, onCheckedChange = { on = it; CymbalFilterPrefs.set(context, it) },
+            colors = SwitchDefaults.colors(checkedTrackColor = AccentAmber))
+    }
 }
 
 @Composable

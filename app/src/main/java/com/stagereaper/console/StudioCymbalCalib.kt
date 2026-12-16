@@ -186,28 +186,49 @@ object CymbalCalib {
     /** Linha do relatório com o filtro desligado (pico do modelo, como antes da V7.5). */
     fun standardReport(raw: FloatArray): String {
         val n = (0 until raw.size / 3).count { raw[it * 3 + 1].toInt() == CRASH }
-        return "Pratos (ADTOF padrão): $n picos de prato do modelo (filtro de 4 etapas desligado)."
+        return "${CymbalFilterPrefs.reportTag(false)}: $n picos de prato do modelo (filtro de 4 etapas desligado)."
     }
 
     /** Linha do relatório. */
     fun report(r: Result): String =
-        "Pratos (ADTOF calibrado): ${r.crashes} crash · ${r.rides} ride; ${r.washDropped} de ${r.picked} picos descartados " +
+        "${CymbalFilterPrefs.reportTag(true)}: ${r.crashes} crash · ${r.rides} ride; ${r.washDropped} de ${r.picked} picos descartados " +
             "como cauda (sem transiente 5–16 kHz)."
 }
 
 /** V7.5: chave "Filtro Pratos: ON / OFF" do Estúdio (preferências do Estúdio; ligado por padrão). */
 object CymbalFilterPrefs {
-    private const val PREFS = "stagereaper_studio_prefs"
-    private const val KEY = "cymbal_filter_on"
+    const val PREFS = "stagereaper_studio_prefs"
+    const val KEY = "cymbal_filter_on"
+    const val DEFAULT_ON = true
 
-    fun isOn(context: android.content.Context): Boolean =
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(KEY, true)
-
-    fun set(context: android.content.Context, on: Boolean) {
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    /** Armazenamento de uma chave booleana (SharedPreferences no app; memória nos testes da JVM). */
+    interface Store {
+        fun get(key: String, default: Boolean): Boolean
+        fun put(key: String, value: Boolean)
     }
 
+    private class Shared(context: android.content.Context) : Store {
+        private val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        override fun get(key: String, default: Boolean): Boolean = p.getBoolean(key, default)
+        override fun put(key: String, value: Boolean) { p.edit().putBoolean(key, value).apply() }
+    }
+
+    fun read(store: Store): Boolean = store.get(KEY, DEFAULT_ON)
+
+    fun write(store: Store, on: Boolean) = store.put(KEY, on)
+
+    fun isOn(context: android.content.Context): Boolean = read(Shared(context))
+
+    fun set(context: android.content.Context, on: Boolean) = write(Shared(context), on)
+
     fun label(on: Boolean): String = if (on) "Filtro Pratos: ON" else "Filtro Pratos: OFF"
+
+    /** Linha do relatório que a chave produz (calibrado × padrão). */
+    fun reportTag(on: Boolean): String = if (on) "Pratos (ADTOF calibrado)" else "Pratos (ADTOF padrão)"
+
+    const val CARD_SUBTITLE = "Filtra vazamento e disparos fantasmas na detecção do ADTOF (refratário 130 ms com re-ataque, " +
+        "transiente 5–16 kHz, limiar perto do bumbo/caixa, crash × ride). O disparo duplo abaixo é outra coisa: janela de " +
+        "35 ms por peça depois do cache. Vale na próxima transcrição; o relatório diz \"Pratos (ADTOF calibrado)\" ou \"padrão\"."
 }
 
 /** Filtro biquad (RBJ) de 2ª ordem, forma direta I. */

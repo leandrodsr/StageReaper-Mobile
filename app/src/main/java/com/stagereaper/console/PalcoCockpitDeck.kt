@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -104,78 +106,95 @@ internal fun barProgress(grid: BeatgridOps.Grid?, posSec: Float): Pair<Int, Int>
     return (if (i >= 0) grid.barNo[i] else 0) to total
 }
 
+/** V7.5 — tudo o que o Palco mostra, num objeto imutável (montado no PalcoTab). */
+internal class PalcoUiState(val m: MetronomeUi, val v: PalcoVsUi, val s: PalcoSongUi)
+
+/** V7.5 — todas as ações do Palco (as mesmas lambdas que o StageReaperApp já passava). */
+internal class PalcoActions(val ma: MetronomeActions, val va: PalcoVsActions)
+
 /**
- * V7.5 — Cockpit fixo do Palco (sem rolagem): visor de LEDs pulsando no tempo, BPM com ÷2 / −1 / +1 / ×2, barra do
- * VS com o compasso atual, os 3 disparos (TAP · CLICK · TOCAR VS — só CLICK e TOCAR VS preenchidos), Vol. Click e
- * Vol. VS finos e a gaveta "Ajustes ▾". Cada bloco é uma função pequena (DEX ≤ 120 registradores).
+ * V7.5 — Cockpit em pilha (Modos A e C): anel de BPM entre os passos (−1 ÷2 | +1 ×2), barra do VS, os 3 disparos,
+ * Vol. Click / Vol. VS e a gaveta Ajustes. Cada bloco é uma função pequena (DEX ≤ 120 registradores).
  */
 @Composable
-internal fun PalcoCockpitDeck(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, compact: Boolean) {
-    val taps = remember { TapHolder() }
-    var drawer by rememberSaveable { mutableStateOf(false) }
+internal fun PalcoCockpitStack(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
     CockpitPanel(compact) {
-        CockpitVisor(m, compact)
-        CockpitBpmRow(m, ma, taps, compact)
-        CockpitProgress(v, va)
-        CockpitActions(m, ma, v, va, taps)
-        CockpitFaders(m, ma, v, va)
-        DrawerChip(m, v, drawer) { drawer = !drawer }
-        StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(m, ma, v, va) }
+        RingWithSteps(ui, act, taps, compact)
+        CockpitProgress(ui.v, act.va)
+        ActionTrio(ui, act, taps)
+        CockpitFaders(ui.m, act.ma, ui.v, act.va)
+        AjustesDrawer(ui, act)
     }
 }
 
+/** Anel de BPM com −1 / ÷2 à esquerda e +1 / ×2 à direita. */
 @Composable
-private fun CockpitVisor(m: MetronomeUi, compact: Boolean) {
-    val meter = rememberLiveMeter(m)
-    val leds = MeterLayout.leds(meter.num, meter.den, meter.dotted)
+private fun RingWithSteps(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${meter.num}/${meter.den}", color = if (leds.ternary) AccentGreen else TextSecondary, fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold, style = TabularNums)
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp, Alignment.CenterHorizontally)) {
-            for (i in 0 until leds.pulses) {
-                BeatLed(i + 1, m.playing && m.currentBeat == i + 1, leds.strong[i], leds.strong[i] && i == 0 && m.accentFirstBeat,
-                    if (compact) 22.dp else 28.dp)
-            }
+        StepColumn(ui.m, act.ma, taps, "-1", "÷2")
+        PalcoRing(ui, act, compact, Modifier.weight(1f).widthIn(max = PalcoLayout.RING_MAX_DP.dp))
+        StepColumn(ui.m, act.ma, taps, "+1", "×2")
+    }
+}
+
+@Composable
+private fun StepColumn(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder, a: String, b: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BpmStep(a, Modifier.width(56.dp)) { applyStep(a, m, ma, taps) }
+        BpmStep(b, Modifier.width(56.dp)) { applyStep(b, m, ma, taps) }
+    }
+}
+
+/** Grade 2×2 de passos (Modo B): ÷2 ×2 / −1 +1. */
+@Composable
+internal fun StepGrid(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BpmStep("÷2", Modifier.weight(1f)) { applyStep("÷2", m, ma, taps) }
+            BpmStep("×2", Modifier.weight(1f)) { applyStep("×2", m, ma, taps) }
         }
-        Text(if (meter.fromMap) "mapa" else "click", color = TextSecondary, fontSize = 10.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            BpmStep("-1", Modifier.weight(1f)) { applyStep("-1", m, ma, taps) }
+            BpmStep("+1", Modifier.weight(1f)) { applyStep("+1", m, ma, taps) }
+        }
     }
 }
 
-/** LED do pulso: acende e "salta" com mola no tempo dele (Tempo 1 em âmbar com Acento ligado). */
-@Composable
-private fun BeatLed(n: Int, on: Boolean, strong: Boolean, accent: Boolean, size: Dp) {
-    val color = when {
-        accent -> AccentAmber
-        strong -> AccentCyan
-        else -> TextSecondary
-    }
-    val s by animateFloatAsState(if (on) 1.18f else 1f, spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMedium), label = "led")
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.scale(s).size(if (strong) size else size * 0.82f).clip(CircleShape)
-            .background(if (on) color else BgDark)
-            .border(if (strong) 2.dp else 1.dp, color.copy(alpha = if (on) 1f else 0.55f), CircleShape)
-    ) {
-        Text("$n", color = if (on) Color.Black else color, fontSize = 11.sp, fontWeight = FontWeight.Bold, style = TabularNums)
-    }
+/** BPM depois de um passo (limites 30–300). */
+internal fun bpmAfterStep(label: String, bpm: Float): Float = when (label) {
+    "÷2" -> (bpm * 0.5f).coerceAtLeast(30f)
+    "×2" -> (bpm * 2f).coerceAtMost(300f)
+    "-1" -> (bpm - 1f).coerceAtLeast(30f)
+    else -> (bpm + 1f).coerceAtMost(300f)
 }
 
+private fun applyStep(label: String, m: MetronomeUi, ma: MetronomeActions, taps: TapHolder) {
+    taps.taps = emptyList()
+    ma.onChangeBpm(bpmAfterStep(label, m.bpm))
+}
+
+/** Anel com compasso atual e pré-virada pelo mapa do VS; toque abre o BPM exato. */
 @Composable
-private fun CockpitBpmRow(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder, compact: Boolean) {
+internal fun PalcoRing(ui: PalcoUiState, act: PalcoActions, compact: Boolean, modifier: Modifier) {
     var typing by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        BpmStep("÷2", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm((m.bpm * 0.5f).coerceAtLeast(30f)) }
-        BpmStep("-1", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm(m.bpm - 1f) }
-        BpmReadout(m, compact, Modifier.weight(if (compact) 1.4f else 1.7f)) { typing = true }
-        BpmStep("+1", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm(m.bpm + 1f) }
-        BpmStep("×2", Modifier.weight(1f)) { taps.taps = emptyList(); ma.onChangeBpm((m.bpm * 2f).coerceAtMost(300f)) }
-    }
+    val grid = remember(ui.v.review?.effective?.rawJson) { ui.v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
+    val pre = ui.v.playing && PulseRingModel.preTurn(grid, ui.v.posSec.toDouble())
+    BpmPulseRing(ui.m, barProgress(grid, ui.v.posSec), pre, compact, modifier) { typing = true }
     if (typing) {
-        BpmEntryDialog(initial = m.bpm.toDouble(), title = "BPM do metrônomo", onDismiss = { typing = false }) { bpm ->
+        BpmEntryDialog(initial = ui.m.bpm.toDouble(), title = "BPM do metrônomo", onDismiss = { typing = false }) { bpm ->
             typing = false
-            taps.taps = emptyList()
-            ma.onChangeBpm(bpm.toFloat())
+            act.ma.onChangeBpm(bpm.toFloat())
         }
+    }
+}
+
+/** TAP · CLICK · TOCAR VS em linha (Modos A e C). */
+@Composable
+private fun ActionTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TapButton(act.ma, taps, Modifier.weight(0.8f))
+        ClickButton(ui.m, act.ma, Modifier.weight(1f))
+        VsButton(ui, act.va, Modifier.weight(1.25f))
     }
 }
 
@@ -184,7 +203,7 @@ private fun CockpitBpmRow(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder,
  * (o TactileButton tem 10 dp de padding de cada lado).
  */
 @Composable
-private fun BpmStep(label: String, modifier: Modifier, onClick: () -> Unit) {
+internal fun BpmStep(label: String, modifier: Modifier, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.widthIn(min = PalcoLayout.BPM_STEP_MIN_DP.dp).height(44.dp).clip(stageShape(10.dp)).background(BgDark)
@@ -196,30 +215,27 @@ private fun BpmStep(label: String, modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
-/** Painel do Cockpit: como o do Mixer, mas com espaçamento vertical enxuto no modo compacto (paisagem). */
+/** Painel do Cockpit: como o do Mixer, mas com espaçamento vertical enxuto no modo compacto. */
 @Composable
-private fun CockpitPanel(compact: Boolean, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+internal fun CockpitPanel(compact: Boolean, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(stageShape(16.dp)).background(CardDark).border(1.dp, BorderSubtle, stageShape(16.dp))
+        modifier = modifier.fillMaxWidth().clip(stageShape(16.dp)).background(CardDark).border(1.dp, BorderSubtle, stageShape(16.dp))
             .padding(if (compact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(PalcoLayout.cockpitSpacingDp(compact).dp),
         content = content
     )
 }
 
+/** Chip "Ajustes ▾" + gaveta (Sub, Acento 1, Virada Composta, Count-In, Link Click, andamento). */
 @Composable
-private fun BpmReadout(m: MetronomeUi, compact: Boolean, modifier: Modifier, onType: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.clip(stageShape(10.dp)).stagePress(onClick = onType).padding(horizontal = 4.dp)) {
-        Text(String.format(Locale.US, if (bpmIsWhole(m.bpm)) "%.0f" else "%.1f", m.bpm), color = TextPrimary,
-            fontSize = if (compact) 28.sp else 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums)
-        Text(if (m.clickSubdivision > 1) "BPM • ${m.clickSubdivision}x ✎" else "BPM ✎",
-            color = if (m.clickSubdivision > 1) AccentCyan else TextSecondary, fontSize = 10.sp, maxLines = 1)
-    }
+internal fun AjustesDrawer(ui: PalcoUiState, act: PalcoActions) {
+    var drawer by rememberSaveable { mutableStateOf(false) }
+    DrawerChip(ui.m, ui.v, drawer) { drawer = !drawer }
+    StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
 }
 
 @Composable
-private fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions) {
+internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions) {
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -252,22 +268,28 @@ private fun ProgressTimes(v: PalcoVsUi, bars: Pair<Int, Int>?) {
 }
 
 @Composable
-private fun CockpitActions(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, taps: TapHolder) {
-    val toggleClick = rememberDebouncedAction(350L, ma.onToggleMetronome)
-    val toggleVs = rememberDebouncedAction(350L, va.onTogglePlay)
-    val tempo1 = m.currentBeat == 1
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TactileButton("TAP", onClick = {
-            ma.onManualLock()
-            val step = TapTempo.tap(taps.taps, System.currentTimeMillis())
-            taps.taps = step.taps
-            step.bpm?.let(ma.onChangeBpm)
-        }, modifier = Modifier.weight(0.8f), height = StageUi.MAIN_ACTION_MIN_DP.dp, fontSize = 15)
-        LiveFireButton(if (m.playing) "PARAR" else "CLICK", if (m.playing) AccentRed else AccentGreen, m.playing && tempo1,
-            true, Modifier.weight(1f), toggleClick)
-        LiveFireButton(if (v.playing) "PAUSAR VS" else "TOCAR VS", if (v.playing) AccentRed else AccentCyan, v.playing && tempo1,
-            v.hasAudio, Modifier.weight(1.25f), toggleVs)
-    }
+internal fun TapButton(ma: MetronomeActions, taps: TapHolder, modifier: Modifier) {
+    TactileButton("TAP", onClick = {
+        ma.onManualLock()
+        val step = TapTempo.tap(taps.taps, System.currentTimeMillis())
+        taps.taps = step.taps
+        step.bpm?.let(ma.onChangeBpm)
+    }, modifier = modifier, height = StageUi.MAIN_ACTION_MIN_DP.dp, fontSize = 15)
+}
+
+@Composable
+internal fun ClickButton(m: MetronomeUi, ma: MetronomeActions, modifier: Modifier) {
+    val toggle = rememberDebouncedAction(350L, ma.onToggleMetronome)
+    LiveFireButton(if (m.playing) "PARAR" else "CLICK", if (m.playing) AccentRed else AccentGreen, m.playing && m.currentBeat == 1,
+        true, modifier, toggle)
+}
+
+@Composable
+internal fun VsButton(ui: PalcoUiState, va: PalcoVsActions, modifier: Modifier) {
+    val toggle = rememberDebouncedAction(350L, va.onTogglePlay)
+    val v = ui.v
+    LiveFireButton(if (v.playing) "PAUSAR VS" else "TOCAR VS", if (v.playing) AccentRed else AccentCyan,
+        v.playing && ui.m.currentBeat == 1, v.hasAudio, modifier, toggle)
 }
 
 /**
@@ -282,18 +304,18 @@ private fun LiveFireButton(label: String, color: Color, pulse: Boolean, enabled:
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.scale(s).heightIn(min = StageUi.MAIN_ACTION_MIN_DP.dp).clip(stageShape(12.dp)).background(fill)
-            .border(if (pulse) 2.dp else 1.dp, if (pulse) Color.White else color.copy(alpha = 0.7f), stageShape(12.dp))
+            .border(if (pulse) 2.dp else 1.dp, if (pulse) TextPrimary else color.copy(alpha = 0.7f), stageShape(12.dp))
             .stagePress(enabled = enabled, haptic = false) {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
             }
     ) {
-        Text(label, color = if (enabled) Color.Black else TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        Text(label, color = if (enabled) BgDark else TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
     }
 }
 
 @Composable
-private fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions) {
+internal fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ThinFader("Vol. Click", m.clickVolume, ma.onChangeClickVolume, Modifier.weight(1f))
         ThinFader("Vol. VS", v.volume, va.onVolume, Modifier.weight(1f))
@@ -301,7 +323,7 @@ private fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va
 }
 
 @Composable
-private fun ThinFader(label: String, value: Float, onChange: (Float) -> Unit, modifier: Modifier) {
+internal fun ThinFader(label: String, value: Float, onChange: (Float) -> Unit, modifier: Modifier) {
     Column(modifier) {
         Row(Modifier.fillMaxWidth()) {
             Text(label, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))

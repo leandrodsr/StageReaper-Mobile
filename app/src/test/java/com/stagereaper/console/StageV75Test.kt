@@ -348,4 +348,119 @@ class StageV75Test {
         assertEquals("Filtro Pratos: ON", CymbalFilterPrefs.label(true))
         assertEquals("Filtro Pratos: OFF", CymbalFilterPrefs.label(false))
     }
+
+    // ------------------------------------------------------------------ Palco adaptativo (Modos A / B / C)
+
+    @Test
+    fun realSpaceIsClassifiedIntoTheThreeModes() {
+        assertEquals("S25 em pé", PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(360f, 640f))
+        assertEquals("estreito e baixo só rola mais", PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(360f, 400f))
+        assertEquals(PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(599f, 900f))
+        assertEquals("S25 deitado (ao lado do rail)", PalcoSpaceMode.B_LANDSCAPE_SHORT, PalcoSpace.classify(700f, 300f))
+        assertEquals(PalcoSpaceMode.B_LANDSCAPE_SHORT, PalcoSpace.classify(600f, 479f))
+        assertEquals("tablet", PalcoSpaceMode.C_WIDE, PalcoSpace.classify(900f, 700f))
+        assertEquals(PalcoSpaceMode.C_WIDE, PalcoSpace.classify(600f, 480f))
+        assertEquals(1f, PalcoSpace.B_WEIGHTS.sum(), 1e-6f)
+        assertEquals(1f, PalcoSpace.C_WEIGHTS.sum(), 1e-6f)
+    }
+
+    @Test
+    fun modeBColumnsReachEveryControlLyingDown() {
+        val h = 300f
+        assertTrue("coluna central (anel, VS, Vol. Click, Vol. VS) rola até o fim",
+            PalcoLayout.allReachable(PalcoLayout.modeBCenterDp(), h, true))
+        assertTrue("coluna direita (2×2, CLICK, TAP + TOCAR VS) cabe sem rolar", PalcoLayout.modeBRightDp(false) <= h)
+        assertTrue("com a gaveta Ajustes aberta, rola", PalcoLayout.allReachable(PalcoLayout.modeBRightDp(true), h, true))
+        // coluna direita ~34% de ~700 dp: 2 passos por linha
+        val step = (0.34f * 700f - 2 * 10f - 6f) / 2f
+        for (label in listOf("÷2", "×2", "-1", "+1")) assertTrue(label, PalcoLayout.bpmLabelFits(label, step))
+        assertEquals(85f, bpmAfterStep("÷2", 170f), 0f)
+        assertEquals(300f, bpmAfterStep("×2", 170f), 0f)
+        assertEquals(169f, bpmAfterStep("-1", 170f), 0f)
+        assertEquals(171f, bpmAfterStep("+1", 170f), 0f)
+        assertEquals(30f, bpmAfterStep("-1", 30f), 0f)
+    }
+
+    // ------------------------------------------------------------------ anel pulsante de BPM
+
+    @Test
+    fun ringHasOneSegmentPerPulse() {
+        assertEquals(4, PulseRingModel.segments(4, 4, false))
+        assertEquals(7, PulseRingModel.segments(7, 8, false))
+        assertEquals(6, PulseRingModel.segments(6, 8, false))
+        assertEquals("12/8 sentido em 4 tempos pontuados", 4, PulseRingModel.segments(12, 8, true))
+        assertEquals(PulseRingModel.sweep(4) + PulseRingModel.GAP_DEG, 90f, 1e-4f)
+        assertEquals(-90f + PulseRingModel.GAP_DEG / 2f, PulseRingModel.startAngle(0, 4), 1e-4f)
+        assertEquals("4/4 • c. 49/155", PulseRingModel.meterLine(4, 4, 49 to 155))
+        assertEquals("7/8", PulseRingModel.meterLine(7, 8, null))
+    }
+
+    @Test
+    fun ringFlashesOnBeatOneLightsProgressivelyAndClosesTheBar() {
+        val start = 1_000_000_000L
+        assertEquals(0.5f, PulseRingModel.progress(start + 250_000_000L, start, 120f), 1e-4f)
+        assertEquals(1f, PulseRingModel.progress(start + 2_000_000_000L, start, 120f), 0f)
+        assertEquals("parado", 0f, PulseRingModel.progress(start, 0L, 120f), 0f)
+        assertEquals(1f, PulseRingModel.flash(1, 0f), 0f)
+        assertEquals("decaimento suave", 0.25f, PulseRingModel.flash(1, 0.5f), 1e-6f)
+        assertEquals(0f, PulseRingModel.flash(2, 0f), 0f)
+        assertEquals(3, PulseRingModel.lit(3, 4))
+        assertEquals(4, PulseRingModel.lit(9, 4))
+        assertEquals(0, PulseRingModel.lit(0, 4))
+        assertEquals(0.5f, PulseRingModel.closingWave(4, 4, 0.8f), 1e-5f)
+        assertEquals(0f, PulseRingModel.closingWave(4, 4, 0.5f), 0f)
+        assertEquals(0f, PulseRingModel.closingWave(3, 4, 0.9f), 0f)
+    }
+
+    @Test
+    fun amberPreTurnLightsOnlyInTheBarBeforeAMeterOrSectionChange() {
+        // compassos de 4, 4, 3 (7/8), 4 tempos — 0,5 s por tempo
+        val inBar = intArrayOf(1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 1, 2, 3, 4, 1)
+        val barNo = intArrayOf(1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 5)
+        val g = BeatgridOps.Grid(DoubleArray(16) { it * 0.5 }, inBar, barNo, BooleanArray(16))
+        assertFalse("c. 1 → c. 2: 4 → 4", PulseRingModel.preTurn(g, 0.6))
+        assertTrue("c. 2 → c. 3: 4 → 3 (pré-virada)", PulseRingModel.preTurn(g, 2.6))
+        assertTrue("c. 3 → c. 4: 3 → 4", PulseRingModel.preTurn(g, 4.2))
+        assertFalse("sem compasso seguinte conhecido", PulseRingModel.preTurn(g, 7.6))
+        assertFalse(PulseRingModel.preTurn(null, 1.0))
+        val sections = BeatgridOps.Grid(DoubleArray(12) { it * 0.5 }, IntArray(12) { it % 4 + 1 }, IntArray(12) { it / 4 + 1 },
+            BooleanArray(12) { it >= 8 })
+        assertTrue("troca de seção simples → composto", PulseRingModel.preTurn(sections, 2.2))
+        assertFalse(PulseRingModel.preTurn(sections, 0.2))
+    }
+
+    // ------------------------------------------------------------------ modal Calibrar transcrição
+
+    private class MemStore : CymbalFilterPrefs.Store {
+        val map = HashMap<String, Boolean>()
+        override fun get(key: String, default: Boolean): Boolean = map[key] ?: default
+        override fun put(key: String, value: Boolean) { map[key] = value }
+    }
+
+    @Test
+    fun adtofCymbalSwitchPersistsAndDrivesTheReport() {
+        val store = MemStore()
+        assertTrue("ligada por padrão", CymbalFilterPrefs.read(store))
+        CymbalFilterPrefs.write(store, false)
+        assertFalse(CymbalFilterPrefs.read(store))
+        assertEquals(false, store.map[CymbalFilterPrefs.KEY])
+        CymbalFilterPrefs.write(store, true)
+        assertTrue(CymbalFilterPrefs.read(store))
+        assertEquals("Pratos (ADTOF calibrado)", CymbalFilterPrefs.reportTag(true))
+        assertEquals("Pratos (ADTOF padrão)", CymbalFilterPrefs.reportTag(false))
+        assertTrue(CymbalCalib.standardReport(FloatArray(0)).startsWith(CymbalFilterPrefs.reportTag(false)))
+        assertTrue(CymbalFilterPrefs.CARD_SUBTITLE.contains("35 ms"))
+        assertEquals("o cartão entra acima do disparo duplo", 1, CALIB_TOGGLES.count { it.adtofAbove })
+        assertTrue(CALIB_TOGGLES.first { it.adtofAbove }.title.startsWith("Bateria: disparo duplo"))
+    }
+
+    @Test
+    fun profileButtonsNeverBreakAWordInHalf() {
+        assertEquals("Calibrado" to "Recomendado", profileTitles(TxCalibSettings.Profile.CALIBRATED))
+        assertEquals("Cru" to "IA Pura", profileTitles(TxCalibSettings.Profile.RAW))
+        for (p in TxCalibSettings.Profile.entries) {
+            val (t, sub) = profileTitles(p)
+            assertTrue("$t / $sub: no máximo 13 letras por linha", t.length <= 13 && sub.length <= 13)
+        }
+    }
 }

@@ -78,7 +78,8 @@ internal class HeaderIdentity(
     val onExit: () -> Unit
 )
 
-private val HeaderBg = Color(0xFF0B0F14)
+// V7.5: fundo do cabeçalho pela skin ativa (seletor 🎨)
+private val HeaderBg: Color get() = BgDark
 
 /** Retrato: uma barra só — IN · OUT · Tela · temperatura na 1ª linha e o medidor de pico logo abaixo do IN. */
 @Composable

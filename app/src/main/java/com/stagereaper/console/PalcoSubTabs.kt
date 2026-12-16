@@ -71,21 +71,45 @@ internal object PalcoTabsState {
 /** Sub-abas com pílula deslizante (mola) e conteúdo animado; o conteúdo rola por dentro, o Cockpit fica fixo. */
 @Composable
 internal fun PalcoSubTabs(
-    v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, modifier: Modifier = Modifier, onTabSelected: (PalcoSubTab) -> Unit = {}
+    v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, modifier: Modifier = Modifier, onTabSelected: (PalcoSubTab) -> Unit = {},
+    expanded: Boolean = true, onToggleExpanded: (() -> Unit)? = null
 ) {
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Toque numa sub-aba: troca o conteúdo e (em retrato) rola a coluna do Palco até o card
-        SegmentedPillRow(PalcoTabsState.fromIndex(selected), v.review) { selected = it.ordinal; onTabSelected(it) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) {
+                SegmentedPillRow(PalcoTabsState.fromIndex(selected), v.review) { selected = it.ordinal; onTabSelected(it) }
+            }
+            if (onToggleExpanded != null) CollapseToggle(expanded, onToggleExpanded)
+        }
+        if (expanded) TabsContent(PalcoTabsState.fromIndex(selected), v, va, s, Modifier.fillMaxWidth().weight(1f))
+    }
+}
+
+/** Botão do cartão recolhível (Modo A): ▴ recolhe, ▾ abre. */
+@Composable
+private fun CollapseToggle(expanded: Boolean, onToggle: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.width(44.dp).height(44.dp).clip(stageShape(12.dp)).background(BgDark).stagePress(onClick = onToggle)
+    ) {
+        Text(if (expanded) "▴" else "▾", color = AccentCyan, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun TabsContent(selected: PalcoSubTab, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, modifier: Modifier) {
+    run {
         AnimatedContent(
-            targetState = PalcoTabsState.fromIndex(selected),
+            targetState = selected,
             transitionSpec = {
                 val dir = PalcoTabsState.direction(initialState, targetState)
                 (slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { w -> dir * w / 4 } + fadeIn()) togetherWith
                     (slideOutHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { w -> -dir * w / 4 } + fadeOut())
             },
             label = "subabas",
-            modifier = Modifier.fillMaxWidth().weight(1f)
+            modifier = modifier
         ) { tab ->
             SubTabBody { SubTabContent(tab, v, va, s) }
         }
@@ -134,7 +158,7 @@ private fun SegmentLabel(text: String, on: Boolean, badge: Boolean, modifier: Mo
         Text(
             if (badge) "$text ⚠" else text,
             color = when {
-                on -> Color.Black
+                on -> BgDark
                 badge -> AccentAmber
                 else -> TextPrimary
             },
