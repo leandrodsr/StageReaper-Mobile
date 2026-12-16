@@ -96,7 +96,7 @@ Os nomes que você cadastra em **Perfil → Meu Equipamento / Setup** (aparelho,
 | **IN: \<nome\>** | Liga/desliga a entrada. Mostra a fonte cadastrada: **`IN: Samsung S25`** (microfone do aparelho) ou **`IN: Joyo Momix`** (interface USB). `IN: OFF` = desligada; `⚠` = o Android não abriu a entrada. |
 | **Medidor de pico** | Barra de 12 dp sempre visível logo abaixo do IN (ao lado dele em paisagem), em dBFS de −48 a 0. **Verde** de −48 a −12 dB (sinal limpo), **âmbar** de −12 a −3 dB (atenção ao headroom), **vermelho** acima de −3 dB (saturação). Uma marca branca segura o pico por 1,5 s e desce devagar. Leitura numérica fixa (`-14 dB`, `-3 dB`). |
 | **LED CLIP** | Acende em vermelho quando o sinal chega a −0,5 dBFS e fica aceso 4 s (`CLIP!`), como o LED da interface. Toque nele para apagar. Abaixe o ganho na interface/mesa. |
-| **OUT: \<destino\> • \<canais\>** | Destino e canais juntos: **`OUT: Samsung S25 • LR`** ou **`OUT: Joyo Momix • L=VS / R=Click`**. Toque para abrir o painel **Roteamento de áudio**: canal do VS e do Click (`L`, `R`, `L+R`, `Mudo`), atalhos **Estéreo (LR)** e **L=VS / R=Click**, **Saída ligada / MUDA** e **Hardware e latência**. `OUT: MUDO` = saída silenciada. |
+| **OUT: \<destino\> • \<canais\>** | Destino e canais juntos: **`OUT: Samsung S25 • LR`** ou **`OUT: Joyo Momix • L=VS / R=Click`**. Toque para abrir o painel **Roteamento de áudio** (abre inteiro e rola, em pé e deitado): canal do VS e do Click (`L`, `R`, `L+R`, `Mudo`), atalhos **Estéreo (LR)** e **L=VS / R=Click**, **Saída ligada / MUDA** e **Hardware e latência**. `OUT: MUDO` = saída silenciada. |
 | **Tela** | `Tela: ON` mantém a tela sempre acesa (recomendado no palco). |
 | **°C** | Temperatura da bateria (âmbar a partir de 40 °C, vermelho a partir de 45 °C). Toque para ver RAM e CPU (liga o Monitor de Hardware) ou soltar a cápsula na tela. |
 | **Sair** | (paisagem; em retrato fica na linha da banda) Para o áudio, encerra o serviço em segundo plano e fecha o app. |
@@ -115,7 +115,7 @@ O Palco tem duas partes:
 - **Cockpit** (fixo, sem rolar): o essencial do show sempre à mão.
 - **Sub-abas** (**Letra & Deixas**, **Loops & Cues**, **Mapa & Grade**, **VS & Spotify**): só o conteúdo delas rola. Toque numa sub-aba; a pílula desliza até ela. **Letra & Deixas** abre por padrão. Com o mapa pedindo revisão, a sub-aba do mapa mostra `⚠` (ela nunca abre sozinha).
 
-Em retrato, o Cockpit fica no topo e as sub-abas embaixo. Em paisagem e em tablets, o Cockpit fica na coluna da esquerda (ao lado da barra lateral de navegação) e as sub-abas ocupam a coluna da direita inteira. Em colunas estreitas as sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) para nunca quebrar palavras.
+Em retrato, o Cockpit fica no topo e as sub-abas embaixo; a tela inteira rola e o card das sub-abas tem pelo menos 340 dp. Tocar em **Letra**, **Loops**, **Mapa** ou **VS** rola a tela suavemente até o card. Em paisagem e em tablets, o Cockpit fica na coluna da esquerda (ao lado da barra lateral de navegação), com espaçamento enxuto e rolagem própria até **Vol. Click**, **Vol. VS** e **Ajustes**; as sub-abas ocupam a coluna da direita inteira. Em colunas estreitas as sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) para nunca quebrar palavras.
 
 ### Cockpit
 - **Visor de LEDs:** `1 2 3 4` (ou os grupos do `6/8`/`12/8`) acendem e saltam no tempo; o 1 fica em âmbar com o Acento ligado. À esquerda, o compasso tocando; à direita, `mapa` (seguindo o VS) ou `click`.
@@ -430,7 +430,7 @@ Na transcrição com **ADTOF**, os pratos passam por 4 etapas antes de entrar na
 3. Junto de um bumbo ou caixa (±35 ms) o limiar fica aberto (o crash da cabeça do compasso nunca se perde); longe deles ele exige um golpe mais firme.
 4. Ataques fortes viram **Crash** (49, e 57 no segundo crash colado); condução regular vira **Ride** (51). A velocity vai de 55 a 127 pela força do golpe.
 
-O relatório mostra a linha "Pratos (ADTOF calibrado): X crash · Y ride; N de M picos descartados como cauda". A 1ª linha do relatório também traz o aparelho, a interface e a mesa cadastrados.
+A chave **Filtro Pratos: ON / OFF** fica no cartão do pacote ADTOF, em Estúdio → Transcrever (ligada por padrão, salva no aparelho). Desligada, os pratos voltam ao pico do modelo e o relatório diz "Pratos (ADTOF padrão)". Ligada, o relatório mostra a linha "Pratos (ADTOF calibrado): X crash · Y ride; N de M picos descartados como cauda". A 1ª linha do relatório também traz o aparelho, a interface e a mesa cadastrados.
 
 ### Memória, quedas e avisos do relatório
 - O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.

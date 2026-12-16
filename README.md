@@ -168,7 +168,7 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
 
-## V7.5 — Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados (branch `claude/v7.5-palco-layout-adtof`, aguardando CI)
+## V7.5 — Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados (branch `claude/v7.5-palco-layout-adtof`)
 Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do Palco e os motores do Estúdio
 (MuScriptor, HTDemucs, Transkun, Beat This!) não mudaram. `stagereaper.versionName` = **7.5**.
 - **Cadastro universal (`StageRegistry.kt`):** fonte única dos nomes cadastrados em Perfil → Meu Equipamento
@@ -207,8 +207,17 @@ Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do
   4. Crash 49/57 × Ride 51, com velocity de 55 a 127.
 
   A grade do Palco continua usando o pico do ADTOF em C++ sem mudança.
+- **Ajustes do teste no S25:**
+  - Retrato: a coluna do Palco rola; o card das sub-abas tem ≥ 340 dp e o toque numa sub-aba rola até ele.
+  - Paisagem: passos de BPM em uma linha com padding de 2 dp (o dígito do `÷2`/`×2` não some); a coluna do Cockpit
+    rola com espaçamento enxuto.
+  - Medidor do cabeçalho com mínimo de 76 dp em paisagem.
+  - O painel ROTEAMENTO DE ÁUDIO abre inteiro (`skipPartiallyExpanded`) e rola.
+  - Chave **Filtro Pratos: ON / OFF** no cartão do ADTOF; o relatório diz "calibrado" ou "padrão".
 - **Testes:** `StageV75Test.kt` (cadastro universal, Peak Hold/CLIP, crash duplo × cauda contínua, transiente, ride ×
-  crash, sub-abas, Cockpit).
+  crash, sub-abas, Cockpit, rolagem em retrato e paisagem pelas regras de `PalcoLayout.kt`, filtro de pratos desligado).
+- **dex-guard:** dívida 30 → 27 (vsCard ×2 e lyricsCard eliminados; `PalcoTab$lambda$37` só mudou de número para
+  `$lambda$14`). `StageReaperApp` inalterado (241/15173).
 
 ## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (concluída — Release V7.4, PR #20 na `main`)
 **Status: concluída e validada no Galaxy S25** (15/12/2026) em *Abandoned* e *When The Lights Are Down*. CI run `49630815889` (dex-guard OK: dívida 30 de 30, `StageReaperApp` inalterado em 241 registradores, métodos novos e alterados abaixo de 120). Publicada como Release **V7.4** (rodada v7.6.8), com o APK assinado pela chave fixa.
