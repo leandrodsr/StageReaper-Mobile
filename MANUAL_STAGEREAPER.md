@@ -110,24 +110,32 @@ Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo
 
 ## 4. Aba Palco
 
-### Organização (v7.5)
-O Palco tem duas partes:
-- **Cockpit** (fixo, sem rolar): o essencial do show sempre à mão.
-- **Sub-abas** (**Letra & Deixas**, **Loops & Cues**, **Mapa & Grade**, **VS & Spotify**): só o conteúdo delas rola. Toque numa sub-aba; a pílula desliza até ela. **Letra & Deixas** abre por padrão. Com o mapa pedindo revisão, a sub-aba do mapa mostra `⚠` (ela nunca abre sozinha).
+### Organização (v7.5): o Palco se arruma pelo espaço da tela
+O cabeçalho (IN + medidor de pico + CLIP, OUT, °C, 🎨) é sempre o de cima do app. Abaixo dele, o Palco escolhe um de três arranjos pelo espaço que sobra:
+- **Em pé (Modo A — tela estreita):** o **anel de BPM** no centro, com `−1` e `÷2` à esquerda e `+1` e `×2` à direita; a barra do VS; **TAP · CLICK · TOCAR VS**; **Vol. Click** e **Vol. VS** lado a lado; **Ajustes ▾**; e o cartão **Letra** (com **Loops • Mapa • VS**). A tela inteira rola; o cartão tem pelo menos 340 dp, recolhe com **▴** e abre com **▾**, e tocar numa sub-aba rola até ele.
+- **Deitado (Modo B — tela larga e baixa, como o S25 deitado ou tela dividida):** 3 colunas ao lado da barra lateral — **Letra / Loops / Mapa / VS** (≈30%), **anel de BPM** com a barra do VS e os mini-faders **Vol. Click** e **Vol. VS** (≈36%), e a grade **÷2 ×2 / −1 +1** com **CLICK** largo e **TAP + TOCAR VS** embaixo, mais **Ajustes** (≈34%). Cada coluna rola se faltar altura.
+- **Tablet (Modo C — tela larga e alta):** Cockpit completo à esquerda (≈62%) e Letra / Loops / Mapa / VS na altura toda à direita (≈38%).
 
-Em retrato, o Cockpit fica no topo e as sub-abas embaixo; a tela inteira rola e o card das sub-abas tem pelo menos 340 dp. Tocar em **Letra**, **Loops**, **Mapa** ou **VS** rola a tela suavemente até o card. Em paisagem e em tablets, o Cockpit fica na coluna da esquerda (ao lado da barra lateral de navegação), com espaçamento enxuto e rolagem própria até **Vol. Click**, **Vol. VS** e **Ajustes**; as sub-abas ocupam a coluna da direita inteira. Em colunas estreitas as sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) para nunca quebrar palavras.
+As sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) em colunas estreitas para nunca quebrar palavras. Com o mapa pedindo revisão, **Mapa** mostra `⚠` (nunca abre sozinha).
 
-### Cockpit
-- **Visor de LEDs:** `1 2 3 4` (ou os grupos do `6/8`/`12/8`) acendem e saltam no tempo; o 1 fica em âmbar com o Acento ligado. À esquerda, o compasso tocando; à direita, `mapa` (seguindo o VS) ou `click`.
-- **BPM:** `÷2`, `−1`, `+1`, `×2` (botões com no mínimo 48 dp, também em paisagem). Toque no número para digitar o BPM exato. Ajuste manual desliga o Auto-Sync e trava o BPM.
-- **Barra do VS:** nome do VS, posição (arraste para saltar), tempo e **compasso atual `c. X/Y`** pelo mapa.
-- **TAP · CLICK · TOCAR VS:** só **CLICK** e **TOCAR VS** são preenchidos (disparos ao vivo). Eles pulsam no Tempo 1 enquanto tocam e vibram firme no toque; um 2º toque em menos de 350 ms é ignorado. **TAP:** toque no tempo (4 toques ou mais) para definir o BPM.
-- **Vol. Click** e **Vol. VS:** dois faders finos lado a lado.
-- **Ajustes ▾:** gaveta animada com o resumo do que está ligado (`Sub 1x • Acento ON • Count-In • Link Click`):
-  - **Sub:** subdivisão do click — `1x (Semínima)` é o padrão; `2x`, `3x` e `4x` só mudam quando você toca. Carregar um VS volta para 1x.
-  - **Acento 1: ON/OFF**, **Virada Composta** e **Saída Click** (`L`, `R`, `L+R`, `Mudo`).
-  - **Count-In:** conta 1 compasso antes do VS. **Link Click: ON/OFF:** o click inicia e para junto com o VS, ancorado no Tempo 1.
-  - **Andamento:** **Auto-Sync** (segue o BPM e o mapa do VS; nunca liga o microfone sozinho), **Banda** do filtro (`Full`, `Graves 40–150 Hz`, `Médios 250 Hz–1.5 kHz`, `Agudos 3–8 kHz`), **Det** (BPM detectado) e **Compasso** (simples, compostos e ímpares).
+### Anel de BPM
+- Um segmento por tempo do compasso (4 em `4/4`, 7 em `7/8`, 4 em `12/8` sentido em 4).
+- **Tempo 1:** o anel acende forte na cor da skin e vai apagando suave até o próximo tempo.
+- **Tempos 2..N:** os segmentos acendem em sequência.
+- **Virada de compasso:** uma onda fecha o anel no último tempo.
+- **Âmbar (pré-virada):** com o VS tocando, o anel fica âmbar no compasso anterior a uma troca de fórmula (ex.: `4/4 → 7/8`) ou de seção (simples ↔ composto) do mapa.
+- O centro mostra o BPM grande e `4/4 • c. 49/155`. Toque para digitar o BPM exato.
+- As cores seguem a skin escolhida em **🎨**.
+
+### Cockpit: botões e gaveta
+- **BPM:** `÷2`, `−1`, `+1`, `×2` (mínimo de 48 dp, sem cortar o dígito). Ajuste manual desliga o Auto-Sync e trava o BPM.
+- **Barra do VS:** nome do VS, posição (arraste para saltar), tempo e **compasso atual `c. X/Y`**.
+- **TAP · CLICK · TOCAR VS:** só **CLICK** e **TOCAR VS** são preenchidos (disparos ao vivo). Eles pulsam no Tempo 1 e vibram firme no toque; um 2º toque em menos de 350 ms é ignorado. **TAP:** 4 toques ou mais definem o BPM.
+- **Ajustes ▾:** gaveta com o resumo do que está ligado (`Sub 1x • Acento ON • Count-In • Link Click`):
+  - **Sub** (1x padrão; 2x/3x/4x só quando você toca; carregar um VS volta para 1x);
+  - **Acento 1**, **Virada Composta** e **Saída Click**;
+  - **Count-In** e **Link Click**;
+  - **Andamento:** **Auto-Sync**, **Banda** do filtro, **Det** e **Compasso**.
 
 ### Letra & Deixas
 Letra/cifra da música do Setlist, com as seções (Intro, Verso, Refrão…) em selos no topo. Com **Karaokê: ON** e um VS ou gravação vinculada, o verso atual fica destacado e um toque num verso salta o VS e o click até ele. **Karaokê: OFF** mostra a letra livre (toque numa linha salta proporcionalmente no áudio).
@@ -430,7 +438,7 @@ Na transcrição com **ADTOF**, os pratos passam por 4 etapas antes de entrar na
 3. Junto de um bumbo ou caixa (±35 ms) o limiar fica aberto (o crash da cabeça do compasso nunca se perde); longe deles ele exige um golpe mais firme.
 4. Ataques fortes viram **Crash** (49, e 57 no segundo crash colado); condução regular vira **Ride** (51). A velocity vai de 55 a 127 pela força do golpe.
 
-A chave **Filtro Pratos: ON / OFF** fica no cartão do pacote ADTOF, em Estúdio → Transcrever (ligada por padrão, salva no aparelho). Desligada, os pratos voltam ao pico do modelo e o relatório diz "Pratos (ADTOF padrão)". Ligada, o relatório mostra a linha "Pratos (ADTOF calibrado): X crash · Y ride; N de M picos descartados como cauda". A 1ª linha do relatório também traz o aparelho, a interface e a mesa cadastrados.
+A chave fica no painel **Calibrar transcrição** (cartão **Calibração de pratos (ADTOF 4 etapas)**, logo acima de **Bateria: disparo duplo de pratos**) e também como **Filtro Pratos: ON / OFF** no cartão do pacote ADTOF, em Estúdio → Transcrever. Ela vem ligada e fica salva no aparelho. Como atua na detecção da bateria, vale na próxima transcrição (a regeneração pelo cache não refaz o ADTOF). Desligada, os pratos voltam ao pico do modelo e o relatório diz "Pratos (ADTOF padrão)". Ligada, o relatório mostra a linha "Pratos (ADTOF calibrado): X crash · Y ride; N de M picos descartados como cauda". A 1ª linha do relatório também traz o aparelho, a interface e a mesa cadastrados.
 
 ### Memória, quedas e avisos do relatório
 - O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.

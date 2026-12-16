@@ -214,8 +214,26 @@ Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do
   - Medidor do cabeçalho com mínimo de 76 dp em paisagem.
   - O painel ROTEAMENTO DE ÁUDIO abre inteiro (`skipPartiallyExpanded`) e rola.
   - Chave **Filtro Pratos: ON / OFF** no cartão do ADTOF; o relatório diz "calibrado" ou "padrão".
+- **Palco adaptativo (`PalcoAdaptiveLayout.kt`):** o `BoxWithConstraints` do `PalcoTab` classifica o espaço real:
+  - **Modo A** (< 600 dp de largura): anel no centro, coluna rolável, cartão Letra recolhível.
+  - **Modo B** (≥ 600 dp e < 480 dp de altura, S25 deitado): 3 colunas, Letra 30% · anel + mini-faders 36% · 2×2 +
+    disparos 34%.
+  - **Modo C** (tablet): Cockpit 62% · sub-abas 38%.
+  - Estado e ações em `PalcoUiState` / `PalcoActions`.
+  - O cabeçalho global não se repete dentro do Palco.
+- **Anel de BPM (`BpmPulseRing.kt`):** Canvas + graphicsLayer, um segmento por pulso.
+  - Flash no Tempo 1 com decaimento, acendimento 2..N e onda de fechamento.
+  - Âmbar de pré-virada antes de troca de fórmula ou de seção do mapa.
+  - A fase sai do tempo do motor lido a cada quadro (`withFrameNanos`, sem `delay()`).
+- **Calibrar transcrição:** cartão **Calibração de pratos (ADTOF 4 etapas)** acima do disparo duplo (mesma preferência
+  da chave do Estúdio); perfis em título + subtítulo (`Calibrado` / `Recomendado`) sem quebrar palavra.
+- **Cores pela skin:** medidor (faixas VU da paleta), fundo do cabeçalho e textos dos botões sem cores fixas.
+- **Fora do escopo (o motor não expõe):** medidor `VU / OUTPUT` e `MONITOR L/R`. O `NativeAudioBridge` só entrega o
+  nível da entrada, e criar a leitura de saída exigiria mudar o C++ do motor. O medidor de entrada continua no
+  cabeçalho.
 - **Testes:** `StageV75Test.kt` (cadastro universal, Peak Hold/CLIP, crash duplo × cauda contínua, transiente, ride ×
-  crash, sub-abas, Cockpit, rolagem em retrato e paisagem pelas regras de `PalcoLayout.kt`, filtro de pratos desligado).
+  crash, sub-abas, Cockpit, rolagem em retrato e paisagem pelas regras de `PalcoLayout.kt`, filtro de pratos desligado, Modos A/B/C, anel de BPM, chave
+  ADTOF persistida, perfis sem quebra).
 - **dex-guard:** dívida 30 → 27 (vsCard ×2 e lyricsCard eliminados; `PalcoTab$lambda$37` só mudou de número para
   `$lambda$14`). `StageReaperApp` inalterado (241/15173).
 

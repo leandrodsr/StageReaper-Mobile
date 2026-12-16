@@ -315,33 +315,30 @@ internal fun PalcoTab(
 ) {
     // V7.5: o arranjo (Modo A / B / C) sai do espaço real que o Palco recebe — PalcoAdaptiveLayout.kt. A assinatura do
     // PalcoTab fica igual (isLandscape incluso) para o StageReaperApp não mudar no DEX.
+    // (dex-guard: chamada plana, na mesma ordem da v7.6.8 — construtores aninhados levavam o PalcoTab a 162 registradores)
     PalcoAdaptiveScreen(
-        PalcoUiState(
         MetronomeUi(
             autoSync = autoSyncBpmEnabled, detectedBpm = detectedBpm, detectedBeatCounter = detectedBeatCounter,
             playing = isMetronomePlaying, bpm = bpm, timeSigNum = timeSigNum, timeSigDen = timeSigDen,
             accentFirstBeat = accentFirstBeat, currentBeat = currentBeat, clickVolume = clickVolume, clickRouting = clickRouting,
             clickSubdivision = clickSubdivision.coerceIn(1, 4), autoSyncBandMode = autoSyncBandMode.coerceIn(0, 3), vsPlaying = isVsPlaying
         ),
-        PalcoVsUi(
-            activeVsTrack, activeStageAudioTitle, hasStageAudio, vsLibrary, isVsPlaying, vsPosSec, vsDurSec, vsVolume, vsRouting,
-            vsRate, countInEnabled, countInRemaining, loopEnabled, loopStartSec, loopEndSec, syncLinkEnabled, beatMapReview
-        ),
-        PalcoSongUi(activeBand, activeSong, spotifyPlayerExpanded, onToggleSpotifyPlayerExpanded, onSaveSpotifyUrl, onGoToSetlist,
-            onNotifyNoVsForLyricJump)
-        ),
-        PalcoActions(
         MetronomeActions(
             onToggleAutoSync = onToggleAutoSyncBpm, onToggleMetronome = onToggleMetronome, onToggleAccent = onToggleAccentFirstBeat,
             onChangeBpm = onChangeBpm, onManualLock = onManualTempoLock, onChangeTimeSig = onChangeTimeSig,
             onChangeClickVolume = onChangeClickVolume, onChangeClickRouting = onChangeClickRouting,
             onChangeClickSubdivision = onChangeClickSubdivision, onChangeAutoSyncBand = onChangeAutoSyncBandMode
         ),
+        PalcoVsUi(
+            activeVsTrack, activeStageAudioTitle, hasStageAudio, vsLibrary, isVsPlaying, vsPosSec, vsDurSec, vsVolume, vsRouting,
+            vsRate, countInEnabled, countInRemaining, loopEnabled, loopStartSec, loopEndSec, syncLinkEnabled, beatMapReview
+        ),
         PalcoVsActions(
             onToggleVsPlay, onSeekVs, onToggleCountIn, onToggleLoop, onChangeVsRouting, onChangeVsRate, onChangeVsVolume, onImportVs,
             onSelectVsFromLibrary, onRenameVsTrack, onDeleteVsTrack, onToggleSyncLink, onMapEdit, onSaveBeatMapDownbeat, onResetBeatMapToAuto
-        )
-        )
+        ),
+        PalcoSongUi(activeBand, activeSong, spotifyPlayerExpanded, onToggleSpotifyPlayerExpanded, onSaveSpotifyUrl, onGoToSetlist,
+            onNotifyNoVsForLyricJump)
     )
 }
 

@@ -57,7 +57,12 @@ internal object PalcoSpace {
  * global (IN + medidor de pico + CLIP, OUT, °C, 🎨) é o do StageReaperApp e não se repete aqui.
  */
 @Composable
-internal fun PalcoAdaptiveScreen(ui: PalcoUiState, act: PalcoActions) {
+internal fun PalcoAdaptiveScreen(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
+    PalcoAdaptiveBody(PalcoUiState(m, v, s), PalcoActions(ma, va))
+}
+
+@Composable
+private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     SideEffect { StageRegistry.publishRouting(ui.v.routing, ui.m.clickRouting, act.va.onRouting, act.ma.onChangeClickRouting) }
     val taps = remember { TapHolder() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
