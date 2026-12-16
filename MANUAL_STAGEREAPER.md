@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.4 (app v7.4 — dezembro/2026; inclui a rodada v7.6.8 do Estúdio). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.5 (app v7.5 — dezembro/2026: Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos calibrados). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -84,18 +84,24 @@ O cabeçalho fica no topo de todas as abas, em retrato e em paisagem.
 - **Nome da banda:** toque para abrir **Minhas Bandas** — criar banda, trocar de banda, logo e playlist do Spotify da banda. Cada banda tem seu setlist, seus VS e suas configurações de click/mixer.
 - **Avatar / nome:** abre **Perfil & Backup Completo** (foto, nome, instrumento, notas de afinação, **Meu Equipamento / Setup**, abertura animada, atualizações, backup e este manual).
 - **Meu Equipamento / Setup (v7.1):** cada integrante descreve o próprio kit — apelido do aparelho, apelido da interface USB (vazio = o nome que a interface informa), Saída Principal / Mesa L-R, monitoramento, função na banda e observações. Mostra também o que está conectado agora. Vai no backup .JSON e .ZIP.
-- **Monitor de Hardware (HUD):** chave em Perfil & Backup Completo. Ligado, mostra numa faixa fina logo abaixo da barra superior uma cápsula âmbar com a RAM real do app (nativa + JVM) contra a RAM do aparelho, a CPU usada pelo app e a temperatura da bateria, a cada 1,5 s; fica vermelha acima de 85% de uso. Toque na cápsula para alternar entre 1 linha e o detalhe; segure e arraste para soltá-la em qualquer ponto da tela; toque duplo devolve à faixa. Desligado, não gasta CPU.
+- **Monitor de Hardware (HUD):** chave em Perfil & Backup Completo (ou no botão **Ligar monitor** da pílula **°C** do cabeçalho). Ligado, a pílula de temperatura do cabeçalho mostra, ao toque, a RAM real do app (nativa + JVM) contra a RAM do aparelho e a CPU usada pelo app, a cada 1,5 s. **Cápsula solta** coloca essas leituras numa cápsula que você arrasta para qualquer ponto da tela (toque duplo a recolhe). Desligado, não gasta CPU.
 - **Ícone de paleta:** abre **Personalização Visual** (skins e estilo de canto).
 
-### Barra de monitoramento
+### Cadastro universal (v7.5)
+Os nomes que você cadastra em **Perfil → Meu Equipamento / Setup** (aparelho, interface USB, mesa) e o nome do Perfil e da banda aparecem em todo o app — cabeçalho, Mixer, Gravar, Vídeo e relatórios do Estúdio. Nada de "Mic do aparelho" ou "Interface USB" quando há um nome cadastrado. Sem apelido, o app usa o nome que o Android informa (ex.: o modelo do celular). A identidade é a mesma em retrato e paisagem: **`TH • Thriller ▾`** para a banda e **`LR • Leandro ▾`** para o perfil.
+
+### Barra de monitoramento (v7.5: uma barra só)
 | Botão / indicador | Função |
 | :--- | :--- |
-| **IN** | Liga/desliga a entrada de áudio. `IN:OFF` = desligada; `IN:Erro` = o Android não abriu a entrada (toque em **REESCANEAR**); `IN:<interface>` = entrada ativa. |
-| **SINAL** (medidor) | Nível da entrada em dB em tempo real. Verde = bom; âmbar = forte; vermelho = perto de clipar. Toque para abrir o status do hardware. |
-| **OUT** | Liga/desliga a saída. `OUT:ON` = tocando; `MUDO` = saída silenciada; `OUT:OFF` = stream fechado. |
-| **Tela** | `Tela:ON` mantém a tela sempre acesa (recomendado no palco). |
-| **USB / INTERNO** | Mostra se há interface USB ligada. Toque para ver entrada, saída, rotas de VS/Click e reescanear. |
-| **Sair** | Para o áudio, encerra o serviço em segundo plano e fecha o app. |
+| **IN: \<nome\>** | Liga/desliga a entrada. Mostra a fonte cadastrada: **`IN: Samsung S25`** (microfone do aparelho) ou **`IN: Joyo Momix`** (interface USB). `IN: OFF` = desligada; `⚠` = o Android não abriu a entrada. |
+| **Medidor de pico** | Barra de 12 dp sempre visível logo abaixo do IN (ao lado dele em paisagem), em dBFS de −48 a 0. **Verde** de −48 a −12 dB (sinal limpo), **âmbar** de −12 a −3 dB (atenção ao headroom), **vermelho** acima de −3 dB (saturação). Uma marca branca segura o pico por 1,5 s e desce devagar. Leitura numérica fixa (`-14 dB`, `-3 dB`). |
+| **LED CLIP** | Acende em vermelho quando o sinal chega a −0,5 dBFS e fica aceso 4 s (`CLIP!`), como o LED da interface. Toque nele para apagar. Abaixe o ganho na interface/mesa. |
+| **OUT: \<destino\> • \<canais\>** | Destino e canais juntos: **`OUT: Samsung S25 • LR`** ou **`OUT: Joyo Momix • L=VS / R=Click`**. Toque para abrir o painel **Roteamento de áudio**: canal do VS e do Click (`L`, `R`, `L+R`, `Mudo`), atalhos **Estéreo (LR)** e **L=VS / R=Click**, **Saída ligada / MUDA** e **Hardware e latência**. `OUT: MUDO` = saída silenciada. |
+| **Tela** | `Tela: ON` mantém a tela sempre acesa (recomendado no palco). |
+| **°C** | Temperatura da bateria (âmbar a partir de 40 °C, vermelho a partir de 45 °C). Toque para ver RAM e CPU (liga o Monitor de Hardware) ou soltar a cápsula na tela. |
+| **Sair** | (paisagem; em retrato fica na linha da banda) Para o áudio, encerra o serviço em segundo plano e fecha o app. |
+
+Em retrato, a linha da banda e do perfil continua acima desta barra. Em paisagem, banda, IN + medidor, OUT, Tela, °C, skin, perfil e Sair ficam numa linha só.
 
 ### Barra de abas
 Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo** e **Estúdio**. Com o celular em pé, a barra fica embaixo; com o celular deitado e em tablets, ela vira uma **barra lateral** à esquerda (mais altura útil para palco, mixer e partitura). Em paisagem, as telas se dividem em 2 painéis lado a lado.
@@ -104,38 +110,42 @@ Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo
 
 ## 4. Aba Palco
 
-### Metrônomo
-- **METRÔNOMO ● tocando:** mostra se o click está ativo.
-- **BPM:** `÷2`, `−1`, `+1`, `×2` ajustam o andamento. Ajuste manual desliga o Auto-Sync e trava o BPM.
-- **TAP:** toque no tempo da música (4 toques ou mais) para definir o BPM.
-- **CLICK / PARAR:** liga e desliga o metrônomo.
-- **Pads 1 2 3 4…:** acendem no tempo atual; o 1 é o tempo forte.
-- **Vol. Click:** volume do metrônomo.
-- **Compasso:** escolha entre **Compassos Simples** (2/4, 3/4, 4/4…) e **Compassos Compostos & Ímpares** (6/8, 7/8, 12/8…). No 6/8 o click conta 6 colcheias.
+### Organização (v7.5)
+O Palco tem duas partes:
+- **Cockpit** (fixo, sem rolar): o essencial do show sempre à mão.
+- **Sub-abas** (**Letra & Deixas**, **Loops & Cues**, **Mapa & Grade**, **VS & Spotify**): só o conteúdo delas rola. Toque numa sub-aba; a pílula desliza até ela. **Letra & Deixas** abre por padrão. Com o mapa pedindo revisão, a sub-aba do mapa mostra `⚠` (ela nunca abre sozinha).
 
-### Ajustes do Click (submenu recolhível)
-- **Sub:** **Subdivisão do Click** — `1x (Semínima)` é o padrão; `2x (Colcheia)`, `3x (Tercina)`, `4x (Semicolcheia)` só mudam quando você toca. Carregar um VS volta sempre para 1x.
-- **Acento 1: ON/OFF:** som mais agudo no tempo 1.
-- **Saída Click:** `L`, `R`, `L+R` ou `Mudo`.
+Em retrato, o Cockpit fica no topo e as sub-abas embaixo. Em paisagem e em tablets, o Cockpit fica na coluna da esquerda (ao lado da barra lateral de navegação) e as sub-abas ocupam a coluna da direita inteira. Em colunas estreitas as sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) para nunca quebrar palavras.
 
-### Auto-Sync
-- **Auto-Sync / Auto-Sync: ON:** o click segue o BPM e o mapa do VS. Nunca liga o microfone sozinho.
-- **Banda:** **Filtro de Frequência do Auto-Sync** — `Full (Espectro Total)`, `Graves (40–150 Hz)` (bumbo/baixo), `Médios (250 Hz–1.5 kHz)` (caixa/base) ou `Agudos (3–8 kHz)` (pratos/ataque).
-- **Det:** BPM detectado no momento.
+### Cockpit
+- **Visor de LEDs:** `1 2 3 4` (ou os grupos do `6/8`/`12/8`) acendem e saltam no tempo; o 1 fica em âmbar com o Acento ligado. À esquerda, o compasso tocando; à direita, `mapa` (seguindo o VS) ou `click`.
+- **BPM:** `÷2`, `−1`, `+1`, `×2` (botões com no mínimo 48 dp, também em paisagem). Toque no número para digitar o BPM exato. Ajuste manual desliga o Auto-Sync e trava o BPM.
+- **Barra do VS:** nome do VS, posição (arraste para saltar), tempo e **compasso atual `c. X/Y`** pelo mapa.
+- **TAP · CLICK · TOCAR VS:** só **CLICK** e **TOCAR VS** são preenchidos (disparos ao vivo). Eles pulsam no Tempo 1 enquanto tocam e vibram firme no toque; um 2º toque em menos de 350 ms é ignorado. **TAP:** toque no tempo (4 toques ou mais) para definir o BPM.
+- **Vol. Click** e **Vol. VS:** dois faders finos lado a lado.
+- **Ajustes ▾:** gaveta animada com o resumo do que está ligado (`Sub 1x • Acento ON • Count-In • Link Click`):
+  - **Sub:** subdivisão do click — `1x (Semínima)` é o padrão; `2x`, `3x` e `4x` só mudam quando você toca. Carregar um VS volta para 1x.
+  - **Acento 1: ON/OFF**, **Virada Composta** e **Saída Click** (`L`, `R`, `L+R`, `Mudo`).
+  - **Count-In:** conta 1 compasso antes do VS. **Link Click: ON/OFF:** o click inicia e para junto com o VS, ancorado no Tempo 1.
+  - **Andamento:** **Auto-Sync** (segue o BPM e o mapa do VS; nunca liga o microfone sozinho), **Banda** do filtro (`Full`, `Graves 40–150 Hz`, `Médios 250 Hz–1.5 kHz`, `Agudos 3–8 kHz`), **Det** (BPM detectado) e **Compasso** (simples, compostos e ímpares).
 
-### Player de VS (Backing Track)
-- **+ Importar:** importa MP3 ou WAV. A análise do mapa começa na hora (**Mapa: analisando**).
-- **Lista de VS:** toque para tocar no Palco (VS de palco temporário — não altera o Setlist). Renomeie ou exclua pelo menu do item.
-- **TOCAR VS / PAUSAR VS:** transporte do backing track.
-- **Link Click: ON/OFF:** com ON, o click inicia e para junto com o VS, ancorado no Tempo 1.
-- **Count-In:** conta 1 compasso antes do VS. Se a introdução for curta, o VS entra no ponto exato durante a contagem.
-- **Loop A-B:** repete um trecho para ensaio.
-- **Velocidade:** `0.85x`, `0.90x`, `0.95x` ou `1.0x` para estudar trechos difíceis (o click acompanha).
-- **Saída VS:** `L`, `R`, `L+R` ou `Mudo`. **Vol. VS:** volume do backing track.
-- **Selo do mapa:** `Mapa: auto` (detecção automática), `Mapa: revisado` (você confirmou), `Mapa ⚠` (confiança baixa — confira antes do show).
+### Letra & Deixas
+Letra/cifra da música do Setlist, com as seções (Intro, Verso, Refrão…) em selos no topo. Com **Karaokê: ON** e um VS ou gravação vinculada, o verso atual fica destacado e um toque num verso salta o VS e o click até ele. **Karaokê: OFF** mostra a letra livre (toque numa linha salta proporcionalmente no áudio).
+
+### Loops & Cues
+Uma grade só, sem pads repetidos: **LOOP 1 | 2 | 4 | 8 comp.** (pelo compasso atual do mapa), **Hot Cues A+ | B+ | C+ | D+** (toque para marcar; toque de novo para ir), **✕ cues**, os atalhos de seção **⤳ Refrão** etc. e o **Loop A-B** livre.
+
+### Mapa & Grade
+O painel **MAPA DO VS** (detalhes abaixo): resumo, **Ajustar grade** com a onda em 3 bandas, **Cravar Tempo 1 agora**, **◀ 1 tempo / 1 tempo ▶**, **Ajuste fino** em ms, **Andamento Fixo | Mapa Variável**, compasso e **Detalhes técnicos / Candidatos de BPM**.
+
+### VS & Spotify
+- **Biblioteca de VS:** o VS vinculado à música vem primeiro e títulos parecidos ganham o selo **Sugestão %**. Toque para tocar no Palco (VS de palco temporário — não altera o Setlist). **Nome** renomeia; **✕** exclui. Vincular: Setlist → Editar → Vincular VS.
+- **+ Importar:** importa MP3 ou WAV. A análise do mapa começa na hora.
+- **`L+R • 1.0x ▾`:** saída do VS (`L`, `R`, `L+R`, `Mudo`) e velocidade de estudo (`0.85x`, `0.90x`, `0.95x`, `1.0x`; o click acompanha).
+- **Spotify Referência:** cole um link de música, álbum ou playlist (**+ Link**) para ouvir a versão original. **Prévia** toca dentro do app; **Abrir Completo** abre o Spotify.
 
 ### Mapa do VS (Linha do Tempo) e ajuste fino de sincronia
-Abra o painel **MAPA DO VS** para revisar a detecção:
+Na sub-aba **Mapa & Grade**, o painel **MAPA DO VS** revisa a detecção:
 - Resumo: `BPM • compasso • Tempo 1 em mm:ss.ms` e as notas de **Aderência**, **Estabilidade** e **Confiança**.
 - **Candidatos de BPM (toque para usar):** troque para a metade/dobro se a análise errou o pulso.
 - **Tempo 1 (downbeat):** marca onde cai o "1" sem mudar o BPM. Use **◀ 1 tempo** / **1 tempo ▶** para pular uma batida.
@@ -143,12 +153,6 @@ Abra o painel **MAPA DO VS** para revisar a detecção:
 - **Ouvir do Tempo 1:** toca a partir do ponto marcado para conferir.
 - **Salvar Tempo 1** grava no `.beatmap`; **Descartar** desfaz; **Voltar ao automático** apaga a revisão manual.
 - Avisos como "BPM muda de X (1ª metade) para Y (2ª metade)" indicam mapa variável: confira as transições.
-
-### Letra & Deixas no Palco
-Mostra a letra/cifra da música do Setlist. Com **Karaokê ON** e um VS ou gravação vinculada, toque num verso para pular o áudio e o click até ele. **Texto Livre** mostra a letra sem sincronia.
-
-### Spotify Referência
-Cole um link de música, álbum ou playlist (**+ Link**) para ouvir a versão original como referência. **Prévia** toca dentro do app; **Abrir Completo** abre o Spotify.
 
 ---
 
@@ -418,6 +422,15 @@ Validado no Galaxy S25 em *Abandoned* e *When The Lights Are Down*.
 - **Teclado em pauta dupla:** piano e teclados (programas 0 a 7, também em MIDI importado) saem em **clave de sol + clave de fá**, divididos no **Dó central (C4)** quando há notas nas duas mãos.
 - **Teclado limpo:** notas atacadas a até 35 ms umas das outras viram um acorde só (sem "apojaturas" falsas); notas muito curtas (menos de 60 ms) e fracas, típicas do pedal, saem.
 - **Diagnóstico no relatório:** a linha "MuScriptor diag" traz a assinatura CRC32 do primeiro trecho com som e os 32 primeiros tokens. Serve para comparar o resultado do celular com o do computador se algo soar errado; não é preciso fazer nada com ela.
+
+### Bateria: pratos calibrados (v7.5)
+Na transcrição com **ADTOF**, os pratos passam por 4 etapas antes de entrar na partitura (o Palco não muda):
+1. Um prato novo só conta 130 ms depois do anterior, a menos que seja um re-ataque real (crash duplo rápido continua).
+2. O golpe precisa ter ataque agudo (5–16 kHz) no áudio da bateria; a cauda contínua do prato (*wash*) não vira nota.
+3. Junto de um bumbo ou caixa (±35 ms) o limiar fica aberto (o crash da cabeça do compasso nunca se perde); longe deles ele exige um golpe mais firme.
+4. Ataques fortes viram **Crash** (49, e 57 no segundo crash colado); condução regular vira **Ride** (51). A velocity vai de 55 a 127 pela força do golpe.
+
+O relatório mostra a linha "Pratos (ADTOF calibrado): X crash · Y ride; N de M picos descartados como cauda". A 1ª linha do relatório também traz o aparelho, a interface e a mesa cadastrados.
 
 ### Memória, quedas e avisos do relatório
 - O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.

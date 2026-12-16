@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1, v7.2 e v7.3 publicadas; **V7.4 publicada (rodada v7.6.8 do Estúdio, validada no S25)**. Próxima fase: **v7.7.0 — reorganização visual do Palco**.  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1, v7.2 e v7.3 publicadas; **V7.4 publicada (rodada v7.6.8 do Estúdio, validada no S25)**. **V7.5 em andamento: Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados.**  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -2014,6 +2014,48 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - **4 barras na soma mono: não compensa**;
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
+
+## V7.5 — Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados (branch `claude/v7.5-palco-layout-adtof`, aguardando CI)
+Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do Palco e os motores do Estúdio
+(MuScriptor, HTDemucs, Transkun, Beat This!) não mudaram. `stagereaper.versionName` = **7.5**.
+- **Cadastro universal (`StageRegistry.kt`):** fonte única dos nomes cadastrados em Perfil → Meu Equipamento
+  (aparelho, interface USB, mesa) e de Perfil/Banda.
+  - O chip de entrada mostra `IN: Samsung S25` (mic interno) ou `IN: Joyo Momix` (USB), nunca "Mic do aparelho".
+  - A saída mostra destino e canais juntos (`OUT: Samsung S25 • LR`, `OUT: Joyo Momix • L=VS / R=Click`) e abre um
+    BottomSheet de roteamento (VS/Click L/R/LR/Mudo, atalhos, saída ligada/muda, Hardware).
+  - Identidade `TH • Thriller ▾` / `LR • Leandro ▾` igual nos dois modos.
+  - O aparelho, a interface e a mesa entram na 1ª linha do relatório do Estúdio.
+- **Medidor de pico (`InputSignalPeakMeter.kt`):** barra de 12 dp sempre visível sob/ao lado do `IN`, em dBFS de −48
+  a 0, com leitura tabular.
+  - Faixas: verde (−48 a −12), âmbar (−12 a −3), vermelho (≥ −3).
+  - Peak Hold de 1,5 s com queda suave.
+  - LED `CLIP` em ≥ −0,5 dBFS, retido 4 s ou até o toque.
+- **Cabeçalho (`PalcoTopHeader.kt`):** IN + medidor, OUT, Tela e a pílula de temperatura (toque abre RAM/CPU) numa barra
+  só em retrato (a faixa separada do HUD saiu); em paisagem, banda · IN + medidor · OUT · Tela · °C · skin · perfil ·
+  Sair numa linha. `StageReaperApp` intocado: as barras antigas viraram cascas que delegam.
+- **Palco (`PalcoCockpitDeck.kt`, `PalcoSubTabs.kt`, `PalcoPanes.kt`, `PalcoCalibrationSheet.kt`):**
+  - Cockpit fixo:
+    - LEDs pulsando com mola;
+    - BPM com `÷2 −1 +1 ×2` (mín. 48 dp; o `×2` não corta em paisagem);
+    - barra do VS com `c. X/Y`;
+    - `TAP · CLICK · TOCAR VS`, só CLICK e TOCAR VS preenchidos, pulso no Tempo 1 e háptico firme;
+    - Vol. Click e Vol. VS finos;
+    - gaveta `Ajustes ▾` com Sub, Acento 1, Virada Composta, Count-In, Link Click, Auto-Sync, Banda, Compasso e Saída
+      Click.
+  - 4 sub-abas com pílula deslizante (mola) e `AnimatedContent`: Letra & Deixas (padrão), Loops & Cues (LOOP 1/2/4/8 +
+    Hot Cues + seções + Loop A-B numa grade só; o "Loop 2 comp." do editor de grade e os pads repetidos do mapa
+    saíram), Mapa & Grade, VS & Spotify.
+  - Paisagem: rail · Cockpit · sub-abas em largura plena. Colunas estreitas usam rótulos curtos (nada de "REFERÊNC / IA").
+  - Fundo de console `#0B0F14`.
+- **Pratos do ADTOF (`StudioCymbalCalib.kt`, só no Estúdio):** sobre a curva de ativação dos pratos:
+  1. refratário de 130 ms com re-ataque por proeminência ≥ +0,25;
+  2. transiente 5–16 kHz no áudio da bateria (razão ≥ 1,45);
+  3. limiar 0,42 a ±35 ms de bumbo/caixa e 0,58 longe deles;
+  4. Crash 49/57 × Ride 51, com velocity de 55 a 127.
+
+  A grade do Palco continua usando o pico do ADTOF em C++ sem mudança.
+- **Testes:** `StageV75Test.kt` (cadastro universal, Peak Hold/CLIP, crash duplo × cauda contínua, transiente, ride ×
+  crash, sub-abas, Cockpit).
 
 ## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (15/12, concluída — Release V7.4, PR #20 na `main`)
 **Status: concluída e validada no Galaxy S25** (15/12/2026) em *Abandoned* e *When The Lights Are Down*. CI run `49630815889` (dex-guard OK: dívida 30 de 30, `StageReaperApp` inalterado em 241 registradores, métodos novos e alterados abaixo de 120). Publicada como Release **V7.4** (rodada v7.6.8), com o APK assinado pela chave fixa.
