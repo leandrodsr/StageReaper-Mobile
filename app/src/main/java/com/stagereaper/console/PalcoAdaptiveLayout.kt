@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -72,7 +73,25 @@ internal object PalcoSpace {
         minOf(PalcoLayout.RING_MAX_DP.toFloat(), cardWidthDp - 2 * STEP_BUTTON_DP - 2 * 6f - 2 * 10f)
 
     /** Card de transporte deitado: título+Ajustes, barra do VS, disparos, faders, espaços e margens (sem gaveta). */
-    fun transportCardDp(): Float = AJUSTES_PILL_DP + 24f + 56f + 55f + 3 * 6f + 2 * 10f
+    fun transportCardDp(): Float = AJUSTES_PILL_DP + 24f + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
+
+    /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
+    fun portraitCockpitDp(): Float =
+        PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+
+    /** Faders (rótulo + StageFader de 40 dp com a bolinha inteira). */
+    const val FADERS_DP = 56f
+
+    /** Cards do Cockpit: margem vertical interna e espaço entre linhas (antes 10 e 6 dp). */
+    const val CARD_PAD_V_DP = 6f
+    const val CARD_GAP_DP = 4f
+
+    /** Altura dos disparos TAP · CLICK · TOCAR VS no Cockpit (antes 56 dp). */
+    const val TRIO_LANDSCAPE_DP = 50f
+    const val TRIO_PORTRAIT_DP = 52f
+
+    /** Anel em pé: teto um pouco menor para os faders caberem sem rolar. */
+    const val PORTRAIT_RING_MAX_DP = 200f
 
     /** Altura da pílula "Ajustes ▾" (cabe na linha do título sem crescer o card). */
     const val AJUSTES_PILL_DP = 28f
@@ -138,23 +157,36 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, modif
 // Cockpit
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Em pé: pílula "Ajustes ▾" no canto superior direito (acima de +1 / ×2), anel com passos, VS, disparos e faders. */
+/**
+ * Em pé: a pílula "Ajustes ▾" fica sobreposta no canto superior direito da linha do anel (acima de +1 / ×2), sem linha
+ * própria; margens e espaços enxutos para Vol. Click e Vol. VS aparecerem inteiros sem rolar.
+ */
 @Composable
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     var drawer by rememberSaveable { mutableStateOf(false) }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp)) {
-        CockpitPanel(compact) {
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                AjustesPill(ui, drawer) { drawer = !drawer }
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
+        CompactCard(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth()) {
+                RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
+                Box(Modifier.align(Alignment.TopEnd)) { AjustesPill(ui, drawer) { drawer = !drawer } }
             }
             StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
-            RingAndSteps(ui, act, taps, compact)
             CockpitProgress(ui.v, act.va)
-            TransportTrio(ui, act, taps)
+            TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
             CockpitFaders(ui.m, act.ma, ui.v, act.va)
         }
     }
+}
+
+/** Card do Cockpit com margem vertical de 6 dp e 4 dp entre linhas (o CockpitPanel padrão usa 10 e 6). */
+@Composable
+private fun CompactCard(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.clip(stageShape(16.dp)).background(CardDark).border(1.dp, BorderSubtle, stageShape(16.dp))
+            .padding(horizontal = 10.dp, vertical = PalcoSpace.CARD_PAD_V_DP.dp),
+        verticalArrangement = Arrangement.spacedBy(PalcoSpace.CARD_GAP_DP.dp),
+        content = content
+    )
 }
 
 /**
@@ -166,14 +198,15 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
     var drawer by rememberSaveable { mutableStateOf(false) }
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CockpitPanel(compact = true, Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RingAndSteps(ui, act, taps, true) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat()) }
         }
+        // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
         Column(Modifier.weight(1f - PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
-            CockpitPanel(compact = true) {
+            CompactCard(Modifier.fillMaxWidth()) {
                 TransportHeader(ui, drawer) { drawer = !drawer }
                 StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
                 ProgressLine(ui.v, act.va)
-                TransportTrio(ui, act, taps)
+                TransportTrio(ui, act, taps, PalcoSpace.TRIO_LANDSCAPE_DP)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
             }
         }
@@ -182,10 +215,10 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
 
 /** Anel de BPM entre os passos: −1 / ÷2 à esquerda e +1 / ×2 à direita (uma linha, sem quebrar o dígito). */
 @Composable
-private fun RingAndSteps(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
+private fun RingAndSteps(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, ringMax: Float) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         StepPair(ui, act, taps, "-1", "÷2")
-        PalcoRing(ui, act, compact, Modifier.weight(1f).widthIn(max = PalcoLayout.RING_MAX_DP.dp))
+        PalcoRing(ui, act, compact, Modifier.weight(1f).widthIn(max = ringMax.dp))
         StepPair(ui, act, taps, "+1", "×2")
     }
 }
@@ -204,11 +237,12 @@ private fun stepBpm(label: String, ui: PalcoUiState, act: PalcoActions, taps: Ta
 }
 
 @Composable
-private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder) {
+private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, heightDp: Float) {
+    // a altura fixa vem antes do mínimo interno de 56 dp dos botões, então vale a menor
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TapButton(act.ma, taps, Modifier.weight(0.8f))
-        ClickButton(ui.m, act.ma, Modifier.weight(1f))
-        VsButton(ui, act.va, Modifier.weight(1.25f))
+        TapButton(act.ma, taps, Modifier.weight(0.8f).height(heightDp.dp))
+        ClickButton(ui.m, act.ma, Modifier.weight(1f).height(heightDp.dp))
+        VsButton(ui, act.va, Modifier.weight(1.25f).height(heightDp.dp))
     }
 }
 

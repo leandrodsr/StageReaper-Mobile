@@ -115,7 +115,9 @@ private fun zoneColor(zone: Int): Color = when (zone) {
  * dBFS tabular (os números não tremem), Peak Hold de 1,5 s e LED CLIP com 4 s de retenção (toque apaga).
  */
 @Composable
-internal fun InputSignalPeakMeter(enabled: Boolean, active: Boolean, modifier: Modifier = Modifier, barHeight: Dp = 12.dp) {
+internal fun InputSignalPeakMeter(
+    enabled: Boolean, active: Boolean, modifier: Modifier = Modifier, barHeight: Dp = 12.dp, compact: Boolean = false
+) {
     val model = remember { PeakMeterModel() }
     var level by remember { mutableFloatStateOf(PeakMeterModel.FLOOR_DB) }
     var peak by remember { mutableFloatStateOf(PeakMeterModel.FLOOR_DB) }
@@ -136,10 +138,11 @@ internal fun InputSignalPeakMeter(enabled: Boolean, active: Boolean, modifier: M
             clip = model.clipActive(now)
         }
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // V7.5: [compact] = régua do cabeçalho em pé (leitura e LED mais estreitos; o medidor padrão das outras telas não muda)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
         MeterBar(level, peak, live, barHeight, Modifier.weight(1f))
-        MeterReadout(level, clip, live)
-        ClipLed(clip) { model.clearClip(); clip = false; peak = model.peakDb }
+        MeterReadout(level, clip, live, compact)
+        ClipLed(clip, compact) { model.clearClip(); clip = false; peak = model.peakDb }
     }
 }
 
@@ -178,7 +181,7 @@ private fun DrawScope.drawZones(alpha: Float, upTo: Float, r: CornerRadius) {
 }
 
 @Composable
-private fun MeterReadout(level: Float, clip: Boolean, live: Boolean) {
+private fun MeterReadout(level: Float, clip: Boolean, live: Boolean, compact: Boolean) {
     Text(
         if (live) PeakMeterModel.readout(level, clip) else "--",
         color = when {
@@ -186,21 +189,21 @@ private fun MeterReadout(level: Float, clip: Boolean, live: Boolean) {
             clip -> MeterRed
             else -> zoneColor(PeakMeterModel.zone(level))
         },
-        fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums, textAlign = TextAlign.End,
-        modifier = Modifier.widthIn(min = 44.dp)
+        fontSize = if (compact) 10.sp else 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums,
+        textAlign = TextAlign.End, modifier = Modifier.widthIn(min = if (compact) 36.dp else 44.dp)
     )
 }
 
 @Composable
-private fun ClipLed(clip: Boolean, onClear: () -> Unit) {
+private fun ClipLed(clip: Boolean, compact: Boolean, onClear: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.clip(stageShape(4.dp)).background(if (clip) MeterRed else BgDark)
             .border(1.dp, if (clip) MeterRed else MeterRed.copy(alpha = 0.35f), stageShape(4.dp))
             .stagePress(enabled = clip, onClick = onClear)
-            .padding(horizontal = 5.dp, vertical = 1.dp)
+            .padding(horizontal = if (compact) 3.dp else 5.dp, vertical = 1.dp)
     ) {
-        Text("CLIP", color = if (clip) TextPrimary else MeterRed.copy(alpha = 0.45f), fontSize = 9.sp,
+        Text("CLIP", color = if (clip) TextPrimary else MeterRed.copy(alpha = 0.45f), fontSize = if (compact) 8.sp else 9.sp,
             fontWeight = FontWeight.Black, maxLines = 1)
     }
 }

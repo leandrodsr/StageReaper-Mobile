@@ -40,12 +40,12 @@ internal object StageSubNavSpec {
     const val RAIL_WIDTH_DP = 68
     const val BAR_HEIGHT_DP = 54
     const val ITEM_MIN_DP = 48
-    /** Versão densa (deitado, na base): ícone e rótulo lado a lado numa faixa de 44 dp. */
-    const val DENSE_BAR_HEIGHT_DP = 44
+    /** Versão densa (deitado, na base): ícone e rótulo lado a lado numa faixa de 40 dp (era 44: folga dos faders). */
+    const val DENSE_BAR_HEIGHT_DP = 40
 }
 
 /**
- * Barra horizontal. Em pé: no TOPO da área da aba (ícone sobre o rótulo). Deitado ([dense]): na BASE, 44 dp, ícone e
+ * Barra horizontal. Em pé: no TOPO da área da aba (ícone sobre o rótulo). Deitado ([dense]): na BASE, 40 dp, ícone e
  * rótulo lado a lado — todas as sub-abas inteiras ao lado do trilho global.
  */
 @Composable

@@ -309,16 +309,19 @@ class StageV75Test {
     @Test
     fun landscapeCockpitShowsTwoCardsWithTheFadersFullyVisible() {
         // S25 deitado: ~700 dp à direita do trilho global; ~360 dp − barra de status 24 − cabeçalho de 2 linhas ~80
-        // − sub-barra densa 44 − margens 2×4 = ~204 dp para os cards
+        // − sub-barra densa 40 − margens 2×4 = ~208 dp para os cards
         val width = PalcoSpace.contentWidthDp(700f)
         assertEquals("a barra é horizontal: largura inteira", 700f, width, 0f)
         val ringCard = (width - 8f - 6f) * PalcoSpace.RING_CARD_WEIGHT
         val ring = PalcoSpace.ringDiameterDp(ringCard)
         assertTrue("anel ($ring dp) com folga para \"4/4 • c. 0/155\" (≥ 120 dp)", ring >= 120f)
-        assertTrue("anel cabe na altura do card", ring <= 204f - 20f)
+        assertTrue("anel cabe na altura do card", ring <= 208f - 20f)
         val available = 360f - 24f - 80f - StageSubNavSpec.DENSE_BAR_HEIGHT_DP - 2 * PalcoSpace.LANDSCAPE_OUTER_PAD_DP
         assertTrue("título + VS + TAP/CLICK/VS + Vol. Click + Vol. VS sem corte (${PalcoSpace.transportCardDp()} ≤ $available)",
             PalcoSpace.transportCardDp() <= available)
+        assertTrue("≥ 16 dp de folga abaixo das bolinhas dos faders (print do S25 cortava 4–6 dp)",
+            available - PalcoSpace.transportCardDp() >= 16f)
+        assertTrue("disparos mais baixos que o padrão de 56 dp", PalcoSpace.TRIO_LANDSCAPE_DP < StageUi.MAIN_ACTION_MIN_DP)
         assertTrue(PalcoSpace.cockpitTwoZones(700f))
         assertFalse(PalcoSpace.cockpitTwoZones(360f))
         assertEquals(0.54f, 1f - PalcoSpace.RING_CARD_WEIGHT, 1e-6f)
@@ -363,15 +366,27 @@ class StageV75Test {
     fun subNavIsOnTopStandingAndADenseBottomBarLyingDown() {
         assertEquals("S25 em pé: topo da área do Palco", PalcoNavMode.BAR_TOP, PalcoSpace.navMode(360f))
         assertEquals(PalcoNavMode.BAR_TOP, PalcoSpace.navMode(599f))
-        assertEquals("S25 deitado: base, 44 dp, ao lado do trilho global", PalcoNavMode.BAR_BOTTOM_DENSE, PalcoSpace.navMode(700f))
+        assertEquals("S25 deitado: base, 40 dp, ao lado do trilho global", PalcoNavMode.BAR_BOTTOM_DENSE, PalcoSpace.navMode(700f))
         assertEquals("tablet", PalcoNavMode.BAR_BOTTOM_DENSE, PalcoSpace.navMode(900f))
-        assertEquals(44, StageSubNavSpec.DENSE_BAR_HEIGHT_DP)
+        assertEquals(40, StageSubNavSpec.DENSE_BAR_HEIGHT_DP)
         assertEquals(360f, PalcoSpace.contentWidthDp(360f), 0f)
         assertEquals(586f, PalcoSpace.contentHeightDp(360f, 640f), 0f)
-        assertEquals(256f, PalcoSpace.contentHeightDp(700f, 300f), 0f)
+        assertEquals(260f, PalcoSpace.contentHeightDp(700f, 300f), 0f)
         // 5 sub-abas inteiras na barra densa: rótulo + ícone cabem em 1/5 da largura
         val cell = 700f / 5f
         assertTrue(PalcoSubTab.entries.all { PalcoLayout.labelWidthDp(it.label, 12f) + 15f + 5f + 8f <= cell })
+    }
+
+    @Test
+    fun portraitCockpitShowsBothFadersWithoutScrolling() {
+        // S25 em pé, medido no print (1080 × 2340 px, 3 px/dp = 780 dp): status 34 · cabeçalho de 2 linhas ~84 ·
+        // sub-barra 66 · barra global 72 · gestos 48
+        val available = 780f - 34f - 84f - 66f - 72f - 48f
+        assertTrue("anel + VS + disparos + Vol. Click + Vol. VS inteiros (${PalcoSpace.portraitCockpitDp()} ≤ $available)",
+            PalcoSpace.portraitCockpitDp() <= available)
+        assertTrue(PalcoSpace.PORTRAIT_RING_MAX_DP < PalcoLayout.RING_MAX_DP)
+        assertEquals(6f, PalcoSpace.CARD_PAD_V_DP, 0f)
+        assertEquals(4f, PalcoSpace.CARD_GAP_DP, 0f)
     }
 
     @Test

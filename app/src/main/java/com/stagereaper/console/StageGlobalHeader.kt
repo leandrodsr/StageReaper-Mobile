@@ -202,7 +202,7 @@ private fun ScreenToggleChip(io: HeaderIo) {
 private fun HeaderAudioRuler(io: HeaderIo) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         InMenuChip(io)
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f), barHeight = 12.dp)
+        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f), barHeight = 12.dp, compact = true)
         OutChip(io)
     }
 }

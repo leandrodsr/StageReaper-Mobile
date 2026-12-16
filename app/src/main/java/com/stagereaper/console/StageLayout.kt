@@ -53,8 +53,16 @@ object StageLayout {
 
     // ---------------- Decisões (usadas pelas telas) ----------------
 
-    /** Cabeçalho compacto quando falta altura (celular deitado), não só por estar deitado (tablet deitado tem espaço). */
-    fun compactHeader(w: StageWindow): Boolean = w.height == StageSizeClass.COMPACT
+    /**
+     * V7.5: o cabeçalho global de 2 linhas (StageGlobalHeader.kt) vale em pé e deitado, então o StageReaperApp sempre
+     * escolhe o ramo do cabeçalho compacto (o mesmo código dele, sem mudar o DEX). A altura reservada na geometria
+     * continua pela classe de altura ([headerReserveCompact]).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun compactHeader(w: StageWindow): Boolean = true
+
+    /** Reserva de altura do cabeçalho na geometria: menor quando falta altura (celular deitado). */
+    fun headerReserveCompact(w: StageWindow): Boolean = w.height == StageSizeClass.COMPACT
 
     fun twoPane(w: StageWindow): Boolean = contentWidth(w) >= TWO_PANE_MIN_DP && (w.landscape || w.widthDp > w.heightDp ||
         w.width == StageSizeClass.EXPANDED)
@@ -121,7 +129,7 @@ object StageLayout {
     fun content(w: StageWindow, focus: Boolean = false): Rect {
         val header = when {
             focus -> FOCUS_BAR_DP
-            compactHeader(w) -> HEADER_COMPACT_DP
+            headerReserveCompact(w) -> HEADER_COMPACT_DP
             else -> HEADER_DP
         }
         val top = (if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP) + header

@@ -39,12 +39,15 @@ class StageLayoutTest {
     fun decisionsFollowWindowClassNotJustOrientation() {
         // Celular deitado: cabeçalho compacto e painel lateral estreito no Estúdio
         val phoneLand = StageWindow.of(915, 412)
+        // V7.5: o cabeçalho de 2 linhas vale em qualquer janela; a reserva de altura é que segue a classe de altura
         assertTrue(StageLayout.compactHeader(phoneLand))
+        assertTrue(StageLayout.headerReserveCompact(phoneLand))
         assertTrue(StageLayout.studio(phoneLand).sidePanel)
         assertEquals(236, StageLayout.studio(phoneLand).panelDp)
         // Tablet deitado: cabeçalho completo (sobra altura) e painel mais largo
         val tabLand = StageWindow.of(1280, 800)
-        assertFalse(StageLayout.compactHeader(tabLand))
+        assertTrue(StageLayout.compactHeader(tabLand))
+        assertFalse(StageLayout.headerReserveCompact(tabLand))
         assertEquals(320, StageLayout.studio(tabLand).panelDp)
         // Tablet grande em pé (≥ 840 dp): painel lateral também, mixer em duas colunas
         val bigPortrait = StageWindow.of(900, 1300, orientationLandscape = false)
