@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -39,18 +40,45 @@ internal object StageSubNavSpec {
     const val RAIL_WIDTH_DP = 68
     const val BAR_HEIGHT_DP = 54
     const val ITEM_MIN_DP = 48
+    /** Versão densa (deitado, na base): ícone e rótulo lado a lado numa faixa de 44 dp. */
+    const val DENSE_BAR_HEIGHT_DP = 44
 }
 
-/** Barra horizontal (retrato): fica logo acima da barra global inferior. */
+/**
+ * Barra horizontal. Em pé: no TOPO da área da aba (ícone sobre o rótulo). Deitado ([dense]): na BASE, 44 dp, ícone e
+ * rótulo lado a lado — todas as sub-abas inteiras ao lado do trilho global.
+ */
 @Composable
-internal fun StageSubNavBar(items: List<SubNavItem>, modifier: Modifier = Modifier) {
+internal fun StageSubNavBar(items: List<SubNavItem>, modifier: Modifier = Modifier, dense: Boolean = false) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = StageSubNavSpec.BAR_HEIGHT_DP.dp).background(CardDark)
-            .border(1.dp, BorderSubtle).padding(horizontal = 2.dp, vertical = 4.dp),
+        modifier.fillMaxWidth()
+            .then(if (dense) Modifier.height(StageSubNavSpec.DENSE_BAR_HEIGHT_DP.dp) else Modifier.heightIn(min = StageSubNavSpec.BAR_HEIGHT_DP.dp))
+            .background(CardDark).border(1.dp, BorderSubtle).padding(horizontal = 2.dp, vertical = if (dense) 3.dp else 4.dp),
         horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically
     ) {
-        for (item in items) SubNavCell(item, Modifier.weight(1f))
+        for (item in items) if (dense) DenseCell(item, Modifier.weight(1f)) else SubNavCell(item, Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun DenseCell(item: SubNavItem, modifier: Modifier) {
+    val tint = cellTint(item)
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        modifier = modifier.fillMaxHeight().clip(stageShape(10.dp))
+            .background(if (item.selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)
+            .stagePress(onClick = item.onClick).padding(horizontal = 4.dp)
+    ) {
+        Text(item.icon + if (item.badge) "!" else "", color = tint, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(item.label, color = tint, fontSize = 12.sp, maxLines = 1, softWrap = false,
+            fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+private fun cellTint(item: SubNavItem): Color = when {
+    item.selected -> AccentCyan
+    item.badge -> AccentAmber
+    else -> TextSecondary
 }
 
 /** Trilho vertical (paisagem): fica colado à direita do trilho global, a sub-aba ativa leva o resto da largura. */
@@ -68,11 +96,7 @@ internal fun StageSubNavRail(items: List<SubNavItem>, modifier: Modifier = Modif
 
 @Composable
 private fun SubNavCell(item: SubNavItem, modifier: Modifier) {
-    val tint = when {
-        item.selected -> AccentCyan
-        item.badge -> AccentAmber
-        else -> TextSecondary
-    }
+    val tint = cellTint(item)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.heightIn(min = StageSubNavSpec.ITEM_MIN_DP.dp).clip(stageShape(10.dp)).stagePress(onClick = item.onClick)

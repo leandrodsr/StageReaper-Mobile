@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,64 +83,137 @@ internal class HeaderIdentity(
 private val HeaderBg: Color get() = BgDark
 
 /**
- * V7.5 (teste no S25) — cabeçalho global de hardware e sinal, igual em pé e deitado:
- *  1. linha de hardware em 3 zonas — IN (esquerda) · OUT curto + Tela (centro) · temperatura (direita);
- *  2. faixa dedicada do medidor de entrada (dBFS + LED CLIP) na largura inteira, nunca espremida entre IN e OUT.
- * Em pé, a 1ª linha (banda, música, 🎨, perfil, Sair) é a do StageReaperApp, acima desta.
+ * V7.5 (prints do S25) — cabeçalho global em exatamente 2 linhas, igual em pé e deitado:
+ *  1. banda (logo + nome) à esquerda · temperatura no centro · Perfil · Tela · Sair à direita;
+ *  2. régua de áudio: IN (submenu) · medidor de entrada esticado + dB + CLIP · OUT curto (roteamento).
+ * A paleta 🎨 saiu da linha: fica no menu do Perfil, junto de Perfil/Backup.
+ */
+@Composable
+internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
+    PublishHardware(io.hw)
+    BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
+        val wide = maxWidth >= 600.dp
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            HeaderTopRow(io, id, wide, maxWidth / 2 - 40.dp)
+            HeaderAudioRuler(io)
+        }
+    }
+}
+
+/** Ponto de entrada do cabeçalho compacto do app (mesmo nome de antes: o MainActivity não muda). */
+@Composable
+internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) = StageGlobalHeader(io, id)
+
+/**
+ * Em pé enquanto o app ainda desenha a própria linha de identidade (banda, 🎨, perfil, Sair) acima: temperatura e
+ * Tela numa linha fina + a régua de áudio. Some quando o cabeçalho de 2 linhas valer também em pé.
  */
 @Composable
 internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
     PublishHardware(io.hw)
-    HeaderHardwareAndSignal(io)
-}
-
-/** Deitado: a mesma 1ª linha de identidade (banda, 🎨, perfil, Sair), depois hardware em 3 zonas e o medidor. */
-@Composable
-internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) {
-    PublishHardware(io.hw)
-    Column(Modifier.fillMaxWidth().background(HeaderBg)) {
-        IdentityRow(id)
-        HeaderHardwareAndSignal(io)
+    Column(Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Box(Modifier.fillMaxWidth()) {
+            Box(Modifier.align(Alignment.Center)) { TempPill() }
+            Box(Modifier.align(Alignment.CenterEnd)) { ScreenToggleChip(io) }
+        }
+        HeaderAudioRuler(io)
     }
 }
 
+/** Linha 1: banda à esquerda, temperatura exatamente no centro, Perfil · Tela · Sair na direita. */
 @Composable
-private fun IdentityRow(id: HeaderIdentity) {
+private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, wide: Boolean, bandMax: Dp) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
+        BandBlock(id, Modifier.align(Alignment.CenterStart).widthIn(max = bandMax))
+        Box(Modifier.align(Alignment.Center)) { TempPill() }
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ProfileMenuChip(id, wide)
+            ScreenToggleChip(io)
+            HeaderChip("Sair", AccentRed, false, onClick = id.onExit)
+        }
+    }
+}
+
+/** Logo/iniciais + nome da banda numa linha (reticências); toque abre as bandas. */
+@Composable
+private fun BandBlock(id: HeaderIdentity, modifier: Modifier) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier.clip(stageShape(8.dp)).stagePress(onClick = id.onOpenBands).padding(end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        IdentityChip(StageRegistry.bandChip(id.bandName), id.bandLogo, AccentCyan, id.onOpenBands, 220.dp)
-        Spacer(Modifier.weight(1f))
-        SkinPaletteButton(onClick = id.onOpenSkins, buttonSize = 30.dp)
-        IdentityChip(StageRegistry.profileChip(id.profileName), id.avatar, AccentGreen, id.onOpenProfile, 160.dp)
-        HeaderChip("Sair", AccentRed, false, onClick = id.onExit)
+        BadgeImage(id.bandLogo, StageRegistry.initials(id.bandName.orEmpty()), AccentGreen, 30.dp)
+        Text((id.bandName?.trim()?.ifBlank { null } ?: StageRegistry.NO_BAND) + " ▾", color = TextPrimary, fontSize = 15.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** Foto ou iniciais num quadro arredondado. */
 @Composable
-private fun HeaderHardwareAndSignal(io: HeaderIo) {
-    Column(
-        Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+private fun BadgeImage(image: ImageBitmap?, initials: String, color: Color, size: Dp) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(size).clip(stageShape(8.dp)).background(CardElevated).border(1.dp, color, stageShape(8.dp))
     ) {
-        HardwareRow(io)
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.fillMaxWidth(), barHeight = 12.dp)
+        if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+        else Text(initials, color = color, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
     }
 }
 
-/** IN no canto esquerdo · OUT + Tela centralizados · temperatura no canto direito. */
+/** Perfil: foto/iniciais (em pé) ou foto + nome curto (deitado). Toque abre o menu do usuário. */
 @Composable
-private fun HardwareRow(io: HeaderIo) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        InMenuChip(io)
-        Row(Modifier.weight(1f).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically) {
-            OutChip(io)
-            ScreenMenuChip(io)
+private fun ProfileMenuChip(id: HeaderIdentity, wide: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.clip(stageShape(8.dp)).stagePress { open = !open }.padding(2.dp)
+        ) {
+            BadgeImage(id.avatar, StageRegistry.initials(id.profileName, "P"), AccentCyan, 30.dp)
+            if (wide) Text(StageRegistry.profileChip(id.profileName).substringAfter(StageRegistry.SEP), color = AccentCyan,
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         }
-        TempPill()
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
+            ProfileMenu(id) { open = false }
+        }
     }
+}
+
+/** Menu do usuário: perfil + troca + Backup (Exportar / Importar JSON) e a Paleta de cores / Skins 🎨. */
+@Composable
+private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
+    MenuPanel("PERFIL", id.profileName.trim().ifBlank { "Sem nome — toque em Perfil e Backup" }) {
+        MenuAction(HeaderMenus.PROFILE_BACKUP, AccentCyan) { onClose(); id.onOpenProfile() }
+        MenuAction(HeaderMenus.SKINS, AccentAmber) { onClose(); id.onOpenSkins() }
+    }
+}
+
+/** Tela ON / OFF compacto (toque alterna; cor ativa quando ligada). */
+@Composable
+private fun ScreenToggleChip(io: HeaderIo) {
+    HeaderChip(HeaderMenus.screenLabel(io.keepScreenOn), if (io.keepScreenOn) AccentAmber else TextSecondary, io.keepScreenOn,
+        onClick = io.onToggleKeepScreenOn)
+}
+
+/** Linha 2 — régua de áudio: IN · medidor esticado (+ dB + CLIP) · OUT. */
+@Composable
+private fun HeaderAudioRuler(io: HeaderIo) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        InMenuChip(io)
+        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f), barHeight = 12.dp)
+        OutChip(io)
+    }
+}
+
+/** Textos do cabeçalho (testados na JVM). */
+internal object HeaderMenus {
+    const val PROFILE_BACKUP = "Perfil, troca e Backup (Exportar / Importar JSON)"
+    const val SKINS = "Paleta de cores / Skins 🎨"
+    const val IN_MAX_DP = 104
+    const val OUT_MAX_DP = 96
+
+    fun screenLabel(on: Boolean): String = if (on) "Tela ON" else "Tela OFF"
 }
 
 /** Publica o modelo e a interface conectada para os relatórios do Estúdio (cadastro universal). */
@@ -167,8 +241,8 @@ private fun InMenuChip(io: HeaderIo) {
         else -> AccentAmber
     }
     Box {
-        HeaderChip(StageRegistry.inChip(io.hw.inputLabel, io.inputEnabled, io.inStream) + " ▾", color, open,
-            Modifier.widthIn(max = 150.dp)) { open = !open }
+        HeaderChip(StageRegistry.inChip(io.hw.inputLabel, io.inputEnabled, io.inStream), color, open,
+            Modifier.widthIn(max = HeaderMenus.IN_MAX_DP.dp)) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             MenuPanel("ENTRADA", "Fonte: " + io.hw.inputLabel) {
                 MenuAction(if (io.inputEnabled) "Desligar entrada" else "Ligar entrada", if (io.inputEnabled) AccentRed else AccentGreen) {
@@ -189,27 +263,9 @@ private fun OutChip(io: HeaderIo) {
         io.outStream -> AccentGreen
         else -> AccentAmber
     }
-    HeaderChip(StageRegistry.outShortChip(outDestination(io.hw), io.outputEnabled, io.outStream) + " ▾", color, sheet,
-        Modifier.widthIn(max = 150.dp)) { sheet = true }
+    HeaderChip(StageRegistry.outShortChip(outDestination(io.hw), io.outputEnabled, io.outStream), color, sheet,
+        Modifier.widthIn(max = HeaderMenus.OUT_MAX_DP.dp)) { sheet = true }
     if (sheet) IoRoutingSheet(io) { sheet = false }
-}
-
-/** Tela: toque abre o submenu (tela sempre acesa). */
-@Composable
-private fun ScreenMenuChip(io: HeaderIo) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        HeaderChip(if (io.keepScreenOn) "Tela: ON ▾" else "Tela ▾", if (io.keepScreenOn) AccentAmber else TextSecondary, io.keepScreenOn) {
-            open = !open
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
-            MenuPanel("TELA", if (io.keepScreenOn) "Sempre acesa durante o show" else "Apaga pelo tempo do sistema") {
-                MenuAction(if (io.keepScreenOn) "Tela sempre acesa: ON" else "Tela sempre acesa: OFF", AccentAmber) {
-                    open = false; io.onToggleKeepScreenOn()
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -239,22 +295,6 @@ internal fun HeaderChip(text: String, color: Color, filled: Boolean, modifier: M
     ) {
         Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
             overflow = TextOverflow.Ellipsis, style = TabularNums)
-    }
-}
-
-@Composable
-private fun IdentityChip(text: String, image: ImageBitmap?, color: Color, onClick: () -> Unit, maxWidth: Dp) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.widthIn(max = maxWidth).heightIn(min = 32.dp).clip(stageShape(8.dp))
-            .background(color.copy(alpha = 0.10f)).border(1.dp, color.copy(alpha = 0.6f), stageShape(8.dp))
-            .stagePress(onClick = onClick).padding(horizontal = 6.dp, vertical = 3.dp)
-    ) {
-        if (image != null) {
-            Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(22.dp).clip(CircleShape))
-        }
-        Text("$text ▾", color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-            overflow = TextOverflow.Ellipsis)
     }
 }
 

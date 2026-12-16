@@ -307,19 +307,24 @@ class StageV75Test {
     }
 
     @Test
-    fun landscapeCockpitUsesTwoWideZonesWithTheFadersInView() {
-        // S25 deitado: ~780 dp − trilho global ~80 − trilho do Palco 68; altura útil ~240 dp abaixo do cabeçalho
-        val content = PalcoSpace.contentWidthDp(780f - 80f)
-        assertEquals(632f, content, 0f)
-        val left = content * PalcoLayout.COCKPIT_LEFT_WEIGHT
-        val ring = PalcoLayout.ringSideDp(left)
-        assertTrue("anel entre os passos cabe na altura ($ring dp)", ring in 100f..240f)
-        val h = 240f
-        assertTrue("TAP/CLICK/VS + Vol. Click + Vol. VS visíveis sem rolar", PalcoLayout.fadersBottomDp() <= h)
-        assertTrue("Ajustes alcançável (rolagem só de proteção)", PalcoLayout.allReachable(PalcoLayout.cockpitRightZoneDp(true), h, true))
+    fun landscapeCockpitShowsTwoCardsWithTheFadersFullyVisible() {
+        // S25 deitado: ~700 dp à direita do trilho global; ~360 dp − barra de status 24 − cabeçalho de 2 linhas ~80
+        // − sub-barra densa 44 − margens 2×4 = ~204 dp para os cards
+        val width = PalcoSpace.contentWidthDp(700f)
+        assertEquals("a barra é horizontal: largura inteira", 700f, width, 0f)
+        val ringCard = (width - 8f - 6f) * PalcoSpace.RING_CARD_WEIGHT
+        val ring = PalcoSpace.ringDiameterDp(ringCard)
+        assertTrue("anel ($ring dp) com folga para \"4/4 • c. 0/155\" (≥ 120 dp)", ring >= 120f)
+        assertTrue("anel cabe na altura do card", ring <= 204f - 20f)
+        val available = 360f - 24f - 80f - StageSubNavSpec.DENSE_BAR_HEIGHT_DP - 2 * PalcoSpace.LANDSCAPE_OUTER_PAD_DP
+        assertTrue("título + VS + TAP/CLICK/VS + Vol. Click + Vol. VS sem corte (${PalcoSpace.transportCardDp()} ≤ $available)",
+            PalcoSpace.transportCardDp() <= available)
         assertTrue(PalcoSpace.cockpitTwoZones(700f))
         assertFalse(PalcoSpace.cockpitTwoZones(360f))
-        assertEquals(0.56f, 1f - PalcoLayout.COCKPIT_LEFT_WEIGHT, 1e-6f)
+        assertEquals(0.54f, 1f - PalcoSpace.RING_CARD_WEIGHT, 1e-6f)
+        assertEquals("Ajustes ▾", PalcoSpace.ajustesLabel(false, 1))
+        assertEquals("Ajustes ▴", PalcoSpace.ajustesLabel(true, 1))
+        assertEquals("Ajustes 2x ▾", PalcoSpace.ajustesLabel(false, 2))
     }
 
     @Test
@@ -355,14 +360,30 @@ class StageV75Test {
     // ------------------------------------------------------------------ Palco adaptativo (Modos A / B / C)
 
     @Test
-    fun subNavIsABarStandingAndARailLyingDown() {
-        assertEquals("S25 em pé", PalcoNavMode.BAR_BOTTOM, PalcoSpace.navMode(360f))
-        assertEquals(PalcoNavMode.BAR_BOTTOM, PalcoSpace.navMode(599f))
-        assertEquals("S25 deitado, ao lado do trilho global", PalcoNavMode.RAIL_SIDE, PalcoSpace.navMode(700f))
-        assertEquals("tablet", PalcoNavMode.RAIL_SIDE, PalcoSpace.navMode(900f))
-        assertEquals(68, StageSubNavSpec.RAIL_WIDTH_DP)
-        assertEquals("em pé a sub-aba leva a largura toda", 360f, PalcoSpace.contentWidthDp(360f), 0f)
-        assertEquals("deitado, tudo menos o trilho de 68 dp", 632f, PalcoSpace.contentWidthDp(700f), 0f)
+    fun subNavIsOnTopStandingAndADenseBottomBarLyingDown() {
+        assertEquals("S25 em pé: topo da área do Palco", PalcoNavMode.BAR_TOP, PalcoSpace.navMode(360f))
+        assertEquals(PalcoNavMode.BAR_TOP, PalcoSpace.navMode(599f))
+        assertEquals("S25 deitado: base, 44 dp, ao lado do trilho global", PalcoNavMode.BAR_BOTTOM_DENSE, PalcoSpace.navMode(700f))
+        assertEquals("tablet", PalcoNavMode.BAR_BOTTOM_DENSE, PalcoSpace.navMode(900f))
+        assertEquals(44, StageSubNavSpec.DENSE_BAR_HEIGHT_DP)
+        assertEquals(360f, PalcoSpace.contentWidthDp(360f), 0f)
+        assertEquals(586f, PalcoSpace.contentHeightDp(360f, 640f), 0f)
+        assertEquals(256f, PalcoSpace.contentHeightDp(700f, 300f), 0f)
+        // 5 sub-abas inteiras na barra densa: rótulo + ícone cabem em 1/5 da largura
+        val cell = 700f / 5f
+        assertTrue(PalcoSubTab.entries.all { PalcoLayout.labelWidthDp(it.label, 12f) + 15f + 5f + 8f <= cell })
+    }
+
+    @Test
+    fun headerHasTwoLinesAndTheProfileMenuHoldsSkinsAndBackup() {
+        assertEquals("Tela ON", HeaderMenus.screenLabel(true))
+        assertEquals("Tela OFF", HeaderMenus.screenLabel(false))
+        assertTrue(HeaderMenus.PROFILE_BACKUP.contains("Exportar / Importar JSON"))
+        assertTrue(HeaderMenus.SKINS.contains("🎨"))
+        // régua de áudio em 360 dp: IN + OUT nos tetos deixam o medidor (barra + dB + CLIP) com largura útil
+        val meter = 360f - 2 * 8f - HeaderMenus.IN_MAX_DP - HeaderMenus.OUT_MAX_DP - 2 * 6f
+        assertTrue("medidor com $meter dp", meter >= 120f)
+        assertEquals("OUT: S25", StageRegistry.outShortChip("Samsung S25", enabled = true, active = true))
     }
 
     @Test
