@@ -831,7 +831,8 @@ internal object StudioVsGuard {
         val f = vsPcmPath?.let { java.io.File(it) }?.takeIf { it.isFile } ?: return "VS transcrito: nenhum (fonte sem VS)."
         val sec = f.length() / 4 / 48_000.0
         val fp = runCatching { VsTrackFingerprint.compute(f) }.getOrNull() ?: "?"
-        return identity(vsTitle ?: f.name, sec, fp)
+        // V7.5: aparelho/interface/mesa do cadastro universal na mesma linha (nunca nomes genéricos)
+        return identity(vsTitle ?: f.name, sec, fp) + StageRegistry.reportEquipment()
     }
 
     fun identity(title: String, seconds: Double, fingerprint: String): String =

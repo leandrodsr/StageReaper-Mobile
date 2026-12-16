@@ -260,7 +260,9 @@ fun HardwareHudStrip() {
     val on by HardwareTelemetryMonitor.enabled.collectAsState()
     val floating by HudPlacement.floating.collectAsState()
     val s by HardwareTelemetryMonitor.sample.collectAsState()
-    if (!on || floating) return
+    // V7.5: a telemetria foi para a pílula de temperatura do cabeçalho (toque abre RAM/CPU); a faixa só volta se o
+    // cabeçalho novo for desligado
+    if (!on || floating || StageRegistry.headerTelemetry) return
     val context = LocalContext.current
     var detailed by remember { mutableStateOf(false) }
     var origin by remember { mutableStateOf(Offset.Zero) }

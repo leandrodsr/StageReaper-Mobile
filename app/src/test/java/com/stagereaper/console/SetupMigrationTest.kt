@@ -61,7 +61,8 @@ class SetupMigrationTest {
         assertEquals("Interface USB", GearLabels.usbName("", "SM-S931B"))
         assertEquals("Interface USB", GearLabels.usbName("SM-S931B", "SM-S931B")) // rota USB devolvendo o modelo do celular
         assertEquals("USB Audio CODEC", GearLabels.usbName("USB Audio CODEC", "SM-S931B"))
-        assertEquals("Mic do aparelho", GearLabels.inputLabel(false, "USB Audio CODEC", "SM-S931B"))
+        // V7.5: sem USB a entrada é o próprio aparelho cadastrado (antes "Mic do aparelho")
+        assertEquals("SM-S931B", GearLabels.inputLabel(false, "USB Audio CODEC", "SM-S931B"))
         GearLabels.setup = GearSetup(usbInterfaceNickname = "Interface da banda")
         assertEquals("Interface da banda", GearLabels.usbName("USB Audio CODEC", null))
         GearLabels.setup = GearSetup()

@@ -23,6 +23,20 @@ object StudioDrumNet {
     /** Triplas (tempo s, tecla GM, ativação 0–1) ou null se o áudio não pôde ser lido. */
     suspend fun transcribe(session: OrtSession, path44k: String, sensitivity: Float = 1f,
                            progress: (Float) -> Unit = {}): FloatArray? {
+        val act = activations(session, path44k, progress) ?: return null
+        return StudioTranscribeNative.adtofPeaks(act, act.size / CLASSES, sensitivity)
+    }
+
+    /** V7.5: triplas + ativações (quadros × 5) — o Estúdio recalibra os pratos ([CymbalCalib]); o Palco não usa. */
+    class Detailed(val triples: FloatArray, val act: FloatArray, val frames: Int)
+
+    suspend fun transcribeDetailed(session: OrtSession, path44k: String, progress: (Float) -> Unit = {}): Detailed? {
+        val act = activations(session, path44k, progress) ?: return null
+        val frames = act.size / CLASSES
+        return Detailed(StudioTranscribeNative.adtofPeaks(act, frames, 1f), act, frames)
+    }
+
+    private suspend fun activations(session: OrtSession, path44k: String, progress: (Float) -> Unit): FloatArray? {
         val spec = StudioTranscribeNative.adtofSpec(path44k)
         val frames = spec.size / BINS
         if (frames < 10) return null
@@ -50,6 +64,6 @@ object StudioDrumNet {
             c0 += core
             progress(min(1f, c0.toFloat() / frames))
         }
-        return StudioTranscribeNative.adtofPeaks(act, frames, sensitivity)
+        return act
     }
 }

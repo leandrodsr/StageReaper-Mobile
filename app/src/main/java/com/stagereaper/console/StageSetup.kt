@@ -49,20 +49,14 @@ object GearLabels {
     const val USB_INTERFACE = "Interface USB"
     const val MAIN_OUTPUT = "Saída Principal / Mesa L-R"
 
-    /** Nome da interface USB: apelido do Setup > nome informado pela interface > "Interface USB". */
-    fun usbName(productName: String?, deviceModel: String? = null): String {
-        setup.usbInterfaceNickname.takeIf { it.isNotBlank() }?.let { return it }
-        val raw = productName?.trim().orEmpty()
-        // Alguns aparelhos devolvem o próprio modelo como "productName" da rota USB: não é o nome da interface
-        if (raw.isBlank() || (deviceModel != null && raw.equals(deviceModel.trim(), ignoreCase = true))) return USB_INTERFACE
-        return raw
-    }
+    /** Nome da interface USB (V7.5: pelo cadastro universal, [StageRegistry.usbName]). */
+    fun usbName(productName: String?, deviceModel: String? = null): String = StageRegistry.usbName(setup, productName, deviceModel)
 
-    fun deviceName(model: String?): String =
-        setup.deviceNickname.takeIf { it.isNotBlank() } ?: model?.trim()?.takeIf { it.isNotBlank() } ?: DEVICE
+    fun deviceName(model: String?): String = StageRegistry.deviceName(setup, model)
 
+    /** V7.5: entrada = interface USB cadastrada ou o aparelho cadastrado (antes: "Mic do aparelho"). */
     fun inputLabel(usbConnected: Boolean, productName: String?, deviceModel: String?): String =
-        if (usbConnected) usbName(productName, deviceModel) else "Mic do aparelho"
+        StageRegistry.inputSource(setup, usbConnected, productName, deviceModel)
 }
 
 /**

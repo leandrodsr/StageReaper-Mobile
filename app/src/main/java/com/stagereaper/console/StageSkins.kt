@@ -85,7 +85,8 @@ internal data class StagePalette(
 )
 
 private val StudioPalette = StagePalette(
-    bgDark = Color(0xFF0A0F12),
+    // V7.5: fundo de console profundo (#0B0F14) para leitura sob luz de palco
+    bgDark = Color(0xFF0B0F14),
     bgGradientTop = Color(0xFF0B1216),
     bgGradientBottom = Color(0xFF080C0F),
     cardDark = Color(0xFF121A1F),

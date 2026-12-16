@@ -36,8 +36,7 @@ internal fun StageVsMapPanel(
     vsDurSec: Float,
     onMapEdit: (StageMapEdit) -> Unit,
     onSaveDownbeat: (Long) -> Unit,
-    onResetToAuto: () -> Unit,
-    onSeekVs: (Float) -> Unit
+    onResetToAuto: () -> Unit
 ) {
     val busy by StageGridUnifier.busy
     val map = review?.effective
@@ -67,12 +66,7 @@ internal fun StageVsMapPanel(
                 onSaveDownbeat(map.downbeatSample + Math.round(ms * BeatMapPayload.SAMPLE_RATE_48K / 1000.0))
             }) { adjusting = false }
         }
-        // v7.6.1: LOOP 1/2/4/8 e Hot Cues UMA vez só (o editor de grade não repete)
-        val loopGrid = remember(map?.rawJson) { map?.let { BeatgridOps.grid(it.rawJson) } }
-        if (review != null && loopGrid != null) loopGrid.let { g ->
-            QuantLoopRow(g, vsPosSec.toDouble())
-            HotCueRow(g, review.filePath, vsPosSec.toDouble(), onSeekVs)
-        }
+        // V7.5: LOOP 1/2/4/8 e Hot Cues moraram aqui até a v7.6.8; agora ficam só na sub-aba Loops & Cues
     }
 }
 

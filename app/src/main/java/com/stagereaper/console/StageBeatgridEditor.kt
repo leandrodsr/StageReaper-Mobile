@@ -179,14 +179,10 @@ private fun DrawScope.drawGrid(g: BeatgridOps.Grid, start: Double, span: Double,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BeatgridTransport(grid: BeatgridOps.Grid, viewStart: Double, live: LivePlayhead, onMapEdit: (StageMapEdit) -> Unit) {
-    val loopBars by StageLoopCues.loopBars
+    // V7.5: o "Loop 2 comp." daqui saiu — loops só na sub-aba Loops & Cues (sem pads duplicados)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TactileButton(if (live.playing) "⏹ Parar" else "▶ Tocar", onClick = { playVisible(grid, viewStart, !live.playing) },
             active = live.playing, accent = if (live.playing) AccentRed else AccentGreen, fontSize = 12)
-        TactileButton(if (loopBars == 2) "Loop 2 comp. ON" else "Loop 2 comp.", onClick = {
-            StageLoopCues.toggleLoop(grid, firstVisibleHead(grid, viewStart), 2)
-            if (StageLoopCues.loopBars.intValue != 0) startPlayback()
-        }, active = loopBars == 2, accent = AccentAmber, fontSize = 12)
         TactileButton("Cravar Tempo 1 agora", onClick = {
             onMapEdit(StageMapEdit.Crave(Math.round(NativeAudioBridge.getVsPositionSec().toDouble() * 48000.0)))
         }, active = live.playing, accent = AccentAmber, fontSize = 12, enabled = live.playing)

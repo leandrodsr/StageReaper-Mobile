@@ -1,0 +1,286 @@
+package com.stagereaper.console
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.FloatBuffer
+
+/**
+ * V7.5 (sintético): cadastro universal (StageRegistry), medidor de pico com Peak Hold/CLIP, filtro de pratos do ADTOF
+ * (crash duplo rápido × cauda contínua) e estados das sub-abas / Cockpit do Palco.
+ */
+class StageV75Test {
+
+    // ------------------------------------------------------------------ cadastro universal
+
+    private val momix = GearSetup(deviceNickname = "Samsung S25", usbInterfaceNickname = "Joyo Momix", mainOutput = "Behringer XR12")
+
+    @Test
+    fun registeredNamesWinOverDetectedAndGenericOnes() {
+        assertEquals("Samsung S25", StageRegistry.deviceName(momix, "SM-S931B"))
+        assertEquals("SM-S931B", StageRegistry.deviceName(GearSetup(), "SM-S931B"))
+        assertEquals(GearLabels.DEVICE, StageRegistry.deviceName(GearSetup(), null))
+        assertEquals("Joyo Momix", StageRegistry.usbName(momix, "USB Audio CODEC", "SM-S931B"))
+        assertEquals("USB Audio CODEC", StageRegistry.usbName(GearSetup(), "USB Audio CODEC", "SM-S931B"))
+        assertEquals("rota USB devolvendo o modelo do celular", GearLabels.USB_INTERFACE,
+            StageRegistry.usbName(GearSetup(), "SM-S931B", "SM-S931B"))
+    }
+
+    @Test
+    fun inputChipNamesTheDeviceOrTheInterfaceNeverAGenericMic() {
+        assertEquals("IN: Samsung S25", StageRegistry.inChip(StageRegistry.inputSource(momix, false, null, "SM-S931B"), true, true))
+        assertEquals("IN: Joyo Momix", StageRegistry.inChip(StageRegistry.inputSource(momix, true, "USB Audio", "SM-S931B"), true, true))
+        assertEquals("IN: OFF", StageRegistry.inChip("Samsung S25", false, false))
+        assertTrue(StageRegistry.inChip("Samsung S25", true, false).startsWith("IN: Samsung S25"))
+        val before = GearLabels.setup
+        try {
+            GearLabels.setup = momix
+            assertEquals("Samsung S25", GearLabels.inputLabel(false, "USB Audio", "SM-S931B"))
+            assertEquals("Joyo Momix", GearLabels.inputLabel(true, "USB Audio", "SM-S931B"))
+        } finally {
+            GearLabels.setup = before
+        }
+    }
+
+    @Test
+    fun outputChipShowsDestinationAndChannelsTogether() {
+        val lr = NativeAudioBridge.ROUTE_LR
+        val l = NativeAudioBridge.ROUTE_L
+        val r = NativeAudioBridge.ROUTE_R
+        val phone = StageRegistry.outputDestination(momix, usbOut = false, wired = false, productName = null, model = "SM-S931B")
+        assertEquals("OUT: Samsung S25 • LR", StageRegistry.outChip(phone, lr, lr, enabled = true, active = true))
+        val usb = StageRegistry.outputDestination(momix, usbOut = true, wired = false, productName = "USB Audio", model = "SM-S931B")
+        assertEquals("OUT: Joyo Momix • L=VS / R=Click", StageRegistry.outChip(usb, l, r, enabled = true, active = true))
+        assertEquals("L=Click / R=VS", StageRegistry.channelLabel(r, l))
+        assertEquals("VS LR / R=Click", StageRegistry.channelLabel(lr, r))
+        assertEquals("VS mudo / Click LR", StageRegistry.channelLabel(NativeAudioBridge.ROUTE_MUTE, lr))
+        assertEquals("OUT: MUDO", StageRegistry.outChip(usb, lr, lr, enabled = false, active = false))
+        assertEquals("Samsung S25 (P2)", StageRegistry.outputDestination(momix, usbOut = false, wired = true, productName = null, model = null))
+    }
+
+    @Test
+    fun bandAndProfileKeepTheSameIdentityFormatEverywhere() {
+        assertEquals("TH • Thriller", StageRegistry.bandChip("Thriller"))
+        assertEquals("LR • Leandro", StageRegistry.profileChip("Leandro Rodrigues"))
+        assertEquals("LR", StageRegistry.initials("Leandro Rodrigues"))
+        assertEquals("AC", StageRegistry.initials("AC/DC"))
+        assertEquals("SR", StageRegistry.initials("   "))
+        assertEquals(StageRegistry.NO_BAND, StageRegistry.bandChip(null))
+        assertEquals(StageRegistry.NO_PROFILE, StageRegistry.profileChip(""))
+    }
+
+    @Test
+    fun reportsCarryTheRegisteredEquipment() {
+        assertEquals(" · aparelho Samsung S25 · interface Joyo Momix · mesa Behringer XR12",
+            StageRegistry.equipmentSuffix(momix, "SM-S931B", "USB Audio", usbConnected = true))
+        assertEquals(" · aparelho SM-S931B", StageRegistry.equipmentSuffix(GearSetup(), "SM-S931B"))
+        val before = GearLabels.setup
+        val model = StageRegistry.model
+        try {
+            GearLabels.setup = GearSetup()
+            StageRegistry.model = null
+            assertEquals("JVM sem modelo e sem apelido: relatório inalterado", "", StageRegistry.reportEquipment())
+            GearLabels.setup = momix
+            assertTrue(StageRegistry.reportEquipment().contains("aparelho Samsung S25"))
+        } finally {
+            GearLabels.setup = before
+            StageRegistry.model = model
+        }
+    }
+
+    @Test
+    fun routingIsPublishedForTheHeaderSheet() {
+        var vs = -1
+        var click = -1
+        StageRegistry.publishRouting(NativeAudioBridge.ROUTE_L, NativeAudioBridge.ROUTE_R, { vs = it }, { click = it })
+        assertEquals(NativeAudioBridge.ROUTE_L, StageRegistry.vsRoute.intValue)
+        assertEquals(NativeAudioBridge.ROUTE_R, StageRegistry.clickRoute.intValue)
+        StageRegistry.onVsRoute(NativeAudioBridge.ROUTE_LR)
+        StageRegistry.onClickRoute(NativeAudioBridge.ROUTE_LR)
+        assertEquals(NativeAudioBridge.ROUTE_LR, vs)
+        assertEquals(NativeAudioBridge.ROUTE_LR, click)
+        StageRegistry.publishRouting(NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_LR, {}, {})
+    }
+
+    // ------------------------------------------------------------------ medidor de pico
+
+    @Test
+    fun peakHoldStaysOneAndAHalfSecondsThenFallsSmoothly() {
+        val m = PeakMeterModel()
+        m.update(-10f, 1000)
+        assertEquals(-10f, m.levelDb, 0f)
+        assertEquals(-10f, m.peakDb, 0f)
+        m.update(-40f, 1100)
+        assertEquals("retorno suave (26 dB/s)", -12.6f, m.levelDb, 0.01f)
+        m.update(-40f, 2400)
+        assertEquals("1,4 s depois: pico ainda segurado", -10f, m.peakDb, 0f)
+        m.update(-40f, 2600)
+        assertTrue("passou de 1,5 s: o pico desce devagar (${m.peakDb})", m.peakDb < -10f && m.peakDb > -40f)
+        repeat(60) { m.update(-40f, 2600L + (it + 1) * 100L) }
+        assertEquals("pico assenta no nível", -40f, m.peakDb, 0.01f)
+        m.update(-6f, 9000)
+        assertEquals("ataque instantâneo", -6f, m.levelDb, 0f)
+    }
+
+    @Test
+    fun clipLedLatchesFourSecondsAndClearsOnTap() {
+        val m = PeakMeterModel()
+        m.update(-1f, 1000)
+        assertFalse("-1 dBFS ainda não é CLIP", m.clipActive(1000))
+        m.update(-0.3f, 5000)
+        assertTrue(m.clipActive(5000))
+        m.update(-30f, 6000)
+        assertTrue("retido mesmo com o sinal baixo", m.clipActive(8999))
+        assertFalse(m.clipActive(9000))
+        m.update(0f, 10_000)
+        assertTrue(m.clipActive(10_001))
+        m.clearClip()
+        assertFalse("toque apaga na hora", m.clipActive(10_002))
+        m.update(Float.NaN, 10_100)
+        assertFalse(m.clipActive(10_100))
+    }
+
+    @Test
+    fun meterZonesScaleAndReadout() {
+        assertEquals(0, PeakMeterModel.zone(-20f))
+        assertEquals(1, PeakMeterModel.zone(-12f))
+        assertEquals(1, PeakMeterModel.zone(-5f))
+        assertEquals(2, PeakMeterModel.zone(-3f))
+        assertEquals(2, PeakMeterModel.zone(0f))
+        assertEquals(0f, PeakMeterModel.fraction(-60f), 0f)
+        assertEquals(0.75f, PeakMeterModel.fraction(-12f), 1e-6f)
+        assertEquals(1f, PeakMeterModel.fraction(3f), 0f)
+        assertEquals("-14 dB", PeakMeterModel.readout(-14.2f, false))
+        assertEquals("-3 dB", PeakMeterModel.readout(-3f, false))
+        assertEquals("CLIP!", PeakMeterModel.readout(-0.2f, true))
+        assertEquals("-∞ dB", PeakMeterModel.readout(-48f, false))
+        assertEquals(0, tempColorLevel(null))
+        assertEquals(0, tempColorLevel(34.0))
+        assertEquals(1, tempColorLevel(42.0))
+        assertEquals(2, tempColorLevel(46.0))
+    }
+
+    // ------------------------------------------------------------------ pratos do ADTOF
+
+    private fun curve(frames: Int, vararg points: Pair<Int, Float>): FloatArray =
+        FloatArray(frames).also { c -> for ((i, v) in points) c[i] = v }
+
+    @Test
+    fun aFastDoubleCrashSurvivesTheRefractoryPeriod() {
+        // 0,9 → vale 0,3 → 0,85 a 100 ms: re-ataque real (proeminência 0,55 ≥ 0,25)
+        val c = curve(300, 99 to 0.5f, 100 to 0.9f, 101 to 0.6f, 105 to 0.3f, 109 to 0.6f, 110 to 0.85f, 111 to 0.4f)
+        for (i in 102..104) c[i] = 0.45f
+        for (i in 106..108) c[i] = 0.4f
+        val p = CymbalCalib.pick(c, DoubleArray(0))
+        assertEquals(listOf(1.0, 1.1), p.map { Math.round(it.sec * 100) / 100.0 })
+        assertEquals(listOf(CymbalCalib.CRASH, CymbalCalib.CRASH_2), CymbalCalib.classify(p).toList())
+    }
+
+    @Test
+    fun aContinuousWashWiggleInsideTheRefractoryIsNotANewHit() {
+        val c = FloatArray(300)
+        c[150] = 0.9f
+        for (i in 151..157) c[i] = 0.7f - (i - 151) * 0.003f      // cauda descendo devagar até ~0,68
+        c[158] = 0.75f                                              // ondulação 80 ms depois, 0,07 acima do vale
+        for (i in 159..170) c[i] = 0.7f
+        val p = CymbalCalib.pick(c, DoubleArray(0))
+        assertEquals(listOf(1.5), p.map { it.sec })
+    }
+
+    @Test
+    fun thresholdOpensNextToKickOrSnareAndTightensElsewhere() {
+        val c = curve(400, 200 to 0.5f, 300 to 0.5f)
+        val p = CymbalCalib.pick(c, doubleArrayOf(2.02))
+        assertEquals("0,5 a 20 ms do bumbo passa (≥ 0,42); longe dele não (< 0,58)", listOf(2.0), p.map { it.sec })
+        assertTrue(CymbalCalib.nearAnchor(doubleArrayOf(1.0, 2.0), 2.034))
+        assertFalse(CymbalCalib.nearAnchor(doubleArrayOf(1.0, 2.0), 2.04))
+        assertFalse(CymbalCalib.nearAnchor(DoubleArray(0), 2.0))
+    }
+
+    private fun noise(n: Int, amp: Float, seed: Long): FloatArray {
+        var s = seed
+        return FloatArray(n) {
+            s = s * 6364136223846793005L + 1442695040888963407L
+            ((s ushr 40).toInt() / 16777216f * 2f - 1f) * amp
+        }
+    }
+
+    @Test
+    fun highBandTransientSeparatesAnAttackFromTheWash() {
+        val sr = 44100
+        val wash = noise(sr, 0.05f, 7)
+        assertTrue("cauda contínua: razão ~1 (${CymbalCalib.transientRatio(FloatBuffer.wrap(wash), sr, 0.5)})",
+            CymbalCalib.transientRatio(FloatBuffer.wrap(wash), sr, 0.5) < CymbalCalib.TRANSIENT_RATIO)
+        val hit = wash.copyOf()
+        val burst = noise((0.05 * sr).toInt(), 0.6f, 11)
+        for (i in burst.indices) hit[sr / 2 + i] += burst[i] * (1f - i.toFloat() / burst.size)
+        assertTrue("ataque novo: razão alta", CymbalCalib.transientRatio(FloatBuffer.wrap(hit), sr, 0.5) >= CymbalCalib.TRANSIENT_RATIO)
+    }
+
+    @Test
+    fun regularRideConductionVersusAccentedCrashes() {
+        val ride = (0 until 6).map { CymbalCalib.Pick(10.0 + it * 0.3, 0.6f, 0.2f) }
+        val keys = CymbalCalib.classify(ride)
+        assertEquals(CymbalCalib.CRASH, keys.first())
+        assertTrue((1..4).all { keys[it] == CymbalCalib.RIDE })
+        val accented = listOf(CymbalCalib.Pick(1.0, 0.9f, 0.8f), CymbalCalib.Pick(1.3, 0.9f, 0.8f), CymbalCalib.Pick(1.6, 0.9f, 0.8f))
+        assertTrue("proeminência alta nunca é ride", CymbalCalib.classify(accented).none { it == CymbalCalib.RIDE })
+        assertEquals(55, CymbalCalib.velocity(0.2f))
+        assertEquals(55, CymbalCalib.velocity(0.42f))
+        assertEquals(91, CymbalCalib.velocity(0.71f))
+        assertEquals(127, CymbalCalib.velocity(1f))
+        assertTrue(CymbalCalib.isCymbal(51) && CymbalCalib.isCymbal(57) && !CymbalCalib.isCymbal(42))
+    }
+
+    @Test
+    fun refineReplacesOnlyTheCymbalsOfTheCppPicker() {
+        val frames = 300
+        val act = FloatArray(frames * StudioDrumNet.CLASSES)
+        act[100 * StudioDrumNet.CLASSES + CymbalCalib.CYMBAL_CLASS] = 0.5f      // crash junto do bumbo (limiar aberto)
+        val raw = floatArrayOf(1.0f, 36f, 0.8f, 2.0f, 49f, 0.31f, 2.5f, 42f, 0.4f)
+        val r = CymbalCalib.refine(raw, act, frames, null, 44100)
+        val keys = (0 until r.triples.size / 3).map { r.triples[it * 3 + 1].toInt() }
+        val times = (0 until r.triples.size / 3).map { r.triples[it * 3] }
+        assertEquals(listOf(36, 49, 42), keys)
+        assertEquals(listOf(1.0f, 1.0f, 2.5f), times)
+        assertEquals(1, r.crashes)
+        assertEquals(0, r.washDropped)
+        assertTrue(CymbalCalib.report(r).contains("1 crash"))
+    }
+
+    // ------------------------------------------------------------------ sub-abas e Cockpit
+
+    @Test
+    fun subTabsOpenOnLyricsAndNeverBreakLabels() {
+        assertEquals(PalcoSubTab.LYRICS, PalcoTabsState.DEFAULT)
+        assertEquals(PalcoSubTab.LYRICS, PalcoTabsState.fromIndex(9))
+        assertEquals(PalcoSubTab.MAP, PalcoTabsState.fromIndex(2))
+        assertEquals(listOf("Letra", "Loops", "Mapa", "VS"), PalcoTabsState.labels(88f))
+        assertEquals(listOf("Letra & Deixas", "Loops & Cues", "Mapa & Grade", "VS & Spotify"), PalcoTabsState.labels(130f))
+        assertEquals(1, PalcoTabsState.direction(PalcoSubTab.LYRICS, PalcoSubTab.VS))
+        assertEquals(-1, PalcoTabsState.direction(PalcoSubTab.MAP, PalcoSubTab.LOOPS))
+        assertFalse(PalcoTabsState.badge(PalcoSubTab.MAP, null))
+        assertFalse(PalcoTabsState.badge(PalcoSubTab.LYRICS, null))
+        assertEquals(CalibMenu.SUB, CalibMenu.toggle(CalibMenu.NONE, CalibMenu.SUB))
+        assertEquals(CalibMenu.NONE, CalibMenu.toggle(CalibMenu.SUB, CalibMenu.SUB))
+        assertEquals(CalibMenu.OUT, CalibMenu.toggle(CalibMenu.SUB, CalibMenu.OUT))
+    }
+
+    @Test
+    fun cockpitShowsTheCurrentBarAndTheDrawerSummary() {
+        val grid = BeatgridOps.Grid(DoubleArray(8) { it * 0.5 }, IntArray(8) { it % 4 + 1 }, IntArray(8) { it / 4 + 1 }, BooleanArray(8))
+        assertEquals(2 to 2, barProgress(grid, 2.6f))
+        assertEquals(1 to 2, barProgress(grid, 0.1f))
+        assertNull(barProgress(null, 1f))
+        assertEquals("L+R • 1.0x", vsOptionsLabel(NativeAudioBridge.ROUTE_LR, 1.0f))
+        assertEquals("L • 0.85x", vsOptionsLabel(NativeAudioBridge.ROUTE_L, 0.85f))
+        val m = MetronomeUi(false, 0f, 0, false, 120f, 4, 4, true, 0, 1f, NativeAudioBridge.ROUTE_LR, 2, 0, false)
+        val v = PalcoVsUi(null, null, false, emptyList(), false, 0f, 0f, 1f, NativeAudioBridge.ROUTE_LR, 1f, true, 0, false, 0f, 0f,
+            true, null)
+        assertEquals("Sub 2x • Acento ON • Count-In • Link Click", calibrationSummary(m, v))
+        assertTrue(bpmIsWhole(120.02f))
+        assertFalse(bpmIsWhole(120.5f))
+    }
+}
