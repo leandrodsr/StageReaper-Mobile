@@ -1,6 +1,6 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1 e v7.2 publicadas; **FASE v7.3 (polimento aba por aba) em andamento** — ver o fim deste arquivo.  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1, v7.2 e v7.3 publicadas; **V7.4 publicada (rodada v7.6.8 do Estúdio, validada no S25)**. Próxima fase: **v7.7.0 — reorganização visual do Palco**.  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
 
@@ -2015,7 +2015,8 @@ NED, Kiss e Spring são idênticos à v7.5.2: mesma grade, BPM, Tempo 1 e trecho
   - assistente por stems (HTDemucs, Antes × Depois): viável com ressalvas, a decidir.
 
 
-## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (15/12, PR #20)
+## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (15/12, concluída — Release V7.4, PR #20 na `main`)
+**Status: concluída e validada no Galaxy S25** (15/12/2026) em *Abandoned* e *When The Lights Are Down*. CI run `49630815889` (dex-guard OK: dívida 30 de 30, `StageReaperApp` inalterado em 241 registradores, métodos novos e alterados abaixo de 120). Publicada como Release **V7.4** (rodada v7.6.8), com o APK assinado pela chave fixa.
 - **(A) Rótulo das notas do MuScriptor pelo stem:** o medium põe a banda quase toda no "piano". Com os stems do
   Estúdio HD válidos para o VS, cada nota não percussiva mede a fundamental + 2º harmônico (±3%, Goertzel com Hann)
   em baixo, guitarra, voz, piano e outros. Se um stem domina ≥ 1,3× o segundo e a altura cabe na pista, a nota vai

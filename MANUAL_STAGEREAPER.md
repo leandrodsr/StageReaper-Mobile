@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.2 (app v7.2 — dezembro/2026). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.4 (app v7.4 — dezembro/2026; inclui a rodada v7.6.8 do Estúdio). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -408,6 +408,16 @@ No Perfil (cartão de desempenho, com **Automático (Recomendado)** para o apare
 **Seletor do MuScriptor:** cada variante tem um cartão com nome, tamanho e estado (**Em uso**, **Baixada**, **Não baixada**) e os botões Usar / Apagar / Baixar.
 
 > **MuScriptor large (Ultra / Experimental):** só para uso offline, sem pressa. No teste de referência (Creatures of the Night) levou 3,7× o tempo do medium e acertou **menos** notas de guitarra (80% × 91%) e baixo (84% × 94%); o ganho foi na voz e em menos re-ataques na guitarra. Exige 12 GB+ de RAM.
+
+### Partitura transcrita: instrumentos, grade e teclado (v7.4 — rodada v7.6.8)
+Validado no Galaxy S25 em *Abandoned* e *When The Lights Are Down*.
+- **Instrumento certo pelo stem:** com a fonte **IA Estúdio HD**, cada nota que o MuScriptor escreve (menos a bateria) é conferida nos stems separados (baixo, guitarra, voz, piano e outros). O app mede a nota e o 2º harmônico dela em cada stem. Se um stem soa pelo menos **1,3×** mais forte que o segundo colocado, a nota vai para a pista dele (desde que caiba na extensão do instrumento e a pista esteja ligada); senão fica onde o modelo pôs. Na prática, baixo e voz deixam de aparecer no Teclado. O relatório mostra quantas notas trocaram de pista (por exemplo, "Teclado→Baixo" com a contagem).
+- **Cache preso ao VS:** o áudio de centro/lados que a grade lê é guardado com a impressão digital do VS (`gridmid_<carimbo>.f32` e `gridside_<carimbo>.f32`). Trocou o VS, ele é refeito; uma música nunca usa o áudio de outra.
+- **Grade do Palco na partitura:** quando o Palco já tem a grade unificada deste VS, a partitura usa exatamente essa grade, sem mover o **Tempo 1**. Quando o Estúdio usa a própria grade, a introdução sem bateria ganha a régua do groove (o andamento da banda), em vez do rubato batida a batida.
+- **Andamento sem saltos:** a partitura só escreve mudança de andamento se ela for de 3% ou mais e durar pelo menos 2 compassos. Valores fora de metade/dobro do BPM da grade (o antigo "♩ = 400") e a introdução sem bateria ficam no BPM da grade. A sincronia com o VS continua compasso a compasso.
+- **Teclado em pauta dupla:** piano e teclados (programas 0 a 7, também em MIDI importado) saem em **clave de sol + clave de fá**, divididos no **Dó central (C4)** quando há notas nas duas mãos.
+- **Teclado limpo:** notas atacadas a até 35 ms umas das outras viram um acorde só (sem "apojaturas" falsas); notas muito curtas (menos de 60 ms) e fracas, típicas do pedal, saem.
+- **Diagnóstico no relatório:** a linha "MuScriptor diag" traz a assinatura CRC32 do primeiro trecho com som e os 32 primeiros tokens. Serve para comparar o resultado do celular com o do computador se algo soar errado; não é preciso fazer nada com ela.
 
 ### Memória, quedas e avisos do relatório
 - O cache do MuScriptor vive em memória nativa (fora do limite da memória Java) e é liberado a cada bloco de 5 s, ao terminar e ao **Cancelar**.
