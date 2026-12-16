@@ -3,6 +3,9 @@
 # Regra (catraca): nenhum pode CRESCER; cada aba deve zerar os seus na própria fase da v7.3
 # (Palco, Gravar, Mixer, Setlist, Afinador, Vídeo, Perfil/Manual). Método novo ou fora desta lista: 120 / 3500.
 # Teto absoluto para qualquer método, listado ou não: 250 registradores (o StudioTab com 272 derrubou o S25).
+# V7.5 (run 49711809881): Palco em Cockpit + sub-abas — vsCard (×2) e lyricsCard saíram da dívida (30 → 27);
+# PalcoTab$lambda$37 só mudou de número para $lambda$14 (mesmo 150/170: restart group dos 60 parâmetros do PalcoTab,
+# assinatura mantida para o StageReaperApp não mudar).
 149 2582 com.stagereaper.console.MainActivityKt$ProfileAndBackupDialog$2$1$1$12.invoke
 150 3460 com.stagereaper.console.MainActivityKt$ProfileAndBackupDialog$2$1.invoke
 167 6284 com.stagereaper.console.MainActivityKt$StageReaperApp$20$1$2.invoke
@@ -13,11 +16,8 @@
 195 3268 com.stagereaper.console.StageManualScreenKt$StageManualDialog$2.invoke
 132 2692 com.stagereaper.console.StageManualScreenKt.ManualTableView
 116 6197 com.stagereaper.console.StagePalcoScreenKt$GravarTab$6$1$1.invoke
-93 4138 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$lyricsCard$1$1.invoke
-244 4279 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$vsCard$1$1$2.invoke
-100 4345 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$vsCard$1$1.invoke
 157 4670 com.stagereaper.console.StagePalcoScreenKt.PalcoTab
-150 170 com.stagereaper.console.StagePalcoScreenKt.PalcoTab$lambda$37
+150 170 com.stagereaper.console.StagePalcoScreenKt.PalcoTab$lambda$14
 121 2712 com.stagereaper.console.StageRecordBoothKt.StudioClockDisplay
 122 3363 com.stagereaper.console.StageSetlistScreenKt$BandsManagerDialog$1$1.invoke
 137 1935 com.stagereaper.console.StageSetlistScreenKt$SetlistTab$setlistHeader$1.invoke

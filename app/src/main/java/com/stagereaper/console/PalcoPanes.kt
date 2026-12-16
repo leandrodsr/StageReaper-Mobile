@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -313,13 +311,9 @@ private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, 
 private fun VsRenameRow(track: VsTrackItem, onSave: (String) -> Unit) {
     var draft by remember(track.id) { mutableStateOf(track.title) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(
-            value = draft, onValueChange = { draft = it }, singleLine = true,
-            label = { Text("Novo nome do VS", fontSize = 11.sp) },
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = AccentCyan, unfocusedBorderColor = BorderSubtle,
-                focusedTextColor = TextPrimary, unfocusedTextColor = TextPrimary),
-            modifier = Modifier.weight(1f)
-        )
+        // V7.5 (DEX): campo padrão do app (o OutlinedTextField com cores próprias passava de 120 registradores)
+        StageTextField(value = draft, onValueChange = { draft = it }, label = "Novo nome do VS", placeholder = track.title,
+            modifier = Modifier.weight(1f))
         TactileButton("OK", onClick = { onSave(draft) }, active = true, accent = AccentCyan, modifier = Modifier.width(56.dp), height = 48.dp)
     }
 }
