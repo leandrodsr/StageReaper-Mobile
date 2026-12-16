@@ -93,8 +93,9 @@ internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
     PublishHardware(io.hw)
     BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
         val wide = maxWidth >= 600.dp
+        val bandMax = maxWidth / 2 - 40.dp
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            HeaderTopRow(io, id, wide, maxWidth / 2 - 40.dp)
+            HeaderTopRow(io, id, wide, bandMax)
             HeaderAudioRuler(io)
         }
     }
