@@ -3797,8 +3797,8 @@ private fun LandscapeCompactHeader(
     onToggleOutput: () -> Unit,
     onExitApp: () -> Unit
 ) {
-    // V7.5: cabeçalho único (banda · IN + medidor de pico · OUT · Tela · temperatura · perfil) — PalcoTopHeader.kt
-    PalcoLandscapeBar(
+    // V7.5: identidade + hardware em 3 zonas + faixa do medidor — StageGlobalHeader.kt
+    StageGlobalHeaderLandscape(
         HeaderIo(hwStatus, keepScreenOn, inputEnabled, outputEnabled, isInStreamActive, isOutStreamActive,
             onToggleKeepScreenOn, onToggleInput, onToggleOutput, onOpenHardware),
         HeaderIdentity(activeBand?.name, bandLogoBitmap, profileName, avatarBitmap, onOpenBands, onOpenProfile, onOpenSkins, onExitApp)
@@ -3820,8 +3820,8 @@ private fun GlobalMonitoringBar(
     onToggleOutput: () -> Unit,
     onOpenHardware: () -> Unit
 ) {
-    // V7.5: IN/OUT/Tela/temperatura numa barra só, com o medidor de pico de alta visibilidade — PalcoTopHeader.kt
-    PalcoMonitorBar(
+    // V7.5: hardware em 3 zonas (IN · OUT + Tela · °C) + faixa do medidor de entrada — StageGlobalHeader.kt
+    StageGlobalHeaderPortrait(
         HeaderIo(hwStatus, keepScreenOn, inputEnabled, outputEnabled, isInStreamActive, isOutStreamActive,
             onToggleKeepScreenOn, onToggleInput, onToggleOutput, onOpenHardware)
     )

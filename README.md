@@ -214,13 +214,18 @@ Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do
   - Medidor do cabeçalho com mínimo de 76 dp em paisagem.
   - O painel ROTEAMENTO DE ÁUDIO abre inteiro (`skipPartiallyExpanded`) e rola.
   - Chave **Filtro Pratos: ON / OFF** no cartão do ADTOF; o relatório diz "calibrado" ou "padrão".
-- **Palco adaptativo (`PalcoAdaptiveLayout.kt`):** o `BoxWithConstraints` do `PalcoTab` classifica o espaço real:
-  - **Modo A** (< 600 dp de largura): anel no centro, coluna rolável, cartão Letra recolhível.
-  - **Modo B** (≥ 600 dp e < 480 dp de altura, S25 deitado): 3 colunas, Letra 30% · anel + mini-faders 36% · 2×2 +
-    disparos 34%.
-  - **Modo C** (tablet): Cockpit 62% · sub-abas 38%.
-  - Estado e ações em `PalcoUiState` / `PalcoActions`.
-  - O cabeçalho global não se repete dentro do Palco.
+- **Layout definitivo do Palco (teste no S25):**
+  - **Cabeçalho (`StageGlobalHeader.kt`):** linha de hardware em 3 zonas — `IN` com submenu (esquerda), `OUT: S25`
+    curto + `Tela` com submenu (centro), `°C` (direita) — e faixa dedicada do medidor de entrada (dBFS + CLIP), em pé e
+    deitado.
+  - **Sub-navegação reutilizável (`StageSubNav.kt`):** `StageSubNavBar` (em pé, acima da barra global) /
+    `StageSubNavRail` (deitado, 68 dp ao lado do trilho global), com Cockpit · Letra · Loops · Mapa · VS. O layout de
+    3 colunas foi descartado.
+  - **Cockpit:** pilha aprovada em pé; 2 zonas deitado (anel + passos 44% · música, disparos, faders e Ajustes 56%).
+  - **Letra, Loops, Mapa e VS** em largura plena, com a **mini-barra de transporte** (`PalcoMiniTransportBar`, 46 dp:
+    BPM • c. X/Y, CLICK, VS).
+  - **Letra (`PalcoLyricsPane.kt`):** `Rolagem Auto: ON/OFF` salvo (ON por padrão); verso ativo pelo VS ou, só com o
+    Click, por compasso/tempo do motor + BPM; centraliza o verso; arrastar pausa 3 s e retoma sozinho.
 - **Anel de BPM (`BpmPulseRing.kt`):** Canvas + graphicsLayer, um segmento por pulso.
   - Flash no Tempo 1 com decaimento, acendimento 2..N e onda de fechamento.
   - Âmbar de pré-virada antes de troca de fórmula ou de seção do mapa.
@@ -232,8 +237,8 @@ Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do
   nível da entrada, e criar a leitura de saída exigiria mudar o C++ do motor. O medidor de entrada continua no
   cabeçalho.
 - **Testes:** `StageV75Test.kt` (cadastro universal, Peak Hold/CLIP, crash duplo × cauda contínua, transiente, ride ×
-  crash, sub-abas, Cockpit, rolagem em retrato e paisagem pelas regras de `PalcoLayout.kt`, filtro de pratos desligado, Modos A/B/C, anel de BPM, chave
-  ADTOF persistida, perfis sem quebra).
+  crash, sub-abas, Cockpit, rolagem pelas regras de `PalcoLayout.kt`, filtro de pratos desligado, `OUT: S25`, 5 sub-abas, barra × trilho, Cockpit
+  em 2 zonas, mini-barra, anel de BPM, verso ativo + pausa de 3 s, chaves salvas, perfis sem quebra).
 - **dex-guard:** dívida 30 → 27 (vsCard ×2 e lyricsCard eliminados; `PalcoTab$lambda$37` só mudou de número para
   `$lambda$14`). `StageReaperApp` inalterado (241/15173).
 

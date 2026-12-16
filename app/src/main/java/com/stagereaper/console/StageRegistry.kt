@@ -76,6 +76,26 @@ object StageRegistry {
         else -> "OUT: $destination$SEP${channelLabel(vsRoute, clickRoute)}"
     }
 
+    /**
+     * Nome curto para chips apertados: a última palavra de um nome composto ("Samsung S25" → "S25", "Joyo Momix" →
+     * "Momix", "Behringer XR12" → "XR12"); o sufixo "(P2)" do fone é mantido. No máximo 12 caracteres.
+     */
+    fun shortName(name: String): String {
+        val n = name.trim()
+        val p2 = n.endsWith("(P2)")
+        val base = n.removeSuffix("(P2)").trim()
+        val words = base.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val short = (if (words.size > 1) words.last() else base).take(12)
+        return if (p2) "$short (P2)" else short
+    }
+
+    /** V7.5 (teste no S25): chip de saída curto, só o destino — "OUT: S25"; os canais ficam no painel de roteamento. */
+    fun outShortChip(destination: String, enabled: Boolean, active: Boolean): String = when {
+        !enabled -> "OUT: MUDO"
+        !active -> "OUT: ${shortName(destination)} ⚠"
+        else -> "OUT: ${shortName(destination)}"
+    }
+
     /** Iniciais: "Leandro Rodrigues" → "LR"; "Thriller" → "TH"; vazio → [fallback]. */
     fun initials(name: String, fallback: String = "SR"): String {
         val words = name.trim().split(Regex("\\s+")).filter { w -> w.any { it.isLetterOrDigit() } }

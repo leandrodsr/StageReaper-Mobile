@@ -16,6 +16,8 @@ internal object PalcoLayout {
     /** Anel de BPM: teto no Modo A/C e no centro do Modo B. */
     const val RING_MAX_DP = 220
     const val RING_B_MAX_DP = 170
+    /** Abaixo desta largura (dp) o Palco usa a barra horizontal; acima, o trilho vertical ao lado do global. */
+    const val SUBNAV_RAIL_MIN_WIDTH_DP = 600f
     const val BPM_STEP_PAD_DP = 2
     /** Medidor de pico no cabeçalho em paisagem: barra + leitura + LED CLIP sem espremer. */
     const val METER_MIN_DP = 76
@@ -37,11 +39,24 @@ internal object PalcoLayout {
     fun cockpitBlocksDp(compact: Boolean): FloatArray =
         if (compact) floatArrayOf(200f, 62f, 56f, 52f, 40f) else floatArrayOf(RING_MAX_DP.toFloat(), 66f, 56f, 52f, 40f)
 
-    /** Modo B — coluna central (anel, VS, 2 mini-faders) e direita (2×2, CLICK, TAP + VS, Ajustes). */
-    fun modeBCenterDp(): Float = RING_B_MAX_DP + 62f + 2 * 46f + 3 * 6f + 20f
+    /** Cockpit deitado em 2 zonas: anel + passos (44%) e o resto (56%). */
+    const val COCKPIT_LEFT_WEIGHT = 0.44f
 
-    fun modeBRightDp(drawerOpen: Boolean): Float =
-        2 * 44f + 6f + 56f + 56f + 40f + 4 * 6f + 20f + (if (drawerOpen) DRAWER_DP else 0f)
+    /** Mini-barra de transporte no rodapé de Letra, Loops, Mapa e VS. */
+    const val MINI_TRANSPORT_DP = 46
+
+    /** Zona direita do Cockpit deitado: música + progresso, disparos, Vol. Click / Vol. VS, Ajustes. */
+    fun cockpitRightZoneDp(drawerOpen: Boolean): Float =
+        62f + 56f + 52f + 40f + 3 * 6f + 20f + (if (drawerOpen) DRAWER_DP else 0f)
+
+    /** Zona direita: onde termina o fader (padding + música/progresso + disparos + faders, sem Ajustes). */
+    fun fadersBottomDp(): Float = 10f + 62f + 6f + 56f + 6f + 52f
+
+    /** Zona esquerda: anel (quadrado na largura que sobra entre os passos) — a altura que ele pede. */
+    fun ringSideDp(zoneWidthDp: Float): Float = minOf(RING_MAX_DP.toFloat(), zoneWidthDp - 2 * 56f - 16f - 20f)
+
+    /** Altura útil do conteúdo da sub-aba (tira a mini-barra quando ela aparece). */
+    fun paneHeightDp(viewportDp: Float, miniTransport: Boolean): Float = viewportDp - if (miniTransport) MINI_TRANSPORT_DP else 0
 
     /** Altura do conteúdo do Cockpit (com a gaveta Ajustes aberta ou não). */
     fun cockpitContentDp(compact: Boolean, drawerOpen: Boolean): Float {

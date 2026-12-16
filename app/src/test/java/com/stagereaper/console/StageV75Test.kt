@@ -253,16 +253,21 @@ class StageV75Test {
     // ------------------------------------------------------------------ sub-abas e Cockpit
 
     @Test
-    fun subTabsOpenOnLyricsAndNeverBreakLabels() {
-        assertEquals(PalcoSubTab.LYRICS, PalcoTabsState.DEFAULT)
-        assertEquals(PalcoSubTab.LYRICS, PalcoTabsState.fromIndex(9))
-        assertEquals(PalcoSubTab.MAP, PalcoTabsState.fromIndex(2))
-        assertEquals(listOf("Letra", "Loops", "Mapa", "VS"), PalcoTabsState.labels(88f))
-        assertEquals(listOf("Letra & Deixas", "Loops & Cues", "Mapa & Grade", "VS & Spotify"), PalcoTabsState.labels(130f))
-        assertEquals(1, PalcoTabsState.direction(PalcoSubTab.LYRICS, PalcoSubTab.VS))
-        assertEquals(-1, PalcoTabsState.direction(PalcoSubTab.MAP, PalcoSubTab.LOOPS))
+    fun palcoHasFiveFixedSubTabsOnTheReusableSubNav() {
+        assertEquals(listOf("Cockpit", "Letra", "Loops", "Mapa", "VS"), PalcoSubTab.entries.map { it.label })
+        assertEquals(PalcoSubTab.COCKPIT, PalcoTabsState.DEFAULT)
+        assertEquals(PalcoSubTab.COCKPIT, PalcoTabsState.fromIndex(9))
+        assertEquals(PalcoSubTab.MAP, PalcoTabsState.fromIndex(3))
+        var picked: PalcoSubTab? = null
+        val items = PalcoTabsState.navItems(PalcoSubTab.LYRICS, null) { picked = it }
+        assertEquals(listOf("cockpit", "letra", "loops", "mapa", "vs"), items.map { it.id })
+        assertEquals(listOf(false, true, false, false, false), items.map { it.selected })
+        assertTrue(items.all { it.label.length <= 7 && it.icon.isNotEmpty() })
+        items[4].onClick()
+        assertEquals(PalcoSubTab.VS, picked)
         assertFalse(PalcoTabsState.badge(PalcoSubTab.MAP, null))
-        assertFalse(PalcoTabsState.badge(PalcoSubTab.LYRICS, null))
+        assertFalse(PalcoTabsState.showsMiniTransport(PalcoSubTab.COCKPIT))
+        assertTrue(listOf(PalcoSubTab.LYRICS, PalcoSubTab.LOOPS, PalcoSubTab.MAP, PalcoSubTab.VS).all { PalcoTabsState.showsMiniTransport(it) })
         assertEquals(CalibMenu.SUB, CalibMenu.toggle(CalibMenu.NONE, CalibMenu.SUB))
         assertEquals(CalibMenu.NONE, CalibMenu.toggle(CalibMenu.SUB, CalibMenu.SUB))
         assertEquals(CalibMenu.OUT, CalibMenu.toggle(CalibMenu.SUB, CalibMenu.OUT))
@@ -291,32 +296,30 @@ class StageV75Test {
     private val landscapeDp = 300f
 
     @Test
-    fun portraitPalcoScrollsAndTheSubTabsCardIsNeverCrushed() {
+    fun portraitCockpitFitsAboveTheSubNavAndScrollsWithTheDrawerOpen() {
         assertTrue(PalcoLayout.PORTRAIT_COLUMN_SCROLLS)
-        val tabs = PalcoLayout.subTabsHeightDp(portraitDp)
-        assertTrue("card das sub-abas ≥ 340 dp (era ~35 dp): $tabs", tabs >= 340f)
-        assertEquals(340f, PalcoLayout.subTabsHeightDp(200f), 0f)
-        for (drawer in listOf(false, true)) {
-            val content = PalcoLayout.portraitContentDp(portraitDp, drawer)
-            assertTrue("Cockpit + sub-abas passam da tela em pé (drawer=$drawer): rola", content > portraitDp)
-            assertTrue(PalcoLayout.scrollRangeDp(content, portraitDp, PalcoLayout.PORTRAIT_COLUMN_SCROLLS) > 0f)
-            assertTrue("todos os controles alcançáveis em pé", PalcoLayout.allReachable(content, portraitDp, PalcoLayout.PORTRAIT_COLUMN_SCROLLS))
-            assertFalse("sem rolagem ficariam cortados", PalcoLayout.allReachable(content, portraitDp, false))
-        }
+        val viewport = portraitDp - StageSubNavSpec.BAR_HEIGHT_DP
+        val closed = PalcoLayout.cockpitContentDp(false, false)
+        assertTrue("Cockpit em pé cabe sem rolar acima da sub-barra ($closed ≤ $viewport)", closed <= viewport)
+        val open = PalcoLayout.cockpitContentDp(false, true)
+        assertTrue("com Ajustes aberto ele rola", open > viewport && PalcoLayout.allReachable(open, viewport, true))
+        assertFalse("sem rolagem a gaveta cortaria", PalcoLayout.allReachable(open, viewport, false))
     }
 
     @Test
-    fun landscapeCockpitScrollsDownToFadersAndAjustes() {
-        assertTrue(PalcoLayout.LANDSCAPE_COCKPIT_SCROLLS)
-        assertTrue("espaçamento enxuto em paisagem", PalcoLayout.cockpitSpacingDp(true) < PalcoLayout.cockpitSpacingDp(false))
-        for (drawer in listOf(false, true)) {
-            val content = PalcoLayout.cockpitContentDp(compact = true, drawerOpen = drawer)
-            assertTrue("deitado o Cockpit ($content dp) passa de $landscapeDp dp", content > landscapeDp)
-            assertTrue("Vol. Click, Vol. VS e Ajustes alcançáveis deitado",
-                PalcoLayout.allReachable(content, landscapeDp, PalcoLayout.LANDSCAPE_COCKPIT_SCROLLS))
-        }
-        assertTrue(PalcoLayout.cockpitContentDp(true, false) < PalcoLayout.cockpitContentDp(false, false))
-        assertTrue("em pé, também com a coluna rolando", PalcoLayout.allReachable(PalcoLayout.cockpitContentDp(false, true), portraitDp, true))
+    fun landscapeCockpitUsesTwoWideZonesWithTheFadersInView() {
+        // S25 deitado: ~780 dp − trilho global ~80 − trilho do Palco 68; altura útil ~240 dp abaixo do cabeçalho
+        val content = PalcoSpace.contentWidthDp(780f - 80f)
+        assertEquals(632f, content, 0f)
+        val left = content * PalcoLayout.COCKPIT_LEFT_WEIGHT
+        val ring = PalcoLayout.ringSideDp(left)
+        assertTrue("anel entre os passos cabe na altura ($ring dp)", ring in 100f..240f)
+        val h = 240f
+        assertTrue("TAP/CLICK/VS + Vol. Click + Vol. VS visíveis sem rolar", PalcoLayout.fadersBottomDp() <= h)
+        assertTrue("Ajustes alcançável (rolagem só de proteção)", PalcoLayout.allReachable(PalcoLayout.cockpitRightZoneDp(true), h, true))
+        assertTrue(PalcoSpace.cockpitTwoZones(700f))
+        assertFalse(PalcoSpace.cockpitTwoZones(360f))
+        assertEquals(0.56f, 1f - PalcoLayout.COCKPIT_LEFT_WEIGHT, 1e-6f)
     }
 
     @Test
@@ -352,28 +355,19 @@ class StageV75Test {
     // ------------------------------------------------------------------ Palco adaptativo (Modos A / B / C)
 
     @Test
-    fun realSpaceIsClassifiedIntoTheThreeModes() {
-        assertEquals("S25 em pé", PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(360f, 640f))
-        assertEquals("estreito e baixo só rola mais", PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(360f, 400f))
-        assertEquals(PalcoSpaceMode.A_PORTRAIT_TALL, PalcoSpace.classify(599f, 900f))
-        assertEquals("S25 deitado (ao lado do rail)", PalcoSpaceMode.B_LANDSCAPE_SHORT, PalcoSpace.classify(700f, 300f))
-        assertEquals(PalcoSpaceMode.B_LANDSCAPE_SHORT, PalcoSpace.classify(600f, 479f))
-        assertEquals("tablet", PalcoSpaceMode.C_WIDE, PalcoSpace.classify(900f, 700f))
-        assertEquals(PalcoSpaceMode.C_WIDE, PalcoSpace.classify(600f, 480f))
-        assertEquals(1f, PalcoSpace.B_WEIGHTS.sum(), 1e-6f)
-        assertEquals(1f, PalcoSpace.C_WEIGHTS.sum(), 1e-6f)
+    fun subNavIsABarStandingAndARailLyingDown() {
+        assertEquals("S25 em pé", PalcoNavMode.BAR_BOTTOM, PalcoSpace.navMode(360f))
+        assertEquals(PalcoNavMode.BAR_BOTTOM, PalcoSpace.navMode(599f))
+        assertEquals("S25 deitado, ao lado do trilho global", PalcoNavMode.RAIL_SIDE, PalcoSpace.navMode(700f))
+        assertEquals("tablet", PalcoNavMode.RAIL_SIDE, PalcoSpace.navMode(900f))
+        assertEquals(68, StageSubNavSpec.RAIL_WIDTH_DP)
+        assertEquals("em pé a sub-aba leva a largura toda", 360f, PalcoSpace.contentWidthDp(360f), 0f)
+        assertEquals("deitado, tudo menos o trilho de 68 dp", 632f, PalcoSpace.contentWidthDp(700f), 0f)
     }
 
     @Test
-    fun modeBColumnsReachEveryControlLyingDown() {
-        val h = 300f
-        assertTrue("coluna central (anel, VS, Vol. Click, Vol. VS) rola até o fim",
-            PalcoLayout.allReachable(PalcoLayout.modeBCenterDp(), h, true))
-        assertTrue("coluna direita (2×2, CLICK, TAP + TOCAR VS) cabe sem rolar", PalcoLayout.modeBRightDp(false) <= h)
-        assertTrue("com a gaveta Ajustes aberta, rola", PalcoLayout.allReachable(PalcoLayout.modeBRightDp(true), h, true))
-        // coluna direita ~34% de ~700 dp: 2 passos por linha
-        val step = (0.34f * 700f - 2 * 10f - 6f) / 2f
-        for (label in listOf("÷2", "×2", "-1", "+1")) assertTrue(label, PalcoLayout.bpmLabelFits(label, step))
+    fun bpmStepsNeverLoseTheirDigits() {
+        for (label in listOf("÷2", "×2", "-1", "+1")) assertTrue(label, PalcoLayout.bpmLabelFits(label, 56f))
         assertEquals(85f, bpmAfterStep("÷2", 170f), 0f)
         assertEquals(300f, bpmAfterStep("×2", 170f), 0f)
         assertEquals(169f, bpmAfterStep("-1", 170f), 0f)
@@ -381,7 +375,69 @@ class StageV75Test {
         assertEquals(30f, bpmAfterStep("-1", 30f), 0f)
     }
 
-    // ------------------------------------------------------------------ anel pulsante de BPM
+    @Test
+    fun outChipShowsOnlyTheShortDeviceName() {
+        assertEquals("S25", StageRegistry.shortName("Samsung S25"))
+        assertEquals("Momix", StageRegistry.shortName("Joyo Momix"))
+        assertEquals("XR12", StageRegistry.shortName("Behringer XR12"))
+        assertEquals("S25 (P2)", StageRegistry.shortName("Samsung S25 (P2)"))
+        assertEquals("SM-S931B", StageRegistry.shortName("SM-S931B"))
+        assertEquals("OUT: S25", StageRegistry.outShortChip("Samsung S25", enabled = true, active = true))
+        assertFalse("sem os canais no rótulo", StageRegistry.outShortChip("Samsung S25", true, true).contains("LR"))
+        assertEquals("OUT: MUDO", StageRegistry.outShortChip("Samsung S25", enabled = false, active = false))
+        assertEquals("OUT: Momix ⚠", StageRegistry.outShortChip("Joyo Momix", enabled = true, active = false))
+    }
+
+    @Test
+    fun miniTransportBarShowsTempoAndBar() {
+        assertEquals("170 BPM • c. 49/155", miniTransportLabel(170f, 49 to 155, null))
+        assertEquals("só o Click: compasso do motor", "120 BPM • c. 12", miniTransportLabel(120f, null, 12))
+        assertEquals("98.5 BPM", miniTransportLabel(98.5f, null, null))
+        assertEquals(46, PalcoLayout.MINI_TRANSPORT_DP)
+        assertEquals(254f, PalcoLayout.paneHeightDp(300f, true), 0f)
+        assertEquals(300f, PalcoLayout.paneHeightDp(300f, false), 0f)
+    }
+
+    // ------------------------------------------------------------------ letra: verso ativo e rolagem automática
+
+    @Test
+    fun activeVerseFollowsTheVsOrTheClickAlone() {
+        val times = listOf(0f, 10f, 20f, 30f)
+        assertEquals(1, LyricsFollow.activeSynced(times, 12f))
+        assertEquals(-1, LyricsFollow.activeSynced(times, null))
+        // só o Click a 120 BPM em 4/4: compasso 6, tempo 1 → 20 tempos → 10 s
+        val click = LyricsFollow.clickPositionSec(6, 1, 4, 120f)
+        assertEquals(10f, click!!, 1e-4f)
+        assertEquals(10.5f, LyricsFollow.clickPositionSec(6, 2, 4, 120f)!!, 1e-4f)
+        assertNull(LyricsFollow.clickPositionSec(0, 1, 4, 120f))
+        assertEquals("VS tocando manda", 33f, LyricsFollow.songPositionSec(true, true, 33f, true, click)!!, 0f)
+        assertEquals("sem VS, o Click", 10f, LyricsFollow.songPositionSec(false, false, 0f, true, click)!!, 0f)
+        assertNull("nada tocando", LyricsFollow.songPositionSec(false, false, 0f, false, null))
+        assertEquals(1, LyricsFollow.activeSynced(times, LyricsFollow.songPositionSec(false, false, 0f, true, click)))
+        assertEquals(5, LyricsFollow.activePlain(10, 55f, 100f))
+        assertEquals(-1, LyricsFollow.activePlain(10, null, 100f))
+        assertEquals("centraliza: 4 linhas acima do verso", 6, LyricsFollow.centerTarget(10, 8))
+        assertEquals(0, LyricsFollow.centerTarget(2, 8))
+    }
+
+    @Test
+    fun manualDragPausesAutoScrollForThreeSecondsWithoutTurningItOff() {
+        val g = AutoScrollGate()
+        assertTrue(g.canAutoScroll(1_000, enabled = true))
+        assertFalse("OFF desliga", g.canAutoScroll(1_000, enabled = false))
+        g.dragStart()
+        assertFalse("arrastando", g.canAutoScroll(1_500, true))
+        g.dragEnd(2_000)
+        assertFalse("2,9 s depois de soltar", g.canAutoScroll(4_900, true))
+        assertTrue("3 s depois volta sozinho", g.canAutoScroll(5_000, true))
+        assertEquals(3000L, LyricsFollow.PAUSE_MS)
+        val store = MemStore()
+        assertTrue("Rolagem Auto vem ON", LyricsFollowPrefs.read(store))
+        LyricsFollowPrefs.write(store, false)
+        assertFalse(LyricsFollowPrefs.read(store))
+        assertEquals("Rolagem Auto: ON", LyricsFollowPrefs.label(true))
+        assertEquals("Rolagem Auto: OFF", LyricsFollowPrefs.label(false))
+    }
 
     @Test
     fun ringHasOneSegmentPerPulse() {

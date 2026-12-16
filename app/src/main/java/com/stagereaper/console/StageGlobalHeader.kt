@@ -81,48 +81,65 @@ internal class HeaderIdentity(
 // V7.5: fundo do cabeçalho pela skin ativa (seletor 🎨)
 private val HeaderBg: Color get() = BgDark
 
-/** Retrato: uma barra só — IN · OUT · Tela · temperatura na 1ª linha e o medidor de pico logo abaixo do IN. */
+/**
+ * V7.5 (teste no S25) — cabeçalho global de hardware e sinal, igual em pé e deitado:
+ *  1. linha de hardware em 3 zonas — IN (esquerda) · OUT curto + Tela (centro) · temperatura (direita);
+ *  2. faixa dedicada do medidor de entrada (dBFS + LED CLIP) na largura inteira, nunca espremida entre IN e OUT.
+ * Em pé, a 1ª linha (banda, música, 🎨, perfil, Sair) é a do StageReaperApp, acima desta.
+ */
 @Composable
-internal fun PalcoMonitorBar(io: HeaderIo) {
+internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
     PublishHardware(io.hw)
-    var sheet by remember { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            InChip(io, Modifier.weight(1f, fill = false))
-            OutChip(io, Modifier.weight(1.3f, fill = false)) { sheet = true }
-            Spacer(Modifier.weight(0.01f))
-            ScreenChip(io)
-            TempPill()
-        }
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.fillMaxWidth(), barHeight = 12.dp)
-    }
-    if (sheet) IoRoutingSheet(io) { sheet = false }
+    HeaderHardwareAndSignal(io)
 }
 
-/** Paisagem: banda · IN + medidor · OUT · Tela · temperatura · skin · perfil · sair, numa linha só. */
+/** Deitado: a mesma 1ª linha de identidade (banda, 🎨, perfil, Sair), depois hardware em 3 zonas e o medidor. */
 @Composable
-internal fun PalcoLandscapeBar(io: HeaderIo, id: HeaderIdentity) {
+internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) {
     PublishHardware(io.hw)
-    var sheet by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(HeaderBg)) {
+        IdentityRow(id)
+        HeaderHardwareAndSignal(io)
+    }
+}
+
+@Composable
+private fun IdentityRow(id: HeaderIdentity) {
     Row(
-        Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        IdentityChip(StageRegistry.bandChip(id.bandName), id.bandLogo, AccentCyan, id.onOpenBands, 170.dp)
-        InChip(io, Modifier.widthIn(max = 130.dp))
-        // Ajuste do S25: barra dBFS + leitura + LED CLIP nunca espremidos entre IN e OUT
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1f).widthIn(min = PalcoLayout.METER_MIN_DP.dp), barHeight = 11.dp)
-        OutChip(io, Modifier.widthIn(max = 180.dp)) { sheet = true }
-        ScreenChip(io)
-        TempPill()
+        IdentityChip(StageRegistry.bandChip(id.bandName), id.bandLogo, AccentCyan, id.onOpenBands, 220.dp)
+        Spacer(Modifier.weight(1f))
         SkinPaletteButton(onClick = id.onOpenSkins, buttonSize = 30.dp)
-        IdentityChip(StageRegistry.profileChip(id.profileName), id.avatar, AccentGreen, id.onOpenProfile, 140.dp)
+        IdentityChip(StageRegistry.profileChip(id.profileName), id.avatar, AccentGreen, id.onOpenProfile, 160.dp)
         HeaderChip("Sair", AccentRed, false, onClick = id.onExit)
     }
-    if (sheet) IoRoutingSheet(io) { sheet = false }
+}
+
+@Composable
+private fun HeaderHardwareAndSignal(io: HeaderIo) {
+    Column(
+        Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        HardwareRow(io)
+        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.fillMaxWidth(), barHeight = 12.dp)
+    }
+}
+
+/** IN no canto esquerdo · OUT + Tela centralizados · temperatura no canto direito. */
+@Composable
+private fun HardwareRow(io: HeaderIo) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        InMenuChip(io)
+        Row(Modifier.weight(1f).padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            OutChip(io)
+            ScreenMenuChip(io)
+        }
+        TempPill()
+    }
 }
 
 /** Publica o modelo e a interface conectada para os relatórios do Estúdio (cadastro universal). */
@@ -140,33 +157,73 @@ internal fun outDestination(hw: HardwareRouteStatus): String = StageRegistry.out
     productName = hw.usbName, model = android.os.Build.MODEL
 )
 
+/** IN: toque abre o submenu de entrada (ligar/desligar, fonte, hardware). */
 @Composable
-private fun InChip(io: HeaderIo, modifier: Modifier) {
+private fun InMenuChip(io: HeaderIo) {
+    var open by remember { mutableStateOf(false) }
     val color = when {
         !io.inputEnabled -> TextSecondary
         io.inStream -> AccentCyan
         else -> AccentAmber
     }
-    HeaderChip(StageRegistry.inChip(io.hw.inputLabel, io.inputEnabled, io.inStream), color, false, modifier, onClick = io.onToggleInput)
+    Box {
+        HeaderChip(StageRegistry.inChip(io.hw.inputLabel, io.inputEnabled, io.inStream) + " ▾", color, open,
+            Modifier.widthIn(max = 150.dp)) { open = !open }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
+            MenuPanel("ENTRADA", "Fonte: " + io.hw.inputLabel) {
+                MenuAction(if (io.inputEnabled) "Desligar entrada" else "Ligar entrada", if (io.inputEnabled) AccentRed else AccentGreen) {
+                    open = false; io.onToggleInput()
+                }
+                MenuAction("Hardware e latência", AccentCyan) { open = false; io.onOpenHardware() }
+            }
+        }
+    }
 }
 
+/** OUT curto ("OUT: S25"): toque abre o painel de roteamento (canais VS/Click, saída, hardware). */
 @Composable
-private fun OutChip(io: HeaderIo, modifier: Modifier, onOpen: () -> Unit) {
-    val vs by StageRegistry.vsRoute
-    val click by StageRegistry.clickRoute
+private fun OutChip(io: HeaderIo) {
+    var sheet by remember { mutableStateOf(false) }
     val color = when {
         !io.outputEnabled -> AccentRed
         io.outStream -> AccentGreen
         else -> AccentAmber
     }
-    HeaderChip(StageRegistry.outChip(outDestination(io.hw), vs, click, io.outputEnabled, io.outStream) + " ▾", color, false,
-        modifier, onClick = onOpen)
+    HeaderChip(StageRegistry.outShortChip(outDestination(io.hw), io.outputEnabled, io.outStream) + " ▾", color, sheet,
+        Modifier.widthIn(max = 150.dp)) { sheet = true }
+    if (sheet) IoRoutingSheet(io) { sheet = false }
+}
+
+/** Tela: toque abre o submenu (tela sempre acesa). */
+@Composable
+private fun ScreenMenuChip(io: HeaderIo) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        HeaderChip(if (io.keepScreenOn) "Tela: ON ▾" else "Tela ▾", if (io.keepScreenOn) AccentAmber else TextSecondary, io.keepScreenOn) {
+            open = !open
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
+            MenuPanel("TELA", if (io.keepScreenOn) "Sempre acesa durante o show" else "Apaga pelo tempo do sistema") {
+                MenuAction(if (io.keepScreenOn) "Tela sempre acesa: ON" else "Tela sempre acesa: OFF", AccentAmber) {
+                    open = false; io.onToggleKeepScreenOn()
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun ScreenChip(io: HeaderIo) {
-    HeaderChip(if (io.keepScreenOn) "Tela: ON" else "Tela", if (io.keepScreenOn) AccentAmber else TextSecondary, io.keepScreenOn,
-        onClick = io.onToggleKeepScreenOn)
+private fun MenuPanel(title: String, subtitle: String, content: @Composable () -> Unit) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(min = 220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, color = TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        content()
+    }
+}
+
+@Composable
+private fun MenuAction(label: String, color: Color, onClick: () -> Unit) {
+    TactileButton(label, onClick = onClick, accent = color, fontSize = 12, height = 44.dp, modifier = Modifier.fillMaxWidth())
 }
 
 /** Chip do cabeçalho: altura mínima 32 dp, texto tabular de uma linha (nomes longos terminam em "…"). */

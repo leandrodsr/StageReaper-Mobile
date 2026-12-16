@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -357,4 +361,75 @@ internal fun calibrationSummary(m: MetronomeUi, v: PalcoVsUi): String = buildStr
     if (v.countInEnabled) append(" • Count-In")
     if (v.syncLink) append(" • Link Click")
     if (m.autoSync) append(" • Auto-Sync")
+}
+
+// =====================================================================================================================
+// V7.5 (teste no S25) — Cockpit deitado em 2 zonas e mini-barra de transporte das outras sub-abas
+// =====================================================================================================================
+
+/**
+ * Cockpit deitado: zona esquerda (~44%) com o anel e −1 / ÷2 | +1 / ×2; zona direita (~56%) com música + progresso,
+ * TAP · CLICK · TOCAR VS, Vol. Click e Vol. VS e Ajustes (a rolagem é só proteção).
+ */
+@Composable
+internal fun CockpitTwoZones(ui: PalcoUiState, act: PalcoActions, taps: TapHolder) {
+    Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CockpitPanel(compact = true, Modifier.weight(PalcoLayout.COCKPIT_LEFT_WEIGHT).fillMaxHeight()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RingWithSteps(ui, act, taps, true) }
+        }
+        Column(Modifier.weight(1f - PalcoLayout.COCKPIT_LEFT_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            CockpitPanel(compact = true) {
+                CockpitProgress(ui.v, act.va)
+                ActionTrio(ui, act, taps)
+                CockpitFaders(ui.m, act.ma, ui.v, act.va)
+                AjustesDrawer(ui, act)
+            }
+        }
+    }
+}
+
+/** Texto da mini-barra: "170 BPM • c. 49/155" (mapa do VS) ou "• c. 12" (só o Click). */
+internal fun miniTransportLabel(bpm: Float, bars: Pair<Int, Int>?, clickBar: Int?): String {
+    val b = String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f BPM" else "%.1f BPM", bpm)
+    return when {
+        bars != null -> "$b • c. ${bars.first}/${bars.second}"
+        clickBar != null && clickBar > 0 -> "$b • c. $clickBar"
+        else -> b
+    }
+}
+
+/**
+ * Mini-barra fixa (~46 dp) no rodapé de Letra, Loops, Mapa e VS: BPM e compasso + CLICK (verde / PARAR vermelho) e
+ * VS (ciano / PAUSAR vermelho) — o músico nunca perde o metrônomo nem a base.
+ */
+@Composable
+internal fun PalcoMiniTransportBar(ui: PalcoUiState, act: PalcoActions) {
+    val grid = remember(ui.v.review?.effective?.rawJson) { ui.v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
+    val clickBar = if (ui.m.playing && !ui.v.playing) NativeAudioBridge.getCurrentBarNumber() else null
+    val toggleClick = rememberDebouncedAction(350L, act.ma.onToggleMetronome)
+    val toggleVs = rememberDebouncedAction(350L, act.va.onTogglePlay)
+    Row(
+        Modifier.fillMaxWidth().height(PalcoLayout.MINI_TRANSPORT_DP.dp).background(CardDark).border(1.dp, BorderSubtle)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(miniTransportLabel(ui.m.bpm, barProgress(grid, ui.v.posSec), clickBar), color = TextPrimary, fontSize = 15.sp,
+            fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, style = TabularNums, modifier = Modifier.weight(1f))
+        MiniFire(if (ui.m.playing) "PARAR" else "CLICK", if (ui.m.playing) AccentRed else AccentGreen, true, toggleClick)
+        MiniFire(if (ui.v.playing) "PAUSAR" else "VS", if (ui.v.playing) AccentRed else AccentCyan, ui.v.hasAudio, toggleVs)
+    }
+}
+
+@Composable
+private fun MiniFire(label: String, color: Color, enabled: Boolean, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.widthIn(min = 84.dp).height(38.dp).clip(stageShape(10.dp)).background(if (enabled) color else BgDark)
+            .stagePress(enabled = enabled, haptic = false) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
+            .padding(horizontal = 10.dp)
+    ) {
+        Text(label, color = if (enabled) BgDark else TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Black, maxLines = 1,
+            softWrap = false)
+    }
 }

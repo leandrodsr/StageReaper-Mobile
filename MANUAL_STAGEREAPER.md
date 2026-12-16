@@ -93,15 +93,15 @@ Os nomes que você cadastra em **Perfil → Meu Equipamento / Setup** (aparelho,
 ### Barra de monitoramento (v7.5: uma barra só)
 | Botão / indicador | Função |
 | :--- | :--- |
-| **IN: \<nome\>** | Liga/desliga a entrada. Mostra a fonte cadastrada: **`IN: Samsung S25`** (microfone do aparelho) ou **`IN: Joyo Momix`** (interface USB). `IN: OFF` = desligada; `⚠` = o Android não abriu a entrada. |
-| **Medidor de pico** | Barra de 12 dp sempre visível logo abaixo do IN (ao lado dele em paisagem), em dBFS de −48 a 0. **Verde** de −48 a −12 dB (sinal limpo), **âmbar** de −12 a −3 dB (atenção ao headroom), **vermelho** acima de −3 dB (saturação). Uma marca branca segura o pico por 1,5 s e desce devagar. Leitura numérica fixa (`-14 dB`, `-3 dB`). |
+| **IN: \<nome\>** | (canto esquerdo) Toque abre o submenu: ligar/desligar a entrada e Hardware e latência. Mostra a fonte cadastrada: **`IN: Samsung S25`** (microfone do aparelho) ou **`IN: Joyo Momix`** (interface USB). `IN: OFF` = desligada; `⚠` = o Android não abriu a entrada. |
+| **Medidor de pico** | Faixa própria de 12 dp na largura inteira, logo abaixo da linha IN · OUT · Tela · °C (em pé e deitado), em dBFS de −48 a 0. **Verde** de −48 a −12 dB (sinal limpo), **âmbar** de −12 a −3 dB (atenção ao headroom), **vermelho** acima de −3 dB (saturação). Uma marca branca segura o pico por 1,5 s e desce devagar. Leitura numérica fixa (`-14 dB`, `-3 dB`). |
 | **LED CLIP** | Acende em vermelho quando o sinal chega a −0,5 dBFS e fica aceso 4 s (`CLIP!`), como o LED da interface. Toque nele para apagar. Abaixe o ganho na interface/mesa. |
-| **OUT: \<destino\> • \<canais\>** | Destino e canais juntos: **`OUT: Samsung S25 • LR`** ou **`OUT: Joyo Momix • L=VS / R=Click`**. Toque para abrir o painel **Roteamento de áudio** (abre inteiro e rola, em pé e deitado): canal do VS e do Click (`L`, `R`, `L+R`, `Mudo`), atalhos **Estéreo (LR)** e **L=VS / R=Click**, **Saída ligada / MUDA** e **Hardware e latência**. `OUT: MUDO` = saída silenciada. |
-| **Tela** | `Tela: ON` mantém a tela sempre acesa (recomendado no palco). |
+| **OUT: \<nome curto\>** | (centro) Só o nome curto do destino: **`OUT: S25`**, **`OUT: Momix`**. Os canais (`LR`, `L=VS / R=Click`) ficam no painel. Toque para abrir o painel **Roteamento de áudio** (abre inteiro e rola, em pé e deitado): canal do VS e do Click (`L`, `R`, `L+R`, `Mudo`), atalhos **Estéreo (LR)** e **L=VS / R=Click**, **Saída ligada / MUDA** e **Hardware e latência**. `OUT: MUDO` = saída silenciada. |
+| **Tela** | (centro, ao lado do OUT) Toque abre o submenu **Tela sempre acesa: ON/OFF** (recomendado ON no palco). |
 | **°C** | Temperatura da bateria (âmbar a partir de 40 °C, vermelho a partir de 45 °C). Toque para ver RAM e CPU (liga o Monitor de Hardware) ou soltar a cápsula na tela. |
 | **Sair** | (paisagem; em retrato fica na linha da banda) Para o áudio, encerra o serviço em segundo plano e fecha o app. |
 
-Em retrato, a linha da banda e do perfil continua acima desta barra. Em paisagem, banda, IN + medidor, OUT, Tela, °C, skin, perfil e Sair ficam numa linha só.
+A linha de hardware tem 3 zonas: **IN** no canto esquerdo, **OUT** e **Tela** no centro e a **temperatura** no canto direito. A faixa do medidor fica logo abaixo. Em pé, a linha da banda, da música, 🎨, do perfil e **Sair** continua acima. Deitado, a mesma linha de identidade (banda, 🎨, perfil, Sair) vem primeiro.
 
 ### Barra de abas
 Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo** e **Estúdio**. Com o celular em pé, a barra fica embaixo; com o celular deitado e em tablets, ela vira uma **barra lateral** à esquerda (mais altura útil para palco, mixer e partitura). Em paisagem, as telas se dividem em 2 painéis lado a lado.
@@ -110,13 +110,16 @@ Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo
 
 ## 4. Aba Palco
 
-### Organização (v7.5): o Palco se arruma pelo espaço da tela
-O cabeçalho (IN + medidor de pico + CLIP, OUT, °C, 🎨) é sempre o de cima do app. Abaixo dele, o Palco escolhe um de três arranjos pelo espaço que sobra:
-- **Em pé (Modo A — tela estreita):** o **anel de BPM** no centro, com `−1` e `÷2` à esquerda e `+1` e `×2` à direita; a barra do VS; **TAP · CLICK · TOCAR VS**; **Vol. Click** e **Vol. VS** lado a lado; **Ajustes ▾**; e o cartão **Letra** (com **Loops • Mapa • VS**). A tela inteira rola; o cartão tem pelo menos 340 dp, recolhe com **▴** e abre com **▾**, e tocar numa sub-aba rola até ele.
-- **Deitado (Modo B — tela larga e baixa, como o S25 deitado ou tela dividida):** 3 colunas ao lado da barra lateral — **Letra / Loops / Mapa / VS** (≈30%), **anel de BPM** com a barra do VS e os mini-faders **Vol. Click** e **Vol. VS** (≈36%), e a grade **÷2 ×2 / −1 +1** com **CLICK** largo e **TAP + TOCAR VS** embaixo, mais **Ajustes** (≈34%). Cada coluna rola se faltar altura.
-- **Tablet (Modo C — tela larga e alta):** Cockpit completo à esquerda (≈62%) e Letra / Loops / Mapa / VS na altura toda à direita (≈38%).
-
-As sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) em colunas estreitas para nunca quebrar palavras. Com o mapa pedindo revisão, **Mapa** mostra `⚠` (nunca abre sozinha).
+### Organização (v7.5): 5 sub-abas fixas
+O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: **Cockpit**, **Letra**, **Loops**, **Mapa** e **VS**.
+- **Em pé:** a barra fica logo acima da barra do app (Palco | Mixer | …).
+- **Deitado:** vira um trilho vertical de ~68 dp colado à direita do trilho do app, e a sub-aba ativa ocupa todo o resto da largura.
+- **Cockpit em pé:** anel de BPM entre `−1 / ÷2` e `+1 / ×2`, música + barra do VS (`c. X/Y`), **TAP · CLICK · TOCAR VS**, **Vol. Click** e **Vol. VS** lado a lado, **Ajustes**.
+- **Cockpit deitado:** 2 zonas largas.
+  - Esquerda (~44%): o anel com os passos.
+  - Direita (~56%): música + progresso, **TAP · CLICK · TOCAR VS**, os dois faders e **Ajustes** (rola só se faltar espaço).
+- **Letra, Loops, Mapa e VS:** usam a largura inteira. No rodapé, uma **mini-barra de transporte** (~46 dp) mostra `170 BPM • c. X/Y` e os botões **CLICK** (verde; vermelho **PARAR**) e **VS** (ciano; vermelho **PAUSAR**), para você nunca perder o metrônomo nem a base.
+- Com o mapa pedindo revisão, **Mapa** fica âmbar com `!` (nunca abre sozinha).
 
 ### Anel de BPM
 - Um segmento por tempo do compasso (4 em `4/4`, 7 em `7/8`, 4 em `12/8` sentido em 4).
@@ -137,8 +140,13 @@ As sub-abas usam nomes curtos (**Letra**, **Loops**, **Mapa**, **VS**) em coluna
   - **Count-In** e **Link Click**;
   - **Andamento:** **Auto-Sync**, **Banda** do filtro, **Det** e **Compasso**.
 
-### Letra & Deixas
-Letra/cifra da música do Setlist, com as seções (Intro, Verso, Refrão…) em selos no topo. Com **Karaokê: ON** e um VS ou gravação vinculada, o verso atual fica destacado e um toque num verso salta o VS e o click até ele. **Karaokê: OFF** mostra a letra livre (toque numa linha salta proporcionalmente no áudio).
+### Letra
+- **Rolagem Auto: ON / OFF** (no topo da Letra; vem ligada e fica salva). Ligada, o verso cantado vai para o meio da tela a cada troca, e você vê os próximos logo abaixo.
+- **Com VS:** o verso segue o tempo do VS. **Só com o Click:** segue o compasso e o tempo do metrônomo convertidos pelo BPM e pela fórmula de compasso, contando do compasso 1.
+- **Arrastar com o dedo** pausa a rolagem por 3 s depois que você solta; ela volta sozinha sem desligar o botão.
+- **OFF:** navegação livre.
+- Em qualquer modo, tocar num verso salta o VS até ele.
+- Letra sem tempos (texto livre) acompanha pela proporção da música só com VS. Só com o Click não há como saber a linha.
 
 ### Loops & Cues
 Uma grade só, sem pads repetidos: **LOOP 1 | 2 | 4 | 8 comp.** (pelo compasso atual do mapa), **Hot Cues A+ | B+ | C+ | D+** (toque para marcar; toque de novo para ir), **✕ cues**, os atalhos de seção **⤳ Refrão** etc. e o **Loop A-B** livre.
