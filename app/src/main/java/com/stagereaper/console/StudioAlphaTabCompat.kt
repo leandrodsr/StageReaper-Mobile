@@ -43,7 +43,7 @@ object StudioAlphaTabCompat {
             fixed = true
             return if (x < 20.0) 120.0 else x
         }
-        score.tempo = repair(score.tempo)
+        // v7.4 (alphaTab 1.8): Score.tempo virou leitura do 1º tempoAutomation — corrigir as automações basta
         val bars = score.masterBars
         for (i in 0 until bars.length.toInt()) {
             val autos = bars[i].tempoAutomations

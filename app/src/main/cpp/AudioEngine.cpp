@@ -2065,7 +2065,10 @@ void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int
         ++mBeatAnalysisGeneration;
         mBeatAnalysisPcm = pcm;
         mBeatAnalysisChannels = channels;
-        mBeatAnalysisForceVariable = (mMapLockMode.load(std::memory_order_relaxed) == MAP_MODE_VARIABLE_MAP);
+        // v7.5.1: carregar um VS NUNCA herda o modo variavel do mapa anterior (de outra faixa ou da deteccao que
+        // escolheu sozinha seguir a deriva). Antes, toda recarga rodava a analise forcada: 142,85 BPM + "3 mudancas"
+        // no Nothing Ever Dies (real 146,0). Modo forcado so por pedido explicito (reanalyzeCurrentVs(true)).
+        mBeatAnalysisForceVariable = false;
         mBeatAnalysisPending = true;
     }
     mBeatAnalysisCv.notify_one();
@@ -2509,6 +2512,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mClickSubCounter = 0;
             mClickSampleCounter = 0.0;
             mClickBeepRemaining = 0;
+            mTurnEchoIn = 0;
             const double armSeek = gCountInPendingSeek.exchange(-1.0, std::memory_order_acq_rel);
             if (armSeek >= 0.0) {
                 mVsPlayheadFrame.store(armSeek, std::memory_order_relaxed);
@@ -2530,6 +2534,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             mClickSubCounter = 0;
             mClickSampleCounter = 0.0;
             mClickBeepRemaining = 0;
+            mTurnEchoIn = 0;
         } else if (clickReq & kClickSubReset) {
             mClickSubCounter = 0;
         }
@@ -2616,12 +2621,20 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool recDriverInput = mRecDriverInput.load(std::memory_order_relaxed);
 
     // Dispara um tique do clique (batida principal com acento do Tempo 1, ou subdivisao)
-    auto startClick = [&](bool mainBeat, int beatInBar) {
+    auto startClick = [&](bool mainBeat, int beatInBar, bool turnDownbeat) {
+        mClickGain = -1.0f;
         if (mainBeat) {
             mCurrentBeat.store(beatInBar, std::memory_order_relaxed);
             const bool accented = (beatInBar == 1) && accentFirst;
             mClickFreq = accented ? 1500.0f : 1000.0f;
             mClickBeepTotal = static_cast<int>(sr * (accented ? 0.042f : 0.032f));
+            if (turnDownbeat) {  // v7.6: Tempo 1 da entrada/saída do trecho composto — acento duplo (Virada Composta ON)
+                mClickFreq = stagereaper::compoundturn::kTurnFreqHz;
+                mClickBeepTotal = static_cast<int>(sr * stagereaper::compoundturn::kTurnLenSec);
+                mClickGain = stagereaper::compoundturn::tickGain(true, true, false);
+                mTurnEchoIn = std::max(1, static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoDelaySec));
+                mTurnEchoSoft = false;
+            }
         } else {
             mClickFreq = 780.0f;
             mClickBeepTotal = static_cast<int>(sr * 0.020f);
@@ -2671,8 +2684,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             const bool mapTrusted = mapExists && (beatMap->rhythmicConfidenceHigh || beatMap->isUserVerified);
             const bool autoSyncOnVs = mAutoSyncBpmEnabled.load(std::memory_order_relaxed) &&
                                       mAutoSyncSource.load(std::memory_order_relaxed) != SYNC_SRC_INPUT;
+            // v7.6.2: até 0,5 BPM do mapa (170 × 169,994) continua no relógio do mapa; ±1 / TAP mudam de relógio
             const bool lockedAtMapTempo = mapExists &&
-                std::abs(mBpm.load(std::memory_order_relaxed) - beatMap->bpm) <= 0.05f;
+                stagereaper::mapclock::lockedAtMapTempo(mBpm.load(std::memory_order_relaxed), beatMap->bpm);
             const bool autoMapActive = mapTrusted && (autoSyncOnVs || lockedAtMapTempo);
             const bool countInFinishing = (countInRem <= 0) && mStartVsAfterCountIn.load(std::memory_order_relaxed);
 
@@ -2706,7 +2720,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                         const int countInBarBeats = userPulse.pulsesPerBar;
                         const int nextBeat = (mCurrentBeat.load(std::memory_order_relaxed) % countInBarBeats) + 1;
                         mCountInBeatsRemaining.store(countInRem - 1, std::memory_order_relaxed);
-                        startClick(true, nextBeat);
+                        startClick(true, nextBeat, false);
                         mClickSubCounter = 0;
                         mClickSampleCounter += samplesPerBeatCI;
                     } else {
@@ -2728,6 +2742,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                             mMetronomePlaying.store(false);
                             mCurrentBeat.store(0);
                             mClickBeepRemaining = 0;
+                            mTurnEchoIn = 0;
                         }
                     }
                 }
@@ -2794,7 +2809,37 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size()) &&
                     beatMap->localSubdivisions[static_cast<size_t>(curMapBeatIdx)] == 3 &&
                     beatMap->timeSigDenominators[static_cast<size_t>(curMapBeatIdx)] == 8;
-                const int activeMapSubdiv = mapCompoundPulse ? 3 : userSubdiv;
+                // v7.5.2 Virada Composta: trecho 12/8/6/8 numa faixa simples segue a chave (Sub ligado → tercina; OFF → 4/4)
+                const bool hasMeterArrays = beatMap->rhythmicConfidenceHigh &&
+                    curMapBeatIdx < static_cast<int>(beatMap->localSubdivisions.size()) &&
+                    curMapBeatIdx < static_cast<int>(beatMap->timeSigDenominators.size());
+                auto sectionAt = [&](int idx) -> bool {
+                    return hasMeterArrays && idx >= 0 && idx <= curMapBeatIdx &&
+                        stagereaper::compoundturn::isSection(beatMap->timeSigDenominators[static_cast<size_t>(idx)],
+                                                             beatMap->localSubdivisions[static_cast<size_t>(idx)],
+                                                             beatMap->primaryTimeSigDenominator);
+                };
+                // v7.6.1: trecho composto do PRÓXIMO compasso (aviso prévio 1 compasso antes da entrada)
+                auto nextBarSection = [&]() -> bool {
+                    if (!hasMeterArrays) return false;
+                    const int n = std::min({static_cast<int>(beatMap->beatInBars.size()),
+                                            static_cast<int>(beatMap->timeSigDenominators.size()),
+                                            static_cast<int>(beatMap->localSubdivisions.size())});
+                    for (int j = curMapBeatIdx + 1; j < n && j <= curMapBeatIdx + 16; ++j) {
+                        if (beatMap->beatInBars[static_cast<size_t>(j)] != 1) continue;
+                        return stagereaper::compoundturn::isSection(beatMap->timeSigDenominators[static_cast<size_t>(j)],
+                                                                    beatMap->localSubdivisions[static_cast<size_t>(j)],
+                                                                    beatMap->primaryTimeSigDenominator);
+                    }
+                    return false;
+                };
+                const bool turnOn = mCompoundTurnEnabled.load(std::memory_order_relaxed);
+                // v7.6: Compasso 4/4 escolhido no botão (= fórmula principal do mapa) não desliga a virada
+                const bool meterForced = stagereaper::compoundturn::meterForced(userMeterOverride, userNum, userDen,
+                    beatMap->primaryTimeSigNumerator, beatMap->primaryTimeSigDenominator);
+                const int sectionState = stagereaper::compoundturn::sectionState(sectionAt(curMapBeatIdx), turnOn, meterForced);
+                mCompoundSectionState.store(sectionState, std::memory_order_relaxed);
+                const int activeMapSubdiv = stagereaper::compoundturn::activeSubdiv(sectionState, mapCompoundPulse, userSubdiv);
 
                 const double tickPos = continuousBeatPos * static_cast<double>(activeMapSubdiv);
                 const int masterTick = static_cast<int>(std::floor(tickPos + 1e-6));
@@ -2813,7 +2858,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                         // Usa o beatInBars local do mapa para acentuar o Tempo 1 real (inclusive em mudancas de compasso).
                         // Antes da 1a batida do mapa (intro/anacruse) a contagem e modular: ...3, 4 | 1 — nunca "1".
                         beatInBar = (beatIndexWhole >= 0 &&
-                                     !userMeterOverride &&
+                                     (!userMeterOverride || (sectionState == 1 && !meterForced)) &&
                                      beatMap->rhythmicConfidenceHigh &&
                                      safeIdx < static_cast<int>(beatMap->beatInBars.size()))
                             ? beatMap->beatInBars[static_cast<size_t>(safeIdx)]
@@ -2846,7 +2891,16 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                             }
                         }
                     }
-                    startClick(mainBeat, beatInBar);
+                    const bool turnDownbeat = mainBeat && sectionState != 2 && turnOn && !meterForced &&
+                        curMapBeatIdx >= 1 && playhead >= beat0 &&
+                        stagereaper::compoundturn::isTurnDownbeat(beatInBar, sectionAt(curMapBeatIdx - 1), sectionAt(curMapBeatIdx));
+                    startClick(mainBeat, beatInBar, turnDownbeat);
+                    if (mainBeat && !turnDownbeat && turnOn && !meterForced && playhead >= beat0 &&
+                        stagereaper::compoundturn::isPreCueDownbeat(beatInBar, sectionAt(curMapBeatIdx), nextBarSection())) {
+                        mTurnEchoIn = std::max(1, static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoDelaySec));
+                        mTurnEchoSoft = true;
+                    }
+                    if (!mainBeat && sectionState == 1) mClickGain = stagereaper::compoundturn::tickGain(false, false, true);
                     mClickSubCounter = (subIndex + 1) % activeMapSubdiv;
                 }
                 // Mantem o contador livre coerente: se o VS pausar, o clique segue sem salto de fase
@@ -2859,6 +2913,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 // Vindo do relogio do mapa (BPM manual acabou de mudar): reancora a partir da batida do mapa,
                 // sem salto de fase (continueFromMap abaixo).
                 if (gLastClockKind == kClockMap) gGridClock.valid = false;
+                mCompoundSectionState.store(0, std::memory_order_relaxed);  // v7.5.2: fora do relógio do mapa
                 // O clique e funcao da posicao REAL do VS: BPM travado pelo usuario, fase no Tempo 1 do mapa
                 // (ou no inicio do VS sem mapa). Troca de BPM rebaseia sem salto; seek/loop/taxa nao derivam.
                 const double unitFactor = userPulse.unitQuarters;
@@ -2916,7 +2971,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     if (mainBeat && beatWhole >= 0) {
                         mCurrentBarNumber.store(beatWhole / barBeats + 1, std::memory_order_relaxed);
                     }
-                    startClick(mainBeat, beatInBar);
+                    startClick(mainBeat, beatInBar, false);
                     mClickSubCounter = (subIndex + 1) % userSubdiv;
                 }
                 mClickSampleCounter = (std::ceil(tickPos + 1e-9) - tickPos) * tickFrames48k / std::max(1e-9, vsStep);
@@ -2944,19 +2999,29 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     if (mainBeat) {
                         beatInBar = (mCurrentBeat.load(std::memory_order_relaxed) % userPulse.pulsesPerBar) + 1;
                     }
-                    startClick(mainBeat, beatInBar);
+                    startClick(mainBeat, beatInBar, false);
                     mClickSubCounter = (mClickSubCounter + 1) % userSubdiv;
                     mClickSampleCounter += samplesPerTick;
                 }
                 mClickSampleCounter -= 1.0;
             }
 
+            if (mTurnEchoIn > 0 && --mTurnEchoIn == 0) {
+                // v7.6: 2º golpe do acento duplo da Virada Composta; v7.6.1: ou o "tic" discreto do aviso prévio
+                mClickFreq = mTurnEchoSoft ? stagereaper::compoundturn::kPreCueFreqHz : stagereaper::compoundturn::kTurnEchoFreqHz;
+                mClickBeepTotal = static_cast<int>(sr * (mTurnEchoSoft ? stagereaper::compoundturn::kPreCueLenSec
+                                                                       : stagereaper::compoundturn::kTurnEchoLenSec));
+                mClickBeepRemaining = mClickBeepTotal;
+                mClickPhase = 0.0f;
+                mClickGain = mTurnEchoSoft ? stagereaper::compoundturn::kPreCueGain : stagereaper::compoundturn::tickGain(true, true, false);
+            }
             if (mClickBeepRemaining > 0) {
                 const int visualSubdiv = (countInRem > 0) ? 1 : userSubdiv;
                 const float progress = 1.0f - (static_cast<float>(mClickBeepRemaining) /
                                                static_cast<float>(std::max(1, mClickBeepTotal)));
                 const float env = std::exp(-progress * 5.5f);
-                const float subGain = (mClickSubCounter == 1 || visualSubdiv == 1) ? 0.75f : 0.45f;
+                const float subGain = (mClickGain >= 0.0f) ? mClickGain
+                    : ((mClickSubCounter == 1 || visualSubdiv == 1) ? 0.75f : 0.45f);
                 const float clickSample = std::sin(mClickPhase) * env * clickVol * subGain;
                 mClickPhase += (kTwoPi * mClickFreq) / sr;
                 if (mClickPhase > kTwoPi) mClickPhase -= kTwoPi;
@@ -3001,6 +3066,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     mMetronomePlaying.store(false);
                     mCurrentBeat.store(0);
                     mClickBeepRemaining = 0;
+                    mTurnEchoIn = 0;
                 }
             } else {
                 const size_t ch = static_cast<size_t>(std::max(1, vsView->channels));

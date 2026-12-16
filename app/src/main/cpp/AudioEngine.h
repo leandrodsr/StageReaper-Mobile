@@ -10,6 +10,8 @@
 #include <vector>
 #include <oboe/Oboe.h>
 #include "SmartBeatFlywheel.hpp"
+#include "CompoundTurnRule.hpp"
+#include "MapClockRule.hpp"
 #include "RecFx.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
@@ -110,6 +112,9 @@ public:
     int getCurrentBeat() const { return mCurrentBeat.load(); }
     bool isMetronomePlaying() const { return mMetronomePlaying.load(); }
     bool isAccentFirstBeat() const { return mAccentFirstBeat.load(); }
+    // v7.5.2: chave "Virada Composta" e estado do trecho composto tocando agora (0/1/2, ver CompoundTurnRule.hpp)
+    void setCompoundTurnEnabled(bool enabled) { mCompoundTurnEnabled.store(enabled, std::memory_order_relaxed); }
+    int getCompoundSectionState() const { return mCompoundSectionState.load(std::memory_order_relaxed); }
 
     // Backing Track / VS (PCM 16-bit interleaved) e Cache .beatmap.json
     void loadVsTrack(const int16_t* interleavedData, int numFrames, int channels);
@@ -312,6 +317,8 @@ private:
     std::atomic<bool> mUserTimeSigOverride{false};
     std::atomic<bool> mUserSubdivOverride{false};
     std::atomic<bool> mAccentFirstBeat{true};
+    std::atomic<bool> mCompoundTurnEnabled{true};
+    std::atomic<int> mCompoundSectionState{0};
     std::atomic<float> mClickVolume{0.85f};
     std::atomic<int> mClickRouting{ROUTE_LR};
     std::atomic<int> mCurrentBeat{0};
@@ -328,6 +335,10 @@ private:
     int mClickBeepTotal = 1;
     float mClickPhase = 0.0f;
     float mClickFreq = 1000.0f;
+    // v7.6 Virada Composta: 2º golpe do acento duplo (amostras de saída até disparar) e ganho do tique em curso
+    int mTurnEchoIn = 0;
+    bool mTurnEchoSoft = false;        // v7.6.1: o 2º golpe é o aviso prévio (discreto), não o acento duplo
+    float mClickGain = -1.0f;            // < 0 = regra antiga (pulso 0.75 / subdivisão 0.45)
 
     // Motor Híbrido SmartBeatFlywheel (Volante de Inércia + Viterbi + Janela Gaussiana)
     stagereaper::SmartBeatFlywheel mFlywheel;

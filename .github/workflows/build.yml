@@ -116,6 +116,11 @@ jobs:
           python3 tools/ci/dex_guard.py "$DEXDUMP" app/build/outputs/apk/debug/app-debug.apk \
             --max-registers 120 --max-insns 3500 --hard-max-registers 250 \
             --baseline tools/ci/dex_baseline.txt --focus "$FOCUS" | tee -a $GITHUB_STEP_SUMMARY
+          # v7.4: ranking dos métodos novos/alterados da transcrição calibrada (o limite já vale acima; aqui só relatório)
+          FOCUS74='(StudioCalib|TxCalib|TxRaw|TxRegen|TxGmTracks|TxHarmonic|TxDrumRefractory|TxOnsetSnap|TxGapStitch|TxVoiceLayout|TxNoteExpression|TxBaseSolo|TxF0Curve|StudioMidiImport|MuTracker|StudioTranscriber\.(run|assembleParts|runMuScriptor|runTranskun|runBpEngines|drumPart|bpPart)|StudioScoreGate|ScoreRenderGate|AlphaTabGuard|prepareGallerySource|RecordingTimelinePlayer)'
+          python3 tools/ci/dex_guard.py "$DEXDUMP" app/build/outputs/apk/debug/app-debug.apk \
+            --max-registers 120 --max-insns 3500 --hard-max-registers 250 \
+            --baseline tools/ci/dex_baseline.txt --focus "$FOCUS74" --report-only | awk '/foco/{f=1} f' | tee -a $GITHUB_STEP_SUMMARY
           # release (R8): nomes ofuscados — confere estrutura + limites do que ainda leva o pacote do app
           python3 tools/ci/dex_guard.py "$DEXDUMP" "$REL" --max-registers 120 --max-insns 3500 \
             --hard-max-registers 250 | tee -a $GITHUB_STEP_SUMMARY

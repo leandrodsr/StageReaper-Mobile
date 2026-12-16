@@ -66,6 +66,8 @@ class StudioTranscribeState {
     var error by mutableStateOf<String?>(null)
     var report by mutableStateOf<List<String>>(emptyList())
     var finished by mutableStateOf(false)
+    /** v7.4: música do relatório (cabeçalho com nome/data/perfil + Copiar/Compartilhar). */
+    var songId by mutableStateOf("")
     var job: Job? = null
 
     fun reset() {
@@ -504,7 +506,7 @@ private fun RunPanel(state: StudioTranscribeState, onCancelJob: () -> Unit, onOp
             }
         } else {
             state.error?.let { Text(it, color = LedRed, fontSize = 13.sp) }
-            if (state.finished) Text("Transcrição pronta", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (state.finished) StudioReportHeader(state.songId, state.finished)
             // V6.8: avisos fixos no topo (âmbar = MuScriptor desceu de variante; vermelho = caiu no Basic Pitch)
             val parsed = state.report.map { StudioTranscriber.TxAlert.parse(it) }
             parsed.filter { it.first != null }.sortedByDescending { it.first }.forEach { (level, text) ->

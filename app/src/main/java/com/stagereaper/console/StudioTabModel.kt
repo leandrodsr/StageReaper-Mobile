@@ -118,6 +118,10 @@ internal class StudioSongModel(
     var loading by mutableStateOf(true)
     var loadError by mutableStateOf<String?>(null)
     val txState = StudioTranscribeState()
+    /** v7.4: painel de calibração (perfis/chaves) — estado e regeneração num controlador fora dos @Composable */
+    val calibUi = StudioCalibController(context, scope, songId)
+    /** v7.4: menu ⋯ → "Ver relatório da transcrição" */
+    val reportUi = StudioReportController(context, songId)
     var syncPointCount by mutableIntStateOf(0)
     var syncRevision by mutableIntStateOf(0)
     var built by mutableStateOf<StudioMidi.Built?>(null)
@@ -469,6 +473,7 @@ internal class StudioSongModel(
 
     // ---------------- transcrição / stems (fila única em segundo plano) ----------------
     fun startTranscription(choice: StudioTranscribeChoice, env: StudioEnv) {
+        StudioVsGuard.block(env.activeSong.vsTrackId, env.activeVsTrack?.id)?.let { onStatusMessage(it); return }
         if (txState.running || TranscriptionJobs.isRunning) {
             if (TranscriptionJobs.isRunning && TranscriptionJobs.state.value?.songId != songId)
                 onStatusMessage("Já existe uma transcrição em andamento em outra música.")
@@ -476,7 +481,8 @@ internal class StudioSongModel(
         }
         val request = StudioTranscriber.Request(
             songId = songId,
-            title = env.activeSong.title,
+            // v7.5.1: título completo da faixa (o nome curto do Setlist, ex. "nothing", virava o título do relatório)
+            title = TxTitle.full(env.activeSong.title, env.activeVsTrack?.title),
             artist = env.activeSong.artist,
             vsPcmPath = env.vsPcmPath,
             beatMapJson = env.activeVsTrack?.beatMapPayload,
@@ -488,7 +494,9 @@ internal class StudioSongModel(
             neuralGrid = choice.neuralGrid,
             engines = choice.engines,
             muVariant = choice.muVariant,
-            soloBars = choice.soloBars
+            soloBars = choice.soloBars,
+            calib = calibUi.settings,
+            vsTitle = env.activeVsTrack?.title
         )
         txState.reset()
         txState.running = true
@@ -497,6 +505,7 @@ internal class StudioSongModel(
     }
 
     fun generateStems(pack: StudioModelStore.Pack, env: StudioEnv) {
+        StudioVsGuard.block(env.activeSong.vsTrackId, env.activeVsTrack?.id)?.let { onStatusMessage(it); return }
         val pcm = env.vsPcmPath ?: return
         // v7.3: gerenciador de processo + ForegroundService; uma tarefa pesada por vez (RAM e calor)
         if (TranscriptionJobs.isRunning || txState.running) {
@@ -527,6 +536,9 @@ internal class StudioSongModel(
             }
             return
         }
+        // v7.6.5: stems de reprodução publicados ao fim da transcrição (mesma separação) acendem a pílula na hora
+        j.stems?.let { r -> if (j.finished && stemsReady == null) { stemsReady = r; stemsMix = StudioStems.Mix.unity(r.names.size) } }
+        txState.songId = j.songId
         txState.running = j.running
         txState.progress = j.progress
         txState.phase = j.phase
@@ -793,4 +805,36 @@ internal class StudioSongModel(
             editBusy = false
         }
     }
+}
+
+/**
+ * v7.6.7 — isolamento entre músicas no Estúdio. Tudo do Estúdio (partitura, relatório, cache da transcrição, stems)
+ * fica na pasta da MÚSICA do Setlist. O VS escolhido direto na biblioteca do Palco ("override", sem vínculo) tocava
+ * no lugar do VS da música e era transcrito/separado como se fosse dela: *When the Lights Are Down* saiu com as
+ * contagens exatas de *Abandoned* (MuScriptor 1895, ADTOF 289, Transkun 1021, RMVPE 322 — motores determinísticos
+ * sobre o MESMO áudio). Agora transcrição e stems só rodam com o VS vinculado à música, e o relatório abre com a
+ * identidade do áudio transcrito.
+ */
+internal object StudioVsGuard {
+    /** Mensagem de bloqueio (null = liberado): o VS ativo precisa ser o vinculado à música. */
+    fun block(songVsTrackId: String?, activeVsTrackId: String?): String? = when {
+        activeVsTrackId == null -> null
+        songVsTrackId == null -> "Este VS foi escolhido na biblioteca do Palco e não está vinculado a esta música. " +
+            "Vincule-o à música (Setlist → Vincular VS) antes de transcrever ou separar."
+        activeVsTrackId != songVsTrackId -> "O VS tocando no Palco não é o vinculado a esta música. Volte ao VS da música " +
+            "(ou vincule este) antes de transcrever ou separar — senão o resultado de outra faixa seria salvo aqui."
+        else -> null
+    }
+
+    /** Primeira linha do relatório: qual áudio foi de fato transcrito (nome + duração + impressão digital). */
+    fun reportLine(vsTitle: String?, vsPcmPath: String?): String {
+        val f = vsPcmPath?.let { java.io.File(it) }?.takeIf { it.isFile } ?: return "VS transcrito: nenhum (fonte sem VS)."
+        val sec = f.length() / 4 / 48_000.0
+        val fp = runCatching { VsTrackFingerprint.compute(f) }.getOrNull() ?: "?"
+        return identity(vsTitle ?: f.name, sec, fp)
+    }
+
+    fun identity(title: String, seconds: Double, fingerprint: String): String =
+        String.format(java.util.Locale.US, "VS transcrito: %s · %d:%02d · %s", title, (seconds / 60).toInt(),
+            (seconds % 60).toInt(), fingerprint)
 }

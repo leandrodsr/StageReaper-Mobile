@@ -31,6 +31,8 @@ internal fun StudioCommonDialogs(m: StudioSongModel, env: StudioEnv) {
     if (m.showBrowser) StudioBrowserHost(m, env)
     if (m.showTranscribe) StudioTranscribeHost(m, env)
     if (m.showStems) StudioStemsHost(m, env)
+    if (m.calibUi.visible) StudioCalibrationHost(m)
+    if (m.reportUi.visible) StudioReportDialog(m.reportUi)
 }
 
 @Composable
@@ -55,6 +57,13 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         onDeleteScore = { m.showDeleteConfirm = true },
         onDismiss = { m.showMenu = false },
         onStems = onStems,
+        onCalibrate = { m.calibUi.open(env.vsPcmPath, env.activeVsTrack?.beatMapPayload) },
+        onReport = { m.reportUi.open() },
+        onRegrid = {
+            val name = m.meta?.originalFileName?.takeIf { it.isNotBlank() } ?: "Transcrição"
+            m.calibUi.regrid(env.vsPcmPath, env.activeVsTrack?.beatMapPayload, name,
+                TxTitle.full(env.activeSong.title, env.activeVsTrack?.title)) { m.handleImport(it) }
+        },
         editing = m.editing,
         onEditScore = onEditScore
     )

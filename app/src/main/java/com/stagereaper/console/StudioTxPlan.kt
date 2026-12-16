@@ -87,16 +87,17 @@ class TxPlan private constructor(
 
     /** Registro do que de fato rodou, na ordem, com tempo — vira o bloco "Motores executados" do relatório. */
     class Ledger(private val plan: TxPlan) {
-        class Entry(val step: Step, val detail: String)
+        /** [engine]: nome do motor que de fato rodou no passo (v7.6.6: RMVPE Pro no passo de voz neural, não "PESTO"). */
+        class Entry(val step: Step, val detail: String, val engine: String? = null)
         private val list = ArrayList<Entry>()
         val entries: List<Entry> get() = list
         val fallbacks = ArrayList<String>()
 
         /** Confere o plano e registra. Lança se o passo não foi planejado. */
-        fun ran(kind: Kind, part: Part?, detail: String = "") {
+        fun ran(kind: Kind, part: Part?, detail: String = "", engine: String? = null) {
             plan.require(kind, part)
             val step = plan.steps.first { it.kind == kind && it.part == part }
-            list.add(Entry(step, detail))
+            list.add(Entry(step, detail, engine))
         }
 
         /** Fallback usado (sempre um passo já declarado como FALLBACK no plano). */
@@ -111,7 +112,7 @@ class TxPlan private constructor(
             for (e in list) {
                 val who = e.step.part?.label ?: "música inteira"
                 val tag = when (e.step.role) { Role.FALLBACK -> " [fallback]"; Role.SUPPORT -> " [apoio]"; Role.PRIMARY -> "" }
-                out.add("  · ${e.step.kind.label} — $who$tag${if (e.detail.isNotEmpty()) " · ${e.detail}" else ""}")
+                out.add("  · ${e.engine ?: e.step.kind.label} — $who$tag${if (e.detail.isNotEmpty()) " · ${e.detail}" else ""}")
             }
             return out
         }

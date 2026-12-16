@@ -41,8 +41,17 @@ class MuNote(val program: Int, val pitch: Int, val start: Double, val end: Doubl
     val isDrum: Boolean get() = program == MuVocab.DRUM_PROGRAM
 }
 
-/** Porte do `OpenNoteTracker` (muscriptor/events.py, MIT): mesmas regras de prólogo, janela e re-ataque. */
-class MuTracker(private val frameRate: Int = 100) {
+/**
+ * Porte do `OpenNoteTracker` (muscriptor/events.py, MIT): mesmas regras de prólogo, janela e re-ataque.
+ *
+ * v7.4 — [stitch] (perfis Calibrado/Personalizado; desligado = "Cru", comportamento original byte a byte): costura na
+ * fronteira dos blocos de 5 s. Mesma pista e altura dentro de seek ± [STITCH_SEC]:
+ *  • nota que veio pelo prólogo de "tie" e é re-atacada logo no início do bloco → o re-ataque é absorvido;
+ *  • nota desligada e religada dentro da janela → vira uma nota só;
+ *  • nota que terminou nos últimos 60 ms do bloco anterior e reabre nos primeiros 60 ms deste → emendada;
+ *  • nota ainda soando no fim da música termina no fim do áudio (o original deixava 10 ms).
+ */
+class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = false) {
     private val open = LinkedHashMap<Long, Double>()   // (programa, altura) → início
     private var seek = 0.0
     private var nextSeek: Double? = null
@@ -55,6 +64,14 @@ class MuTracker(private val frameRate: Int = 100) {
     private val tieSet = HashSet<Long>()
     private var chunkStarted = false
     val notes = ArrayList<MuNote>()
+    /** v7.4: nota desligada dentro da janela de costura (início, fim), esperando um re-ataque. */
+    private val held = HashMap<Long, DoubleArray>()
+    /** v7.4: notas fechadas nos últimos [STITCH_SEC] do bloco anterior (chave → índice em [notes]). */
+    private val recentEnd = HashMap<Long, Int>()
+    private var lastTime = 0.0
+    /** Notas costuradas (relatório/bancada). */
+    var stitched = 0
+        private set
 
     private fun key(p: Int, k: Int): Long = p.toLong() * 256 + k
     private fun end(k: Long, time: Double) {
@@ -65,6 +82,7 @@ class MuTracker(private val frameRate: Int = 100) {
 
     fun boundary(seekTime: Double, nextSeekTime: Double?) {
         if (chunkStarted && inPrologue) endAll(seek)
+        if (stitch) rememberRecentEnds(seekTime)
         seek = seekTime; nextSeek = nextSeekTime
         startTick = Math.round(seekTime * frameRate).toInt(); tick = startTick
         program = null; velocity = null; inPrologue = true; skipRest = false; tieSet.clear(); chunkStarted = true
@@ -85,7 +103,11 @@ class MuTracker(private val frameRate: Int = 100) {
         }
         if (skipRest) return
         when {
-            token in MuVocab.SHIFT0 until MuVocab.PITCH0 -> { val v = token - MuVocab.SHIFT0; if (v > 0) tick = startTick + v }
+            token in MuVocab.SHIFT0 until MuVocab.PITCH0 -> {
+                val v = token - MuVocab.SHIFT0
+                if (v > 0) tick = startTick + v
+                if (stitch && held.isNotEmpty()) flushHeld(tick.toDouble() / frameRate)
+            }
             token in MuVocab.PROGRAM0 until MuVocab.DRUM0 -> program = token - MuVocab.PROGRAM0
             token in MuVocab.VELOCITY0 until MuVocab.TIE -> velocity = token - MuVocab.VELOCITY0
             token in MuVocab.DRUM0 until MuVocab.SIZE -> {
@@ -98,15 +120,68 @@ class MuTracker(private val frameRate: Int = 100) {
                 val t = tick.toDouble() / frameRate
                 if (nextSeek != null && t >= nextSeek!!) return
                 val k = key(p, token - MuVocab.PITCH0)
+                if (stitch) { lastTime = max(lastTime, t); if (stitchPitch(k, v, t)) return }
                 if (open.containsKey(k)) end(k, t)
                 if (v > 0) open[k] = t
             }
         }
     }
 
+    /** v7.4: true = o evento foi absorvido pela costura (não vira nota nova nem fim de nota). */
+    private fun stitchPitch(k: Long, v: Int, t: Double): Boolean {
+        if (t - seek > STITCH_SEC) return false
+        if (v > 0) {
+            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; return true }
+            held.remove(k)?.let { open[k] = it[0]; stitched++; return true }
+            recentEnd.remove(k)?.let { idx ->
+                val n = notes[idx]
+                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; return true }
+            }
+            return false
+        }
+        if (k !in tieSet || !open.containsKey(k)) return false
+        val st = open.remove(k) ?: return false
+        held[k] = doubleArrayOf(st, t)
+        return true
+    }
+
+    /** Desligamentos seguros na janela que não foram religados: viram fim de nota no tempo original. */
+    private fun flushHeld(now: Double) {
+        if (now - seek <= STITCH_SEC) return
+        for ((k, se) in held) notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), se[0], se[1]))
+        held.clear()
+    }
+
+    private fun rememberRecentEnds(nextSeekTime: Double) {
+        flushHeld(Double.MAX_VALUE)
+        recentEnd.clear()
+        for (i in notes.indices) {
+            val n = notes[i]
+            if (n.isDrum || n.pitch < 0 || nextSeekTime - n.end > STITCH_SEC || n.end > nextSeekTime) continue
+            recentEnd[key(n.program, n.pitch)] = i
+        }
+    }
+
     fun finish() {
-        if (chunkStarted && inPrologue) { endAll(seek); return }
-        for ((k, st) in open.entries.toList()) { open.remove(k); notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), st, st + 0.01)) }
+        if (stitch) flushHeld(Double.MAX_VALUE)
+        if (chunkStarted && inPrologue) { endAll(seek); dropStitched(); return }
+        // v7.4 (costura): o que ainda soa termina no fim do áudio decodificado, não 10 ms depois do ataque
+        val tail = if (stitch) max(lastTime, nextSeek ?: (seek + 5.0)) else 0.0
+        for ((k, st) in open.entries.toList()) {
+            open.remove(k)
+            notes.add(MuNote((k / 256).toInt(), (k % 256).toInt(), st, if (stitch) max(st + 0.01, tail) else st + 0.01))
+        }
+        dropStitched()
+    }
+
+    /** Remove as metades marcadas (altura −1) das notas emendadas entre blocos. */
+    private fun dropStitched() {
+        if (stitch) notes.removeAll { it.pitch < 0 }
+    }
+
+    companion object {
+        /** v7.4: janela de costura na fronteira dos blocos (± 60 ms). */
+        const val STITCH_SEC = 0.06
     }
 
     /** Prólogo de "tie" para as notas abertas (ordenadas por programa, altura), como `tie_section_token_ids`. */
@@ -150,9 +225,34 @@ object MuPost {
     fun inRange(part: StudioTranscriber.Part, pitch: Int): Boolean = when (part) {
         StudioTranscriber.Part.GUITAR -> pitch in 36..91
         StudioTranscriber.Part.BASS -> pitch in 23..67
-        StudioTranscriber.Part.VOCALS -> pitch in 36..88
+        StudioTranscriber.Part.VOCALS -> pitch in 34..88
         StudioTranscriber.Part.KEYS -> pitch in 21..108
         else -> true
+    }
+
+    private val FAMILIES = arrayOf("piano", "percussão cromática", "órgão", "guitarra", "baixo", "cordas", "naipe de cordas",
+        "metais", "palhetas", "sopros", "synth solo", "synth pad", "efeitos synth", "étnicos", "percussivos", "efeitos")
+
+    /** Família GM do programa (bateria = 128); 52–54 = voz (coro/voz no MT3). */
+    fun family(program: Int): String = when {
+        program == MuVocab.DRUM_PROGRAM -> "bateria"
+        program in 52..54 -> "voz"
+        program in 0..127 -> FAMILIES[program / 8]
+        else -> "outros"
+    }
+
+    /**
+     * v7.6.6: diagnóstico do que o MuScriptor OUVIU, antes do filtro por pista (ex.: "piano 1494 · bateria 198 · voz 141
+     * · guitarra 114 · baixo 102"). Mostra quando as notas existem mas caíram em instrumentos que não são das pistas.
+     */
+    fun programSummary(notes: List<MuNote>): String {
+        if (notes.isEmpty()) return "MuScriptor ouviu: nenhuma nota."
+        val count = LinkedHashMap<String, Int>()
+        for (n in notes) {
+            val f = family(n.program)
+            count[f] = (count[f] ?: 0) + 1
+        }
+        return "MuScriptor ouviu: " + count.entries.sortedByDescending { it.value }.joinToString(" · ") { "${it.key} ${it.value}" } + "."
     }
 }
 
@@ -280,12 +380,20 @@ class MuKvCache(private val mem: MuKvMemory, layers: Int, heads: Int, headDim: I
 /**
  * V6.8 — orçamento de memória e ordem de queda do MuScriptor (regras puras, testadas na JVM).
  *
- * Estimativa por variante = pesos (arquivos do pacote) + pico do cache KV num bloco (teto = prefixo 503 + 1 + 2000
- * tokens + 1, com o cache anterior ainda vivo durante o último crescimento). A variante só abre com RAM livre ≥ estimativa + 1,2 GB de folga
- * ([android.app.ActivityManager.MemoryInfo.availMem]); senão desce: escolhida → medium → small → Basic Pitch.
+ * Estimativa por variante = pesos ×2 (o ONNX Runtime guarda uma cópia reempacotada dos pesos) + pico do cache KV num bloco (teto =
+ * prefixo 503 + 1 + 2000 tokens + 1, com o cache anterior ainda vivo durante o último crescimento).
+ * v7.6.6: a folga deixou de ser 1,2 GB fixo (maior que o próprio medium: o S25 pulava o medium com 1,8 GB livres) e
+ * passou a ser o limite de memória baixa do Android ([android.app.ActivityManager.MemoryInfo.threshold]), no mínimo
+ * 512 MB. Antes de desistir de uma variante a RAM é lida [READS] vezes, com [READ_GAP_MS] entre leituras.
+ * Ordem de queda: escolhida → medium → small → Basic Pitch.
  */
 object MuBudget {
-    const val HEADROOM_BYTES = 1_200L * 1024 * 1024
+    const val MIN_HEADROOM_BYTES = 512L * 1024 * 1024
+    const val READS = 3
+    const val READ_GAP_MS = 2_000L
+
+    /** Leitura do [android.app.ActivityManager.MemoryInfo]: livre, limite de memória baixa e total. */
+    class Mem(val avail: Long, val threshold: Long, val total: Long)
     const val PREFIX_ROWS = 503
     const val MAX_GEN = 2000
     /** Prefixo + token inicial + prólogo de tie (notas presas na emenda). */
@@ -313,34 +421,53 @@ object MuBudget {
         return kvBytesPerToken(dims(v)) * max(l + (2 * l + 2) / 3, PREFIX_OUT_ROWS + PREFIX_OUT_ROWS + 384)
     }
 
-    fun estimateBytes(v: StudioMuScriptorStore.Variant): Long = v.bytes + kvPeakBytes(v)
+    fun estimateBytes(v: StudioMuScriptorStore.Variant): Long = 2 * v.bytes + kvPeakBytes(v)
 
-    fun requiredAvailBytes(v: StudioMuScriptorStore.Variant): Long = estimateBytes(v) + HEADROOM_BYTES
+    fun headroomBytes(threshold: Long): Long = max(threshold, MIN_HEADROOM_BYTES)
 
-    fun fits(v: StudioMuScriptorStore.Variant, availBytes: Long): Boolean = availBytes >= requiredAvailBytes(v)
+    fun requiredAvailBytes(v: StudioMuScriptorStore.Variant, threshold: Long = 0L): Long = estimateBytes(v) + headroomBytes(threshold)
+
+    fun fits(v: StudioMuScriptorStore.Variant, m: Mem): Boolean = m.avail >= requiredAvailBytes(v, m.threshold)
 
     /** Ordem de tentativa: a escolhida e depois só as MENORES já baixadas (medium → small). */
     fun chain(chosen: StudioMuScriptorStore.Variant, installed: Collection<StudioMuScriptorStore.Variant>): List<StudioMuScriptorStore.Variant> =
         listOf(chosen) + listOf(StudioMuScriptorStore.Variant.MEDIUM, StudioMuScriptorStore.Variant.SMALL)
             .filter { it.ordinal < chosen.ordinal && it in installed }
 
-    private fun gb(b: Long) = String.format(java.util.Locale.US, "%.1f GB", b / 1_073_741_824.0)
+    private fun gb(b: Long) = String.format(java.util.Locale.US, "%.2f GB", b / 1_073_741_824.0)
+
+    /** Linha do relatório com os números da decisão (2 casas). */
+    fun describe(v: StudioMuScriptorStore.Variant, m: Mem, reads: Int): String {
+        val ok = fits(v, m)
+        return "${v.label}: RAM livre ${gb(m.avail)} ${if (ok) "≥" else "<"} ${gb(requiredAvailBytes(v, m.threshold))} exigidos " +
+            "(pesos ×2 reempacotados + cache KV ${gb(estimateBytes(v))} + folga ${gb(headroomBytes(m.threshold))}; " +
+            "limite de memória baixa do Android ${gb(m.threshold)}, RAM total ${gb(m.total)}" +
+            (if (reads > 1) ", $reads leituras" else "") + ")"
+    }
 
     /**
      * Percorre [chain]: pula a variante sem RAM livre suficiente ([avail] lido na hora, depois que a anterior fechou)
      * e desce para a próxima se [attempt] falhar (OOM, modelo ilegível…). Cancelamento sobe. null = nenhuma rodou.
      */
     suspend fun runChain(
-        chain: List<StudioMuScriptorStore.Variant>, avail: () -> Long, log: (String) -> Unit,
+        chain: List<StudioMuScriptorStore.Variant>, mem: () -> Mem, log: (String) -> Unit,
+        pause: suspend () -> Unit = { kotlinx.coroutines.delay(READ_GAP_MS) },
         attempt: suspend (StudioMuScriptorStore.Variant) -> Unit
     ): StudioMuScriptorStore.Variant? {
         for ((i, v) in chain.withIndex()) {
             val next = chain.getOrNull(i + 1)?.label ?: "Basic Pitch"
-            val free = avail()
-            if (!fits(v, free)) {
-                log("${v.label}: RAM livre ${gb(free)} < ${gb(requiredAvailBytes(v))} (pesos + cache KV + folga de 1,2 GB) — pulado, tentando $next.")
+            var m = mem()
+            var reads = 1
+            while (!fits(v, m) && reads < READS) {
+                pause()
+                m = mem()
+                reads++
+            }
+            if (!fits(v, m)) {
+                log("${describe(v, m, reads)} — pulado, tentando $next.")
                 continue
             }
+            log(describe(v, m, reads))
             try {
                 attempt(v)
                 return v
@@ -396,7 +523,7 @@ object MuThreads {
     class Reading(val batteryTempC: Double?, val background: Boolean)
 
     /**
-     * v7.0 — governador bloco a bloco com histerese. Desce na hora (≥ 43,5 °C → 6; ≥ 46 °C ou segundo plano → 4) e sobe
+     * v7.0 — governador bloco a bloco com histerese. Desce na hora (≥ 43,5 °C ou segundo plano → 6; ≥ 46 °C → 4) e sobe
      * sozinho: de 4 para 6 em primeiro plano abaixo de 45,5 °C, para a melhor contagem abaixo de 42,5 °C.
      */
     class Governor {
@@ -409,8 +536,10 @@ object MuThreads {
             val t = r.batteryTempC
             if (t != null) maxTempC = maxOf(maxTempC ?: t, t)
             val temp = t ?: Double.NEGATIVE_INFINITY
-            level = when {
-                r.background || temp >= HOT_C -> Level.HOT
+            // v7.6.6: tela apagada (serviço em primeiro plano) não força mais 4 threads: fica em 6 (WARM) e só o calor
+            // (≥ 46 °C) leva a 4 — a música inteira não roda mais a 4 threads só porque a tela apagou
+            val base = when {
+                temp >= HOT_C -> Level.HOT
                 temp >= WARM_C -> if (level == Level.HOT && temp >= HOT_EXIT_C) Level.HOT else Level.WARM
                 temp >= COOL_C -> when (level) {
                     Level.FULL -> Level.FULL
@@ -418,14 +547,17 @@ object MuThreads {
                 }
                 else -> Level.FULL
             }
+            level = if (r.background && base == Level.FULL) Level.WARM else base
             return level
         }
     }
 
     /** (threads, spin) de cada faixa, limitados ao que o perfil/aparelho permite ([top] = maior candidata). */
-    fun plan(level: Level, best: Int, top: Int): Pair<Int, Boolean> = when (level) {
+    fun plan(level: Level, best: Int, top: Int, measured: Map<Int, Double> = emptyMap()): Pair<Int, Boolean> = when (level) {
         Level.FULL -> best to true
-        Level.WARM -> min(MID, top) to false
+        // v7.4: na faixa morna, se uma contagem MENOR já mediu mais rápida, ela vale (Nothing Ever Dies no S25: 4 → 28 ms
+        // por token × 6 → 32 ms; a música inteira tinha ficado em 6 threads, mais lenta e mais quente)
+        Level.WARM -> (measured.filterKeys { it <= min(MID, top) }.minByOrNull { it.value }?.key ?: min(MID, top)) to false
         Level.HOT -> min(SAFE, top) to false
     }
 
@@ -491,7 +623,7 @@ class StudioMuScriptor(
     val accelerator: String get() = lm.accelerator
 
     private fun openLm(threads: Int, spinning: Boolean) =
-        StudioOnnx.open(null, lmPath, accel, exactThreads = threads, spinning = spinning)
+        StudioOnnx.open(null, lmPath, MuAccel.lm(accel), exactThreads = threads, spinning = spinning)
 
     private fun reopenLm(threads: Int, spinning: Boolean) {
         if (threads == lmThreads && spinning == lmSpin) return
@@ -577,7 +709,9 @@ class StudioMuScriptor(
     suspend fun transcribe(
         audio16k: FloatArray, silenceDb: Double = MuPost.SILENCE_DB,
         sense: () -> MuThreads.Reading = { MuThreads.Reading(null, false) },
-        progress: (Int, Int) -> Unit = { _, _ -> }
+        progress: (Int, Int) -> Unit = { _, _ -> },
+        /** v7.4: tokens de cada bloco (seek, próximo seek ou −1, tokens; vazio = bloco mudo) para o cache bruto. */
+        onChunk: ((Double, Double, IntArray) -> Unit)? = null
     ): List<MuNote> {
         val seg = 80_000
         val n = (audio16k.size + seg - 1) / seg
@@ -595,6 +729,7 @@ class StudioMuScriptor(
                 System.arraycopy(audio16k, i * seg, chunkAudio, 0, valid)
                 // v6.3: Skip Silence — bloco mudo não passa pelo transformer; a próxima emenda fecha as notas abertas
                 if (MuPost.isSilent(chunkAudio, valid, silenceDb)) {
+                    onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, IntArray(0))
                     skippedBlocks++
                     progress(i + 1, n)
                     continue
@@ -603,13 +738,18 @@ class StudioMuScriptor(
                 val level = governor.update(runCatching(sense).getOrDefault(MuThreads.Reading(null, false)))
                 if (level != before) changes++
                 // FULL: a calibração (se ainda aberta) escolhe as threads; fora dela, a melhor medida
+                // v7.4: calibração interrompida pelo calor e de volta ao FULL → mede a próxima candidata (como antes);
+                // a melhor medida até aqui fica para as faixas mornas (MuThreads.plan)
                 val best = calibrator.chosen ?: calibrator.current
-                val (threads, spin) = MuThreads.plan(level, best, topThreads)
+                val (threads, spin) = MuThreads.plan(level, best, topThreads, calibrator.measured)
                 reopenLm(threads, spin)
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
                 val c = chunk(mel, prompt)
+                // v7.6.8 (G): assinatura do 1º bloco com som (mel + 32 tokens) para comparar com a bancada no PC
+                if (runNotes.none { it.startsWith(MuDiag.PREFIX) }) runNotes.add(MuDiag.line(i * 5.0, mel, c.tokens))
                 for (t in c.tokens) tracker.feed(t)
+                onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, c.tokens)
                 val key = "$threads${if (spin) "+spin" else ""}"
                 perConfig[key] = (perConfig[key] ?: 0) + 1
                 // só blocos rodados na faixa FULL com a candidata da vez entram na calibração
@@ -664,5 +804,42 @@ class StudioMuScriptor(
             !hasVoice && (program in 56..79 || program in 80..87 || program == 40) -> StudioTranscriber.Part.VOCALS
             else -> StudioTranscriber.Part.OTHER
         }
+    }
+}
+
+/**
+ * v7.6.7 — o decodificador do MuScriptor roda SEMPRE no CPUExecutionProvider em fp32 puro (sem XNNPACK).
+ * No Galaxy S25 a sessão XNNPACK colapsou as classes de instrumento: "piano 1873 · bateria 22", Guitarra 0, Baixo 0
+ * em *Abandoned*. O mesmo medium em CPU fp32 (bancada) ouve piano, bateria, voz, guitarra e baixo, como o MIDI do site
+ * oficial (piano elétrico 1185, voz 414, guitarra distorcida 389, bateria 413, baixo 186). O codificador já era CPU.
+ */
+object MuAccel {
+    @Suppress("UNUSED_PARAMETER")
+    fun lm(requested: StudioAccel): StudioAccel = StudioAccel.CPU
+}
+
+/**
+ * v7.6.8 (G) — diagnóstico do MuScriptor no relatório: CRC32 dos bits do mel do 1º bloco não silencioso (+ média e
+ * pico) e os 32 primeiros tokens dele. Com isso o mesmo bloco pode ser reproduzido na bancada do PC e a diferença
+ * isolada em mel (entrada) ou decodificação (tokens).
+ */
+internal object MuDiag {
+    const val PREFIX = "MuScriptor diag:"
+    const val TOKENS = 32
+
+    fun checksum(mel: FloatArray): Long {
+        val crc = java.util.zip.CRC32()
+        val bytes = java.nio.ByteBuffer.allocate(mel.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (v in mel) bytes.putInt(java.lang.Float.floatToRawIntBits(v))
+        crc.update(bytes.array())
+        return crc.value
+    }
+
+    fun line(seekSec: Double, mel: FloatArray, tokens: IntArray): String {
+        val mean = if (mel.isEmpty()) 0.0 else mel.sumOf { it.toDouble() } / mel.size
+        val peak = mel.maxOrNull() ?: 0f
+        return String.format(java.util.Locale.US, "%s bloco %.0f s · mel crc32 %08x (%d valores, média %.4f, pico %.4f) · " +
+            "%d tokens, 1os %d: %s", PREFIX, seekSec, checksum(mel), mel.size, mean, peak, tokens.size, min(TOKENS, tokens.size),
+            tokens.take(TOKENS).joinToString(" "))
     }
 }

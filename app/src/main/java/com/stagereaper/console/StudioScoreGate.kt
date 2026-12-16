@@ -18,6 +18,10 @@ import android.view.View
  * Blindagem: enquanto houver renderização em voo (de quando começa até o `postRenderFinished` e a fila anterior
  * esvaziar) o cursor não recebe posição, Play/sync/velocidade esperam e o cursor animado fica desligado — o único ramo
  * do alphaTab que lê `_currentBeat!!`. Ao desmontar a tela: pausa + travado antes do destroy da view.
+ *
+ * v7.4: alphaTab 1.8.4 — a tarefa enfileirada passou a carregar o próprio resultado da busca (sem `_currentBeat!!`) e
+ * o `onPostRenderFinished` sai cedo com a API destruída: a causa raiz foi corrigida na biblioteca. A trava continua como
+ * segunda barreira (pausa antes de recarregar, Play/sync só com a partitura pronta, nada depois do destroy).
  */
 
 /** Máquina de estados pura (testada na JVM): geração de carga, renderizações em voo, pronto/destruído. */
@@ -166,5 +170,94 @@ internal class AlphaTabGuard {
 
     private inline fun onMain(host: View, crossinline block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else host.post { block() }
+    }
+}
+
+/**
+ * v7.4 (bug "a partitura some ao trocar de instrumento") — vigia da troca de pista, puro e testado na JVM.
+ *
+ * Com o alphaTab 1.8 a renderização roda num worker e o Android só pinta os pedaços que a superfície considera
+ * visíveis ("lazy"): eles são pedidos no onLayout/rolagem. Na troca de pista dentro da MESMA partitura a superfície
+ * limpa os pedaços antigos e pode não reavaliar a área visível — a tela fica vazia até a view ser recriada (sair da aba
+ * e voltar, que passa pelo caminho de "partitura nova"). A vigia:
+ *  1. ao fim da renderização de uma troca → [ScoreSurfaceKick.kick] (força layout + rolagem de 1 px, que faz a
+ *     superfície pedir os pedaços visíveis);
+ *  2. ~1,5 s depois, se a partitura ainda está vazia na tela → recria a view (o mesmo caminho de sair e voltar),
+ *     no máximo 1 vez por troca — trocas rápidas em sequência só checam a última.
+ */
+internal class TrackSwitchWatch {
+    private var loads = 0
+    var switchGen = 0
+        private set
+    private var pendingGen = -1
+    private var remountedGen = -1
+
+    /** Cada pedido de pista. A 1ª carga da view não é troca. Devolve true se for troca. */
+    @Synchronized
+    fun onTracksRequested(): Boolean {
+        val isSwitch = loads++ > 0
+        if (isSwitch) { switchGen++; pendingGen = switchGen }
+        return isSwitch
+    }
+
+    /** Fim de renderização: a geração da troca a conferir (ou null se não há troca pendente). */
+    @Synchronized
+    fun onRendered(): Int? = pendingGen.takeIf { it >= 0 && it == switchGen }
+
+    /** Conferência atrasada: recria só se ainda é a última troca, a tela está vazia e ainda não recriou por ela. */
+    @Synchronized
+    fun shouldRemount(gen: Int, blank: Boolean): Boolean {
+        if (gen != switchGen || gen != pendingGen) return false
+        pendingGen = -1
+        if (!blank || remountedGen == gen) return false
+        remountedGen = gen
+        return true
+    }
+}
+
+/** v7.4: utilidades de tela para a vigia de troca de pista (só Android). */
+internal object ScoreSurfaceKick {
+    const val CHECK_DELAY_MS = 1500L
+
+    /** Layout forçado em toda a árvore + rolagem de 1 px ida e volta (a superfície reavalia o que está visível). */
+    fun kick(root: View) {
+        visit(root) { v ->
+            when (v) {
+                is android.widget.ScrollView -> { v.scrollBy(0, 1); v.scrollBy(0, -1) }
+                is android.widget.HorizontalScrollView -> { v.scrollBy(1, 0); v.scrollBy(-1, 0) }
+            }
+            v.forceLayout()
+            v.invalidate()
+        }
+        root.requestLayout()
+    }
+
+    /** Partitura vazia na tela: quase nenhum pixel difere do fundo (desenho em 1/8 da resolução). */
+    fun looksBlank(view: View, background: Int): Boolean {
+        val w = view.width / 8
+        val h = view.height / 8
+        if (w <= 0 || h <= 0) return false
+        return runCatching {
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            c.scale(0.125f, 0.125f)
+            view.draw(c)
+            val px = IntArray(w * h)
+            bmp.getPixels(px, 0, w, 0, 0, w, h)
+            bmp.recycle()
+            px.count { differs(it, background) } < px.size / 500
+        }.getOrDefault(false)
+    }
+
+    internal fun differs(a: Int, b: Int): Boolean {
+        val dr = kotlin.math.abs(((a shr 16) and 0xFF) - ((b shr 16) and 0xFF))
+        val dg = kotlin.math.abs(((a shr 8) and 0xFF) - ((b shr 8) and 0xFF))
+        val db = kotlin.math.abs((a and 0xFF) - (b and 0xFF))
+        return dr > 24 || dg > 24 || db > 24
+    }
+
+    private fun visit(v: View, f: (View) -> Unit) {
+        f(v)
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) visit(v.getChildAt(i), f)
     }
 }

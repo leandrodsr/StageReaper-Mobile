@@ -7,7 +7,8 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v7.2**; último marco: v7.0).
+  .1, .2, .3… (atual: **v7.4**, que publica a rodada v7.6.8 do Estúdio; último marco: v7.0). As rodadas internas
+  (v7.6.x) não viram tag: a tag do Release segue sempre `V<versionName>` para o "Verificar" do app bater com o APK.
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
 
@@ -166,4 +167,278 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
 - **Partitura (alphaTab) blindada:** trava de ciclo de vida (`StudioScoreGate.kt`) contra a corrida do cursor que
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
+
+## v7.6.8 — Estúdio: rótulo pelo stem HD, grade do Palco na partitura, andamento à prova de rubato e teclado em pauta dupla (concluída — Release V7.4, PR #20 na `main`)
+**Status: concluída e validada no Galaxy S25** (15/12/2026) em *Abandoned* e *When The Lights Are Down*. CI run `49630815889` (dex-guard OK: dívida 30 de 30, `StageReaperApp` inalterado em 241 registradores, métodos novos e alterados abaixo de 120). Publicada como Release **V7.4** (rodada v7.6.8), com o APK assinado pela chave fixa.
+- **(A) Rótulo das notas do MuScriptor pelo stem:** o medium põe a banda quase toda no "piano". Com os stems do
+  Estúdio HD válidos para o VS, cada nota não percussiva mede a fundamental + 2º harmônico (±3%, Goertzel com Hann)
+  em baixo, guitarra, voz, piano e outros. Se um stem domina ≥ 1,3× o segundo e a altura cabe na pista, a nota vai
+  para ela; senão fica o rótulo do modelo. "Outros" dominante nunca vira pista. Na bancada (*Abandoned*): teclado
+  1762 → 1113 notas (gabarito 1185), voz F1 0,08 → 0,32, baixo 0,18 → 0,33. O relatório lista as trocas
+  ("Teclado→Baixo N").
+- **(B) Centro/lados da grade carimbados pelo VS:** `gridmid_<carimbo>.f32` / `gridside_<carimbo>.f32` (gravação em
+  `.tmp` + rename, versões antigas apagadas). Antes o `mid.f32` só era gerado se não existisse, e o Beat This! podia
+  ler o áudio de outro VS.
+- **(C) Grade do Palco na partitura:** além do mapa travado da faixa, o cache `grid_unified_v763` do mesmo VS
+  (confiável) passa a ser a grade da partitura, sem refazer o Beat This! nem mover o Tempo 1. Quando a grade neural é
+  escolhida, as batidas da introdução sem bateria (antes da 1ª sequência densa de golpes) são trocadas pela régua do
+  groove (mediana de 16 intervalos), projetada para trás; o Tempo 1 continua na mesma batida.
+- **(D) Mapa de andamento à prova de rubato:** compasso fora de 0,5×–2× do BPM da grade vale o BPM da grade (fim do
+  "♩ = 400"); antes da entrada da bateria vale o BPM da grade; mudança só se ≥ 3% e sustentada por ≥ 2 compassos. A
+  sincronia continua nos sync points por compasso.
+- **(E) Teclado em pauta dupla:** programas GM 0–7 viram `Kind.KEYS`, com clave de sol + clave de fá, divisão em C4
+  (MIDI 60), quando há notas dos dois lados. A pauta foi extraída para um helper privado (`fillStaff`), que deixa o
+  `toScore` menor no DEX.
+- **(F) Teclado limpo:** ataques a ≤ 35 ms do 1º do grupo viram um acorde só (antes: "apojaturas" e quiálteras
+  falsas). Notas < 60 ms com velocidade < 45 (harmônicos do pedal) saem.
+- **(G) Diagnóstico:** o relatório traz o CRC32 do mel do 1º bloco com som (com média e pico) e os 32 primeiros tokens
+  dele, para reproduzir o mesmo bloco na bancada.
+- **Testes:** `StageV768Test.kt`, todos sintéticos, sem áudio nem MIDI protegido.
+
+## v7.6.7 — MuScriptor em CPU fp32 e isolamento entre músicas no Estúdio (sem Release, PR #20)
+- **MuScriptor:**
+  - no S25, a sessão XNNPACK colapsou as classes de instrumento: "piano 1873 · bateria 22", Guitarra 0, Baixo 0;
+  - o decodificador agora roda sempre no CPUExecutionProvider em fp32 puro, sem XNNPACK (o codificador já era CPU),
+    como na bancada, que ouve piano, bateria, voz, guitarra e baixo no mesmo medium;
+  - o mapeamento foi conferido com o MIDI do site oficial para *Abandoned*: piano elétrico (programa 2) 1185, voz (52)
+    414, guitarra distorcida (29) 389, bateria 413, baixo (33) 186;
+  - todas as faixas caem na pista certa. Só a extensão da voz descartava 2 notas (34); agora ela vai de 34 a 88.
+- **Isolamento:** as contagens idênticas (MuScriptor 1895, ADTOF 289, Transkun 1021, RMVPE 322) são de motores
+  determinísticos rodando sobre o **mesmo áudio**. Os caches já são chaveados pelo VS (carimbo da separação, `vs22`
+  carimbado, hash do cache bruto); o furo era o VS escolhido na biblioteca do Palco sem vínculo, que o Estúdio
+  transcrevia e salvava na música ativa. Agora:
+  - transcrição e stems só rodam com o VS vinculado à música;
+  - o relatório abre com "VS transcrito: nome · duração · impressão digital";
+  - o `vs22` da recalibração também passou a ser carimbado.
+- **Testes:** `StageV767Test.kt`.
+
+## v7.6.6 — Estúdio: MuScriptor com RAM realista, sem corte, caches carimbados (sem Release, PR #20)
+- **MuScriptor sem corte:** o corte preventivo da v7.6.5 saiu. Na bancada, em *Abandoned*, baixo, guitarra e voz só
+  aparecem depois de 180 s (73% da música), e o corte na metade jogaria tudo fora.
+- **RAM realista:**
+  - estimativa = pesos ×2 (cópia do XNNPACK) + cache KV, cerca de 0,97 GB no medium;
+  - folga = limite de memória baixa do Android, mínimo 512 MB (antes, 1,2 GB fixo);
+  - 3 leituras com 2 s de intervalo antes de desistir;
+  - no relatório: livre, exigido, folga, limite e total, com 2 casas decimais.
+
+  O S25 com 1,8 GB livres agora roda o medium (exige 1,47 GB).
+- **Diagnóstico:** linha "MuScriptor ouviu: piano · bateria · voz · guitarra · baixo…" com o que ele transcreveu antes
+  do filtro por pista.
+- **Tela apagada:** 6 threads, e não mais 4. O corte térmico de 46 °C (4 threads) continua.
+- **Caches carimbados:** `vs22_<tamanho>_<data>.f32` e `<stem>_harm_<tamanho>_<data>.f32` gravados via `.tmp` →
+  rename. Versões antigas, legadas e `.tmp` interrompidos são apagadas. VS trocado ou stems re-separados não são mais
+  lidos do arquivo velho.
+- **Limpeza:** no início de cada transcrição/separação, sobras de processo morto (provisórios, `.noroom`, `.part`,
+  `.tmp`) de qualquer música são apagadas.
+- **Relatório:** a transcrição pelo separador sempre diz o que houve com os stems de reprodução (publicados, já
+  prontos, sem espaço, separação reaproveitada, incompleta, falha). O motor de voz aparece como "RMVPE Pro" quando é
+  ele que roda.
+- **Testes:** `StageV766Test.kt`, `MuMemoryTest` atualizado, `StageV765Test` sem o corte.
+
+## v7.6.5 — Estúdio: tela acesa, stems da transcrição, MuScriptor sem desperdício e partitura na grade do Palco (sem Release, PR #20)
+- **Tela acesa:** a flag já era aplicada na raiz do app (`StageReaperApp`), mas a regra **soltava** a tela durante a
+  transcrição/stems com o player parado, mesmo com "Tela:ON". Agora a tela fica acesa:
+  - com "Tela:ON", em qualquer aba;
+  - enquanto houver transcrição/stems em andamento, liberando sozinha ao terminar.
+
+  O Modo OLED segue escurecendo a tela no processamento.
+- **Segundo plano / stems:**
+  - A transcrição já rodava num ForegroundService `dataSync` com `PARTIAL_WAKE_LOCK` e gravação atômica.
+  - "6 stems" no relatório × "sem stems" na pílula não era estado corrompido: a separação da transcrição ficava só no
+    cache da transcrição (22,05 kHz), e a pílula mostra os stems de **reprodução**.
+  - Agora a mesma separação grava a saída estéreo numa pasta provisória. Depois que a transcrição inteira foi salva, os
+    stems 48 kHz são montados numa pasta `.part` e trocados com um rename: interrompida, nada é publicado.
+  - A `grid.json` antiga é apagada quando a nova transcrição não tem grade própria.
+- **MuScriptor:** novo corte preventivo (`MuEarlyCut`). Com metade da música decodificada, ≥ 150 notas de outros
+  instrumentos e nenhuma das pistas pedidas, para ali e as pistas vão direto aos motores embutidos.
+  - *Abandoned*: o medium gastou 299 s para devolver 0 notas de Guitarra/Baixo/Voz.
+- **Partitura × grade:** quando o mapa do VS é a grade unificada do Palco (Beat This! + ADTOF) ou uma revisão manual, a
+  transcrição usa essa grade, sem refazer o Beat This! nem mover o Tempo 1. Partitura, cursor, synth e Palco passam a
+  usar a mesma grade.
+  - Antes, em *Abandoned*, a intro rubato virava compassos a 151,9 / 214,3 / 266,7 BPM.
+- **Player:** o synth é convertido para quadros do VS pelos mesmos sync points do cursor e toca no playhead nativo
+  junto com o VS e os stems; o ajuste fino move cursor e synth juntos (testado).
+- **Testes:** `StageV765Test.kt`.
+
+## v7.6.4 — Beat This! fora da oitava do motor, validado pelo ADTOF (sem Release, PR #20)
+- **Caso:** em *Abandoned* (Kamelot) o motor nativo trava em 111,3 BPM, sem relação com o pulso real de 135.
+  - A introdução de cerca de 140 s não tem bateria (rubato); depois vêm trechos em 3/4 e em 4/4 a 135.
+  - O Beat This! (130–135) caía fora de qualquer oitava do mapa (`BpmOctaveLock` REJECTED, razão 1,17–1,22).
+  - A grade do motor era mantida, com 72% dos golpes a mais de 30 ms da colcheia.
+- **Correção (só Kotlin, `StageGridUnifier`):** no REJECTED com ADTOF disponível, o Beat This! roda de novo **sem**
+  `refBpm`. A grade neural só substitui a do motor se o encaixe dos golpes do ADTOF for:
+  - ≤ metade do erro da grade nativa;
+  - ≤ 0,10;
+  - com ≥ 64 golpes e BPM entre 40 e 250 (`RejectRescue`).
+- **Bancada:**
+
+  | Faixa | Encaixe Beat This! livre × nativa | Resultado |
+  |---|---|---|
+  | *Abandoned* | 0,054 × 0,233 | aceita, 135 BPM |
+  | *Spring Yard Zone* (única calibrada que chega ao REJECTED) | 0,248 × 0,194 | recusa, motor mantido como antes |
+
+  NED, Kamelot e Kiss nem chegam ao REJECTED (razões 1,028 / 1,008 / 0,989).
+- **Limites (sem mudança nesta entrega):**
+  - a grade neural tem um compasso só para a faixa inteira;
+  - a régua da introdução sem bateria continua reta;
+  - 7/8 e 5/8 foram descartados (*Abandoned* não tem compasso ímpar).
+- **Testes:** `StageV764Test.kt`.
+
+## v7.6.3 — Palco no mapa unificado mesmo com cache antigo, timeout ou análise sem resultado (sem Release, PR #20)
+- **Causa (auditoria de 14/12, 16:12):** na v7.6.2 o Palco ainda abria *When the Lights Are Down* em 85. O BPM vem do
+  mapa que está **no motor**, e o `StageGridUnifier` deixava lá o mapa nativo de 85 em três caminhos:
+  - cache antigo `grid_unified_v761` com o JSON nativo (gravado pela v7.6.1);
+  - análise sem resultado, que ainda gravava o `nativeJson` no cache;
+  - timeout, que não importava nada.
+
+  O painel mostrava o automático unificado salvo (169,994, 74%), o Palco abria em 85.
+- **Correção (só Kotlin, `StageGridCache.kt`):**
+  - a pasta passa a ser `grid_unified_v763` e as antigas são apagadas uma vez (só cache: revisões manuais ficam no
+    workspace e não são tocadas);
+  - o cache aceita e grava só a grade unificada (`gridEngine` = `beat_this+adtof/…`);
+  - em timeout ou análise sem resultado, o automático unificado salvo para o mesmo áudio (fingerprint) volta ao motor
+    como reserva;
+  - o BPM inicial do Palco e o Play durante a análise usam o BPM do mapa salvo da faixa, não o `manualBpm` legado.
+- **Blindagem:**
+  - análise sem resultado não se repete a cada carga na mesma sessão (só com "Recalcular grade");
+  - o Play continua numa corrotina e não espera a análise da grade;
+  - motor C++ e algoritmos de grade sem mudança.
+- **Testes:** `StageV763Test.kt` (cache só unificado, `nativeJson` nunca no cache, reserva por fingerprint, BPM inicial
+  e de Play, sem laço de reanálise).
+
+## v7.6.2 — tempo certo na abertura, Tempo 1 realinhando o motor e relógio do mapa tolerante (sem Release, PR #20)
+- **BPM na abertura:** o mapa confiável do VS vence o BPM antigo salvo na música. No S25, *When the Lights Are Down*
+  abria em 85: havia 85 salvo, o Auto-Sync começa desligado e o motor tocava a grade reta a 85 com o mapa de 169,994
+  carregado. Um aviso discreto no MAPA DO VS diz quando um BPM legado foi ignorado.
+- **Ajustes do Tempo 1:**
+  - todo ajuste (inclusive o Ajuste fino) realinha o BPM do motor ao mapa;
+  - na grade reta a grade desliza inteira, sem perder os trechos 12/8 e a Virada Composta.
+- **Relógio do mapa:** aceita até 0,5 BPM de diferença (170 × 169,994, 121 × 121,39). Antes, BPM arredondado derivava
+  55,8 ms/min no Kamelot de mapa variável e 191 ms/min no Kiss. −1/+1/TAP continuam trocando o andamento de propósito.
+- **Cache e loop:**
+  - um timeout da análise não grava mais a grade nativa como unificada;
+  - trocar de faixa zera o loop.
+
+## v7.6.1 — pico falso, Steady-First, 12/8 contínuo com aviso prévio e MAPA DO VS sem duplicações (sem Release, PR #20)
+- **Pico falso do Beat This!** sai antes do preenchimento de lacunas: *When the Lights Are Down* sem batidas extras
+  (Tempo 1 certo entre 122 s e 209 s). NED, Kiss e Spring ficam com grade idêntica.
+- **Steady-First:**
+  - bateria (ADTOF) a menos de 15 ms da reta → grade reta, BPM com 3 casas, oscilação zero, Andamento Fixo
+    (NED 145,999, Kamelot 169,994);
+  - deriva real → Mapa Variável (Creatures of the Night 39 ms; faixa ao vivo ±3%).
+- **12/8 contínuo e aviso prévio:**
+  - 12/8 contínuo nos c. 79–133 do NED, sem quebrar na virada de bateria do c. 109;
+  - **aviso prévio** discreto (tic agudo, ganho 0,45) no Tempo 1 do c. 78, 1 compasso antes da entrada do 12/8.
+- **MAPA DO VS:**
+  - LOOP e Hot Cues aparecem uma vez só;
+  - saem "Marcar Tempo 1 no playhead" e "Ouvir do Tempo 1";
+  - painel sempre recolhido (também depois de revisado), com detalhes técnicos e candidatos atrás de
+    "▸ Detalhes técnicos".
+
+## v7.6 — Virada Composta audível, oitava e Tempo 1 pelo ADTOF, editor de grade com onda 3 bandas (sem Release, PR #20)
+- **Virada Composta audível:**
+  - acento duplo (2000 + 2600 Hz, 70 ms) no Tempo 1 da entrada e da saída do 12/8;
+  - tercinas equilibradas com Sub ligado;
+  - o botão Compasso em 4/4 (igual ao mapa) não desliga mais a virada;
+  - provado no motor completo (`tools/beatmap-lab/virada_sim.cpp`).
+- **Oitava pelo ADTOF:** *When the Lights Are Down* (Kamelot) passa de 85,0 para **170,0 BPM**. NED, Kiss e Spring
+  ficam inalterados.
+- **Tempo 1 pela bateria (zero-touch):** fase do compasso pela entrada consistente de bumbo/caixa/prato; régua
+  projetada até 0:00.
+- **MAPA DO VS limpo:** com a grade unificada automática mostra só "BPM • compasso • Sincronizado" e **Ajustar grade**.
+- **Editor de grade:**
+  - onda real em 3 bandas (graves, médios, agudos);
+  - Tempo 1 dourado com o nº do compasso, tempos 2–4 em ciano;
+  - agulha do VS em tempo real e arraste com o dedo;
+  - barra de transporte: Tocar/Parar, Loop 2 comp., Cravar Tempo 1 agora, ◀/▶ 1 tempo, Ajuste fino ±50 ms.
+- **Loops quantizados** (1/2/4/8 compassos) e **4 Hot Cues** por áudio, cravados na cabeça do compasso, mais saltos
+  para as seções (ex.: c. 79 12/8, c. 108 4/4).
+
+## v7.5.2 — calibração final do Mapa Variável e Virada Composta (sem Release, PR #20)
+- **Mapa Variável é o padrão da grade unificada** (Beat This! + ADTOF). No S25 ele chegou a ~97% de sincronia em
+  Nothing Ever Dies, acima do Andamento Fixo, que continua como opção manual.
+- **Filtro anti-jitter nos trechos 12/8 e 6/8:**
+  - a fase fica ancorada nos golpes do ADTOF nas tercinas;
+  - cada batida segue uma reta local em janelas de 4 batidas;
+  - rampa de 4 batidas na entrada e na saída do trecho.
+  - NED, c. 79–108 (clique × banda): pior compasso 14,7 → 3,6 ms; média 3,9 → 0,9 ms. Fora dos trechos nada muda.
+- **Chave Virada Composta: ON / OFF** no card Ajustes do Click:
+  - ON (com Compasso Auto): os 4 pulsos seguem iguais, os LEDs viram 4 grupos de 3 (12/8) ou 2 de 3 (6/8), o Sub
+    ligado vira tercina e o Tempo 1 da entrada e da saída tem timbre próprio;
+  - OFF: 4/4 na faixa inteira.
+- **Testes:**
+  - `compound_turn_test.cpp` (host);
+  - `StageCompoundSmoothTest`: oscilação < 3 ms, fase contínua no c. 79 e no c. 108, chave e LEDs.
+
+## v7.5.1 — grade sem o 142,85: correção no motor, auto-cura e Refazer grade (sem Release, PR #20)
+- **Causa raiz (provada na bancada, bit a bit igual ao S25):** ao carregar um VS, o motor herdava o modo variável do mapa
+  anterior (`AudioEngine.cpp`); o rastreador forçado perdia o pulso no trecho 3:2 do Nothing Ever Dies e publicava
+  **142,85 + 3 mudanças**, enquanto o andamento real é 146,0 fixo. Erro de grade, não de relógio: o fixo 142,85 abria
+  +5,9 s até o fim; conversão 44,1→48 kHz, atraso do codificador e relógio Oboe não acumulam.
+- **Motor nativo (aprovado nesta rodada):**
+  - carregar VS nunca herda o modo variável;
+  - BPM pelo aglomerado dominante de intervalos, sem o degrau do hop;
+  - a polirritmia (4:3, 5:3, 5:4…) deixou de contar como mudança de andamento.
+  - NED forçado: 142,85 → **146,30, 0 mudanças, atraso máx. ≤ 10 ms**; Kiss e Spring sem modo forçado inalterados.
+- **Palco:**
+  - mapa salvo corrompido (metades 146,2/146,1 × principal 142,85) é trocado sozinho pela grade unificada quando não
+    há edição intencional; com BPM digitado ou compasso escolhido, o card pede confirmação;
+  - **⟳ Recalcular grade** no topo do MAPA DO VS refaz tudo do zero (análise nova + Beat This! + ADTOF);
+  - Andamento Fixo e Mapa Variável só usam grade saudável;
+  - a grade unificada vale também com revisão salva; corrigida a regressão da v7.5 que deixava de salvar.
+- **Estúdio:**
+  - a escolha da grade conta batidas a cada 10 s: o encaixe por semicolcheia não via batidas perdidas (Kiss forçado
+    perdia 4); a regra vale no Palco também;
+  - **Refazer grade da partitura** no menu ⋯ requantiza as notas salvas na grade atual do VS, sem rodar o MuScriptor,
+    e atualiza `grid.json`, `tx_raw.bin` e `tx_report.txt`;
+  - o relatório mostra o título completo da faixa ("Nothing Ever Dies", não "nothing").
+- **Testes:**
+  - `flywheel_test.cpp` (host, áudio sintético 146 BPM com trecho 3 contra 4) falha no código antigo;
+  - `StageGridHealTest` (auto-cura, contagem de batidas, Refazer grade, título);
+  - dex-guard ≤ 120 registradores.
+
+## v7.5 — Palco na grade do Estúdio, relógio mestre e Metrônomo no padrão do Mixer (sem Release)
+- **MAPA DO VS = mesma grade do Estúdio** (Beat This! + ADTOF + `.beatmap v5`):
+  - Nothing Ever Dies passa de 142,9 com "3 mudanças de andamento" para **146,0 fixo + 12/8 nos c. ~80–100**;
+  - roda uma vez por áudio, com cache novo.
+- **Controle manual soberano:**
+  - BPM digitado, Andamento Fixo × Mapa Variável e compasso Auto/4/4/3/4/6/8/12/8;
+  - confiança única: o topo mostra o mesmo número do card.
+- **Auto-Sync:**
+  - com VS tocando segue o mapa (microfone fora); sem VS ouve a entrada IN;
+  - -1/+1/TAP/BPM digitado travam o andamento.
+- **Relógio mestre:**
+  - clique, VS, Cabine e partitura no mesmo relógio de quadros;
+  - cursor da partitura sem os degraus do callback;
+  - MP4 com corretor de deriva (testado em 20 min).
+- **Visual:**
+  - Metrônomo e MAPA DO VS com cards, faders ciano e botões M/S do Mixer;
+  - LEDs e régua binários/ternários;
+  - cabeçalho do modo foco sem truncar o nome da banda.
+
+## v7.4 — transcrição calibrada (em andamento, PR #20; sem Release)
+- **Ponto de restauração:** Release **V7.3** (v7.3.0) com o APK estável da fase v7.3.
+- **Bancada Nothing Ever Dies × `.mid` do site do MuScriptor:** a decodificação do app já batia com o site (guitarra
+  F1 0,816, baixo 0,946, bateria 0,901). O que se perdia era depois do modelo: Cordas descartadas e notas longas
+  cortadas pelo escritor da partitura (só 23% inteiras).
+- **Perfis** (menu ⋯ → Calibrar transcrição):
+  - **Cru (IA Pura)**: a v7.3.
+  - **Calibrado (Recomendado)**: uma pista por programa GM com piso de 40 notas (Cordas 0 → 0,860) e Voz 2 / Let Ring
+    (notas longas 23% → 61%).
+  - **Personalizado**: costura de 5 s, harmônicos, refratária, snapping, lacunas, bends/vibrato e Base × Solo — todos
+    medidos e desligados por padrão (pioraram ou não mudaram as métricas).
+- **Cache bruto** (`tx_raw.bin`): trocar perfil/chave regera a partitura sem rodar rede neural (pós-processamento < 50 ms).
+- **alphaTab 1.8.4** (corrige na origem a corrida do cursor; trava mantida). A 1.9.0 exige Kotlin 2.4/AGP 9.
+- **Varredura A/V:**
+  - player de take da cabine liberado em qualquer falha;
+  - galeria de vídeo não fecha com vídeo apagado;
+  - WAV do vídeo com cabeçalho seguro e parada no erro de disco.
+  - Detalhes e tabela completa em `CRONOGRAMA_V7_ESTUDIO.md`.
+- **Auditoria de sincronia (2ª rodada):**
+  - Grade do Beat This! refinada: NED 142,9 fixo → 146,0 real, sem deriva.
+  - Andamento por compasso e 12/8 por seção, nos campos do próprio `.beatmap v5`.
+  - MuScriptor compensado em −20 ms.
+  - A partitura não some mais ao trocar de pista.
+  - Relatório com música/data/perfil, Copiar/Compartilhar e "Ver relatório" no menu ⋯.
+  - "Outros" repetido omitido no Calibrado.
 

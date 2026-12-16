@@ -153,7 +153,8 @@ object ScoreStorage {
         val score = parseScore(gp)
         replaceSources(dir, "$SOURCE_BASENAME.gp", gp)
         writeAtomic(File(dir, EDITED_FILE), gp)
-        if (gridJson != null) writeAtomic(File(dir, GRID_FILE), gridJson.toByteArray(Charsets.UTF_8))
+        // v7.6.5: sem grade própria nesta transcrição, a grid.json da anterior não pode continuar ditando a sincronia
+        if (gridJson != null) writeAtomic(File(dir, GRID_FILE), gridJson.toByteArray(Charsets.UTF_8)) else File(dir, GRID_FILE).delete()
         val meta = saveNewMeta(context, songId, EDITED_FILE, displayName, StudioScoreFormat.TRANSCRIPTION, score).copy(
             barOffset = barOffset.coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT),
             audioMode = StudioAudioMode.MIXED

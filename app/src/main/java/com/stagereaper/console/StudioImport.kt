@@ -4,6 +4,7 @@ import alphaTab.Settings
 import alphaTab.model.Automation
 import alphaTab.model.Bar
 import alphaTab.model.Beat
+import alphaTab.model.BendPoint
 import alphaTab.model.Clef
 import alphaTab.model.MasterBar
 import alphaTab.model.Note
@@ -11,6 +12,7 @@ import alphaTab.model.Score
 import alphaTab.model.Staff
 import alphaTab.model.Track
 import alphaTab.model.Tuning
+import alphaTab.model.VibratoType
 import alphaTab.model.Voice
 import kotlin.math.floor
 import kotlin.math.max
@@ -27,7 +29,8 @@ object StudioMidiImport {
     private const val MAX_BARS = 2000
     private const val MAX_PARTS = 15
 
-    class MidiNote(val start: Long, val end: Long, val key: Int, val velocity: Int, val channel: Int, val track: Int)
+    class MidiNote(val start: Long, val end: Long, val key: Int, val velocity: Int, val channel: Int, val track: Int,
+                   val expr: TxExpr? = null)
 
     class Parsed(
         val division: Int,
@@ -147,7 +150,100 @@ object StudioMidiImport {
     // ------------------------------------------------------------------
 
     private class BarSlot(val start: Int, val length: Int, val num: Int, val den: Int)
-    private class Segment(val start: Int, val end: Int, val keys: IntArray?, val fingering: StudioFretResolver.Fingering?)
+    private class Segment(val start: Int, val end: Int, val keys: IntArray?, val fingering: StudioFretResolver.Fingering?,
+                          val expr: TxExpr? = null)
+
+    /** Grade de quantização: 12 unidades por semínima, semicolcheia/tercina/sextina escolhida por semínima. */
+    private class Quant(val div: Double, val modes: Map<Int, Int>) {
+        fun stepOf(beat: Int): Int = when (modes[beat]) { 3 -> 4; 6 -> 2; else -> 3 }
+        fun q(tick: Long): Int {
+            val x = tick / div
+            val beat = floor(x + BEAT_LOOKAHEAD).toInt()
+            val step = stepOf(beat)
+            return beat * UNITS_PER_QUARTER + ((x - beat) * UNITS_PER_QUARTER / step).roundToLong().toInt() * step
+        }
+    }
+
+    /** Onsets quantizados → segmentos (nota/acorde ou pausa) em toda a linha do tempo de uma voz. */
+    private fun segmentsOf(notes: List<MidiNote>, qz: Quant, kind: Kind, tuning: IntArray, endSlot: Int, legatoSlots: Int,
+                           rule: LegatoRule?, secondVoice: Boolean): List<Segment> {
+        if (notes.isEmpty()) return listOf(Segment(0, endSlot, null, null))
+        val byOnset = notes.groupBy { qz.q(it.start) }.toSortedMap()
+        val onsets = byOnset.keys.toList()
+        val chords = onsets.map { s -> byOnset.getValue(s).map { it.key }.distinct().toIntArray() }
+        val fingerings = if (tuning.isNotEmpty()) StudioFretResolver.resolve(chords, tuning) else null
+        val segments = ArrayList<Segment>()
+        var cursor = 0
+        for (i in onsets.indices) {
+            val s = onsets[i].coerceAtMost(endSlot - 1)
+            if (s < cursor) continue
+            if (s > cursor) segments.add(Segment(cursor, s, null, null))
+            val group = byOnset.getValue(onsets[i])
+            val maxEnd = group.maxOf { qz.q(it.end) }
+            val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
+            var e = maxOf(s + qz.stepOf(s / UNITS_PER_QUARTER), minOf(maxEnd, nextOnset, endSlot))
+            val fill = when {
+                secondVoice -> 0
+                kind == Kind.DRUMS -> (if (legatoSlots > 0) 4 else 0) * 3
+                rule == null -> legatoSlots * 3
+                rule.keepTupletRests && qz.stepOf(s / UNITS_PER_QUARTER) != 3 -> 0
+                else -> rule.slots * 3
+            }
+            if (fill > 0 && nextOnset - e in 1..fill) e = minOf(nextOnset, endSlot)
+            segments.add(Segment(s, e, chords[i], fingerings?.get(i), exprOf(group)))
+            cursor = e
+        }
+        if (cursor < endSlot) segments.add(Segment(cursor, endSlot, null, null))
+        return segments
+    }
+
+    /** Expressão do segmento: bend/vibrato só em nota isolada; Let Ring vale para o acorde inteiro. */
+    private fun exprOf(group: List<MidiNote>): TxExpr? {
+        if (group.size == 1) return group[0].expr
+        return if (group.any { it.expr?.letRing == true }) TxExpr(letRing = true) else null
+    }
+
+    /** Escreve os segmentos que caem no compasso [barStart, barEnd) na voz. Voz 2 sem nota no compasso fica vazia. */
+    private fun writeBar(voice: Voice, barStart: Int, barEnd: Int, segments: List<Segment>, kind: Kind, track: Track, qz: Quant,
+                         hideRests: Boolean) {
+        if (hideRests && segments.none { it.keys != null && it.start < barEnd && it.end > barStart }) {
+            val empty = Beat()
+            empty.isEmpty = true
+            voice.addBeat(empty)
+            return
+        }
+        for (seg in segments) {
+            val s = maxOf(seg.start, barStart)
+            val e = minOf(seg.end, barEnd)
+            if (e <= s) continue
+            var p = s
+            while (p < e) {
+                // Trecho de mesma grade: semicolcheias retas até a próxima semínima em quiáltera (ou o fim)
+                val beatIdx = p / UNITS_PER_QUARTER
+                val step = qz.stepOf(beatIdx)
+                val pieces: List<Int>
+                if (step == 3) {
+                    var r = p
+                    while (r < e && qz.stepOf(r / UNITS_PER_QUARTER) == 3) r = minOf(e, (r / UNITS_PER_QUARTER + 1) * UNITS_PER_QUARTER)
+                    pieces = decompose((r - p) / 3).map { it * 3 }
+                } else {
+                    val r = minOf(e, (beatIdx + 1) * UNITS_PER_QUARTER)
+                    pieces = List((r - p) / step) { step }
+                }
+                if (pieces.isEmpty()) break
+                for (units in pieces) {
+                    val beat = Beat()
+                    if (units % 3 == 0) applyUnits(beat, units / 3) else applyTuplet(beat, units)
+                    val continuation = p != seg.start
+                    if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
+                        addNotes(beat, kind, seg, tied = continuation, track = track)
+                    }
+                    voice.addBeat(beat)
+                    p += units
+                }
+            }
+        }
+    }
 
     /**
      * @param legatoSlots v7.4 (transcrição): pausa de até N semicolcheias entre duas notas é absorvida pela nota
@@ -171,13 +267,8 @@ object StudioMidiImport {
         // A bateria dita a subdivisão: ataques de notas com altura (Basic Pitch) oscilam demais e inventavam
         // quiálteras numa música reta (Kiss: 119 de 489 semínimas, F1 exato da guitarra 0,265 → 0,231)
         val modes: Map<Int, Int> = if (tuplets) beatModes(parsed.notes.filter { it.channel == 9 }.map { it.start / div }) else emptyMap()
-        fun stepOf(beat: Int): Int = when (modes[beat]) { 3 -> 4; 6 -> 2; else -> 3 }
-        fun q(tick: Long): Int {
-            val x = tick / div
-            val beat = floor(x + BEAT_LOOKAHEAD).toInt()
-            val step = stepOf(beat)
-            return beat * UNITS_PER_QUARTER + ((x - beat) * UNITS_PER_QUARTER / step).roundToLong().toInt() * step
-        }
+        val qz = Quant(div, modes)
+        fun q(tick: Long): Int = qz.q(tick)
 
         // Compassos (mudanças de fórmula aplicadas no compasso em que caem)
         val lastSlot = parsed.notes.maxOf { max(q(it.end), q(it.start) + 1) }
@@ -199,7 +290,7 @@ object StudioMidiImport {
         score.title = title
         score.artist = artist
         val firstTempo = parsed.tempos.firstOrNull()?.second ?: 120.0
-        score.tempo = firstTempo
+        // v7.4 (alphaTab 1.8): Score.tempo é lido do 1º tempoAutomation (o 1º compasso sempre recebe um abaixo)
         var lastTempo = -1.0
         for (b in bars) {
             val mb = MasterBar()
@@ -226,6 +317,7 @@ object StudioMidiImport {
                 percussion -> Kind.DRUMS
                 program in 24..31 -> Kind.GUITAR
                 program in 32..39 -> Kind.BASS
+                program in 0..7 -> Kind.KEYS
                 else -> Kind.OTHER
             }
             val track = Track()
@@ -236,96 +328,60 @@ object StudioMidiImport {
             track.playbackInfo.primaryChannel = outCh.toDouble()
             track.playbackInfo.secondaryChannel = outCh.toDouble()
             score.addTrack(track)
-            val staff = Staff()
-            when (kind) {
-                Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
-                // v6.6 (E2): afinação pela nota mais grave da pista — com a afinação padrão fixa, acorde com nota abaixo
-                // da 6ª corda virava só a nota aguda e nota solta subia 1 oitava (Kiss: 65 notas perdidas; Spring: 33
-                // notas do baixo uma oitava acima)
-                Kind.GUITAR -> StudioTabTuning.tuningFor(6, notes.minOf { it.key })?.let { staff.stringTuning = it }
-                Kind.BASS -> StudioTabTuning.tuningFor(4, notes.minOf { it.key })?.let { staff.stringTuning = it }
-                Kind.OTHER -> staff.showTablature = false
-            }
-            track.addStaff(staff)
-
-            // Onsets quantizados → segmentos (nota/acorde ou pausa) em toda a linha do tempo
-            val byOnset = notes.groupBy { q(it.start) }.toSortedMap()
-            val onsets = byOnset.keys.toList()
-            val tuning = if (kind == Kind.GUITAR || kind == Kind.BASS) {
-                val t = staff.tuning
-                val n = t.length.toInt()
-                IntArray(n) { t[n - 1 - it].toInt() }
-            } else IntArray(0)
-            val chords = onsets.map { s -> byOnset.getValue(s).map { it.key }.distinct().toIntArray() }
-            val fingerings = if (tuning.isNotEmpty()) StudioFretResolver.resolve(chords, tuning) else null
-            val segments = ArrayList<Segment>()
-            var cursor = 0
-            for (i in onsets.indices) {
-                val s = onsets[i].coerceAtMost(endSlot - 1)
-                if (s < cursor) continue
-                if (s > cursor) segments.add(Segment(cursor, s, null, null))
-                val maxEnd = byOnset.getValue(onsets[i]).maxOf { q(it.end) }
-                val nextOnset = onsets.getOrNull(i + 1) ?: endSlot
-                var e = maxOf(s + stepOf(s / UNITS_PER_QUARTER), minOf(maxEnd, nextOnset, endSlot))
-                val rule = legatoByTrack[trackIdx]
-                val fill = when {
-                    kind == Kind.DRUMS -> (if (legatoSlots > 0) 4 else 0) * 3
-                    rule == null -> legatoSlots * 3
-                    rule.keepTupletRests && stepOf(s / UNITS_PER_QUARTER) != 3 -> 0
-                    else -> rule.slots * 3
-                }
-                if (fill > 0 && nextOnset - e in 1..fill) e = minOf(nextOnset, endSlot)
-                segments.add(Segment(s, e, chords[i], fingerings?.get(i)))
-                cursor = e
-            }
-            if (cursor < endSlot) segments.add(Segment(cursor, endSlot, null, null))
-
-            for (b in bars) {
-                val bar = Bar()
-                if (kind == Kind.BASS) bar.clef = Clef.F4
-                if (kind == Kind.DRUMS) bar.clef = Clef.Neutral
-                staff.addBar(bar)
-                val voice = Voice()
-                bar.addVoice(voice)
-                val barEnd = b.start + b.length
-                for (seg in segments) {
-                    val s = maxOf(seg.start, b.start)
-                    val e = minOf(seg.end, barEnd)
-                    if (e <= s) continue
-                    var p = s
-                    while (p < e) {
-                        // Trecho de mesma grade: semicolcheias retas até a próxima semínima em quiáltera (ou o fim)
-                        val beatIdx = p / UNITS_PER_QUARTER
-                        val step = stepOf(beatIdx)
-                        val pieces: List<Int>
-                        if (step == 3) {
-                            var r = p
-                            while (r < e && stepOf(r / UNITS_PER_QUARTER) == 3) r = minOf(e, (r / UNITS_PER_QUARTER + 1) * UNITS_PER_QUARTER)
-                            pieces = decompose((r - p) / 3).map { it * 3 }
-                        } else {
-                            val r = minOf(e, (beatIdx + 1) * UNITS_PER_QUARTER)
-                            pieces = List((r - p) / step) { step }
-                        }
-                        if (pieces.isEmpty()) break
-                        for (units in pieces) {
-                            val beat = Beat()
-                            if (units % 3 == 0) applyUnits(beat, units / 3) else applyTuplet(beat, units)
-                            val continuation = p != seg.start
-                            if (seg.keys != null && !(continuation && kind == Kind.DRUMS)) {
-                                addNotes(beat, kind, seg, tied = continuation, track = track)
-                            }
-                            voice.addBeat(beat)
-                            p += units
-                        }
-                    }
-                }
+            val rule = legatoByTrack[trackIdx]
+            // v7.6.8: teclado em pauta dupla (Sol + Fá, divisão em C4 = MIDI 60); as outras pistas seguem numa pauta
+            val split = if (kind == Kind.KEYS) KeysStaff.split(notes.map { it.key }) else null
+            if (split == null) fillStaff(track, kind, notes, bars, qz, endSlot, legatoSlots, rule, null)
+            else {
+                fillStaff(track, kind, notes.filter { it.key >= split }, bars, qz, endSlot, legatoSlots, rule, Clef.G2)
+                fillStaff(track, kind, notes.filter { it.key < split }, bars, qz, endSlot, legatoSlots, rule, Clef.F4)
             }
         }
         score.finish(Settings())
         return score
     }
 
-    private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), OTHER("Instrumento") }
+    private enum class Kind(val label: String) { DRUMS("Bateria"), GUITAR("Guitarra"), BASS("Baixo"), KEYS("Teclado"), OTHER("Instrumento") }
+
+    /** Uma pauta da faixa (v7.6.8: extraído do toScore; o teclado chama duas vezes, uma por clave). */
+    private fun fillStaff(track: Track, kind: Kind, notes: List<MidiNote>, bars: List<BarSlot>, qz: Quant, endSlot: Int,
+                          legatoSlots: Int, rule: LegatoRule?, clef: Clef?) {
+        val staff = Staff()
+        when (kind) {
+            Kind.DRUMS -> { staff.isPercussion = true; staff.showTablature = false; staff.showStandardNotation = true }
+            // v6.6 (E2): afinação pela nota mais grave da pista — com a afinação padrão fixa, acorde com nota abaixo
+            // da 6ª corda virava só a nota aguda e nota solta subia 1 oitava (Kiss: 65 notas perdidas; Spring: 33
+            // notas do baixo uma oitava acima)
+            Kind.GUITAR -> StudioTabTuning.tuningFor(6, notes.minOf { it.key })?.let { staff.stringTuning = it }
+            Kind.BASS -> StudioTabTuning.tuningFor(4, notes.minOf { it.key })?.let { staff.stringTuning = it }
+            Kind.KEYS, Kind.OTHER -> staff.showTablature = false
+        }
+        track.addStaff(staff)
+        val tuning = if (kind == Kind.GUITAR || kind == Kind.BASS) {
+            val t = staff.tuning
+            val n = t.length.toInt()
+            IntArray(n) { t[n - 1 - it].toInt() }
+        } else IntArray(0)
+        // v7.4 (f): sustentação sobre os ataques seguintes vai para a Voz 2 inteira (só nas pautas; na TAB é Let Ring)
+        val second = if (kind == Kind.OTHER || kind == Kind.KEYS) notes.filter { it.expr?.voice2 == true } else emptyList()
+        val layers = if (second.isEmpty()) listOf(notes) else listOf(notes.filter { it.expr?.voice2 != true }, second)
+        val segLists = layers.mapIndexed { li, ns -> segmentsOf(ns, qz, kind, tuning, endSlot, legatoSlots, rule, li > 0) }
+        val barClef = clef ?: when (kind) {
+            Kind.BASS -> Clef.F4
+            Kind.DRUMS -> Clef.Neutral
+            else -> null
+        }
+        for (b in bars) {
+            val bar = Bar()
+            if (barClef != null) bar.clef = barClef
+            staff.addBar(bar)
+            segLists.forEachIndexed { li, segs ->
+                val voice = Voice()
+                bar.addVoice(voice)
+                writeBar(voice, b.start, b.start + b.length, segs, kind, track, qz, hideRests = li > 0)
+            }
+        }
+    }
 
     private fun addNotes(beat: Beat, kind: Kind, seg: Segment, tied: Boolean, track: Track) {
         val keys = seg.keys ?: return
@@ -343,16 +399,32 @@ object StudioMidiImport {
                     n.string = (stringIdx + 1).toDouble()
                     n.fret = frets[stringIdx].toDouble()
                     n.isTieDestination = tied
+                    applyExpr(n, seg.expr, tied)
                     beat.addNote(n)
                 }
             }
-            Kind.OTHER -> for (k in keys) {
+            Kind.KEYS, Kind.OTHER -> for (k in keys) {
                 val n = Note()
                 n.octave = (k / 12).toDouble()
                 n.tone = (k % 12).toDouble()
                 n.isTieDestination = tied
+                applyExpr(n, seg.expr, tied)
                 beat.addNote(n)
             }
+        }
+    }
+
+    /** v7.4: Let Ring, vibrato e bend (pontos 0–60 em quartos de tom) na nota; continuação ligada só herda o Let Ring. */
+    private fun applyExpr(n: Note, e: TxExpr?, tied: Boolean) {
+        if (e == null) return
+        if (e.letRing) n.isLetRing = true
+        if (tied) return
+        if (e.vibrato) n.vibrato = VibratoType.Slight
+        val b = e.bend ?: return
+        var i = 0
+        while (i + 1 < b.size) {
+            n.addBendPoint(BendPoint(b[i].toDouble(), b[i + 1].toDouble()))
+            i += 2
         }
     }
 
@@ -565,5 +637,20 @@ object StudioChordPro {
         if (idx < 0) return text
         val n = ((idx + semitones) % 12 + 12) % 12
         return (if (preferFlats) FLATS[n] else SHARPS[n]) + text.substring(rootLen)
+    }
+}
+
+/**
+ * v7.6.8 — pauta dupla do teclado (Sol + Fá). Divide em C4 (MIDI 60) quando há notas dos dois lados; teclado todo
+ * agudo ou todo grave fica numa pauta só (null). Antes o piano de *Abandoned* saía inteiro na clave de sol, com a mão
+ * esquerda 5 linhas suplementares abaixo, por cima das dinâmicas.
+ */
+internal object KeysStaff {
+    const val SPLIT = 60
+
+    fun split(keys: List<Int>): Int? {
+        if (keys.isEmpty()) return null
+        val low = keys.count { it < SPLIT }
+        return if (low == 0 || low == keys.size) null else SPLIT
     }
 }

@@ -2923,13 +2923,6 @@ private fun EmbeddedStageMiniPlayer(
 
     DisposableEffect(item.uri) {
         val mp = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
-            setDataSource(context, item.uri)
             setOnVideoSizeChangedListener { _, w, h ->
                 if (w > 0 && h > 0) {
                     videoAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.4f, 2.5f)
@@ -2949,7 +2942,7 @@ private fun EmbeddedStageMiniPlayer(
                 isPlaying = false
                 currentPosMs = durationMs
             }
-            prepareAsync()
+            prepareGallerySource(context, item.uri) { isPlaying = false }
         }
         mediaPlayer = mp
         onDispose {
@@ -3768,4 +3761,19 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+/**
+ * v7.4 (varredura A/V): atributos, fonte e preparo do player da galeria, fora do @Composable (dex). Vídeo apagado ou
+ * sem permissão fora do app lançava IOException dentro da composição (fechava a aba Vídeo); agora o player só fica parado.
+ */
+internal fun MediaPlayer.prepareGallerySource(context: Context, uri: android.net.Uri, onError: () -> Unit) {
+    setAudioAttributes(
+        AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .build()
+    )
+    setOnErrorListener { _, _, _ -> onError(); true }
+    if (runCatching { setDataSource(context, uri) }.isSuccess) runCatching { prepareAsync() }
 }

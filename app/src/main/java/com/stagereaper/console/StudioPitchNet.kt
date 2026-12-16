@@ -33,9 +33,11 @@ object StudioPitchNet {
         session: OrtSession,
         path22k: String,
         vocalStem: Boolean = false,
-        progress: (Float) -> Unit = {}
+        progress: (Float) -> Unit = {},
+        curve: ((FloatArray) -> Unit)? = null
     ): FloatArray? {
         val (hz, conf) = f0(session, path22k, progress, vocalStem) ?: return null
+        curve?.invoke(TxF0Curve.cents(hz, conf, 0.4f))
         val anti = if (vocalStem) ANTI_OCTAVE_FRAMES else 0
         return StudioTranscribeNative.f0Notes(hz, conf, 0.4f, 40, 84, 0.12f, 0.08f, 15, 6f, false, anti)
     }

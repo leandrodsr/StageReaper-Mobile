@@ -151,10 +151,9 @@ class StudioCentralTest {
         assertTrue(spots.all { kotlin.math.abs(it.first) <= OledRules.SHIFT_DP && kotlin.math.abs(it.second) <= OledRules.SHIFT_DP })
         assertEquals(45_000L, OledRules.SHIFT_MS)
         assertEquals(0.01f, OledRules.DIM_BRIGHTNESS, 1e-6f)
-        // tela acesa: processamento com player parado SOLTA a flag mesmo com "Tela" ligada; tocando, vale a escolha
-        assertFalse(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, playing = false, oled = false))
-        assertTrue(OledRules.keepScreenOn(true, false, true, playing = true, oled = false))
-        assertTrue(OledRules.keepScreenOn(false, false, true, false, oled = true))
+        // tela acesa (v7.6.5): transcrição/stems seguram a tela; fora disso vale a escolha "Tela" (StageV765Test)
+        assertTrue(OledRules.keepScreenOn(userKeep = true, recordingVideo = false, jobRunning = true, playing = false, oled = false))
+        assertTrue(OledRules.keepScreenOn(false, false, true, playing = false, oled = true))
         assertTrue(OledRules.keepScreenOn(false, recordingVideo = true, jobRunning = true, playing = false, oled = false))
         assertArrayEquals(booleanArrayOf(false, true), booleanArrayOf(
             OledRules.keepScreenOn(false, false, false, false, false), OledRules.keepScreenOn(true, false, false, false, false)))

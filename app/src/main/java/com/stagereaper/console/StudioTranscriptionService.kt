@@ -136,17 +136,33 @@ object TranscriptionJobs {
         val previous = _state.value
         _state.value = State(request.songId, request.title)
         val ok = queue.launch(work = {
+            // v7.6.6: sobras de processo morto (provisórios, .part, .tmp) de qualquer música — nenhum outro trabalho roda
+            withContext(Dispatchers.IO) { runCatching { StudioStems.sweepOrphans(app) } }
             val outcome = StudioTranscriber.run(app, request) { p, phase ->
                 _state.value = _state.value?.copy(progress = p, phase = phase)
             }
             val saved = withContext(Dispatchers.IO) {
                 ScoreStorage.saveTranscription(app, request.songId, outcome.score, label, outcome.barOffset, outcome.cifra,
-                    outcome.gridJson, outcome.cifraSync)
+                    outcome.gridJson, outcome.cifraSync).also {
+                    // v7.4: relatório persistente (nome da música, data/hora, perfil) ao lado do cache bruto
+                    runCatching { TxReportFile.save(app, request.songId, TxReport(request.title, request.artist,
+                        System.currentTimeMillis(), request.calib.profile.label, outcome.report, emptyList())) }
+                }
             }
+            // v7.6.5: só agora (transcrição inteira salva) os stems da mesma separação viram stems de reprodução
+            // v7.6.6: o relatório diz sempre o que aconteceu (publicados, já prontos, sem espaço, separação reaproveitada…)
+            val published = publishStems(app, request)
+            val stems = published?.ready
+            val withVs = listOf(StudioVsGuard.reportLine(request.vsTitle, request.vsPcmPath)) + outcome.report
+            val report = if (published == null) withVs else withVs + published.note
             _state.value = _state.value?.copy(running = false, finished = true, progress = 1f, phase = "Concluída",
-                report = outcome.report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
-                resultId = System.nanoTime())
-        }, onDone = { t -> finish(t, "Transcrição cancelada.", "Falha na transcrição") })
+                report = report, saved = saved, cifra = outcome.cifra, cifraSync = outcome.cifraSync,
+                resultId = System.nanoTime(), stems = stems)
+        }, onDone = { t ->
+            // interrompida: nada da separação provisória é publicado (e o cache não guarda ~300 MB à toa)
+            if (t != null) runCatching { StudioStems.dropStaging(StudioTranscriber.workDir(app, request.songId)) }
+            finish(t, "Transcrição cancelada.", "Falha na transcrição")
+        })
         if (!ok) { _state.value = previous; return false }
         TranscriptionService.start(app)
         return true
@@ -160,6 +176,7 @@ object TranscriptionJobs {
         val previous = _state.value
         _state.value = State(songId, title, kind = Kind.STEMS)
         val ok = queue.launch(work = {
+            withContext(Dispatchers.IO) { runCatching { StudioStems.sweepOrphans(app) } }
             val r = StudioStems.generate(app, songId, vsPcmPath, pack, StudioAccel.AUTO) { p, phase ->
                 _state.value = _state.value?.copy(progress = p, phase = phase)
             }
@@ -170,6 +187,16 @@ object TranscriptionJobs {
         if (!ok) { _state.value = previous; return false }
         TranscriptionService.start(app)
         return true
+    }
+
+    /** Só para transcrição pelo separador (as outras fontes não geram stems de reprodução). */
+    private suspend fun publishStems(app: Context, request: StudioTranscriber.Request): StudioStems.Published? {
+        if (request.source != StudioTranscriber.Source.NEURAL_HD && request.source != StudioTranscriber.Source.NEURAL_FAST) return null
+        _state.value = _state.value?.copy(progress = 0.99f, phase = "Publicando os stems da separação…")
+        return withContext(Dispatchers.IO) {
+            runCatching { StudioStems.publishFromTranscription(app, request.songId, request.vsPcmPath) }
+                .getOrElse { e -> StudioStems.Published(null, "Stems de reprodução não publicados: ${e.message ?: e.javaClass.simpleName}.") }
+        }
     }
 
     private fun finish(t: Throwable?, cancelled: String, failed: String) {

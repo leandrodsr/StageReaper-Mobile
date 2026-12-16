@@ -1,0 +1,272 @@
+package com.stagereaper.console
+
+import alphaTab.model.VibratoType
+import com.stagereaper.console.StudioTranscriber.Part
+import com.stagereaper.console.StudioTranscriber.TxNote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * v7.4 — transcrição calibrada: costura no decodificador, filtros puros, pistas GM, cache bruto, linha de montagem e a
+ * ida e volta da partitura (Voz 2 / Let Ring / bend / vibrato) pelo .gp. Tudo sintético (nenhum áudio/MIDI protegido).
+ */
+class StudioCalibTest {
+    // Vocabulário do MuScriptor
+    private fun shift(sec: Double) = 3 + Math.round(sec * 100).toInt()
+    private val bass = 1135 + 33
+    private val on = 1133
+    private val off = 1132
+    private val tie = 1134
+    private fun pitch(k: Int) = 1004 + k
+
+    private fun decode(stitch: Boolean, vararg chunks: Pair<Double, IntArray>, promptFrom: Boolean = true): List<MuNote> {
+        val t = MuTracker(stitch = stitch)
+        chunks.forEachIndexed { i, (seek, toks) ->
+            val next = chunks.getOrNull(i + 1)?.first
+            val prompt = if (i > 0 && promptFrom) t.tiePrompt() else intArrayOf(tie)
+            t.boundary(seek, next)
+            (prompt + toks).forEach { t.feed(it) }
+        }
+        t.finish()
+        return t.notes.sortedBy { it.start }
+    }
+
+    private fun spans(ns: List<MuNote>) = ns.filter { !it.isDrum }.map { Math.round(it.start * 100) to Math.round(it.end * 100) }
+
+    @Test
+    fun reattackRightAfterTheTiePromptIsStitched() {
+        val a = 0.0 to intArrayOf(shift(4.0), bass, on, pitch(40))
+        val b = 5.0 to intArrayOf(shift(0.02), bass, on, pitch(40), shift(1.0), off, pitch(40))
+        assertEquals(listOf(400L to 502L, 502L to 600L), spans(decode(false, a, b)))
+        assertEquals(listOf(400L to 600L), spans(decode(true, a, b)))
+    }
+
+    @Test
+    fun offAndOnInsideTheWindowBecomeOneNote() {
+        val a = 0.0 to intArrayOf(shift(4.0), bass, on, pitch(40))
+        val b = 5.0 to intArrayOf(shift(0.01), bass, off, pitch(40), shift(0.03), on, pitch(40), shift(1.0), off, pitch(40))
+        assertEquals(listOf(400L to 501L, 503L to 600L), spans(decode(false, a, b)))
+        assertEquals(listOf(400L to 600L), spans(decode(true, a, b)))
+    }
+
+    @Test
+    fun noteEndingJustBeforeTheBoundaryIsJoinedWithItsReattack() {
+        val a = 0.0 to intArrayOf(shift(4.0), bass, on, pitch(40), shift(4.97), off, pitch(40))
+        val b = 5.0 to intArrayOf(shift(0.02), bass, on, pitch(40), shift(1.0), off, pitch(40))
+        assertEquals(listOf(400L to 497L, 502L to 600L), spans(decode(false, a, b)))
+        assertEquals(listOf(400L to 600L), spans(decode(true, a, b)))
+    }
+
+    @Test
+    fun reattackOutsideTheWindowStaysARealNewNote() {
+        val a = 0.0 to intArrayOf(shift(4.0), bass, on, pitch(40))
+        val b = 5.0 to intArrayOf(shift(0.10), bass, on, pitch(40), shift(1.0), off, pitch(40))
+        assertEquals(listOf(400L to 510L, 510L to 600L), spans(decode(true, a, b)))
+    }
+
+    @Test
+    fun noteStillSoundingAtTheEndKeepsItsTailOnlyWithStitch() {
+        val a = 0.0 to intArrayOf(shift(1.0), bass, on, pitch(40))
+        assertEquals(listOf(100L to 101L), spans(decode(false, a)))
+        assertEquals(listOf(100L to 500L), spans(decode(true, a)))
+    }
+
+    // ------------------------------------------------------------------ filtros
+
+    private fun n(s: Double, e: Double, k: Int, v: Int = 90) = TxNote(s, e, k, v)
+
+    @Test
+    fun harmonicsArePrunedOnlyWhenWeakAndSimultaneous() {
+        val ns = listOf(n(1.0, 2.0, 40), n(1.01, 1.3, 52), n(3.0, 4.0, 40), n(3.0, 4.0, 52), n(5.0, 6.0, 40), n(5.2, 5.4, 59))
+        val out = TxHarmonicPrune.apply(ns).map { it.start to it.key }
+        assertFalse(1.01 to 52 in out)              // oitava fraca junto da fundamental: harmônico
+        assertTrue(3.0 to 52 in out)                // power chord com oitava de mesma duração: fica
+        assertTrue(5.2 to 59 in out)                // +19 mas 200 ms depois: nota real
+    }
+
+    @Test
+    fun refractoryWorksPerPieceOnly() {
+        val hits = listOf(n(1.0, 1.1, 42), n(1.02, 1.1, 42), n(1.02, 1.1, 38), n(1.01, 1.1, 49), n(1.2, 1.3, 42))
+        val out = TxDrumRefractory.apply(hits).map { it.start to it.key }
+        assertEquals(listOf(1.0 to 42, 1.01 to 49, 1.02 to 38, 1.2 to 42), out)
+    }
+
+    @Test
+    fun snappingMovesOnlyWithinFortyMilliseconds() {
+        val out = TxOnsetSnap.apply(listOf(n(1.03, 2.0, 50), n(3.0, 4.0, 50)), doubleArrayOf(1.0, 3.06))
+        assertEquals(1.0, out[0].start, 1e-9)
+        assertEquals(3.0, out[1].start, 1e-9)
+        assertEquals(2.0, out[0].end, 1e-9)
+    }
+
+    @Test
+    fun gapStitchNeverJoinsExplicitReattacksNorRisingEnergy() {
+        val flat = FloatArray(1000) { 0.5f }
+        val rising = FloatArray(1000) { if (it >= 104) 0.9f else 0.5f }
+        val zeroGap = listOf(n(1.0, 1.05, 50), n(1.05, 1.2, 50))
+        assertEquals(2, TxGapStitch.apply(zeroGap, flat).size)
+        val gap = listOf(n(0.5, 1.0, 50), n(1.05, 1.5, 50))
+        assertEquals(1, TxGapStitch.apply(gap, flat).size)
+        assertEquals(2, TxGapStitch.apply(gap, rising).size)
+    }
+
+    @Test
+    fun longNoteOverLaterAttacksGetsVoice2OrLetRing() {
+        val ns = listOf(n(0.0, 2.0, 60), n(0.5, 0.8, 67), n(1.0, 1.3, 69))
+        val staff = TxVoiceLayout.apply(ns, tab = false)
+        assertTrue(staff.first { it.key == 60 }.expr!!.voice2)
+        assertNull(staff.first { it.key == 67 }.expr)
+        val tab = TxVoiceLayout.apply(ns, tab = true)
+        assertTrue(tab.first { it.key == 60 }.expr!!.letRing)
+        assertFalse(tab.first { it.key == 60 }.expr!!.voice2)
+    }
+
+    private fun curve(sec: Double, f: (Double) -> Double): FloatArray = FloatArray((sec * 100).toInt()) { f(it / 100.0).toFloat() }
+
+    @Test
+    fun bendAbsorbsTheBrokenTargetNoteAndVibratoIsDetected() {
+        // 64 por 0,3 s, sobe 1 tom até 0,45 s e fica: o transcritor escreveu 64 + 66 colados
+        val f0 = curve(3.0) { t ->
+            when {
+                t < 1.3 -> 6400.0
+                t < 1.45 -> 6400.0 + 200.0 * (t - 1.3) / 0.15
+                t < 2.0 -> 6600.0
+                else -> 6000.0 + 50.0 * kotlin.math.sin(2 * Math.PI * 6.0 * t)
+            }
+        }
+        val out = TxNoteExpression.apply(listOf(n(1.0, 1.42, 64), n(1.42, 2.0, 66), n(2.0, 2.9, 60)), f0)
+        assertEquals(2, out.size)
+        val bent = out[0]
+        assertEquals(64, bent.key)
+        assertEquals(2.0, bent.end, 1e-9)
+        assertEquals(4, bent.expr!!.bend!![3])               // 1 tom = 4 quartos de tom
+        assertTrue(out[1].expr!!.vibrato)
+    }
+
+    @Test
+    fun chordsNeverGetExpression() {
+        val f0 = curve(3.0) { t -> if (t < 1.3) 6400.0 else 6600.0 }
+        val out = TxNoteExpression.apply(listOf(n(1.0, 2.0, 64), n(1.0, 2.0, 60)), f0)
+        assertTrue(out.all { it.expr == null })
+    }
+
+    @Test
+    fun gmTracksKeepEachProgramAndFoldTinyOnes() {
+        fun many(k: Int, count: Int) = List(count) { n(it * 0.5, it * 0.5 + 0.45, k) }
+        val tracks = TxGmTracks.build(mapOf(29 to many(52, 60), 30 to many(64, 50), 27 to many(70, 3), 48 to many(60, 45), 80 to many(72, 37)),
+            hasVoice = true) { true }
+        assertEquals(listOf("Guitarra Overdrive", "Guitarra Distorcida", "Cordas"), tracks.map { it.name })
+        assertEquals(63, tracks[0].notes.size)                 // a "Guitarra Limpa" de 3 notas voltou para a maior guitarra
+        // Synth Lead com 37 notas e sem pista da família: abaixo do piso, sai (fantasma do Nothing Ever Dies)
+        assertEquals(Part.KEYS, tracks[2].part)
+    }
+
+    @Test
+    fun baseSoloSplitsChordsFromAHighSingleLine() {
+        val chords = (0 until 20).flatMap { i -> listOf(n(i * 0.5, i * 0.5 + 0.45, 40), n(i * 0.5, i * 0.5 + 0.45, 47)) }
+        val solo = (0 until 20).map { i -> n(20.0 + i * 0.25, 20.0 + i * 0.25 + 0.2, 72 + i % 5) }
+        val (b, s) = TxBaseSoloSplit.split(chords + solo)
+        assertEquals(40, b.size)
+        assertEquals(20, s.size)
+    }
+
+    // ------------------------------------------------------------------ cache bruto + linha de montagem
+
+    private fun raw(chunks: List<TxRaw.Chunk>, slots: List<TxRaw.Slot>): TxRaw = TxRaw(
+        "k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null, slots,
+        TxRaw.Mu(chunks, false, emptySet(), false, emptyList(), emptyList()), null, null, null
+    )
+
+    private fun guitarChunks(): List<TxRaw.Chunk> {
+        val od = 1135 + 29
+        val dist = 1135 + 30
+        val a = ArrayList<Int>().apply { add(tie) }
+        for (i in 0 until 45) {
+            val t = 0.2 * i                                   // até 9,2 s: o deslocamento máximo do vocabulário é 10 s
+            a.addAll(listOf(shift(t), od, on, pitch(52), shift(t + 0.05), dist, on, pitch(64)))
+            a.addAll(listOf(shift(t + 0.18), od, off, pitch(52), shift(t + 0.19), dist, off, pitch(64)))
+        }
+        return listOf(TxRaw.Chunk(0.0, -1.0, a.toIntArray()))
+    }
+
+    @Test
+    fun rawProfileReproducesTheOldSinglePartOutput() {
+        val r = raw(guitarChunks(), listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.BASS, false, listOf(n(1.0, 2.0, 40)))))
+        val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
+        assertEquals(listOf(Part.GUITAR, Part.BASS), res.parts.map { it.first })
+        assertEquals(90, res.parts[0].second.size)
+        assertTrue(res.labels.all { it == null })
+        val cal = TxCalibPipeline.run(r, TxCalibSettings.CALIBRATED)
+        assertEquals(listOf("Guitarra Overdrive", "Guitarra Distorcida", null), cal.labels.map { it?.first })
+    }
+
+    @Test
+    fun rawCacheRoundTrip() {
+        val f = File.createTempFile("txraw", ".bin")
+        val r = TxRaw("key", "eng", "T", "A", TxGrid.straightJson(100.0, 3, 4, 48000.0), listOf("G", null, "D"), "{}",
+            listOf(TxRaw.Slot(Part.DRUMS, false, listOf(n(1.0, 1.1, 36, 101)))),
+            TxRaw.Mu(guitarChunks(), true, setOf(TxRaw.movedKey(64, 1.25)), true, listOf(n(2.0, 2.5, 70)), listOf(1.5 to 3.0)),
+            floatArrayOf(6400f, Float.NaN), doubleArrayOf(0.5, 1.0), floatArrayOf(0.1f))
+        TxRaw.write(f, r)
+        val b = TxRaw.read(f)!!
+        f.delete()
+        assertEquals("key", b.key); assertEquals("eng", b.engines); assertEquals(listOf("G", null, "D"), b.chordBeats)
+        assertEquals(101, b.slots[0].notes[0].velocity)
+        assertEquals(r.mu!!.chunks[0].tokens.toList(), b.mu!!.chunks[0].tokens.toList())
+        assertTrue(TxRaw.movedKey(64, 1.25) in b.mu!!.moved)
+        assertEquals(1.5 to 3.0, b.mu!!.soloSec[0])
+        assertTrue(b.voiceF0!![1].isNaN())
+        TxCalibPipeline.run(b, TxCalibSettings.CALIBRATED)                    // aquece a JVM
+        val t0 = System.nanoTime()
+        TxCalibPipeline.run(b, TxCalibSettings.CALIBRATED)
+        assertTrue("pós-processamento < 50 ms", (System.nanoTime() - t0) / 1e6 < 50.0)
+    }
+
+    @Test
+    fun settingsJsonAndProfiles() {
+        assertEquals(TxCalibSettings.Profile.RAW, TxCalibSettings.RAW.profile)
+        assertEquals(TxCalibSettings.Profile.CALIBRATED, TxCalibSettings.CALIBRATED.profile)
+        val custom = TxCalibSettings.CALIBRATED.copy(baseSolo = true)
+        assertEquals(TxCalibSettings.Profile.CUSTOM, custom.profile)
+        assertEquals(custom, TxCalibSettings.fromJson(custom.toJson()))
+    }
+
+    // ------------------------------------------------------------------ partitura: ida e volta pelo .gp
+
+    @Test
+    fun voice2LetRingBendAndVibratoSurviveTheGpRoundTrip() {
+        val grid = TxGrid.from(TxGrid.straightJson(120.0, 4, 4, 0.0))
+        val strings = listOf(
+            TxNote(0.0, 2.0, 60, 90, TxExpr(voice2 = true)),
+            n(0.5, 0.75, 67), n(1.0, 1.25, 69), n(2.0, 2.5, 72)
+        )
+        val guitar = listOf(TxNote(0.0, 1.0, 52, 90, TxExpr(letRing = true)), n(0.5, 0.75, 59))
+        val voice = listOf(TxNote(0.0, 1.0, 64, 90, TxExpr(bend = intArrayOf(0, 0, 30, 4, 60, 4))), TxNote(1.0, 2.0, 62, 90, TxExpr(vibrato = true)))
+        val built = TxScoreBuilder.build("t", "a", grid,
+            listOf(Part.KEYS to strings, Part.GUITAR to guitar, Part.VOCALS to voice), null,
+            listOf("Cordas" to 48, "Guitarra Overdrive" to 29, null))
+        val parsed = ScoreStorage.parseScore(StudioEditor.exportGp(built.score))
+        assertEquals(listOf("Cordas", "Guitarra Overdrive", StudioTranscriber.Part.VOCALS.label),
+            (0 until parsed.tracks.length.toInt()).map { parsed.tracks[it].name })
+        // Voz 2 com a nota longa inteira
+        val bar0 = parsed.tracks[0].staves[0].bars[0]
+        assertEquals(2, bar0.voices.length.toInt())
+        val v2notes = (0 until bar0.voices[1].beats.length.toInt()).flatMap { i ->
+            val b = bar0.voices[1].beats[i]; (0 until b.notes.length.toInt()).map { b.notes[it].realValue.toInt() }
+        }
+        assertTrue(60 in v2notes)
+        // Let Ring na TAB
+        val gBeat = parsed.tracks[1].staves[0].bars[0].voices[0].beats[0]
+        assertTrue((0 until gBeat.notes.length.toInt()).any { gBeat.notes[it].isLetRing })
+        // bend e vibrato na voz
+        val vBeats = parsed.tracks[2].staves[0].bars[0].voices[0].beats
+        val vNotes = (0 until vBeats.length.toInt()).flatMap { i -> (0 until vBeats[i].notes.length.toInt()).map { vBeats[i].notes[it] } }
+        assertNotNull(vNotes.firstOrNull { it.hasBend })
+        assertTrue(vNotes.any { it.vibrato != VibratoType.None })
+    }
+}

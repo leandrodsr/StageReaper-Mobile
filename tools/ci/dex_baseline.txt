@@ -14,12 +14,10 @@
 132 2692 com.stagereaper.console.StageManualScreenKt.ManualTableView
 116 6197 com.stagereaper.console.StagePalcoScreenKt$GravarTab$6$1$1.invoke
 93 4138 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$lyricsCard$1$1.invoke
-92 4878 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$metronomeCard$1$1.invoke
 244 4279 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$vsCard$1$1$2.invoke
 100 4345 com.stagereaper.console.StagePalcoScreenKt$PalcoTab$vsCard$1$1.invoke
-87 3606 com.stagereaper.console.StagePalcoScreenKt.DownbeatTimelineEditor
 157 4670 com.stagereaper.console.StagePalcoScreenKt.PalcoTab
-150 170 com.stagereaper.console.StagePalcoScreenKt.PalcoTab$lambda$63
+150 170 com.stagereaper.console.StagePalcoScreenKt.PalcoTab$lambda$37
 121 2712 com.stagereaper.console.StageRecordBoothKt.StudioClockDisplay
 122 3363 com.stagereaper.console.StageSetlistScreenKt$BandsManagerDialog$1$1.invoke
 137 1935 com.stagereaper.console.StageSetlistScreenKt$SetlistTab$setlistHeader$1.invoke
@@ -28,7 +26,7 @@
 118 6460 com.stagereaper.console.StudioCentralKt$StudioCentralDialog$1$1.invoke
 125 3496 com.stagereaper.console.StudioStemsPanelKt$StudioStemsDialog$2$1.invoke
 130 7954 com.stagereaper.console.StudioTranscribePanelKt$StudioTranscribeDialog$3$1.invoke
-114 19636 com.stagereaper.console.StudioTranscriber$run$2.invokeSuspend
+86 12586 com.stagereaper.console.StudioTranscriber$run$2.invokeSuspend
 102 9214 com.stagereaper.console.VideoTabScreenKt$VideoTabScreen$26.invoke
 131 5972 com.stagereaper.console.VideoTabScreenKt.EmbeddedStageMiniPlayer
 138 2598 com.stagereaper.console.VideoTabScreenKt.RenderActiveSubmenus

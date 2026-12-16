@@ -341,6 +341,26 @@ public:
         return true;
     }
 
+    // v7.5.1: intervalo do aglomerado dominante: janela de +-3% com mais intervalos; devolve a media (sub-hop) dela.
+    static double dominantIntervalSec(const std::vector<double>& dts) {
+        if (dts.size() < 8) return 0.0;
+        std::vector<double> s = dts;
+        std::sort(s.begin(), s.end());
+        size_t bestLo = 0, bestHi = 0, lo = 0;
+        for (size_t hi = 0; hi < s.size(); ++hi) {
+            while (s[hi] > s[lo] * 1.06) ++lo;
+            if (hi - lo > bestHi - bestLo) { bestLo = lo; bestHi = hi; }
+        }
+        if ((bestHi - bestLo + 1) * 4 < s.size()) return 0.0;  // sem pulso claro (< 25% dos intervalos)
+        const double center = s[(bestLo + bestHi) / 2];
+        double sum = 0.0;
+        int n = 0;
+        for (double d : s) {
+            if (std::abs(d / center - 1.0) <= 0.03) { sum += d; ++n; }
+        }
+        return n > 0 ? sum / n : 0.0;
+    }
+
     // Analisador Offline em 3 Passadas (0% a 100% do VS):
     // Passada 1: Varredura completa (pulando silencio inicial) combinando 4 bandas percussivas + motor melodico/suave
     // Passada 2: Prova real de BPM cruzando histograma global multi-lag + janelas para eliminar erro 2x / 0.5x
@@ -800,6 +820,17 @@ public:
                     // Sincope de seminima pontuada (1.5x / 2/3x do pulso escolhido) nao e mudanca de andamento
                     else if (ratio >= 1.44f && ratio <= 1.56f) foldedP /= 1.5f;
                     else if (ratio >= 0.64f && ratio <= 0.695f) foldedP *= 1.5f;
+                    else {
+                        // v7.5.1: polirritmia / compasso composto (4:3, 3:4, 5:3, 3:5, 5:4, 4:5 do pulso) tambem nao e
+                        // mudanca de andamento: o pulso continua o mesmo (Nothing Ever Dies, c. 89-137)
+                        static constexpr float kMetric[6] = {4.0f / 3.0f, 3.0f / 4.0f, 5.0f / 3.0f, 3.0f / 5.0f, 5.0f / 4.0f, 4.0f / 5.0f};
+                        for (float m : kMetric) {
+                            if (std::abs(ratio / m - 1.0f) <= 0.02f) {
+                                foldedP = estP / m;
+                                break;
+                            }
+                        }
+                    }
 
                     const float relDiff = std::abs(foldedP - lockedP) / lockedP;
                     if (relDiff <= 0.025f) {
@@ -993,7 +1024,14 @@ public:
         // ajuste linear robusto das batidas refinadas (sub-hop) ao longo da musica inteira.
         const double fittedPeriod = fitBeatPeriodSamples(rawBeatSamples, medianDtSec * sampleRate);
         const double fittedBpm = (fittedPeriod > 0.0) ? (60.0 * sampleRate / fittedPeriod) : static_cast<double>(medianBpm);
-        const double bpmForMap = (std::abs(fittedBpm - medianBpm) / medianBpm <= 0.03) ? fittedBpm : static_cast<double>(medianBpm);
+        // v7.5.1: com niveis metricos misturados (polirritmia 3:2 que o rastreador seguiu em parte da musica), a mediana
+        // cai num intervalo intermediario preso ao hop de 5 ms (Nothing Ever Dies: 84 hops = 142,86 em vez de 146,0) e o
+        // ajuste linear herda a mesma contagem errada. O pulso vem do aglomerado DOMINANTE de intervalos (+-3%), com a
+        // media sub-hop; o ajuste so vale se concordar com ele (1%).
+        const double dominantDt = dominantIntervalSec(dtList);
+        const double dominantBpm = (dominantDt > 0.0) ? 60.0 / dominantDt : static_cast<double>(medianBpm);
+        double bpmForMap = (std::abs(fittedBpm - medianBpm) / medianBpm <= 0.03) ? fittedBpm : static_cast<double>(medianBpm);
+        if (dominantDt > 0.0 && std::abs(bpmForMap - dominantBpm) / dominantBpm > 0.01) bpmForMap = dominantBpm;
         // 0.01 BPM de resolucao: < 10 ms de deriva acumulada em 4 minutos de grade travada
         result.primaryBpm = std::clamp(static_cast<float>(std::round(bpmForMap * 100.0) / 100.0), 45.0f, 240.0f);
 

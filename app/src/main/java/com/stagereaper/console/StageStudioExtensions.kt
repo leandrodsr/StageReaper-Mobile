@@ -124,17 +124,17 @@ class RecordingTimelinePlayer {
 
     fun playFile(file: File, onFinished: () -> Unit) {
         stop()
+        // v7.4 (varredura A/V): o player só vira campo depois de preparado; take apagado/corrompido liberava nada —
+        // o MediaPlayer meio construído ficava preso no processo (um por toque no take)
+        val mp = MediaPlayer()
         try {
-            mediaPlayer = MediaPlayer().apply {
-                setDataSource(file.absolutePath)
-                prepare()
-                setOnCompletionListener {
-                    onFinished()
-                }
-                start()
-            }
+            mp.setDataSource(file.absolutePath)
+            mp.prepare()
+            mp.setOnCompletionListener { onFinished() }
+            mp.start()
+            mediaPlayer = mp
         } catch (_: Exception) {
-            stop()
+            runCatching { mp.release() }
             onFinished()
         }
     }
@@ -149,12 +149,11 @@ class RecordingTimelinePlayer {
     }
 
     fun stop() {
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        } catch (_: Exception) {
-        }
+        val mp = mediaPlayer ?: return
         mediaPlayer = null
+        // v7.4: stop() lança em estado de erro — o release vem separado para nunca ser pulado
+        runCatching { mp.stop() }
+        runCatching { mp.release() }
     }
 
     fun seekToMs(ms: Int) {
@@ -1184,6 +1183,9 @@ object StageStudioExtensions {
             NativeAudioBridge.unloadVsTrack()
             return@withContext false
         }
+        // v7.6.2: troca de faixa zera o loop (quantizado e do motor) — antes o VS novo repetia o trecho do anterior
+        StageLoopCues.clearLoop()
+        NativeAudioBridge.setVsLoop(false, 0f, 0f)
         try {
             val totalShorts = (file.length() / 2L).toInt()
             if (totalShorts <= 0) return@withContext false
@@ -1199,13 +1201,30 @@ object StageStudioExtensions {
             // Se o músico já conferiu e salvou um mapa manual (.beatmap.json), restaura esse ajuste fino.
             // O import publica o mapa verificado e descarta a análise automática em andamento.
             if (isUserVerifiedBeatMapPayload(track.beatMapPayload)) {
-                NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                // v7.5.1: revisão salva em cima do mapa corrompido (142,85 do modo variável vazado) → auto-cura
+                when (StageGridHeal.decide(BeatMapPayload.parse(track.beatMapPayload), track.autoBeatMap)) {
+                    StageGridHeal.Decision.AUTO_HEAL -> StageGridUnifier.markHealed(track.filePath)
+                    StageGridHeal.Decision.ASK -> {
+                        StageGridUnifier.setAsk(track.filePath, true)
+                        NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                        return@withContext true
+                    }
+                    StageGridHeal.Decision.NONE -> {
+                        StageGridUnifier.setAsk(track.filePath, false)
+                        NativeAudioBridge.importVsBeatMapJson(track.beatMapPayload)
+                        return@withContext true
+                    }
+                }
             }
-            true
         } catch (_: Exception) {
             NativeAudioBridge.unloadVsTrack()
-            false
+            return@withContext false
         }
+        // v7.5: Palco na MESMA grade do Estúdio (Beat This! + ADTOF + .beatmap v5), uma vez por áudio. Fora do try:
+        // cancelamento (troca de música) não pode cair no catch acima e descarregar o VS da carga seguinte.
+        // v7.6.3: o automático salvo da faixa é a reserva se a análise não terminar ou não der resultado
+        StageGridUnifier.ensure(track.filePath, track.autoBeatMapPayload, track.audioFingerprint)
+        true
     }
 
     /** Lê o payload salvo como JSON (o C++ exporta `"isUserVerified": true` com espaço). */

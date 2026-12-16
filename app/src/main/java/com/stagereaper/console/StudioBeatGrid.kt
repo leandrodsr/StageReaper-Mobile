@@ -87,7 +87,10 @@ object StudioBeatGrid {
         val stable: Boolean,
         val json: String,
         /** v6.3: resultado da trava de oitava (null = sem .beatmap de referência). */
-        val octave: BpmOctaveLock.Result? = null
+        val octave: BpmOctaveLock.Result? = null,
+        /** v7.4: batidas refeitas no pulso dominante / descartadas de outro nível métrico (StudioBeatRefine). */
+        val filled: Int = 0,
+        val dropped: Int = 0
     )
 
     /** [refBpm]: BPM do `.beatmap` v5 validado (null = sem referência, sem trava de oitava). */
@@ -134,9 +137,12 @@ object StudioBeatGrid {
                 if (t in 0 until frames) { beat[t] = b[i]; down[t] = d[i] }
             }
         }
-        val peaks = StudioTranscribeNative.beatThisPeaks(beat)
-        if (peaks.size < 16) return null
+        val rawPeaks = StudioTranscribeNative.beatThisPeaks(beat)
+        if (rawPeaks.size < 16) return null
 
+        // v7.6.1: pico falso (80 ms antes da batida, no meio-tempo do Kamelot) sai ANTES do preenchimento — senão vira
+        // batida a mais e o Tempo 1 escorrega 1 tempo (122–209 s). NED/Kiss/Spring: grade final idêntica (bancada).
+        val peaks = dropSpurious(rawPeaks)
         // Preenche lacunas inteiras (breaks em que a rede não marca batidas): k intervalos médios → k-1 batidas
         val med0 = median(DoubleArray(peaks.size - 1) { peaks[it + 1] - peaks[it] })
         val filled = ArrayList<Double>(peaks.size + 64)
@@ -160,6 +166,9 @@ object StudioBeatGrid {
             beats = r.beats ?: return Neural(beats, 60.0 / median(DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }),
                 4, 0, false, "", r)
         }
+        // v7.4: troca de nível métrico refeita no pulso dominante, quantização de 20 ms e latência (StudioBeatRefine)
+        val refined = StudioBeatRefine.refine(beats)
+        beats = refined.beats
         val iv = DoubleArray(beats.size - 1) { beats[it + 1] - beats[it] }
         val med = median(iv)
         val core = iv.filter { it > 0.5 * med && it < 1.5 * med }
@@ -189,7 +198,7 @@ object StudioBeatGrid {
                 if (better) { bestScore = sc; meter = m; phase = p }
             }
         }
-        val bpm = 60.0 / med
+        val bpm = 60.0 / (if (refined.period > 0.0) refined.period else med)
         val json = JSONObject().apply {
             put("version", BeatMapPayload.CURRENT_VERSION)
             put("sampleRate", 48000)
@@ -204,32 +213,39 @@ object StudioBeatGrid {
             put("firstBeatSample", (beats[phase] * 48000).toLong())
             put("beatFrames", JSONArray().apply { for (b in beats) put(floor(b * 48000.0)) })
         }.toString()
-        return Neural(beats, bpm, meter, phase, stable, json, octave)
+        return Neural(beats, bpm, meter, phase, stable, json, octave, refined.filled, refined.dropped)
     }
 
-    /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (0 = perfeito, 0,25 = aleatório). */
-    fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double {
-        if (beatSec.size < 2 || onsetsSec.isEmpty()) return 0.25
-        var sum = 0.0
-        var n = 0
-        for (t in onsetsSec) {
-            if (t <= beatSec[0] || t >= beatSec[beatSec.size - 1]) continue
-            var lo = 0
-            var hi = beatSec.size - 1
-            while (hi - lo > 1) {
-                val mid = (lo + hi) ushr 1
-                if (beatSec[mid] <= t) lo = mid else hi = mid
-            }
-            val q = lo + (t - beatSec[lo]) / (beatSec[hi] - beatSec[lo])
-            sum += abs(q * 4 - Math.rint(q * 4))
-            n++
-        }
-        return if (n == 0) 0.25 else sum / n
-    }
+    /** Erro médio normalizado dos ataques até a semicolcheia mais próxima da grade (v7.5: mesma conta do Palco). */
+    fun fitError(onsetsSec: DoubleArray, beatSec: DoubleArray): Double = StudioBeatRefine.fitError(onsetsSec, beatSec)
 
     private fun median(v: DoubleArray): Double {
         if (v.isEmpty()) return 0.5
         val s = v.sortedArray()
         return s[s.size / 2]
     }
+
+    /**
+     * v7.6.1: remove picos falsos (intervalo < 35% do mediano). Do par colado sai o pico que deixa o vizinho mais perto
+     * de um número inteiro de batidas (port 1:1 de `tools/transcribe-lab/v76`).
+     */
+    internal fun dropSpurious(peaks: DoubleArray): DoubleArray {
+        if (peaks.size < 4) return peaks
+        val med0 = median(DoubleArray(peaks.size - 1) { peaks[it + 1] - peaks[it] })
+        if (med0 <= 0.0) return peaks
+        val p = peaks.toMutableList()
+        var i = 1
+        while (i < p.size - 1) {
+            if (p[i + 1] - p[i] < 0.35 * med0) {
+                val ea = offInteger((p[i + 1] - p[i - 1]) / med0)
+                val eb = if (i + 2 < p.size) offInteger((p[i + 2] - p[i]) / med0) else 9.0
+                p.removeAt(if (ea <= eb) i else i + 1)
+                continue
+            }
+            i++
+        }
+        return p.toDoubleArray()
+    }
+
+    private fun offInteger(x: Double): Double = abs(x - Math.rint(x))
 }
