@@ -523,3 +523,23 @@ internal fun StageKeepScreen(active: Boolean) {
         }
     }
 }
+
+/**
+ * Vídeo (fora do Compose de propósito: a VideoTabScreen é dívida do dex-guard e não pode crescer) — chamado pelo
+ * DisposableEffect do ciclo de vida que ela já tem: topo global escondido e tela acesa enquanto a aba está aberta.
+ */
+internal object VideoFocus {
+    fun enter(owner: Any?) {
+        StageRegistry.focusTab.value = FocusTabs.VIDEO
+        StageRegistry.autoScreen.value = true
+        (owner as? android.app.Activity)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    fun leave(owner: Any?) {
+        if (StageRegistry.focusTab.value == FocusTabs.VIDEO) StageRegistry.focusTab.value = null
+        StageRegistry.autoScreen.value = false
+        if (!StageRegistry.userKeepScreen) {
+            (owner as? android.app.Activity)?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+}
