@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,6 +92,16 @@ internal class PeakMeterModel {
         /** Posição na barra (0..1) numa escala linear em dB de −48 a 0 dBFS. */
         fun fraction(db: Float): Float = ((db - FLOOR_DB) / -FLOOR_DB).coerceIn(0f, 1f)
 
+        /** Zona (0 verde, 1 âmbar, 2 vermelho) da posição [f] 0..1 da régua. */
+        fun zoneAt(f: Float): Int = when {
+            f >= fraction(RED_DB) -> 2
+            f >= fraction(AMBER_DB) -> 1
+            else -> 0
+        }
+
+        /** Quantos LEDs cabem em [widthPx] com passo [stepPx] (LED + vão). */
+        fun ledCount(widthPx: Float, stepPx: Float): Int = if (stepPx <= 0f) 0 else (widthPx / stepPx).toInt()
+
         /** Leitura numérica: "-14 dB", "-3 dB", "CLIP!"; abaixo do piso "-∞". */
         fun readout(db: Float, clip: Boolean): String = when {
             clip -> "CLIP!"
@@ -152,32 +164,30 @@ private fun readInputDb(): Float =
 
 @Composable
 private fun MeterBar(level: Float, peak: Float, live: Boolean, barHeight: Dp, modifier: Modifier) {
-    val track = CardElevated
-    Canvas(modifier.height(barHeight)) {
-        val r = CornerRadius(size.height / 3f)
-        drawRoundRect(track, size = size, cornerRadius = r)
-        drawZones(if (live) 0.22f else 0.08f, 1f, r)
-        if (live) drawZones(1f, PeakMeterModel.fraction(level), r)
-        if (live && peak > PeakMeterModel.FLOOR_DB) {
-            val x = size.width * PeakMeterModel.fraction(peak)
-            drawRect(zoneColor(PeakMeterModel.zone(peak)).copy(alpha = 1f), Offset((x - 2.dp.toPx()).coerceAtLeast(0f), 0f),
-                Size(2.dp.toPx(), size.height))
-            drawRect(TextPrimary.copy(alpha = 0.85f), Offset((x - 1.dp.toPx()).coerceAtLeast(0f), 0f), Size(1.dp.toPx(), size.height))
-        }
-    }
+    Canvas(modifier.height(barHeight)) { drawLeds(level, peak, live) }
 }
 
-/** Faixas de cor (verde / âmbar / vermelho) até [upTo] (0..1) com a opacidade [alpha]. */
-private fun DrawScope.drawZones(alpha: Float, upTo: Float, r: CornerRadius) {
-    if (upTo <= 0f) return
-    val w = size.width
-    val amberX = w * PeakMeterModel.fraction(PeakMeterModel.AMBER_DB)
-    val redX = w * PeakMeterModel.fraction(PeakMeterModel.RED_DB)
-    val end = w * upTo
-    val gap = 1.dp.toPx()
-    drawRoundRect(MeterGreen.copy(alpha = alpha), size = Size(minOf(end, amberX - gap), size.height), cornerRadius = r)
-    if (end > amberX) drawRect(MeterAmber.copy(alpha = alpha), Offset(amberX, 0f), Size(minOf(end, redX - gap) - amberX, size.height))
-    if (end > redX) drawRoundRect(MeterRed.copy(alpha = alpha), Offset(redX, 0f), Size(end - redX, size.height), r)
+/** V7.5 — LEDs segmentados (3 dp + 1,5 dp de vão): aceso pela zona da posição, apagado bem fosco, Peak Hold em 1 LED. */
+private fun DrawScope.drawLeds(level: Float, peak: Float, live: Boolean) {
+    val seg = 3.dp.toPx()
+    val gap = 1.5.dp.toPx()
+    val n = PeakMeterModel.ledCount(size.width, seg + gap)
+    if (n <= 0) return
+    val w = (size.width - gap * (n - 1)) / n
+    val litTo = if (live) PeakMeterModel.fraction(level) else 0f
+    val peakLed = if (live && peak > PeakMeterModel.FLOOR_DB) ((PeakMeterModel.fraction(peak) * n).toInt() - 1).coerceIn(0, n - 1) else -1
+    val r = CornerRadius(w / 2f)
+    for (i in 0 until n) {
+        val center = (i + 0.5f) / n
+        val c = zoneColor(PeakMeterModel.zoneAt(center))
+        val a = when {
+            i == peakLed -> 1f
+            center <= litTo -> 0.95f
+            live -> 0.14f
+            else -> 0.07f
+        }
+        drawRoundRect(c.copy(alpha = a), Offset(i * (w + gap), 0f), Size(w, size.height), r)
+    }
 }
 
 @Composable
@@ -189,21 +199,20 @@ private fun MeterReadout(level: Float, clip: Boolean, live: Boolean, compact: Bo
             clip -> MeterRed
             else -> zoneColor(PeakMeterModel.zone(level))
         },
-        fontSize = if (compact) 10.sp else 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums,
+        fontSize = if (compact && live) 10.sp else 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums,
         textAlign = TextAlign.End, modifier = Modifier.widthIn(min = if (compact) 36.dp else 44.dp)
     )
 }
 
 @Composable
 private fun ClipLed(clip: Boolean, compact: Boolean, onClear: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.clip(stageShape(4.dp)).background(if (clip) MeterRed else BgDark)
-            .border(1.dp, if (clip) MeterRed else MeterRed.copy(alpha = 0.35f), stageShape(4.dp))
-            .stagePress(enabled = clip, onClick = onClear)
-            .padding(horizontal = if (compact) 3.dp else 5.dp, vertical = 1.dp)
+    // LED redondo + rótulo; toque apaga a retenção
+    Row(
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.clip(CircleShape).stagePress(enabled = clip, onClick = onClear).padding(horizontal = 2.dp, vertical = 2.dp)
     ) {
-        Text("CLIP", color = if (clip) TextPrimary else MeterRed.copy(alpha = 0.45f), fontSize = if (compact) 8.sp else 9.sp,
+        Box(Modifier.size(if (compact) 9.dp else 10.dp).clip(CircleShape).background(if (clip) MeterRed else MeterRed.copy(alpha = 0.22f)))
+        Text("CLIP", color = if (clip) MeterRed else TextSecondary.copy(alpha = 0.7f), fontSize = if (compact) 9.sp else 10.sp,
             fontWeight = FontWeight.Black, maxLines = 1)
     }
 }

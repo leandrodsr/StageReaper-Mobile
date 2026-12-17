@@ -21,7 +21,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -73,14 +77,14 @@ internal object PalcoSpace {
         minOf(PalcoLayout.RING_MAX_DP.toFloat(), cardWidthDp - 2 * STEP_BUTTON_DP - 2 * 6f - 2 * 10f)
 
     /** Card de transporte deitado: título+Ajustes, barra do VS, disparos, faders, espaços e margens (sem gaveta). */
-    fun transportCardDp(): Float = AJUSTES_PILL_DP + 24f + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
+    fun transportCardDp(): Float = AJUSTES_PILL_DP + WaveSeekSpec.COCKPIT_DP + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
 
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
-    /** Faders (rótulo + StageFader de 40 dp com a bolinha inteira). */
-    const val FADERS_DP = 56f
+    /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
+    const val FADERS_DP = 58f
 
     /** Cards do Cockpit: margem vertical interna e espaço entre linhas (antes 10 e 6 dp). */
     const val CARD_PAD_V_DP = 6f
@@ -112,6 +116,7 @@ internal fun PalcoAdaptiveScreen(m: MetronomeUi, ma: MetronomeActions, v: PalcoV
 @Composable
 private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     SideEffect { StageRegistry.publishRouting(ui.v.routing, ui.m.clickRouting, act.va.onRouting, act.ma.onChangeClickRouting) }
+    PalcoAutoScreen(ui.m.playing || ui.v.playing)
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     val tab = PalcoTabsState.fromIndex(selected)
     val items = PalcoTabsState.navItems(tab, ui.v.review) { selected = it.ordinal }
@@ -138,7 +143,7 @@ private fun PalcoTabContent(
     }
     Column(modifier) {
         PaneFor(tab, ui, act, Modifier.weight(1f).fillMaxWidth())
-        PalcoMiniTransportBar(ui, act)
+        StageMiniPlayer(ui, act, wide)
     }
 }
 
@@ -171,7 +176,7 @@ private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder
                 Box(Modifier.align(Alignment.TopEnd)) { AjustesPill(ui, drawer) { drawer = !drawer } }
             }
             StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
-            CockpitProgress(ui.v, act.va)
+            CockpitProgress(ui.v, act.va, ui.m)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
             CockpitFaders(ui.m, act.ma, ui.v, act.va)
         }
@@ -205,7 +210,7 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
             CompactCard(Modifier.fillMaxWidth()) {
                 TransportHeader(ui, drawer) { drawer = !drawer }
                 StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
-                ProgressLine(ui.v, act.va)
+                ProgressLine(ui, act)
                 TransportTrio(ui, act, taps, PalcoSpace.TRIO_LANDSCAPE_DP)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
             }
@@ -278,16 +283,29 @@ private fun TransportHeader(ui: PalcoUiState, drawer: Boolean, onDrawer: () -> U
 
 /** Deitado: barra do VS com 00:00 e a duração nas pontas (uma linha). */
 @Composable
-private fun ProgressLine(v: PalcoVsUi, va: PalcoVsActions) {
+private fun ProgressLine(ui: PalcoUiState, act: PalcoActions) {
+    val v = ui.v
+    val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(StageStudioExtensions.formatDuration(v.posSec), color = TextSecondary, fontSize = 11.sp, style = TabularNums, maxLines = 1)
-        Slider(
-            value = if (v.durSec > 0f) v.posSec.coerceIn(0f, v.durSec) else 0f,
-            onValueChange = { if (v.durSec > 0f) va.onSeek(it) },
-            valueRange = 0f..maxOf(1f, v.durSec), enabled = v.hasAudio,
-            colors = SliderDefaults.colors(thumbColor = AccentCyan, activeTrackColor = AccentCyan),
-            modifier = Modifier.weight(1f).height(24.dp)
-        )
+        WaveformSeekBar(v, act.va, ui.m, grid, Modifier.weight(1f).height(WaveSeekSpec.COCKPIT_DP.dp))
         Text(StageStudioExtensions.formatDuration(v.durSec), color = TextSecondary, fontSize = 11.sp, style = TabularNums, maxLines = 1)
+    }
+}
+
+/**
+ * Tela automática: enquanto CLICK ou VS tocam, a tela fica acesa mesmo com "Tela OFF". Ao parar, devolve o que o músico
+ * escolheu no cabeçalho (com "Tela ON" manual nada muda; desligar manualmente parado continua valendo).
+ */
+@Composable
+private fun PalcoAutoScreen(playing: Boolean) {
+    val window = (LocalContext.current as? Activity)?.window
+    DisposableEffect(playing, window) {
+        StageRegistry.autoScreen.value = playing
+        if (playing) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            StageRegistry.autoScreen.value = false
+            if (playing && !StageRegistry.userKeepScreen) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 }

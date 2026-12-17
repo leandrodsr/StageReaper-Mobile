@@ -1,6 +1,7 @@
 package com.stagereaper.console
 
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 
 /**
  * V7.5 — Cadastro universal: fonte única dos nomes que o usuário cadastrou (aparelho, interface USB, mesa, perfil e
@@ -149,6 +150,10 @@ object StageRegistry {
     // ---------- roteamento vivo (o cabeçalho mostra e altera o mesmo estado do Palco) ----------
 
     /** Roteamento atual do VS e do Click (publicado pelo Palco; o cabeçalho só lê e chama as ações). */
+    /** Tela automática do Palco (CLICK ou VS tocando) e o que o cabeçalho pede ("Tela ON" manual, gravação, Estúdio). */
+    val autoScreen = mutableStateOf(false)
+    @Volatile var userKeepScreen: Boolean = false
+
     val vsRoute = mutableIntStateOf(NativeAudioBridge.ROUTE_LR)
     val clickRoute = mutableIntStateOf(NativeAudioBridge.ROUTE_LR)
 

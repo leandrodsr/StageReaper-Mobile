@@ -5,7 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
 
@@ -90,7 +92,7 @@ internal class BeatClock {
 }
 
 @Composable
-private fun rememberBeatClock(running: Boolean): BeatClock {
+internal fun rememberBeatClock(running: Boolean): BeatClock {
     val c = remember { BeatClock() }
     LaunchedEffect(running) {
         if (!running) {
@@ -128,7 +130,8 @@ internal fun BpmPulseRing(
     val clock = rememberBeatClock(m.playing)
     val colors = RingColors(AccentCyan, AccentAmber, BorderSubtle, TextPrimary)
     val bpm = m.bpm
-    Box(contentAlignment = Alignment.Center, modifier = modifier.aspectRatio(1f).clip(CircleShape).stagePress(onClick = onTap)) {
+    // só o número do centro abre o BPM exato: esbarrar no anel não muda nada (nunca alterna o CLICK)
+    Box(contentAlignment = Alignment.Center, modifier = modifier.aspectRatio(1f)) {
         Canvas(Modifier.fillMaxSize().graphicsLayer {
             val f = PulseRingModel.flash(clock.beat.intValue, PulseRingModel.progress(clock.now.longValue, clock.beatStart.longValue, bpm))
             scaleX = 1f + 0.035f * f
@@ -136,7 +139,7 @@ internal fun BpmPulseRing(
         }) {
             drawRing(clock, n, bpm, preTurn, colors)
         }
-        RingCenter(bpm, PulseRingModel.meterLine(meter.num, meter.den, bars), preTurn, compact)
+        RingCenter(bpm, PulseRingModel.meterLine(meter.num, meter.den, bars), preTurn, compact, onTap)
     }
 }
 
@@ -151,7 +154,7 @@ private fun DrawScope.drawRing(clock: BeatClock, n: Int, bpm: Float, preTurn: Bo
     val on = if (preTurn) c.amber else c.primary
     for (i in 0 until n) {
         val color = when {
-            i < lit -> on.copy(alpha = if (i == 0) 1f else 0.82f)
+            i < lit -> on.copy(alpha = if (i == 0) 1f else 0.78f)
             else -> c.idle
         }
         drawArc(color, PulseRingModel.startAngle(i, n), PulseRingModel.sweep(n), false, topLeft, arc, style = Stroke(stroke, cap = StrokeCap.Round))
@@ -160,9 +163,11 @@ private fun DrawScope.drawRing(clock: BeatClock, n: Int, bpm: Float, preTurn: Bo
     if (flash > 0f) {
         drawArc(on.copy(alpha = 0.55f * flash), -90f, 360f, false, topLeft, arc, style = Stroke(stroke * 2.2f))
     }
-    val wave = PulseRingModel.closingWave(beat, n, p)
-    if (wave > 0f) {
-        drawArc(c.text.copy(alpha = 0.35f), -90f, 360f * wave, false, topLeft, arc, style = Stroke(stroke * 0.45f, cap = StrokeCap.Round))
+    // último tempo: o segmento do 1 acende fraco e cresce ("prepara a volta"), sem onda dando a volta inteira
+    val prep = PulseRingModel.closingWave(beat, n, p)
+    if (prep > 0f) {
+        drawArc(on.copy(alpha = 0.15f + 0.45f * prep), PulseRingModel.startAngle(0, n), PulseRingModel.sweep(n), false, topLeft, arc,
+            style = Stroke(stroke, cap = StrokeCap.Round))
     }
     if (preTurn) {
         val o = size.minDimension * 0.012f
@@ -171,8 +176,9 @@ private fun DrawScope.drawRing(clock: BeatClock, n: Int, bpm: Float, preTurn: Bo
 }
 
 @Composable
-private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Boolean) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Boolean, onTap: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clip(RoundedCornerShape(18.dp)).stagePress(onClick = onTap).padding(horizontal = 10.dp, vertical = 4.dp)) {
         Text(String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f" else "%.1f", bpm), color = TextPrimary, fontSize = if (compact) 30.sp else 40.sp,
             fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums)
         Text("BPM ✎", color = TextSecondary, fontSize = 11.sp, maxLines = 1)

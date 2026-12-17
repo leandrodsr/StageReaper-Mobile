@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -91,6 +92,7 @@ private val HeaderBg: Color get() = BgDark
 @Composable
 internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
     PublishHardware(io.hw)
+    SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
     BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
         val wide = maxWidth >= 600.dp
         val bandMax = maxWidth / 2 - 40.dp
@@ -112,6 +114,7 @@ internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) = Stag
 @Composable
 internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
     PublishHardware(io.hw)
+    SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
     Column(Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(Modifier.fillMaxWidth()) {
@@ -132,7 +135,7 @@ private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, wide: Boolean, bandMa
             horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             ProfileMenuChip(id, wide)
             ScreenToggleChip(io)
-            HeaderChip("Sair", AccentRed, false, onClick = id.onExit)
+            ExitChip(id.onExit)
         }
     }
 }
@@ -152,10 +155,12 @@ private fun BandBlock(id: HeaderIdentity, modifier: Modifier) {
 
 /** Foto ou iniciais num quadro arredondado. */
 @Composable
-private fun BadgeImage(image: ImageBitmap?, initials: String, color: Color, size: Dp) {
+private fun BadgeImage(image: ImageBitmap?, initials: String, color: Color, size: Dp, round: Boolean = false) {
+    // selo suave preenchido (sem borda); o avatar do perfil é redondo
+    val shape = if (round) CircleShape else stageShape(8.dp)
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.size(size).clip(stageShape(8.dp)).background(CardElevated).border(1.dp, color, stageShape(8.dp))
+        modifier = Modifier.size(size).clip(shape).background(color.copy(alpha = 0.18f))
     ) {
         if (image != null) Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
         else Text(initials, color = color, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
@@ -169,11 +174,12 @@ private fun ProfileMenuChip(id: HeaderIdentity, wide: Boolean) {
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.clip(stageShape(8.dp)).stagePress { open = !open }.padding(2.dp)
+            modifier = Modifier.clip(CircleShape).stagePress { open = !open }.padding(2.dp)
         ) {
-            BadgeImage(id.avatar, StageRegistry.initials(id.profileName, "P"), AccentCyan, 30.dp)
+            BadgeImage(id.avatar, StageRegistry.initials(id.profileName, "P"), AccentCyan, 30.dp, round = true)
             if (wide) Text(StageRegistry.profileChip(id.profileName).substringAfter(StageRegistry.SEP), color = AccentCyan,
                 fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            Text("▾", color = TextSecondary, fontSize = 11.sp)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             ProfileMenu(id) { open = false }
@@ -193,8 +199,24 @@ private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
 /** Tela ON / OFF compacto (toque alterna; cor ativa quando ligada). */
 @Composable
 private fun ScreenToggleChip(io: HeaderIo) {
-    HeaderChip(HeaderMenus.screenLabel(io.keepScreenOn), if (io.keepScreenOn) AccentAmber else TextSecondary, io.keepScreenOn,
+    val auto by StageRegistry.autoScreen
+    val on = io.keepScreenOn
+    HeaderChip(HeaderMenus.screenLabel(on, auto), if (on || auto) AccentAmber else TextSecondary, on, quiet = !on,
         onClick = io.onToggleKeepScreenOn)
+}
+
+/**
+ * Sair em 2 toques: o 1º vira "Sair?" com borda âmbar por 3 s (o botão não parece travado); o 2º dentro desse tempo
+ * fecha. Discreto (sem vermelho ao lado do CLIP).
+ */
+@Composable
+private fun ExitChip(onExit: () -> Unit) {
+    var armedAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(armedAt) { if (armedAt > 0L) { delay(HeaderMenus.EXIT_ARM_MS); armedAt = 0L } }
+    val armed = armedAt > 0L
+    HeaderChip(HeaderMenus.exitLabel(armed), if (armed) AccentAmber else TextSecondary, armed, quiet = !armed) {
+        if (HeaderMenus.exitConfirmed(armedAt, System.currentTimeMillis())) onExit() else armedAt = System.currentTimeMillis()
+    }
 }
 
 /** Linha 2 — régua de áudio: IN · medidor esticado (+ dB + CLIP) · OUT. */
@@ -214,7 +236,19 @@ internal object HeaderMenus {
     const val IN_MAX_DP = 104
     const val OUT_MAX_DP = 96
 
-    fun screenLabel(on: Boolean): String = if (on) "Tela ON" else "Tela OFF"
+    fun screenLabel(on: Boolean, auto: Boolean = false): String = when {
+        on -> "Tela ON"
+        auto -> "Tela AUTO"
+        else -> "Tela OFF"
+    }
+
+    /** Sair: 2º toque em até 3 s confirma. */
+    const val EXIT_ARM_MS = 3000L
+    fun exitLabel(armed: Boolean): String = if (armed) "Sair?" else "Sair"
+    fun exitConfirmed(armedAt: Long, now: Long): Boolean = armedAt > 0L && now - armedAt in 0..EXIT_ARM_MS
+
+    /** OUT com a seta do painel nos dois modos: "OUT: S25 ▾". */
+    fun outLabel(chip: String): String = "$chip ▾"
 }
 
 /** Publica o modelo e a interface conectada para os relatórios do Estúdio (cadastro universal). */
@@ -264,7 +298,7 @@ private fun OutChip(io: HeaderIo) {
         io.outStream -> AccentGreen
         else -> AccentAmber
     }
-    HeaderChip(StageRegistry.outShortChip(outDestination(io.hw), io.outputEnabled, io.outStream), color, sheet,
+    HeaderChip(HeaderMenus.outLabel(StageRegistry.outShortChip(outDestination(io.hw), io.outputEnabled, io.outStream)), color, sheet,
         Modifier.widthIn(max = HeaderMenus.OUT_MAX_DP.dp)) { sheet = true }
     if (sheet) IoRoutingSheet(io) { sheet = false }
 }
@@ -285,12 +319,16 @@ private fun MenuAction(label: String, color: Color, onClick: () -> Unit) {
 
 /** Chip do cabeçalho: altura mínima 32 dp, texto tabular de uma linha (nomes longos terminam em "…"). */
 @Composable
-internal fun HeaderChip(text: String, color: Color, filled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun HeaderChip(
+    text: String, color: Color, filled: Boolean, modifier: Modifier = Modifier, quiet: Boolean = false, onClick: () -> Unit
+) {
+    // sem "sopa de caixas": fundo fosco suave; borda só quando aberto/armado; [quiet] = só o texto
+    val shape = RoundedCornerShape(50)
     Box(
         contentAlignment = Alignment.CenterStart,
-        modifier = modifier.heightIn(min = 32.dp).clip(stageShape(8.dp))
-            .background(if (filled) color.copy(alpha = 0.22f) else color.copy(alpha = 0.10f))
-            .border(1.dp, color.copy(alpha = 0.75f), stageShape(8.dp))
+        modifier = modifier.heightIn(min = 32.dp).clip(shape)
+            .background(if (quiet) Color.Transparent else color.copy(alpha = if (filled) 0.20f else 0.08f))
+            .border(1.dp, if (filled) color.copy(alpha = 0.75f) else Color.Transparent, shape)
             .stagePress(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
@@ -332,7 +370,7 @@ private fun TempPill() {
         else -> TextSecondary
     }
     Box {
-        HeaderChip(temp?.let { String.format(Locale.US, "%.0f°C", it) } ?: "--°C", color, open) { open = !open }
+        HeaderChip(temp?.let { String.format(Locale.US, "%.0f°C", it) } ?: "--°C", color, open, quiet = tempColorLevel(temp) == 0) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             TelemetryPanel()
         }

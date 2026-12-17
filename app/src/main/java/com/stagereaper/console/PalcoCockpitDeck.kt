@@ -28,6 +28,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 /** V7.5 — estado do VS no Palco (montado no PalcoTab; o método dele só repassa). */
 internal class PalcoVsUi(
@@ -124,7 +127,7 @@ internal class PalcoActions(val ma: MetronomeActions, val va: PalcoVsActions)
 internal fun PalcoCockpitStack(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
     CockpitPanel(compact) {
         RingWithSteps(ui, act, taps, compact)
-        CockpitProgress(ui.v, act.va)
+        CockpitProgress(ui.v, act.va, ui.m)
         ActionTrio(ui, act, taps)
         CockpitFaders(ui.m, act.ma, ui.v, act.va)
         AjustesDrawer(ui, act)
@@ -239,7 +242,7 @@ internal fun AjustesDrawer(ui: PalcoUiState, act: PalcoActions) {
 }
 
 @Composable
-internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions) {
+internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi) {
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -250,13 +253,7 @@ internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions) {
             if (v.countInRemaining > 0) Text("Contagem: ${v.countInRemaining}", color = AccentAmber, fontSize = 12.sp,
                 fontWeight = FontWeight.Bold, style = TabularNums)
         }
-        Slider(
-            value = if (v.durSec > 0f) v.posSec.coerceIn(0f, v.durSec) else 0f,
-            onValueChange = { if (v.durSec > 0f) va.onSeek(it) },
-            valueRange = 0f..maxOf(1f, v.durSec), enabled = v.hasAudio,
-            colors = SliderDefaults.colors(thumbColor = AccentCyan, activeTrackColor = AccentCyan),
-            modifier = Modifier.fillMaxWidth().height(28.dp)
-        )
+        WaveformSeekBar(v, va, m, grid, Modifier.fillMaxWidth().height(WaveSeekSpec.COCKPIT_DP.dp))
         ProgressTimes(v, bars)
     }
 }
@@ -273,56 +270,38 @@ private fun ProgressTimes(v: PalcoVsUi, bars: Pair<Int, Int>?) {
 
 @Composable
 internal fun TapButton(ma: MetronomeActions, taps: TapHolder, modifier: Modifier) {
-    TactileButton("TAP", onClick = {
+    var shown by remember { mutableStateOf<Float?>(null) }
+    var stamp by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(stamp) { if (stamp > 0L) { delay(1000L); shown = null } }
+    // vibração curta a cada toque (CapsuleFire) e o BPM calculado fica 1 s no próprio botão
+    CapsuleFire(CapsuleSpec.tapLabel(shown), AccentAmber, false, true, false, null, 15, modifier) {
         ma.onManualLock()
         val step = TapTempo.tap(taps.taps, System.currentTimeMillis())
         taps.taps = step.taps
-        step.bpm?.let(ma.onChangeBpm)
-    }, modifier = modifier, height = StageUi.MAIN_ACTION_MIN_DP.dp, fontSize = 15)
+        step.bpm?.let { ma.onChangeBpm(it); shown = it }
+        stamp = System.currentTimeMillis()
+    }
 }
 
 @Composable
 internal fun ClickButton(m: MetronomeUi, ma: MetronomeActions, modifier: Modifier) {
     val toggle = rememberDebouncedAction(350L, ma.onToggleMetronome)
-    LiveFireButton(if (m.playing) "PARAR" else "CLICK", if (m.playing) AccentRed else AccentGreen, m.playing && m.currentBeat == 1,
-        true, modifier, toggle)
+    CapsuleFire(CapsuleSpec.clickLabel(m.playing), AccentGreen, m.playing, true, m.playing && m.currentBeat == 1, null, 15, modifier, toggle)
 }
 
 @Composable
 internal fun VsButton(ui: PalcoUiState, va: PalcoVsActions, modifier: Modifier) {
     val toggle = rememberDebouncedAction(350L, va.onTogglePlay)
     val v = ui.v
-    LiveFireButton(if (v.playing) "PAUSAR VS" else "TOCAR VS", if (v.playing) AccentRed else AccentCyan,
-        v.playing && ui.m.currentBeat == 1, v.hasAudio, modifier, toggle)
-}
-
-/**
- * Disparo ao vivo: preenchimento sólido vibrante (só CLICK e TOCAR VS), pulso com mola no Tempo 1 enquanto toca e
- * vibração firme no toque.
- */
-@Composable
-private fun LiveFireButton(label: String, color: Color, pulse: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val haptic = LocalHapticFeedback.current
-    val fill by animateColorAsState(if (enabled) color else BgDark, tween(180), label = "fire")
-    val s by animateFloatAsState(if (pulse) 1.05f else 1f, spring(dampingRatio = 0.38f, stiffness = Spring.StiffnessMediumLow), label = "pulso")
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier.scale(s).heightIn(min = StageUi.MAIN_ACTION_MIN_DP.dp).clip(stageShape(12.dp)).background(fill)
-            .border(if (pulse) 2.dp else 1.dp, if (pulse) TextPrimary else color.copy(alpha = 0.7f), stageShape(12.dp))
-            .stagePress(enabled = enabled, haptic = false) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onClick()
-            }
-    ) {
-        Text(label, color = if (enabled) BgDark else TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.Black, maxLines = 1)
-    }
+    CapsuleFire(CapsuleSpec.vsLabel(v.playing, short = false), AccentCyan, v.playing, v.hasAudio, v.playing && ui.m.currentBeat == 1,
+        if (v.playing && v.durSec > 0f) v.posSec / v.durSec else null, 15, modifier, toggle)
 }
 
 @Composable
 internal fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        ThinFader("Vol. Click", m.clickVolume, ma.onChangeClickVolume, Modifier.weight(1f))
-        ThinFader("Vol. VS", v.volume, va.onVolume, Modifier.weight(1f))
+        CapsuleFader("Vol. Click", m.clickVolume, AccentGreen, ma.onChangeClickVolume, Modifier.weight(1f))
+        CapsuleFader("Vol. VS", v.volume, AccentCyan, va.onVolume, Modifier.weight(1f))
     }
 }
 
@@ -379,7 +358,7 @@ internal fun CockpitTwoZones(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
         }
         Column(Modifier.weight(1f - PalcoLayout.COCKPIT_LEFT_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
             CockpitPanel(compact = true) {
-                CockpitProgress(ui.v, act.va)
+                CockpitProgress(ui.v, act.va, ui.m)
                 ActionTrio(ui, act, taps)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
                 AjustesDrawer(ui, act)
@@ -395,41 +374,5 @@ internal fun miniTransportLabel(bpm: Float, bars: Pair<Int, Int>?, clickBar: Int
         bars != null -> "$b • c. ${bars.first}/${bars.second}"
         clickBar != null && clickBar > 0 -> "$b • c. $clickBar"
         else -> b
-    }
-}
-
-/**
- * Mini-barra fixa (~46 dp) no rodapé de Letra, Loops, Mapa e VS: BPM e compasso + CLICK (verde / PARAR vermelho) e
- * VS (ciano / PAUSAR vermelho) — o músico nunca perde o metrônomo nem a base.
- */
-@Composable
-internal fun PalcoMiniTransportBar(ui: PalcoUiState, act: PalcoActions) {
-    val grid = remember(ui.v.review?.effective?.rawJson) { ui.v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
-    val clickBar = if (ui.m.playing && !ui.v.playing) NativeAudioBridge.getCurrentBarNumber() else null
-    val toggleClick = rememberDebouncedAction(350L, act.ma.onToggleMetronome)
-    val toggleVs = rememberDebouncedAction(350L, act.va.onTogglePlay)
-    Row(
-        Modifier.fillMaxWidth().height(PalcoLayout.MINI_TRANSPORT_DP.dp).background(CardDark).border(1.dp, BorderSubtle)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(miniTransportLabel(ui.m.bpm, barProgress(grid, ui.v.posSec), clickBar), color = TextPrimary, fontSize = 15.sp,
-            fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false, style = TabularNums, modifier = Modifier.weight(1f))
-        MiniFire(if (ui.m.playing) "PARAR" else "CLICK", if (ui.m.playing) AccentRed else AccentGreen, true, toggleClick)
-        MiniFire(if (ui.v.playing) "PAUSAR" else "VS", if (ui.v.playing) AccentRed else AccentCyan, ui.v.hasAudio, toggleVs)
-    }
-}
-
-@Composable
-private fun MiniFire(label: String, color: Color, enabled: Boolean, onClick: () -> Unit) {
-    val haptic = LocalHapticFeedback.current
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.widthIn(min = 84.dp).height(38.dp).clip(stageShape(10.dp)).background(if (enabled) color else BgDark)
-            .stagePress(enabled = enabled, haptic = false) { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
-            .padding(horizontal = 10.dp)
-    ) {
-        Text(label, color = if (enabled) BgDark else TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Black, maxLines = 1,
-            softWrap = false)
     }
 }

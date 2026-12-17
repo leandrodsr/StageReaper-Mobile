@@ -555,4 +555,81 @@ class StageV75Test {
             assertTrue("$t / $sub: no máximo 13 letras por linha", t.length <= 13 && sub.length <= 13)
         }
     }
+
+    // ---------- Etapa 1 do refinamento visual (cápsulas, onda, Mini Player, cabeçalho) ----------
+
+    @Test
+    fun capsulesShowTheStopActionOnlyWhenPlayingAndTapShowsTheBpm() {
+        assertEquals("CLICK", CapsuleSpec.clickLabel(false))
+        assertEquals("■ PARAR", CapsuleSpec.clickLabel(true))
+        assertEquals("▶ VS", CapsuleSpec.vsLabel(false, short = true))
+        assertEquals("▶ TOCAR VS", CapsuleSpec.vsLabel(false, short = false))
+        assertEquals("❚❚ PAUSAR", CapsuleSpec.vsLabel(true, short = true))
+        assertEquals("TAP", CapsuleSpec.tapLabel(null))
+        assertEquals("TAP 165", CapsuleSpec.tapLabel(164.95f))
+        assertTrue("área de toque do fader 44–48 dp", CapsuleSpec.TOUCH_DP in 44f..48f)
+        assertTrue(CapsuleSpec.KNOB_DP < CapsuleSpec.TOUCH_DP && CapsuleSpec.TRACK_DP < CapsuleSpec.KNOB_DP)
+    }
+
+    @Test
+    fun capsuleFaderMapsTheFingerInsideTheKnobRadius() {
+        assertEquals(0f, CapsuleSpec.faderValue(5f, 200f, 10f), 0f)
+        assertEquals(0.5f, CapsuleSpec.faderValue(100f, 200f, 10f), 1e-6f)
+        assertEquals(1f, CapsuleSpec.faderValue(400f, 200f, 10f), 0f)
+        assertEquals(0f, CapsuleSpec.faderValue(10f, 10f, 10f), 0f)
+    }
+
+    @Test
+    fun waveformUsesFewerBarsOnNarrowScreensAndRealPeaks() {
+        assertEquals("S25 em pé (~340 dp): ~68 barras", 68, WaveSeek.barCount(340f))
+        assertEquals(80, WaveSeek.barCount(900f))
+        assertEquals(24, WaveSeek.barCount(60f))
+        val w = WaveBands(1.0, byteArrayOf(0, -1, 0, 0), byteArrayOf(0, 0, 0, 127), byteArrayOf(0, 0, 0, 0))
+        val p = WaveSeek.peaks(w, 4f, 4)
+        assertEquals(0f, p[0], 0f)
+        assertEquals(1f, p[1], 1e-6f)
+        assertEquals(127f / 255f, p[3], 1e-6f)
+        assertEquals("silêncio continua visível", 0.12f, WaveSeek.barHeight(0f), 1e-6f)
+        assertEquals("02:36 • c. 107", WaveSeek.previewLabel(156f, 107))
+        assertEquals("00:05", WaveSeek.previewLabel(5f, null))
+        assertEquals(0.25f, WaveSeek.fraction(50f, 200f), 1e-6f)
+    }
+
+    @Test
+    fun meterRulerPulsesOnlyTheCurrentBeat() {
+        assertTrue(WaveSeek.rulerAlpha(1, 2, 0f) > WaveSeek.rulerAlpha(0, 2, 0f))
+        assertTrue("decai até o próximo tempo", WaveSeek.rulerAlpha(1, 2, 0.9f) < WaveSeek.rulerAlpha(1, 2, 0.1f))
+        assertEquals("parado: tudo apagado", WaveSeek.rulerAlpha(0, 0, 0f), WaveSeek.rulerAlpha(3, 0, 0f), 0f)
+    }
+
+    @Test
+    fun miniPlayerIsCompactAndPrefersTheVsTitle() {
+        assertTrue(MiniPlayerSpec.heightDp(false) in 60..68)
+        assertTrue(MiniPlayerSpec.heightDp(true) in 48..52)
+        assertEquals("04 - Soul Society", MiniPlayerSpec.title("04 - Soul Society", "soul society"))
+        assertEquals("soul society", MiniPlayerSpec.title(null, "soul society"))
+        assertEquals("Sem VS", MiniPlayerSpec.title(" ", null))
+        assertTrue("recuo da micro-onda ≥ raio útil dos cantos", WaveSeekSpec.MICRO_INSET_DP >= MiniPlayerSpec.CORNER_DP - 4)
+    }
+
+    @Test
+    fun headerExitNeedsTwoTapsAndOutShowsTheArrow() {
+        assertEquals("Sair", HeaderMenus.exitLabel(false))
+        assertEquals("Sair?", HeaderMenus.exitLabel(true))
+        assertFalse("1º toque só arma", HeaderMenus.exitConfirmed(0L, 1000L))
+        assertTrue(HeaderMenus.exitConfirmed(1000L, 3500L))
+        assertFalse("depois de 3 s volta ao normal", HeaderMenus.exitConfirmed(1000L, 4500L))
+        assertEquals("OUT: S25 ▾", HeaderMenus.outLabel(StageRegistry.outShortChip("Samsung S25", true, true)))
+        assertEquals("Tela AUTO", HeaderMenus.screenLabel(false, auto = true))
+        assertEquals("manual vence", "Tela ON", HeaderMenus.screenLabel(true, auto = true))
+    }
+
+    @Test
+    fun segmentedMeterKeepsTheZones() {
+        assertEquals(0, PeakMeterModel.zoneAt(0.5f))
+        assertEquals(1, PeakMeterModel.zoneAt(PeakMeterModel.fraction(-6f)))
+        assertEquals(2, PeakMeterModel.zoneAt(PeakMeterModel.fraction(-1f)))
+        assertEquals(40, PeakMeterModel.ledCount(180f, 4.5f))
+        assertEquals(0, PeakMeterModel.ledCount(180f, 0f))
+    }
 }
