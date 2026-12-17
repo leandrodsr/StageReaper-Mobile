@@ -452,6 +452,7 @@ private:
     static constexpr size_t kOutBusRingFrames = 65536;
     std::vector<float> mOutBusRing;
     std::atomic<int64_t> mOutBusWrittenEnd{0};   // 1 + ultimo quadro de saida escrito no barramento
+    std::atomic<int64_t> mOutBusValidStart{-1};  // V7.5: 1o quadro de saida escrito neste take (-1 = nenhum)
 
     // Etapa 4 — contadores de quadros (mesma base de framesWritten/framesRead do Oboe) e relogios
     std::atomic<int64_t> mOutFrameCounter{0};

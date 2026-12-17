@@ -1,5 +1,6 @@
 #include "AudioEngine.h"
 #include "AvClockMap.h"
+#include "RecBusWindow.h"
 #include "StudioSynth.h"
 #include <algorithm>
 #include <atomic>
@@ -2267,6 +2268,8 @@ void AudioEngine::startRecording(bool includeInput, bool includeVs, bool include
     mRecDriverInput.store(includeInput && isInputStreamActive(), std::memory_order_relaxed);
     mRecStartFrame.store(-1, std::memory_order_relaxed);
     mRecDroppedSamples.store(0, std::memory_order_relaxed);
+    // V7.5: o barramento VS/Click só vale a partir do 1º bloco de saída deste take (ver RecBusWindow.h)
+    mOutBusValidStart.store(-1, std::memory_order_release);
     mIsRecording.store(true, std::memory_order_release);
 }
 
@@ -2426,9 +2429,10 @@ bool AudioEngine::readOutBusFrame(double outFramePos, float& outLeft, float& out
     outLeft = 0.0f;
     outRight = 0.0f;
     const int64_t end = mOutBusWrittenEnd.load(std::memory_order_acquire);
-    // Margem de 8192 quadros contra a regiao que o callback de saida pode estar sobrescrevendo agora
-    const double oldest = static_cast<double>(end - static_cast<int64_t>(kOutBusRingFrames) + 8192);
-    if (!(outFramePos >= oldest) || !(outFramePos + 1.0 < static_cast<double>(end)) || outFramePos < 0.0) {
+    // Margem de 8192 quadros contra a regiao que o callback de saida pode estar sobrescrevendo agora; quadros de
+    // antes deste take (sobras do VS do take anterior no anel) nunca entram no WAV.
+    if (!stagereaper::recBusReadable(outFramePos, mOutBusValidStart.load(std::memory_order_acquire), end,
+                                     kOutBusRingFrames, 8192)) {
         return false;
     }
     const int64_t i0 = static_cast<int64_t>(std::floor(outFramePos));
@@ -3226,6 +3230,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     }
     mOutFrameCounter.store(outBlockBase + numFrames, std::memory_order_relaxed);
     if (recording && recDriverInput) {
+        // 1º bloco deste take: só daqui em diante o anel tem o VS/Click do take atual
+        if (mOutBusValidStart.load(std::memory_order_relaxed) < 0) {
+            mOutBusValidStart.store(outBlockBase, std::memory_order_release);
+        }
         mOutBusWrittenEnd.store(outBlockBase + numFrames, std::memory_order_release);
     }
 }
