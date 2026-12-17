@@ -473,6 +473,9 @@ internal fun StudioActionsMenu(
         Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Estúdio", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                StageRegistry.studioExpand?.let { expand ->
+                    MenuItem("Barras completas (banda, IN/OUT, perfil)") { onDismiss(); expand() }
+                }
                 MenuItem("Importar arquivo (.gp, .mid, MusicXML, cifra)") { onDismiss(); onImport() }
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }

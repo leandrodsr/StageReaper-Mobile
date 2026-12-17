@@ -688,4 +688,37 @@ class StageV75Test {
         assertTrue(VS_LINK_HINT.startsWith("Vincular"))
         assertTrue(HeaderMenus.PROFILE_NAME_MAX_DP in 80..140)
     }
+
+    // ---------- Ajustes em sheet, biblioteca de VS e topo por aba ----------
+
+    @Test
+    fun ajustesWarnsOnlyWhenTheShowSetupDiffers() {
+        val lr = NativeAudioBridge.ROUTE_LR
+        assertTrue(AjustesSpec.warnings(1.0f, lr, lr).isEmpty())
+        assertEquals(listOf("0.90x"), AjustesSpec.warnings(0.9f, lr, lr))
+        assertEquals(listOf("VS: Mudo"), AjustesSpec.warnings(1.0f, NativeAudioBridge.ROUTE_MUTE, lr))
+        assertEquals(listOf("Click: L"), AjustesSpec.warnings(1.0f, lr, NativeAudioBridge.ROUTE_L))
+        assertEquals(3, AjustesSpec.warnings(0.85f, NativeAudioBridge.ROUTE_R, NativeAudioBridge.ROUTE_L).size)
+        assertEquals("1.0x", AjustesSpec.rateLabel(1.0f))
+        assertEquals(4, AjustesSpec.VS_ROUTES.size)
+        assertFalse("Click não tem Mudo", NativeAudioBridge.ROUTE_MUTE in AjustesSpec.CLICK_ROUTES)
+    }
+
+    @Test
+    fun vsLibraryMapLineComesFromTheCachedMapOnly() {
+        assertEquals("170 BPM • 155 c. • 4/4", vsMapLine(170.0, 155, listOf("4/4")))
+        assertEquals("164.95 BPM • 177 c. • 4/4 + 12/8", vsMapLine(164.95, 177, listOf("4/4", "12/8", "4/4")))
+        assertEquals("98.5 BPM • 10 c. • 4/4", vsMapLine(98.5, 10, emptyList()))
+        assertEquals(VS_NO_MAP, vsMapLine(null, 0, emptyList()))
+        assertEquals("Sem mapa", vsMapLineOf(VsTrackItem(title = "x", filePath = "/x.pcm")))
+    }
+
+    @Test
+    fun recordAndVideoTabsHideTheGlobalHeader() {
+        assertFalse(shouldShowGlobalHeader(FocusTabs.GRAVAR))
+        assertFalse(shouldShowGlobalHeader(FocusTabs.VIDEO))
+        assertTrue(shouldShowGlobalHeader(null))
+        assertEquals("IN: OFF", gravarInLabel("Mic interno", false))
+        assertTrue(gravarInLabel("Samsung S25", true).startsWith("IN: "))
+    }
 }

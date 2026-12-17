@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.sp
  * em pé e deitado, para a partitura e a TAB caberem inteiras. Mantém o essencial de palco (IN/OUT com o estado real
  * do motor e o HUD, se ligado) e um botão para abrir as barras completas. Só lê estados já existentes: nada do motor.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 internal fun StageFocusBar(
     bandName: String,
@@ -52,48 +54,9 @@ internal fun StageFocusBar(
     onOpenProfile: () -> Unit,
     onExpand: () -> Unit
 ) {
-    val hudOn by HardwareTelemetryMonitor.enabled.collectAsState()
-    val hudFloating by HudPlacement.floating.collectAsState()
-    val sample by HardwareTelemetryMonitor.sample.collectAsState()
-    Row(
-        modifier = Modifier.fillMaxWidth().height(StageLayout.FOCUS_BAR_DP.dp).padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        // v7.5: o nome da banda mede primeiro (até 168 dp) e só o HUD encolhe — "Piet…" no S25 acabou
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.widthIn(max = 168.dp).clip(stageShape(8.dp)).stagePress(onClick = onOpenBands).padding(end = 4.dp)
-        ) {
-            Box(
-                Modifier.size(26.dp).clip(stageShape(7.dp)).background(CardElevated).border(1.dp, AccentGreen, stageShape(7.dp)),
-                contentAlignment = Alignment.Center
-            ) { Text(bandTag, color = AccentGreen, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp, maxLines = 1) }
-            Spacer(Modifier.width(6.dp))
-            Text(bandName, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-        }
-        FocusIoChip("IN", inputEnabled, isInStreamActive, AccentCyan, onToggleInput)
-        FocusIoChip("OUT", outputEnabled, isOutStreamActive, AccentGreen, onToggleOutput)
-        val s = sample
-        if (hudOn && !hudFloating && s != null) {
-            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                Text(if (maxWidth < 190.dp) HardwareTelemetryMonitor.tinyLine(s) else HardwareTelemetryMonitor.compactLine(s),
-                    color = LedAmber, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false,
-                    overflow = TextOverflow.Ellipsis)
-            }
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-        Icon(
-            Icons.Default.Person, contentDescription = "Perfil", tint = AccentCyan,
-            modifier = Modifier.size(36.dp).clip(CircleShape).stagePress(onClick = onOpenProfile).padding(7.dp)
-        )
-        Icon(
-            Icons.Default.KeyboardArrowDown, contentDescription = "Mostrar as barras completas", tint = TextSecondary,
-            modifier = Modifier.size(36.dp).clip(CircleShape).stagePress(onClick = onExpand).padding(6.dp)
-        )
-    }
+    // V7.5: a linha redundante do Estúdio (banda | IN | OUT | CPU…) saiu para a pauta ganhar altura; as barras
+    // completas (banda, IN/OUT, perfil) continuam no ⋮ do Estúdio → "Barras completas".
+    SideEffect { StageRegistry.studioExpand = onExpand }
 }
 
 @Composable

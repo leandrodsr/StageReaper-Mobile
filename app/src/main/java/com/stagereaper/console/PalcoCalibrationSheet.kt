@@ -1,17 +1,43 @@
 package com.stagereaper.console
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlin.math.abs
 
 /** Submenus da gaveta (um aberto por vez). */
 internal object CalibMenu {
@@ -24,64 +50,156 @@ internal object CalibMenu {
     fun toggle(current: Int, menu: Int): Int = if (current == menu) NONE else menu
 }
 
+/** V7.5 — Ajustes do Cockpit (Kotlin puro, testado na JVM): opções e a blindagem contra config esquecida do ensaio. */
+internal object AjustesSpec {
+    val RATES = floatArrayOf(0.85f, 0.90f, 0.95f, 1.0f)
+    val CLICK_ROUTES = intArrayOf(NativeAudioBridge.ROUTE_L, NativeAudioBridge.ROUTE_R, NativeAudioBridge.ROUTE_LR)
+    val VS_ROUTES = intArrayOf(NativeAudioBridge.ROUTE_L, NativeAudioBridge.ROUTE_R, NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_MUTE)
+
+    fun rateLabel(r: Float): String = String.format(Locale.US, "%.2fx", r).replace(".00x", ".0x")
+
+    /** Chips ao lado do ícone de Ajustes: só o que difere do padrão de show (1.0x, L+R nos dois). */
+    fun warnings(rate: Float, vsRoute: Int, clickRoute: Int): List<String> {
+        val out = ArrayList<String>(3)
+        if (abs(rate - 1f) > 0.005f) out.add(rateLabel(rate))
+        if (vsRoute != NativeAudioBridge.ROUTE_LR) out.add("VS: " + routeShortLabel(vsRoute))
+        if (clickRoute != NativeAudioBridge.ROUTE_LR) out.add("Click: " + routeShortLabel(clickRoute))
+        return out
+    }
+}
+
 /**
- * V7.5 — gaveta "Ajustes ▾" do Cockpit: Sub, Acento 1, Virada Composta, Count-In, Link Click e, para o clique,
- * Auto-Sync, banda de escuta, compasso e saída. Tudo o que antes rolava abaixo do metrônomo, sem duplicar.
+ * Ícone de Ajustes (pílula fosca) no card do anel + chips de aviso. Toca → ModalBottomSheet; onda, CLICK e VS ficam
+ * intactos atrás (nada é empurrado para fora da tela).
  */
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (w in AjustesSpec.warnings(ui.v.rate, ui.v.routing, ui.m.clickRouting)) {
+            Text(w, color = AccentAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp))
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(PalcoSpace.AJUSTES_PILL_DP.dp + 8.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
+                .stagePress { open = true }
+        ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
+    }
+    if (open) AjustesSheet(ui, act) { open = false }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AjustesSheet(ui: PalcoUiState, act: PalcoActions, onDismiss: () -> Unit) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = CardDark
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Ajustes", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va)
+        }
+    }
+}
+
+/** Os 4 blocos: Roteamento L/R · Velocidade do VS · Click & Compasso · Andamento / Auto-Sync. */
 @Composable
 internal fun PalcoCalibrationSheet(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions) {
     var open by remember { mutableIntStateOf(CalibMenu.NONE) }
-    MixerInset {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ClickTogglesRow(m, ma, open) { open = CalibMenu.toggle(open, it) }
-            VsTogglesRow(v, va)
-        }
-        CompoundTurnHint()
-        CalibSubmenus(m, ma, open) { open = CalibMenu.NONE }
+    SheetBlock("ROTEAMENTO (L / R)") {
+        SegmentRow("Saída Click", AjustesSpec.CLICK_ROUTES, m.clickRouting, AccentGreen, ma.onChangeClickRouting)
+        SegmentRow("Saída VS", AjustesSpec.VS_ROUTES, v.routing, AccentCyan, va.onRouting)
     }
-    SyncRow(m, ma, open) { open = CalibMenu.toggle(open, it) }
+    SheetBlock("VELOCIDADE DO VS") { RateRow(v, va) }
+    SheetBlock("CLICK & COMPASSO") { ClickBlock(m, ma, v, va, open) { open = CalibMenu.toggle(open, it) } }
+    SheetBlock("ANDAMENTO / AUTO-SYNC") { SyncBlock(m, ma, open) { open = CalibMenu.toggle(open, it) } }
 }
 
 @Composable
-private fun ClickTogglesRow(m: MetronomeUi, ma: MetronomeActions, open: Int, onMenu: (Int) -> Unit) {
-    TactileButton("Sub: ${m.clickSubdivision}x ▾", onClick = { onMenu(CalibMenu.SUB) }, active = open == CalibMenu.SUB,
-        accent = AccentAmber, fontSize = 12)
-    TactileButton(if (m.accentFirstBeat) "Acento 1: ON" else "Acento 1: OFF", onClick = ma.onToggleAccent,
-        active = m.accentFirstBeat, accent = AccentAmber, fontSize = 12)
-    CompoundTurnToggle()
-    TactileButton("Saída Click: ${routeShortLabel(m.clickRouting)} ▾", onClick = { onMenu(CalibMenu.OUT) },
-        active = open == CalibMenu.OUT, accent = AccentGreen, fontSize = 12)
+private fun SheetBlock(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(BgDark.copy(alpha = 0.55f)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(title, color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Black)
+        content()
+    }
 }
 
+/** Cápsula segmentada (L · R · L+R · Mudo). */
 @Composable
-private fun VsTogglesRow(v: PalcoVsUi, va: PalcoVsActions) {
-    TactileButton("Count-In", onClick = va.onToggleCountIn, active = v.countInEnabled, accent = AccentGreen, fontSize = 12)
-    TactileButton(if (v.syncLink) "Link Click: ON" else "Link Click: OFF", onClick = va.onToggleSyncLink, active = v.syncLink,
-        accent = AccentCyan, fontSize = 12)
-}
-
-@Composable
-private fun SyncRow(m: MetronomeUi, ma: MetronomeActions, open: Int, onMenu: (Int) -> Unit) {
-    MixerInset {
-        Text("ANDAMENTO", color = AccentCyan, fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-        AutoSyncButtons(m, ma, open, onMenu)
-        if (m.autoSync && !m.vsPlaying) {
-            Text("Auto-Sync sem VS ouve a banda pela entrada (IN ligado). Com VS tocando ele segue o mapa.",
-                color = TextSecondary, fontSize = 10.sp)
+private fun SegmentRow(label: String, modes: IntArray, selected: Int, accent: Color, onSelect: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(0.32f))
+        Row(Modifier.weight(0.68f).height(40.dp).clip(RoundedCornerShape(50)).background(CardElevated)) {
+            for (mode in modes) {
+                SegmentCell(routeShortLabel(mode), mode == selected, accent, Modifier.weight(1f)) { onSelect(mode) }
+            }
         }
-        StageSubmenuReveal(visible = open == CalibMenu.BAND, topSpacing = 0.dp) {
-            AutoSyncBandSubmenuBox(selectedBand = m.autoSyncBandMode) { ma.onChangeAutoSyncBand(it); onMenu(CalibMenu.BAND) }
-        }
-        StageSubmenuReveal(visible = open == CalibMenu.METER, topSpacing = 0.dp) {
-            TimeSignatureSubmenuBox(timeSigNum = m.timeSigNum, timeSigDen = m.timeSigDen) { n, d -> ma.onChangeTimeSig(n, d); onMenu(CalibMenu.METER) }
+    }
+}
+
+@Composable
+private fun SegmentCell(text: String, on: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(50)).background(if (on) accent else Color.Transparent)
+            .stagePress(onClick = onClick)
+    ) { Text(text, color = if (on) BgDark else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+private fun RateRow(v: PalcoVsUi, va: PalcoVsActions) {
+    Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(50)).background(CardElevated)) {
+        for (r in AjustesSpec.RATES) {
+            SegmentCell(AjustesSpec.rateLabel(r), abs(v.rate - r) < 0.01f, AccentCyan, Modifier.weight(1f)) { va.onRate(r) }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AutoSyncButtons(m: MetronomeUi, ma: MetronomeActions, open: Int, onMenu: (Int) -> Unit) {
+private fun ClickBlock(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions, open: Int, onMenu: (Int) -> Unit) {
+    var help by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TactileButton("Subdivisão: ${m.clickSubdivision}x ▾", onClick = { onMenu(CalibMenu.SUB) }, active = open == CalibMenu.SUB,
+            accent = AccentAmber, fontSize = 12, modifier = Modifier.weight(1f))
+        TactileButton("Compasso: ${m.timeSigNum}/${m.timeSigDen} ▾", onClick = { onMenu(CalibMenu.METER) },
+            active = open == CalibMenu.METER, accent = AccentAmber, fontSize = 12, modifier = Modifier.weight(1f))
+    }
+    ClickSubmenus(m, ma, open) { onMenu(open) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TactileButton("Acento 1", onClick = ma.onToggleAccent, active = m.accentFirstBeat, accent = AccentAmber, fontSize = 12)
+        TactileButton("Count-In", onClick = va.onToggleCountIn, active = v.countInEnabled, accent = AccentGreen, fontSize = 12)
+        TactileButton("Link Click", onClick = va.onToggleSyncLink, active = v.syncLink, accent = AccentCyan, fontSize = 12)
+        CompoundTurnToggle()
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).clip(CircleShape).stagePress { help = !help }) {
+            Text("ⓘ", color = TextSecondary, fontSize = 16.sp)
+        }
+    }
+    if (help) CompoundTurnHint()
+}
+
+@Composable
+private fun ClickSubmenus(m: MetronomeUi, ma: MetronomeActions, open: Int, onClose: () -> Unit) {
+    StageSubmenuReveal(visible = open == CalibMenu.SUB, topSpacing = 0.dp) {
+        ClickSubdivisionSubmenuBox(selectedSubdivision = m.clickSubdivision) { sub ->
+            runCatching { NativeAudioBridge.setManualSubdivision(sub) }
+            ma.onChangeClickSubdivision(sub)
+            onClose()
+        }
+    }
+    StageSubmenuReveal(visible = open == CalibMenu.METER, topSpacing = 0.dp) {
+        TimeSignatureSubmenuBox(timeSigNum = m.timeSigNum, timeSigDen = m.timeSigDen) { n, d -> ma.onChangeTimeSig(n, d); onClose() }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SyncBlock(m: MetronomeUi, ma: MetronomeActions, open: Int, onMenu: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         TactileButton(if (m.autoSync) "Auto-Sync: ON" else "Auto-Sync", onClick = ma.onToggleAutoSync, active = m.autoSync, fontSize = 12)
         TactileButton("Banda: ${autoSyncBandShortLabel(m.autoSyncBandMode)} ▾", onClick = { onMenu(CalibMenu.BAND) },
@@ -90,21 +208,12 @@ private fun AutoSyncButtons(m: MetronomeUi, ma: MetronomeActions, open: Int, onM
             TactileButton(String.format(Locale.US, "Det: %.0f", m.detectedBpm), onClick = { ma.onChangeBpm(m.detectedBpm) },
                 active = m.detectedBeatCounter % 2 == 1, accent = AccentGreen, fontSize = 12)
         }
-        TactileButton("Compasso: ${m.timeSigNum}/${m.timeSigDen} ▾", onClick = { onMenu(CalibMenu.METER) },
-            active = open == CalibMenu.METER, fontSize = 12)
     }
-}
-
-@Composable
-private fun CalibSubmenus(m: MetronomeUi, ma: MetronomeActions, open: Int, onClose: () -> Unit) {
-    StageSubmenuReveal(visible = open == CalibMenu.SUB, topSpacing = 0.dp) {
-        ClickSubdivisionSubmenuBox(selectedSubdivision = m.clickSubdivision) { sub ->
-            runCatching { NativeAudioBridge.setManualSubdivision(sub) }
-            ma.onChangeClickSubdivision(sub)
-            onClose()
-        }
+    if (m.autoSync && !m.vsPlaying) {
+        Text("Sem VS, o Auto-Sync ouve a banda pela entrada (IN ligado); com VS tocando segue o mapa.", color = TextSecondary,
+            fontSize = 10.sp)
     }
-    StageSubmenuReveal(visible = open == CalibMenu.OUT, topSpacing = 0.dp) {
-        RoutingSelectorRow(label = "Saída Click:", selectedMode = m.clickRouting) { ma.onChangeClickRouting(it); onClose() }
+    StageSubmenuReveal(visible = open == CalibMenu.BAND, topSpacing = 0.dp) {
+        AutoSyncBandSubmenuBox(selectedBand = m.autoSyncBandMode) { ma.onChangeAutoSyncBand(it); onMenu(CalibMenu.BAND) }
     }
 }

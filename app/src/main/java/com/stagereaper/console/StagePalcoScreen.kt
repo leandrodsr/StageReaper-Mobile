@@ -704,6 +704,8 @@ internal fun GravarTab(
     onDeleteRecording: (File) -> Unit
 ) {
     val context = LocalContext.current
+    // V7.5: Gravar usa só a barra inferior; IN, medidor com CLIP e °C ficam na tira de 1 linha abaixo
+    HideGlobalHeaderWhileShown(FocusTabs.GRAVAR)
     val player = remember { RecordingTimelinePlayer() }
     var playingPath by remember { mutableStateOf<String?>(null) }
     var playingTitle by remember { mutableStateOf<String?>(null) }
@@ -763,6 +765,7 @@ internal fun GravarTab(
     // Etapa 4 (UI): paisagem → gravador à esquerda e lista de gravações à direita.
     AdaptivePaneLayout(
         left = {
+            GravarStatusStrip(hwStatus.inputLabel, inputEnabled, isInStreamActive)
             // Etapa 5.2: cabine de estúdio retro (letreiro NO AR, visor digital, VU, chaves e transporte).
             RecordingBoothCard(
                 inputLabel = hwStatus.inputLabel,

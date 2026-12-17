@@ -65,10 +65,8 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
 
 @Composable
 internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean) {
-    var options by remember { mutableStateOf(false) }
     MixerPanel {
-        VsPaneHeader(v, va, options, wide) { options = !options }
-        StageSubmenuReveal(visible = options, topSpacing = 0.dp) { VsOptions(v, va) }
+        VsPaneHeader(v, va)
         VsLibraryList(v, va, s.song, wide)
     }
     SpotifyReferenceCard(
@@ -96,18 +94,17 @@ internal fun vsLibraryTitle(linkedRecording: Boolean, count: Int): String =
 
 internal const val VS_LINK_HINT = "Vincular: Setlist → Editar → Vincular VS"
 
-/** Deitado: título (N) · ⓘ · + Importar · L+R • 1.0x ▾ numa linha; em pé, os 2 botões descem para a linha de baixo. */
+/** Uma linha: BIBLIOTECA DE VS (N) · ⓘ · + Importar (Saída VS e Velocidade agora ficam em Ajustes no Cockpit). */
 @Composable
-private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions, options: Boolean, wide: Boolean, onOptions: () -> Unit) {
+private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions) {
     var help by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(vsLibraryTitle(v.track == null && v.hasAudio, v.library.size), color = AccentCyan, fontSize = 13.sp,
             fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
         if (v.library.isNotEmpty()) HelpDot(help) { help = !help }
         Spacer(Modifier.weight(1f))
-        if (wide) VsHeaderButtons(v, va, options, onOptions)
+        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 40.dp)
     }
-    if (!wide) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { VsHeaderButtons(v, va, options, onOptions) }
     if (help || v.library.isEmpty()) Text(VS_LINK_HINT, color = TextSecondary, fontSize = 11.sp)
 }
 
@@ -119,30 +116,6 @@ private fun HelpDot(open: Boolean, onClick: () -> Unit) {
             .stagePress(onClick = onClick)
     ) { Text("ⓘ", color = TextSecondary, fontSize = 16.sp) }
 }
-
-@Composable
-private fun VsHeaderButtons(v: PalcoVsUi, va: PalcoVsActions, options: Boolean, onOptions: () -> Unit) {
-    TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 40.dp)
-    TactileButton(vsOptionsLabel(v.routing, v.rate) + " ▾", onClick = onOptions, active = options, accent = AccentCyan,
-        fontSize = 13, height = 40.dp)
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun VsOptions(v: PalcoVsUi, va: PalcoVsActions) {
-    MixerInset {
-        RoutingSelectorRow(label = "Saída VS:", selectedMode = v.routing, onSelectMode = va.onRouting)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Velocidade:", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
-            for (r in VS_RATES) {
-                TactileButton(String.format(Locale.US, "%.2fx", r).replace(".00x", ".0x"), onClick = { va.onRate(r) },
-                    active = abs(v.rate - r) < 0.01f, accent = AccentCyan, fontSize = 12)
-            }
-        }
-    }
-}
-
-private val VS_RATES = floatArrayOf(0.85f, 0.90f, 0.95f, 1.0f)
 
 @Composable
 private fun VsLibraryList(v: PalcoVsUi, va: PalcoVsActions, song: SetlistSong?, wide: Boolean) {
@@ -202,6 +175,8 @@ private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, 
         }
         Text("${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}", color = TextSecondary, fontSize = 10.sp,
             style = TabularNums)
+        val mapLine = remember(track.id, track.manualBeatMapPayload, track.beatMapPayload, track.autoBeatMapPayload) { vsMapLineOf(track) }
+        Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, style = TabularNums, maxLines = 1)
     }
 }
 
@@ -242,4 +217,26 @@ private fun VsDeleteDialog(title: String, onDismiss: () -> Unit, onConfirm: () -
         confirmButton = { TextButton(onClick = onConfirm) { Text("Remover", color = AccentRed) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = AccentCyan) } }
     )
+}
+
+internal const val VS_NO_MAP = "Sem mapa"
+
+/** "170 BPM • 155 c. • 4/4" ou "164.95 BPM • 177 c. • 4/4 + 12/8"; sem mapa salvo, "Sem mapa". */
+internal fun vsMapLine(bpm: Double?, bars: Int, meters: List<String>): String {
+    if (bpm == null || bpm <= 0.0 || bars <= 0) return VS_NO_MAP
+    val m = meters.distinct().ifEmpty { listOf("4/4") }.joinToString(" + ")
+    val r = Math.round(bpm * 100.0) / 100.0
+    val b = if (abs(r - Math.rint(r)) < 1e-9) r.toLong().toString() else String.format(Locale.US, "%.2f", r).trimEnd('0')
+    return "$b BPM • $bars c. • $m"
+}
+
+/** Só o JSON do mapa já guardado no VS (manual > salvo > automático): nunca decodifica nem analisa o áudio. */
+internal fun vsMapLineOf(track: VsTrackItem): String {
+    val raw = sequenceOf(track.manualBeatMapPayload, track.beatMapPayload, track.autoBeatMapPayload).firstOrNull { it.isNotBlank() }
+        ?: return VS_NO_MAP
+    val map = BeatMapPayload.parse(raw) ?: return VS_NO_MAP
+    val grid = runCatching { BeatgridOps.grid(raw) }.getOrNull()
+    val segs = MeterStrip.segments(grid)
+    val bars = segs.lastOrNull()?.lastBar ?: 0
+    return vsMapLine(StageMapEdits.pulseBpm(map), bars, segs.map { it.meter })
 }

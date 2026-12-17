@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -693,3 +694,21 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
         }
     }
 }
+
+/** V7.5 — tira de 1 linha do Gravar (o topo global some nesta aba): IN, medidor com CLIP retido e °C. */
+@Composable
+internal fun GravarStatusStrip(inputLabel: String, inputEnabled: Boolean, isInStreamActive: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(gravarInLabel(inputLabel, inputEnabled), color = if (inputEnabled) AccentCyan else AccentAmber, fontSize = 11.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+        InputSignalPeakMeter(inputEnabled, isInStreamActive, Modifier.weight(1f), compact = true)
+        TempPill()
+    }
+}
+
+/** "IN: USB Momix" / "IN: OFF" (nunca gravar com a entrada desligada sem ver). */
+internal fun gravarInLabel(inputLabel: String, inputEnabled: Boolean): String =
+    if (!inputEnabled) "IN: OFF" else "IN: " + StageRegistry.shortName(inputLabel)

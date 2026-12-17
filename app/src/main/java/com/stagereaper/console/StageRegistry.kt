@@ -152,6 +152,12 @@ object StageRegistry {
     /** Roteamento atual do VS e do Click (publicado pelo Palco; o cabeçalho só lê e chama as ações). */
     /** Tela automática do Palco (CLICK ou VS tocando) e o que o cabeçalho pede ("Tela ON" manual, gravação, Estúdio). */
     val autoScreen = mutableStateOf(false)
+
+    /** Aba que pediu o topo global escondido (Gravar / Vídeo); null = topo normal. */
+    val focusTab = mutableStateOf<String?>(null)
+
+    /** "Barras completas" do Estúdio (o StageReaperApp entrega pelo StageFocusBar; o ⋮ do Estúdio chama). */
+    @Volatile var studioExpand: (() -> Unit)? = null
     @Volatile var userKeepScreen: Boolean = false
 
     val vsRoute = mutableIntStateOf(NativeAudioBridge.ROUTE_LR)

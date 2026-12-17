@@ -116,7 +116,7 @@ internal fun PalcoAdaptiveScreen(m: MetronomeUi, ma: MetronomeActions, v: PalcoV
 @Composable
 private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     SideEffect { StageRegistry.publishRouting(ui.v.routing, ui.m.clickRouting, act.va.onRouting, act.ma.onChangeClickRouting) }
-    PalcoAutoScreen(ui.m.playing || ui.v.playing)
+    StageKeepScreen(ui.m.playing || ui.v.playing)
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     val tab = PalcoTabsState.fromIndex(selected)
     val items = PalcoTabsState.navItems(tab, ui.v.review) { selected = it.ordinal }
@@ -168,14 +168,12 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
  */
 @Composable
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
-    var drawer by rememberSaveable { mutableStateOf(false) }
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth()) {
                 RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
-                Box(Modifier.align(Alignment.TopEnd)) { AjustesPill(ui, drawer) { drawer = !drawer } }
+                Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
             }
-            StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
             CockpitProgress(ui.v, act.va, ui.m)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
             CockpitFaders(ui.m, act.ma, ui.v, act.va)
@@ -200,16 +198,17 @@ private fun CompactCard(modifier: Modifier, content: @Composable ColumnScope.() 
  */
 @Composable
 private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, modifier: Modifier) {
-    var drawer by rememberSaveable { mutableStateOf(false) }
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CockpitPanel(compact = true, Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat()) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
+                Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
+            }
         }
         // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
         Column(Modifier.weight(1f - PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
             CompactCard(Modifier.fillMaxWidth()) {
-                TransportHeader(ui, drawer) { drawer = !drawer }
-                StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
+                TransportHeader(ui)
                 ProgressLine(ui, act)
                 TransportTrio(ui, act, taps, PalcoSpace.TRIO_LANDSCAPE_DP)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
@@ -251,24 +250,9 @@ private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, 
     }
 }
 
-/** Pílula discreta "Ajustes ▾" de 28 dp (a faixa larga do rodapé do Cockpit saiu); mostra a Sub quando > 1x. */
-@Composable
-private fun AjustesPill(ui: PalcoUiState, open: Boolean, onToggle: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.height(PalcoSpace.AJUSTES_PILL_DP.dp).clip(stageShape(14.dp))
-            .background(if (open) AccentAmber.copy(alpha = 0.22f) else AccentAmber.copy(alpha = 0.10f))
-            .border(1.dp, AccentAmber.copy(alpha = 0.75f), stageShape(14.dp)).stagePress(onClick = onToggle)
-            .padding(horizontal = 10.dp)
-    ) {
-        Text(PalcoSpace.ajustesLabel(open, ui.m.clickSubdivision), color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, softWrap = false)
-    }
-}
-
 /** Deitado: título da música · c. X/Y · Ajustes ▾ numa linha só. */
 @Composable
-private fun TransportHeader(ui: PalcoUiState, drawer: Boolean, onDrawer: () -> Unit) {
+private fun TransportHeader(ui: PalcoUiState) {
     val v = ui.v
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
@@ -277,7 +261,6 @@ private fun TransportHeader(ui: PalcoUiState, drawer: Boolean, onDrawer: () -> U
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (bars != null) Text("c. ${bars.first}/${bars.second}", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, softWrap = false, style = TabularNums)
-        AjustesPill(ui, drawer, onDrawer)
     }
 }
 
@@ -290,22 +273,5 @@ private fun ProgressLine(ui: PalcoUiState, act: PalcoActions) {
         Text(StageStudioExtensions.formatDuration(v.posSec), color = TextSecondary, fontSize = 11.sp, style = TabularNums, maxLines = 1)
         WaveformSeekBar(v, act.va, ui.m, grid, Modifier.weight(1f).height(WaveSeekSpec.COCKPIT_DP.dp))
         Text(StageStudioExtensions.formatDuration(v.durSec), color = TextSecondary, fontSize = 11.sp, style = TabularNums, maxLines = 1)
-    }
-}
-
-/**
- * Tela automática: enquanto CLICK ou VS tocam, a tela fica acesa mesmo com "Tela OFF". Ao parar, devolve o que o músico
- * escolheu no cabeçalho (com "Tela ON" manual nada muda; desligar manualmente parado continua valendo).
- */
-@Composable
-private fun PalcoAutoScreen(playing: Boolean) {
-    val window = (LocalContext.current as? Activity)?.window
-    DisposableEffect(playing, window) {
-        StageRegistry.autoScreen.value = playing
-        if (playing) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            StageRegistry.autoScreen.value = false
-            if (playing && !StageRegistry.userKeepScreen) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
     }
 }

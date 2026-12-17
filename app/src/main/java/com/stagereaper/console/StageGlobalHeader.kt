@@ -30,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -93,6 +94,8 @@ private val HeaderBg: Color get() = BgDark
 internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
     PublishHardware(io.hw)
     SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
+    // os efeitos acima continuam rodando com o topo escondido (Gravar e Vídeo usam só a barra inferior)
+    if (!shouldShowGlobalHeader(StageRegistry.focusTab.value)) return
     BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
         val wide = maxWidth >= 600.dp
         val bandMax = maxWidth / 2 - 40.dp
@@ -115,6 +118,8 @@ internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) = Stag
 internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
     PublishHardware(io.hw)
     SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
+    // os efeitos acima continuam rodando com o topo escondido (Gravar e Vídeo usam só a barra inferior)
+    if (!shouldShowGlobalHeader(StageRegistry.focusTab.value)) return
     Column(Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Box(Modifier.fillMaxWidth()) {
@@ -358,7 +363,7 @@ internal fun tempColorLevel(c: Double?): Int = when {
 }
 
 @Composable
-private fun TempPill() {
+internal fun TempPill() {
     val context = LocalContext.current
     var temp by remember { mutableStateOf<Double?>(null) }
     var open by remember { mutableStateOf(false) }
@@ -478,5 +483,43 @@ private fun IoSheetActions(io: HeaderIo, onDismiss: () -> Unit) {
             modifier = Modifier.weight(1f))
         TactileButton("Hardware e latência", onClick = { onDismiss(); io.onOpenHardware() }, accent = AccentCyan, height = 48.dp,
             modifier = Modifier.weight(1f))
+    }
+}
+
+/** Abas com cabeçalho próprio (°C, VU com CLIP, IN): o topo global some e só fica a barra inferior. */
+internal object FocusTabs {
+    const val GRAVAR = "gravar"
+    const val VIDEO = "video"
+}
+
+internal fun shouldShowGlobalHeader(tab: String?): Boolean = tab != FocusTabs.GRAVAR && tab != FocusTabs.VIDEO
+
+/** A aba [tabId] esconde o topo global enquanto está na tela (sem passar pelo StageReaperApp). */
+@Composable
+internal fun HideGlobalHeaderWhileShown(tabId: String) {
+    DisposableEffect(tabId) {
+        StageRegistry.focusTab.value = tabId
+        onDispose { if (StageRegistry.focusTab.value == tabId) StageRegistry.focusTab.value = null }
+    }
+}
+
+/**
+ * Tela acesa enquanto [active] (Palco tocando, Vídeo aberto, Estúdio reproduzindo), mesmo com "Tela OFF". Ao sair,
+ * devolve o que o músico escolheu no cabeçalho (desligar manualmente parado continua valendo).
+ */
+@Composable
+internal fun StageKeepScreen(active: Boolean) {
+    val window = (LocalContext.current as? android.app.Activity)?.window
+    DisposableEffect(active, window) {
+        if (active) {
+            StageRegistry.autoScreen.value = true
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (active) {
+                StageRegistry.autoScreen.value = false
+                if (!StageRegistry.userKeepScreen) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
     }
 }

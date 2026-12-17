@@ -230,6 +230,9 @@ fun VideoTabScreen(
     onStatusMessage: (String) -> Unit = {},
     onVideoRecordingStateChanged: (Boolean) -> Unit = {}
 ) {
+    // V7.5: Vídeo tem °C, VU com CLIP e mic próprios — só a barra inferior; tela acesa enquanto a aba está aberta
+    HideGlobalHeaderWhileShown(FocusTabs.VIDEO)
+    StageKeepScreen(true)
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val configuration = LocalConfiguration.current
