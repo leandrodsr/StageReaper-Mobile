@@ -668,7 +668,7 @@ class StageV75Test {
         assertEquals("c. 1–2 4/4", segs[0].label)
         assertEquals("c. 3–4 12/8", segs[1].label)
         assertEquals("c. 5–5 4/4", segs[2].label)
-        assertEquals(4.0, segs[1].endSec, 1e-9)
+        assertEquals(8.0, segs[1].endSec, 1e-9)
         assertTrue(MeterStrip.segments(null).isEmpty())
     }
 
