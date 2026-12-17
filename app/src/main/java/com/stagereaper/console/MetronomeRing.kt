@@ -179,10 +179,13 @@ private fun DrawScope.drawRing(clock: BeatClock, n: Int, bpm: Float, preTurn: Bo
 private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Boolean, onTap: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.clip(RoundedCornerShape(18.dp)).stagePress(onClick = onTap).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Text(String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f" else "%.1f", bpm), color = TextPrimary, fontSize = if (compact) 30.sp else 40.sp,
+        Text(ringBpmText(bpm), color = TextPrimary, fontSize = if (compact) 30.sp else 40.sp,
             fontWeight = FontWeight.ExtraBold, maxLines = 1, style = TabularNums)
         Text("BPM ✎", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
         Text(line, color = if (preTurn) AccentAmber else AccentCyan, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             softWrap = false, style = TabularNums)
     }
 }
+
+/** O número que o anel mostra (o Mapa usa o mesmo para "164.95 BPM (anel: 165)"). */
+internal fun ringBpmText(bpm: Float): String = String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f" else "%.1f", bpm)

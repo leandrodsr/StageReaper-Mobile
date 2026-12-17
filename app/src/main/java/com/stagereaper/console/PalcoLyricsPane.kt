@@ -128,9 +128,9 @@ internal fun PalcoLyricsPane(ui: PalcoUiState, act: PalcoActions, modifier: Modi
     val lines = remember(song.id, song.syncedLines, song.lyricsAndChords) { lyricLinesOf(song) }
     val active = activeLine(ui, lines)
     Column(modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LyricsHeader(song, auto) { auto = !auto; LyricsFollowPrefs.set(context, auto) }
+        LyricsHeader(song, MiniPlayerSpec.title(ui.v.title, song.title), auto) { auto = !auto; LyricsFollowPrefs.set(context, auto) }
         if (lines.texts.isEmpty()) {
-            PaneHint("Sem letra cadastrada. Edite esta música no Setlist para buscar a letra online.")
+            LyricsEmpty(ui.s.onGoToSetlist)
         } else {
             LyricsList(lines, active, auto, ui, act, Modifier.weight(1f))
         }
@@ -156,9 +156,10 @@ private fun activeLine(ui: PalcoUiState, lines: LyricLines): Int {
 }
 
 @Composable
-private fun LyricsHeader(song: SetlistSong, auto: Boolean, onToggle: () -> Unit) {
+private fun LyricsHeader(song: SetlistSong, title: String, auto: Boolean, onToggle: () -> Unit) {
+    // V7.5: o mesmo título do Cockpit e do Mini Player (VS vinculado; sem VS, o nome do Setlist)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(song.title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1,
+        Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         TactileButton(LyricsFollowPrefs.label(auto), onClick = onToggle, active = auto, accent = AccentCyan, fontSize = 12, height = 40.dp)
     }
@@ -236,5 +237,14 @@ private fun LyricRow(text: String, timeSec: Float?, current: Boolean, onClick: (
             Text(StageStudioExtensions.formatDuration(timeSec), color = TextSecondary.copy(alpha = 0.6f), fontSize = 10.sp,
                 style = TabularNums, modifier = Modifier.padding(start = 8.dp))
         }
+    }
+}
+
+/** Sem letra: atalho discreto para a aba Setlist (lá a música é editada e a letra buscada online). */
+@Composable
+private fun LyricsEmpty(onGoToSetlist: () -> Unit) {
+    MixerInset {
+        Text("Sem letra cadastrada para esta música.", color = TextSecondary, fontSize = 12.sp)
+        TactileButton("Abrir Setlist", onClick = onGoToSetlist, accent = AccentCyan, fontSize = 13, height = 44.dp)
     }
 }

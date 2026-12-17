@@ -1,5 +1,14 @@
 package com.stagereaper.console
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,51 +43,19 @@ import kotlin.math.abs
 // 2. Loops & Cues (uma grade só: LOOP 1|2|4|8 · A+|B+|C+|D+ · seções · Loop A-B)
 // =====================================================================================================================
 
-@Composable
-internal fun PalcoLoopsPane(v: PalcoVsUi, va: PalcoVsActions) {
-    val review = v.review
-    val grid = remember(review?.effective?.rawJson) { review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
-    MixerPanel {
-        MixerHeader("LOOPS & CUES", if (v.loopEnabled) "Loop A-B ligado" else null, AccentAmber)
-        if (review == null || grid == null || grid.barHeads.isEmpty()) {
-            Text("Escolha um VS com mapa (aba VS & Spotify) para loops por compasso e Hot Cues.", color = TextSecondary, fontSize = 12.sp)
-        } else {
-            QuantLoopRow(grid, v.posSec.toDouble())
-            HotCueRow(grid, review.filePath, v.posSec.toDouble(), va.onSeek)
-        }
-        LoopAbRow(v, va)
-    }
-}
-
-@Composable
-private fun LoopAbRow(v: PalcoVsUi, va: PalcoVsActions) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TactileButton(
-            if (v.loopEnabled) "Loop A-B: ON" else "Loop A-B",
-            onClick = { if (v.hasAudio) va.onToggleLoop() }, active = v.loopEnabled, accent = AccentAmber, enabled = v.hasAudio,
-            height = 44.dp
-        )
-        Text(
-            if (v.loopEnabled) "${StageStudioExtensions.formatDuration(v.loopStartSec)} → ${StageStudioExtensions.formatDuration(v.loopEndSec)}"
-            else "Marca do ponto atual até o fim do trecho",
-            color = TextSecondary, fontSize = 11.sp, style = TabularNums, modifier = Modifier.weight(1f)
-        )
-    }
-}
-
 // =====================================================================================================================
 // 3. Mapa & Grade
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions) {
+internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
     if (v.track == null) {
         PaneHint("O mapa (onda em 3 bandas, Cravar Tempo 1, Ajuste fino, Andamento Fixo × Mapa Variável) aparece com um VS da biblioteca.")
         return
     }
     StageVsMapPanel(
         review = v.review, vsPosSec = v.posSec, vsDurSec = v.durSec, onMapEdit = va.onMapEdit,
-        onSaveDownbeat = va.onSaveDownbeat, onResetToAuto = va.onResetToAuto
+        onSaveDownbeat = va.onSaveDownbeat, onResetToAuto = va.onResetToAuto, ringBpm = ringBpm
     )
 }
 
@@ -87,12 +64,12 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions) {
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi) {
+internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean) {
     var options by remember { mutableStateOf(false) }
     MixerPanel {
-        VsPaneHeader(v, va, options) { options = !options }
+        VsPaneHeader(v, va, options, wide) { options = !options }
         StageSubmenuReveal(visible = options, topSpacing = 0.dp) { VsOptions(v, va) }
-        VsLibraryList(v, va, s.song)
+        VsLibraryList(v, va, s.song, wide)
     }
     SpotifyReferenceCard(
         spotifyUrl = spotifyUrlOf(s), sourceLabel = spotifySourceOf(s), playerExpanded = s.spotifyExpanded,
@@ -113,16 +90,41 @@ internal fun spotifySourceOf(s: PalcoSongUi): String = when {
 internal fun vsOptionsLabel(routing: Int, rate: Float): String =
     "${routeShortLabel(routing)} • " + String.format(Locale.US, "%.2fx", rate).replace(".00x", ".0x")
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Título da biblioteca com a contagem sempre visível (em pé e deitado). */
+internal fun vsLibraryTitle(linkedRecording: Boolean, count: Int): String =
+    if (linkedRecording) "GRAVAÇÃO VINCULADA NO PALCO" else "BIBLIOTECA DE VS ($count)"
+
+internal const val VS_LINK_HINT = "Vincular: Setlist → Editar → Vincular VS"
+
+/** Deitado: título (N) · ⓘ · + Importar · L+R • 1.0x ▾ numa linha; em pé, os 2 botões descem para a linha de baixo. */
 @Composable
-private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions, options: Boolean, onOptions: () -> Unit) {
-    MixerHeader(if (v.track == null && v.hasAudio) "GRAVAÇÃO VINCULADA NO PALCO" else "BIBLIOTECA DE VS (${v.library.size})",
-        "Vincular: Setlist → Editar → Vincular VS")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 44.dp)
-        TactileButton(vsOptionsLabel(v.routing, v.rate) + " ▾", onClick = onOptions, active = options, accent = AccentCyan,
-            fontSize = 13, height = 44.dp)
+private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions, options: Boolean, wide: Boolean, onOptions: () -> Unit) {
+    var help by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(vsLibraryTitle(v.track == null && v.hasAudio, v.library.size), color = AccentCyan, fontSize = 13.sp,
+            fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
+        if (v.library.isNotEmpty()) HelpDot(help) { help = !help }
+        Spacer(Modifier.weight(1f))
+        if (wide) VsHeaderButtons(v, va, options, onOptions)
     }
+    if (!wide) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { VsHeaderButtons(v, va, options, onOptions) }
+    if (help || v.library.isEmpty()) Text(VS_LINK_HINT, color = TextSecondary, fontSize = 11.sp)
+}
+
+@Composable
+private fun HelpDot(open: Boolean, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(32.dp).clip(CircleShape).background(if (open) AccentCyan.copy(alpha = 0.2f) else Color.Transparent)
+            .stagePress(onClick = onClick)
+    ) { Text("ⓘ", color = TextSecondary, fontSize = 16.sp) }
+}
+
+@Composable
+private fun VsHeaderButtons(v: PalcoVsUi, va: PalcoVsActions, options: Boolean, onOptions: () -> Unit) {
+    TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 40.dp)
+    TactileButton(vsOptionsLabel(v.routing, v.rate) + " ▾", onClick = onOptions, active = options, accent = AccentCyan,
+        fontSize = 13, height = 40.dp)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -143,7 +145,7 @@ private fun VsOptions(v: PalcoVsUi, va: PalcoVsActions) {
 private val VS_RATES = floatArrayOf(0.85f, 0.90f, 0.95f, 1.0f)
 
 @Composable
-private fun VsLibraryList(v: PalcoVsUi, va: PalcoVsActions, song: SetlistSong?) {
+private fun VsLibraryList(v: PalcoVsUi, va: PalcoVsActions, song: SetlistSong?, wide: Boolean) {
     val sorted = remember(v.library, song?.id, song?.title, song?.vsTrackId) { sortedVsLibrary(v.library, song) }
     var renaming by remember { mutableStateOf<String?>(null) }
     if (sorted.isEmpty()) {
@@ -151,7 +153,7 @@ private fun VsLibraryList(v: PalcoVsUi, va: PalcoVsActions, song: SetlistSong?) 
         return
     }
     sorted.forEach { track ->
-        VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, song), renaming == track.id, va,
+        VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, song), renaming == track.id, if (wide) 1 else 2, va,
             onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
     }
 }
@@ -174,7 +176,7 @@ internal fun suggestionPct(track: VsTrackItem, song: SetlistSong?): Int {
 
 @Composable
 private fun VsLibraryRow(
-    track: VsTrackItem, current: Boolean, suggestion: Int, renaming: Boolean, va: PalcoVsActions,
+    track: VsTrackItem, current: Boolean, suggestion: Int, renaming: Boolean, lines: Int, va: PalcoVsActions,
     onRenameToggle: () -> Unit, onRenamed: () -> Unit
 ) {
     Column(
@@ -183,20 +185,19 @@ private fun VsLibraryRow(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            VsTrackTitle(track, current, suggestion, Modifier.weight(1f).clickable { va.onSelect(track) })
-            TactileButton("Nome", onClick = onRenameToggle, active = renaming, accent = AccentCyan, fontSize = 12)
-            TactileButton("✕", onClick = { va.onDelete(track) }, accent = AccentRed, fontSize = 13, minWidth = 44.dp)
+            VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { va.onSelect(track) })
+            VsRowMenu(track, onRenameToggle) { va.onDelete(track) }
         }
         if (renaming) VsRenameRow(track) { name -> va.onRename(track.id, name); onRenamed() }
     }
 }
 
 @Composable
-private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, modifier: Modifier) {
+private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, lines: Int, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(track.title, color = if (current) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (suggestion > 0) BadgePill(text = "Sugestão $suggestion%", color = AccentCyan)
         }
         Text("${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}", color = TextSecondary, fontSize = 10.sp,
@@ -213,4 +214,32 @@ private fun VsRenameRow(track: VsTrackItem, onSave: (String) -> Unit) {
             modifier = Modifier.weight(1f))
         TactileButton("OK", onClick = { onSave(draft) }, active = true, accent = AccentCyan, modifier = Modifier.width(56.dp), height = 48.dp)
     }
+}
+
+/** Um único ⋮ por VS (Material 3): Renomear e Remover… (com confirmação). O título ganha a largura toda. */
+@Composable
+private fun VsRowMenu(track: VsTrackItem, onRename: () -> Unit, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    Box {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress { open = true }) {
+            Text("⋮", color = TextSecondary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
+            DropdownMenuItem(text = { Text("Renomear", color = TextPrimary) }, onClick = { open = false; onRename() })
+            DropdownMenuItem(text = { Text("Remover…", color = AccentRed) }, onClick = { open = false; confirm = true })
+        }
+    }
+    if (confirm) VsDeleteDialog(track.title, { confirm = false }) { confirm = false; onDelete() }
+}
+
+@Composable
+private fun VsDeleteDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = CardDark,
+        title = { Text("Remover VS?", color = TextPrimary) },
+        text = { Text("\"$title\" sai da biblioteca.", color = TextSecondary) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Remover", color = AccentRed) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = AccentCyan) } }
+    )
 }

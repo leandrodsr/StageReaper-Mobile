@@ -16,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -60,6 +62,23 @@ internal object WaveSeek {
     fun previewLabel(sec: Float, bar: Int?): String =
         StageStudioExtensions.formatDuration(sec) + (bar?.let { " • c. $it" } ?: "")
 
+    /** Janela do pulso ao redor do playhead (barras de cada lado). */
+    const val PULSE_WINDOW = 6
+
+    /** Envelope com ataque rápido e queda suave (por quadro de vídeo). */
+    fun follow(prev: Float, target: Float): Float = prev + (target - prev) * if (target > prev) 0.55f else 0.10f
+
+    /**
+     * Ganho do pulso para a barra a [dist] barras do playhead: as bandas se alternam (graves, médios, agudos, como as
+     * barras verde/ciano da abertura) e o efeito some nas bordas da janela.
+     */
+    fun pulseGain(dist: Int, bands: FloatArray): Float {
+        val d = kotlin.math.abs(dist)
+        if (d > PULSE_WINDOW || bands.size < 3) return 0f
+        val fall = 1f - d / (PULSE_WINDOW + 1f)
+        return bands[d % 3] * fall * fall
+    }
+
     /** Fração 0..1 do toque em [x] numa barra de [width] px. */
     fun fraction(x: Float, width: Float): Float = if (width <= 0f) 0f else (x / width).coerceIn(0f, 1f)
 
@@ -78,12 +97,48 @@ internal fun vsWavePath(v: PalcoVsUi): String? =
 
 /** Picos reais do VS para [n] barras (null enquanto o cache carrega). */
 @Composable
-private fun rememberPeaks(v: PalcoVsUi, n: Int): FloatArray? {
+private fun rememberWave(v: PalcoVsUi): WaveBands? {
     val path = vsWavePath(v)
     LaunchedEffect(path) { if (path != null) WaveBandsCache.ensure(path) }
     val cached by WaveBandsCache.current
-    val w = cached?.takeIf { it.first == path }?.second
-    return remember(w, n, v.durSec) { w?.let { WaveSeek.peaks(it, v.durSec, n) } }
+    return cached?.takeIf { it.first == path }?.second
+}
+
+/** Níveis (graves, médios, agudos) suavizados no tempo atual; só anda enquanto o VS toca (parado = zero animação). */
+private class BandPulse {
+    val levels = FloatArray(3)
+    val tick = mutableIntStateOf(0)
+    private val tmp = FloatArray(3)
+
+    fun step(w: WaveBands?, pos: Float) {
+        if (w == null) tmp.fill(0f) else w.peak(pos - 0.03, pos + 0.03, tmp)
+        for (i in 0..2) levels[i] = WaveSeek.follow(levels[i], tmp[i])
+        tick.intValue++
+    }
+
+    fun rest() {
+        levels.fill(0f)
+        tick.intValue++
+    }
+}
+
+@Composable
+private fun rememberBandPulse(w: WaveBands?, v: PalcoVsUi): BandPulse {
+    val p = remember { BandPulse() }
+    val pos by rememberUpdatedState(v.posSec)
+    LaunchedEffect(v.playing, w) {
+        if (!v.playing) { p.rest(); return@LaunchedEffect }
+        // o motor atualiza a posição em degraus; entre eles soma o tempo do quadro (1x) para o pulso não travar
+        var base = pos
+        var at = 0L
+        while (true) {
+            withFrameNanos { t ->
+                if (pos != base || at == 0L) { base = pos; at = t }
+                p.step(w, base + ((t - at) / 1e9f).coerceAtMost(0.25f))
+            }
+        }
+    }
+    return p
 }
 
 /**
@@ -98,7 +153,9 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
     }
     BoxWithConstraints(modifier) {
         val n = WaveSeek.barCount(maxWidth.value)
-        val peaks = rememberPeaks(v, n)
+        val w = rememberWave(v)
+        val peaks = remember(w, n, v.durSec) { w?.let { WaveSeek.peaks(it, v.durSec, n) } }
+        val pulse = rememberBandPulse(w, v)
         var drag by remember { mutableFloatStateOf(-1f) }
         val seek by rememberUpdatedState(va.onSeek)
         val dur = v.durSec
@@ -118,20 +175,32 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
                         drag = WaveSeek.fraction(ch.position.x, size.width.toFloat())
                     }
                 }
-        ) { drawWave(peaks, n, shown, accent, idle) }
+        ) {
+            if (pulse.tick.intValue < 0) return@Canvas
+            drawWave(peaks, n, shown, accent, idle, pulse.levels)
+        }
         if (drag >= 0f) DragPreview(WaveSeek.previewLabel(drag * dur, barProgress(grid, drag * dur)?.first))
     }
 }
 
-private fun DrawScope.drawWave(peaks: FloatArray?, n: Int, frac: Float, accent: Color, idle: Color) {
+private fun DrawScope.drawWave(peaks: FloatArray?, n: Int, frac: Float, accent: Color, idle: Color, bands: FloatArray) {
     val slot = size.width / n
     val bw = slot * 0.6f
     val cy = size.height / 2f
+    val head = (frac * n).toInt()
+    val green = AccentGreen
     for (i in 0 until n) {
-        val h = size.height * (if (peaks != null) WaveSeek.barHeight(peaks[i]) else 0.3f)
+        val base = if (peaks != null) WaveSeek.barHeight(peaks[i]) else 0.3f
+        // silhueta inteira da música + pulso por banda só na janela do playhead (verde/ciano como na abertura)
+        val g = WaveSeek.pulseGain(i - head, bands)
+        val h = size.height * minOf(1f, base * (1f + 0.7f * g) + 0.25f * g)
         val played = (i + 0.5f) / n <= frac
-        drawRoundRect(if (played) accent else idle.copy(alpha = 0.35f), Offset(i * slot + (slot - bw) / 2f, cy - h / 2f),
-            Size(bw, h), CornerRadius(bw / 2f))
+        val c = when {
+            g > 0.05f -> if ((i - head) % 2 == 0) accent else green
+            played -> accent
+            else -> idle.copy(alpha = 0.35f)
+        }
+        drawRoundRect(c, Offset(i * slot + (slot - bw) / 2f, cy - h / 2f), Size(bw, h), CornerRadius(bw / 2f))
     }
     val x = size.width * frac
     drawRect(TextPrimary, Offset(x - 1f, 0f), Size(2.dp.toPx(), size.height))

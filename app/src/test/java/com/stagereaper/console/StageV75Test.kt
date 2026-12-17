@@ -632,4 +632,60 @@ class StageV75Test {
         assertEquals(40, PeakMeterModel.ledCount(180f, 4.5f))
         assertEquals(0, PeakMeterModel.ledCount(180f, 0f))
     }
+
+    // ---------- Ajustes finais da Etapa 1 + Etapa 2 (Letra, Loops, Mapa, VS) ----------
+
+    @Test
+    fun wavePulseAttacksFastFallsSlowAndStaysInTheWindow() {
+        assertEquals(0.55f, WaveSeek.follow(0f, 1f), 1e-6f)
+        assertEquals("queda suave", 0.9f, WaveSeek.follow(1f, 0f), 1e-6f)
+        val bands = floatArrayOf(1f, 0.5f, 0.25f)
+        assertEquals("graves no playhead", 1f, WaveSeek.pulseGain(0, bands), 1e-6f)
+        assertTrue(WaveSeek.pulseGain(1, bands) < 0.5f)
+        assertEquals(0f, WaveSeek.pulseGain(WaveSeek.PULSE_WINDOW + 1, bands), 0f)
+        assertEquals("parado: zero", 0f, WaveSeek.pulseGain(0, FloatArray(3)), 0f)
+    }
+
+    @Test
+    fun loopsLabelsAreShortCapsules() {
+        assertEquals("A+", LoopsSpec.cueLabel(0, null))
+        assertEquals("D c.12", LoopsSpec.cueLabel(3, 12))
+        assertEquals("~ c. 121 12/8", LoopsSpec.jumpLabel("c. 121 12/8"))
+        assertEquals("A-B ON", LoopsSpec.abLabel(true))
+        assertEquals(44, LoopsSpec.PILL_DP)
+    }
+
+    @Test
+    fun meterStripSplitsTheSongBySimpleAndCompoundSections() {
+        // 2 compassos 4/4, 2 compassos compostos (4 pulsos = 12/8), 1 compasso 4/4 — 0,5 s por tempo
+        val n = 20
+        val secs = DoubleArray(n) { it * 0.5 }
+        val inBar = IntArray(n) { it % 4 + 1 }
+        val barNo = IntArray(n) { it / 4 + 1 }
+        val compound = BooleanArray(n) { it / 4 in 2..3 }
+        val segs = MeterStrip.segments(BeatgridOps.Grid(secs, inBar, barNo, compound))
+        assertEquals(3, segs.size)
+        assertEquals("c. 1–2 4/4", segs[0].label)
+        assertEquals("c. 3–4 12/8", segs[1].label)
+        assertEquals("c. 5–5 4/4", segs[2].label)
+        assertEquals(4.0, segs[1].endSec, 1e-9)
+        assertTrue(MeterStrip.segments(null).isEmpty())
+    }
+
+    @Test
+    fun mapTempoShowsTheRingValueOnlyWhenItDiffers() {
+        assertEquals("165", ringBpmText(165f))
+        assertEquals("164.95 BPM (anel: ${ringBpmText(164.95f)})", MeterStrip.tempoLine("164.95", 164.95f))
+        assertEquals("170 BPM", MeterStrip.tempoLine("170", 170f))
+        assertEquals("98.5 BPM", MeterStrip.tempoLine("98.5", 98.5f))
+        assertEquals("170 BPM", MeterStrip.tempoLine("170", null))
+    }
+
+    @Test
+    fun vsLibraryAlwaysShowsTheCount() {
+        assertEquals("BIBLIOTECA DE VS (6)", vsLibraryTitle(false, 6))
+        assertEquals("GRAVAÇÃO VINCULADA NO PALCO", vsLibraryTitle(true, 0))
+        assertTrue(VS_LINK_HINT.startsWith("Vincular"))
+        assertTrue(HeaderMenus.PROFILE_NAME_MAX_DP in 80..140)
+    }
 }

@@ -211,7 +211,7 @@ private fun ClipLed(clip: Boolean, compact: Boolean, onClear: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
         modifier = Modifier.clip(CircleShape).stagePress(enabled = clip, onClick = onClear).padding(horizontal = 2.dp, vertical = 2.dp)
     ) {
-        Box(Modifier.size(if (compact) 9.dp else 10.dp).clip(CircleShape).background(if (clip) MeterRed else MeterRed.copy(alpha = 0.22f)))
+        Box(Modifier.size(if (compact) 9.dp else 10.dp).clip(CircleShape).background(if (clip) MeterRed else CardElevated))
         Text("CLIP", color = if (clip) MeterRed else TextSecondary.copy(alpha = 0.7f), fontSize = if (compact) 9.sp else 10.sp,
             fontWeight = FontWeight.Black, maxLines = 1)
     }

@@ -142,18 +142,18 @@ private fun PalcoTabContent(
         return
     }
     Column(modifier) {
-        PaneFor(tab, ui, act, Modifier.weight(1f).fillMaxWidth())
+        PaneFor(tab, ui, act, wide, Modifier.weight(1f).fillMaxWidth())
         StageMiniPlayer(ui, act, wide)
     }
 }
 
 @Composable
-private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, modifier: Modifier) {
+private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier) {
     when (tab) {
         PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, modifier)
-        PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va) }
-        PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va) }
-        PalcoSubTab.VS -> SubTabScroll(modifier) { PalcoVsPane(ui.v, act.va, ui.s) }
+        PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va, wide) }
+        PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va, ui.m.bpm) }
+        PalcoSubTab.VS -> SubTabScroll(modifier) { PalcoVsPane(ui.v, act.va, ui.s, wide) }
         PalcoSubTab.COCKPIT -> Unit
     }
 }

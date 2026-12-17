@@ -128,11 +128,12 @@ internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
 /** Linha 1: banda à esquerda, temperatura exatamente no centro, Perfil · Tela · Sair na direita. */
 @Composable
 private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, wide: Boolean, bandMax: Dp) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
-        BandBlock(id, Modifier.align(Alignment.CenterStart).widthIn(max = bandMax))
-        Box(Modifier.align(Alignment.Center)) { TempPill() }
-        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    // °C dentro do grupo da direita, colado à esquerda do Perfil (acompanha o tamanho do nome)
+    Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+        BandBlock(id, Modifier.widthIn(max = bandMax))
+        Spacer(Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            TempPill()
             ProfileMenuChip(id, wide)
             ScreenToggleChip(io)
             ExitChip(id.onExit)
@@ -178,7 +179,8 @@ private fun ProfileMenuChip(id: HeaderIdentity, wide: Boolean) {
         ) {
             BadgeImage(id.avatar, StageRegistry.initials(id.profileName, "P"), AccentCyan, 30.dp, round = true)
             if (wide) Text(StageRegistry.profileChip(id.profileName).substringAfter(StageRegistry.SEP), color = AccentCyan,
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = HeaderMenus.PROFILE_NAME_MAX_DP.dp))
             Text("▾", color = TextSecondary, fontSize = 11.sp)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
@@ -235,6 +237,8 @@ internal object HeaderMenus {
     const val SKINS = "Paleta de cores / Skins 🎨"
     const val IN_MAX_DP = 104
     const val OUT_MAX_DP = 96
+    /** Nome do perfil deitado: corta com reticências sem espremer a banda nem o °C. */
+    const val PROFILE_NAME_MAX_DP = 110
 
     fun screenLabel(on: Boolean, auto: Boolean = false): String = when {
         on -> "Tela ON"
