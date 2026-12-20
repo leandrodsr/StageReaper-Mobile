@@ -84,7 +84,7 @@ private fun MapCleanSummary(
             Column(Modifier.weight(1f)) {
                 Text(String.format(Locale.US, "%s • %s • %s",
                     MeterStrip.tempoLine(if (steady) String.format(Locale.US, "%.3f", StageMapEdits.pulseBpm(map))
-                    else StageMapEditText.trimBpm(Math.round(StageMapEdits.pulseBpm(map) * 100.0) / 100.0), ringBpm),
+                    else StageMapEditText.trimBpm(StageMapEditText.roundBpm2(StageMapEdits.pulseBpm(map))), ringBpm),
                     review.meterLabel, if (review.isManualActive) "Revisado" else if (synced) "Sincronizado" else "Confira a grade"),
                     color = if (synced) AccentGreen else AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = TabularNums)
                 Text("${formatSecWithMs(vsPosSec)} / ${formatSecWithMs(vsDurSec)} • Tempo 1 em ${formatSecWithMs(map.downbeatSec)}",
@@ -155,7 +155,7 @@ private fun MapSummary(review: BeatMapReviewUiState, map: BeatMapPayload) {
     val pulse = StageMapEdits.pulseBpm(map)
     MixerInset {
         Text(
-            String.format(Locale.US, "%s BPM • %s • Tempo 1 em %s", StageMapEditText.trimBpm(Math.round(pulse * 100.0) / 100.0),
+            String.format(Locale.US, "%s BPM • %s • Tempo 1 em %s", StageMapEditText.trimBpm(StageMapEditText.roundBpm2(pulse)),
                 review.meterLabel, formatSecWithMs(map.downbeatSec)),
             color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, style = TabularNums
         )
@@ -177,7 +177,7 @@ private fun MapManualControls(review: BeatMapReviewUiState, map: BeatMapPayload,
     MixerInset {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CONTROLE MANUAL", color = AccentAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TactileButton(String.format(Locale.US, "BPM %s ✎", StageMapEditText.trimBpm(Math.round(StageMapEdits.pulseBpm(map) * 100.0) / 100.0)),
+            TactileButton(String.format(Locale.US, "BPM %s ✎", StageMapEditText.trimBpm(StageMapEditText.roundBpm2(StageMapEdits.pulseBpm(map)))),
                 onClick = { typing = true }, accent = AccentAmber, fontSize = 12)
         }
         TactileSegmented(

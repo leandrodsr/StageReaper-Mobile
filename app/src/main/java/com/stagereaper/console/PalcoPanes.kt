@@ -234,7 +234,7 @@ internal const val VS_NO_MAP = "Sem mapa"
 internal fun vsMapLine(bpm: Double?, bars: Int, meters: List<String>): String {
     if (bpm == null || bpm <= 0.0 || bars <= 0) return VS_NO_MAP
     val m = meters.distinct().ifEmpty { listOf("4/4") }.joinToString(" + ")
-    val r = Math.round(bpm * 100.0) / 100.0
+    val r = StageMapEditText.roundBpm2(bpm)
     val b = if (abs(r - Math.rint(r)) < 1e-9) r.toLong().toString() else String.format(Locale.US, "%.2f", r).trimEnd('0')
     return "$b BPM • $bars c. • $m"
 }

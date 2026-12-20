@@ -922,4 +922,22 @@ class StageV75Test {
         assertFalse(MuRelabel.isHarmonicOfLower(MuRelabel.bandEnergy(realBass, e3Hz, 0.1, 0.4),
             MuRelabel.bandEnergy(realBass, e3Hz / 2, 0.1, 0.4)))
     }
+
+    // V7.5 (S25 L2.6): 169.995 BPM, Tempo 1 em 0,379 s, 155 c. — grade do When The Lights Are Down
+    @Test
+    fun bpm169995RoundsTo170AndStudioFooterUsesTheGridBarNumber() {
+        assertEquals(170.0, StageMapEditText.roundBpm2(169.995), 0.0)
+        assertEquals("170 BPM • 155 c. • 4/4", vsMapLine(169.995, 155, listOf("4/4")))
+        assertEquals(169.995.let { StageMapEditText.roundBpm2(it) }, StageMapEdit.parseBpm("169,995")!!, 0.0)
+        // 1:27 → c. 62 da grade: (87 − 0,379) / (4 × 60 / 169,995) = 61,35 → 62º compasso
+        val barSec = 4 * 60.0 / 169.995
+        val gridBar = Math.floor((87.0 - 0.379) / barSec).toInt() + 1
+        assertEquals(62, gridBar)
+        // a partitura abre 1 c. antes (anacruse, barOffset −1): o compasso 63 da partitura é o c. 62 da grade
+        assertEquals(62, StudioCategories.gridBarNumber(63, -1))
+        assertEquals("c. 62", StudioCategories.currentBarLabel(StudioCategories.gridBarNumber(63, -1)))
+        assertEquals("c. 1", StudioCategories.currentBarLabel(StudioCategories.gridBarNumber(1, -1)))   // anacruse
+        assertEquals("", TxScoreBuilder.barsNote(0))
+        assertTrue(TxScoreBuilder.barsNote(-1).contains("1 c. de anacruse"))
+    }
 }

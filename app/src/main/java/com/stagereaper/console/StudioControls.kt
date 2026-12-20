@@ -122,6 +122,13 @@ internal object StudioCategories {
 
     /** Compasso atual para o transporte: nunca 0 ou negativo antes do Play (compasso de entrada/anacruse = 1). */
     fun currentBarLabel(number: Int?): String? = number?.let { "c. ${it.coerceAtLeast(1)}" }
+
+    /**
+     * V7.5 (S25): compasso do transporte na numeração da GRADE (a mesma do Palco). A transcrição abre a partitura no
+     * compasso da primeira nota (anacruse → [StudioScoreMeta.barOffset] = −1), então o compasso `masterBarIndex` da
+     * partitura é o `masterBarIndex + barOffset` da grade (antes: c. 63 no Estúdio contra c. 62 no Palco).
+     */
+    fun gridBarNumber(masterBarNumber: Int?, barOffset: Int): Int? = masterBarNumber?.let { it + barOffset }
 }
 
 private fun StudioCategory.accent(): Color = when (this) {

@@ -119,7 +119,8 @@ internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv) {
 internal fun StudioClockHost(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, modifier: Modifier) {
     val countIn = m.countInLeft
     val barLabel = if (countIn > 0) "Contagem $countIn"
-        else StudioCategories.currentBarLabel(m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number)
+        else StudioCategories.currentBarLabel(
+            StudioCategories.gridBarNumber(m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number, m.meta?.barOffset ?: 0))
     StudioClock(vsPosSec, env.vsDurSec, barLabel, m.speedPct, onSpeedTap = { m.openCategory = StudioCategory.TEMPO }, modifier = modifier)
 }
 

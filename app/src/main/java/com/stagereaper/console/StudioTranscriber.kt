@@ -768,7 +768,7 @@ object StudioTranscriber {
         val built = TxCalibRun.finish(context, req, TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
             cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath), report)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
-            grid.bpm, grid.num, grid.den, built.bars, if (built.barOffset != 0) " (ajuste de compasso ${built.barOffset})" else "",
+            grid.bpm, grid.num, grid.den, built.bars, TxScoreBuilder.barsNote(built.barOffset),
             (SystemClock.elapsedRealtime() - started) / 1000.0))
         // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
         val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
@@ -1537,6 +1537,13 @@ object TxScoreBuilder {
     }
 
     class Built(val score: Score, val barOffset: Int, val bars: Int, val cifra: List<String>?)
+
+    /**
+     * V7.5 (S25): o total da partitura conta a anacruse (e os compassos de notas que soam depois do fim do mapa);
+     * o relatório diz isso em vez de "ajuste −1" (158 c. no relatório × 155 c. no Palco parecia erro de grade).
+     */
+    fun barsNote(barOffset: Int): String =
+        if (barOffset >= 0) "" else " (inclui ${-barOffset} c. de anacruse antes do Tempo 1; o c. 1 da grade é o ${1 - barOffset}º da partitura)"
 
     /**
      * Origem (em semínimas) = início do compasso que contém a primeira nota OU o primeiro acorde (anacruse vira

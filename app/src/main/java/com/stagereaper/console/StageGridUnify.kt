@@ -412,7 +412,7 @@ sealed class StageMapEdit {
         /** "146", "146.0", "146,05" → 146.05; fora de 30–300 ou ilegível → null. */
         fun parseBpm(text: String): Double? {
             val v = text.trim().replace(',', '.').toDoubleOrNull() ?: return null
-            return if (v.isFinite() && v in 30.0..300.0) Math.round(v * 100.0) / 100.0 else null
+            return if (v.isFinite() && v in 30.0..300.0) StageMapEditText.roundBpm2(v) else null
         }
     }
 }

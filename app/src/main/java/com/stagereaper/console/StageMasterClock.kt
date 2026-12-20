@@ -141,5 +141,12 @@ object StageMapEditText {
         is StageMapEdit.Nudge -> String.format(Locale.US, "Grade deslocada %+.0f ms — BPM mantido", edit.ms)
     }
 
+    /**
+     * V7.5 (S25): BPM em 2 casas pelo valor DECIMAL (169.995 → 170.00). `Math.round(v * 100) / 100` dava 169.99:
+     * 169.995 × 100 = 16999.4999… em binário.
+     */
+    fun roundBpm2(v: Double): Double =
+        if (!v.isFinite()) v else java.math.BigDecimal(v.toString()).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
+
     fun trimBpm(v: Double): String = if (abs(v - Math.rint(v)) < 1e-9) String.format(Locale.US, "%.1f", v) else String.format(Locale.US, "%.2f", v)
 }
