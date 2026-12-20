@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -82,19 +83,34 @@ internal object AjustesSpec {
 @Composable
 internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions) {
     var open by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (w in AjustesSpec.warnings(ui.v.rate, ui.v.routing, ui.m.clickRouting)) {
-            Text(w, color = AccentAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp))
-        }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(PalcoSpace.AJUSTES_PILL_DP.dp + 8.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
-                .stagePress { open = true }
-        ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
-    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier.size(PalcoSpace.AJUSTES_PILL_DP.dp + 8.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
+            .stagePress { open = true }
+    ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
     if (open) AjustesSheet(ui, act) { open = false }
+}
+
+/**
+ * V7.5 (S25): os chips de aviso ganham linha própria ACIMA do anel (antes ficavam sobre o topo do anel e o arco passava
+ * por cima do texto). Quebram linha sozinhos (3 chips em pé) e deixam [reserveEnd] livre para o ícone de Ajustes.
+ * Sem aviso, não ocupa altura nenhuma.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun AjustesWarnRow(ui: PalcoUiState, reserveEnd: Dp) {
+    val warns = AjustesSpec.warnings(ui.v.rate, ui.v.routing, ui.m.clickRouting)
+    if (warns.isEmpty()) return
+    FlowRow(
+        Modifier.fillMaxWidth().padding(end = reserveEnd, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        for (w in warns) {
+            Text(w, color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

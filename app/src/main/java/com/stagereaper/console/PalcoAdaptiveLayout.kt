@@ -170,6 +170,7 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
+            AjustesWarnRow(ui, reserveEnd = PalcoSpace.AJUSTES_PILL_DP.dp + 12.dp)
             Box(Modifier.fillMaxWidth()) {
                 RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
                 Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
@@ -200,9 +201,12 @@ private fun CompactCard(modifier: Modifier, content: @Composable ColumnScope.() 
 private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, modifier: Modifier) {
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         CockpitPanel(compact = true, Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
-                Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
+            Column(Modifier.fillMaxSize()) {
+                AjustesWarnRow(ui, reserveEnd = PalcoSpace.AJUSTES_PILL_DP.dp + 12.dp)
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
+                    Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
+                }
             }
         }
         // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
