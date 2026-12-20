@@ -2823,6 +2823,14 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                                                              beatMap->localSubdivisions[static_cast<size_t>(idx)],
                                                              beatMap->primaryTimeSigDenominator);
                 };
+                // V7.5 (auditoria): troca de natureza (composto em faixa simples ou simples em faixa composta) só para
+                // o acento da virada e o aviso prévio; a subdivisão segue em sectionAt
+                auto changeAt = [&](int idx) -> bool {
+                    return hasMeterArrays && idx >= 0 && idx <= curMapBeatIdx &&
+                        stagereaper::compoundturn::isMeterChange(beatMap->timeSigDenominators[static_cast<size_t>(idx)],
+                                                                 beatMap->localSubdivisions[static_cast<size_t>(idx)],
+                                                                 beatMap->primaryTimeSigDenominator);
+                };
                 // v7.6.1: trecho composto do PRÓXIMO compasso (aviso prévio 1 compasso antes da entrada)
                 auto nextBarSection = [&]() -> bool {
                     if (!hasMeterArrays) return false;
@@ -2831,9 +2839,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                                             static_cast<int>(beatMap->localSubdivisions.size())});
                     for (int j = curMapBeatIdx + 1; j < n && j <= curMapBeatIdx + 16; ++j) {
                         if (beatMap->beatInBars[static_cast<size_t>(j)] != 1) continue;
-                        return stagereaper::compoundturn::isSection(beatMap->timeSigDenominators[static_cast<size_t>(j)],
-                                                                    beatMap->localSubdivisions[static_cast<size_t>(j)],
-                                                                    beatMap->primaryTimeSigDenominator);
+                        return stagereaper::compoundturn::isMeterChange(beatMap->timeSigDenominators[static_cast<size_t>(j)],
+                                                                        beatMap->localSubdivisions[static_cast<size_t>(j)],
+                                                                        beatMap->primaryTimeSigDenominator);
                     }
                     return false;
                 };
@@ -2897,10 +2905,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     }
                     const bool turnDownbeat = mainBeat && sectionState != 2 && turnOn && !meterForced &&
                         curMapBeatIdx >= 1 && playhead >= beat0 &&
-                        stagereaper::compoundturn::isTurnDownbeat(beatInBar, sectionAt(curMapBeatIdx - 1), sectionAt(curMapBeatIdx));
+                        stagereaper::compoundturn::isTurnDownbeat(beatInBar, changeAt(curMapBeatIdx - 1), changeAt(curMapBeatIdx));
                     startClick(mainBeat, beatInBar, turnDownbeat);
                     if (mainBeat && !turnDownbeat && turnOn && !meterForced && playhead >= beat0 &&
-                        stagereaper::compoundturn::isPreCueDownbeat(beatInBar, sectionAt(curMapBeatIdx), nextBarSection())) {
+                        stagereaper::compoundturn::isPreCueDownbeat(beatInBar, changeAt(curMapBeatIdx), nextBarSection())) {
                         mTurnEchoIn = std::max(1, static_cast<int>(sr * stagereaper::compoundturn::kTurnEchoDelaySec));
                         mTurnEchoSoft = true;
                     }

@@ -87,6 +87,33 @@ int main() {
     CHECK(preCues == 1 && preBar == 78, "aviso prévio %d vez(es), c. %d", preCues, preBar);
     CHECK(kPreCueGain < tickGain(false, true, false) && kPreCueGain < kTurnGain, "aviso prévio discreto");
     CHECK(!isPreCueDownbeat(2, false, true) && !isPreCueDownbeat(1, true, true), "só no Tempo 1 fora do trecho");
+    // V7.5 (auditoria): faixa 12/8 com ponte 4/4 nos c. 40–47 — vira na entrada e na saída da ponte e avisa no c. 39;
+    // a ponte não ganha tercina (subdivisão continua pela regra antiga) e a faixa simples não muda
+    {
+        std::vector<Beat> b;
+        for (int bar = 1; bar <= 60; ++bar) {
+            const bool simple = bar >= 40 && bar <= 47;
+            for (int k = 1; k <= 4; ++k) b.push_back({bar, k, simple ? 4 : 8, simple ? 1 : 3});
+        }
+        int turns = 0, firstTurn = -1, lastTurn = -1, pre = 0, preAt = -1;
+        for (size_t i = 1; i < b.size(); ++i) {
+            if (isTurnDownbeat(b[i].inBar, isMeterChange(b[i - 1].den, b[i - 1].sub, 8), isMeterChange(b[i].den, b[i].sub, 8))) {
+                ++turns; if (firstTurn < 0) firstTurn = b[i].bar; lastTurn = b[i].bar;
+            }
+        }
+        for (size_t i = 0; i < b.size(); ++i) {
+            size_t j = i + 1;
+            while (j < b.size() && b[j].inBar != 1) ++j;
+            if (j >= b.size()) break;
+            if (isPreCueDownbeat(b[i].inBar, isMeterChange(b[i].den, b[i].sub, 8), isMeterChange(b[j].den, b[j].sub, 8))) { ++pre; preAt = b[i].bar; }
+        }
+        CHECK(turns == 2 && firstTurn == 40 && lastTurn == 48, "ponte 4/4 em 12/8: viradas %d (c. %d e c. %d)", turns, firstTurn, lastTurn);
+        CHECK(pre == 1 && preAt == 39, "ponte 4/4 em 12/8: aviso prévio %d vez(es), c. %d", pre, preAt);
+        CHECK(!isSection(4, 1, 8) && activeSubdiv(sectionState(isSection(4, 1, 8), true, false), false, 2) == 2,
+              "ponte 4/4 não vira tercina");
+        CHECK(isMeterChange(8, 3, 4) == isSection(8, 3, 4) && isMeterChange(4, 1, 4) == isSection(4, 1, 4),
+              "faixa simples: mesma regra de antes");
+    }
     if (failures == 0) std::printf("compound_turn_test: OK\n");
     return failures == 0 ? 0 : 1;
 }

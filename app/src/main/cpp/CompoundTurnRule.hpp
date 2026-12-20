@@ -17,6 +17,18 @@ inline bool isSection(int localDen, int localSub, int primaryDen) {
     return localDen == 8 && localSub == 3 && primaryDen != 8;
 }
 
+/** Batida com pulso composto (12/8 ou 6/8 pontuado). */
+inline bool isCompoundBeat(int localDen, int localSub) { return localDen == 8 && localSub == 3; }
+
+/**
+ * V7.5 (auditoria) — a batida muda de natureza em relação à fórmula principal: trecho composto numa faixa simples OU
+ * trecho simples numa faixa composta (ponte 4/4 dentro de um 12/8). Só decide o acento da virada e o aviso prévio;
+ * a subdivisão do clique continua em [isSection]/[activeSubdiv].
+ */
+inline bool isMeterChange(int localDen, int localSub, int primaryDen) {
+    return isCompoundBeat(localDen, localSub) != (primaryDen == 8);
+}
+
 /** Estado exposto à UI: 0 = fora de trecho, 1 = trecho com a chave ON, 2 = trecho com a chave OFF/compasso manual. */
 inline int sectionState(bool section, bool turnOn, bool userMeterOverride) {
     if (!section) return 0;
