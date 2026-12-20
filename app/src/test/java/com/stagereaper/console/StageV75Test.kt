@@ -896,4 +896,30 @@ class StageV75Test {
         assertNull("fora do Estúdio HD nada muda", StudioEngines.hdPreset(v, PerfTier.EQUILIBRADO, true, true))
         assertNull(StudioEngines.hdPreset(StudioTranscriber.Part.GUITAR, PerfTier.ESTUDIO_HD, true, true))
     }
+
+    private fun tones(sec: Double, vararg hzAmp: Pair<Double, Double>): java.nio.FloatBuffer {
+        val n = (sec * MuRelabel.SAMPLE_RATE).toInt()
+        val a = FloatArray(n) { i ->
+            hzAmp.sumOf { (hz, amp) -> amp * kotlin.math.sin(2 * Math.PI * hz * i / MuRelabel.SAMPLE_RATE) }.toFloat()
+        }
+        return java.nio.FloatBuffer.wrap(a)
+    }
+
+    @Test
+    fun bassDoublingTheRiffAnOctaveBelowDoesNotStealGuitarNotes() {
+        val e3 = 52
+        val e2Hz = MuRelabel.midiHz(40)
+        val e3Hz = MuRelabel.midiHz(e3)
+        val bass = tones(1.0, e2Hz to 0.6, e3Hz to 0.35)       // baixo em E2 com 2º harmônico forte em E3
+        val guitar = tones(1.0, e3Hz to 0.2)                    // guitarra em E3, mais baixa no stem
+        val eBass = MuRelabel.energy(bass, e3, 0.1, 0.4)
+        val eGuitar = MuRelabel.energy(guitar, e3, 0.1, 0.4)
+        assertTrue("regra antiga mandaria para o baixo", eBass >= MuRelabel.DOMINANCE * eGuitar)
+        val atPitch = MuRelabel.bandEnergy(bass, e3Hz, 0.1, 0.4)
+        val below = MuRelabel.bandEnergy(bass, e3Hz / 2, 0.1, 0.4)
+        assertTrue("E3 no stem do baixo é harmônico do E2", MuRelabel.isHarmonicOfLower(atPitch, below))
+        val realBass = tones(1.0, e3Hz to 0.6)                  // o baixo tocando o próprio E3 (sem E2): pode levar
+        assertFalse(MuRelabel.isHarmonicOfLower(MuRelabel.bandEnergy(realBass, e3Hz, 0.1, 0.4),
+            MuRelabel.bandEnergy(realBass, e3Hz / 2, 0.1, 0.4)))
+    }
 }

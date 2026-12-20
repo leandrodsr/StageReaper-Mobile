@@ -24,6 +24,12 @@ import kotlin.math.sqrt
  */
 internal object MuRelabel {
     const val DOMINANCE = 1.3
+    /**
+     * V7.5 (S25): o stem vencedor só leva a nota se ela for fundamental DELE — com ≥ [SUB_OCTAVE_RATIO]× a energia
+     * uma oitava abaixo, a nota é o 2º harmônico de algo mais grave (baixo dobrando o riff da guitarra no metal) e o
+     * rótulo original fica. When The Lights Are Down: 1606 notas Guitarra→Baixo com a regra antiga.
+     */
+    const val SUB_OCTAVE_RATIO = 1.0
     const val SAMPLE_RATE = 22050
     private const val MAX_WIN_SEC = 0.3
     private const val MAX_WIN = 4096
@@ -126,6 +132,24 @@ internal object MuRelabel {
         val e = HashMap<Part, Double>()
         for ((part, buf) in stems.buffers) e[part] = energy(buf, n.pitch, n.start, n.end)
         val chosen = choose(e, label, n.pitch)
-        return if (chosen in parts) chosen else label
+        if (chosen == label || chosen !in parts) return label
+        val buf = stems.buffers[chosen] ?: return label
+        val atPitch = bandEnergy(buf, midiHz(n.pitch), n.start, n.end)
+        val below = bandEnergy(buf, midiHz(n.pitch) / 2.0, n.start, n.end)
+        return if (isHarmonicOfLower(atPitch, below)) label else chosen
+    }
+
+    /** A nota é harmônico de uma nota uma oitava abaixo no mesmo stem (não é fundamental dele). */
+    fun isHarmonicOfLower(atPitch: Double, octaveBelow: Double): Boolean =
+        octaveBelow > 0.0 && octaveBelow >= SUB_OCTAVE_RATIO * atPitch
+
+    /** Energia de uma única banda (±3%, 3 pontos) em [freq] Hz no trecho da nota; 0 sem áudio suficiente. */
+    fun bandEnergy(buf: FloatBuffer, freq: Double, start: Double, end: Double, sr: Int = SAMPLE_RATE): Double {
+        val from = (start * sr).toInt().coerceAtLeast(0)
+        val want = ((min(end, start + MAX_WIN_SEC) - start) * sr).toInt().coerceIn(MIN_WIN, MAX_WIN)
+        val n = min(want, buf.limit() - from)
+        if (n < MIN_AVAILABLE || freq * (1 + BAND) >= sr / 2.0 || freq <= 20.0) return 0.0
+        val band = goertzel(buf, from, n, freq * (1 - BAND), sr) + goertzel(buf, from, n, freq, sr) + goertzel(buf, from, n, freq * (1 + BAND), sr)
+        return band * band
     }
 }
