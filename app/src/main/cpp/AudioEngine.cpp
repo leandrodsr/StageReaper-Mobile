@@ -1,6 +1,7 @@
 #include "AudioEngine.h"
 #include "AvClockMap.h"
 #include "RecBusWindow.h"
+#include "RateTo48k.h"
 #include "StudioSynth.h"
 #include <algorithm>
 #include <atomic>
@@ -1401,6 +1402,9 @@ void AudioEngine::updateDetectorFilters(float sampleRate) {
     mDetMelodicBpf.reset();
 }
 
+// V7.5 (auditoria C4): entrada do detector levada a 48 kHz; só usado sob o DetTryLock (uma fonte por vez)
+static stagereaper::RateTo48k gDetRate48k;
+
 void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, bool isVsSource) {
     const int srcMode = mAutoSyncSource.load(std::memory_order_relaxed);
     if (isVsSource) {
@@ -1413,6 +1417,7 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     if (!guard.ok) return;
 
     if (gDetDspResetPending.exchange(false, std::memory_order_acquire)) {
+        gDetRate48k.reset();
         mFlywheel.resetLiveState(clampf(gSyncAnchorBpm.load(std::memory_order_relaxed), 30.0f, 300.0f));
         mDetLowBpf.reset();
         mDetMidBpf.reset();
@@ -1441,6 +1446,7 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
     const int sourceTag = isVsSource ? 1 : 2;
     if (gLastDetSourceMode.exchange(sourceTag, std::memory_order_relaxed) != sourceTag) {
         float curBpm = clampf(mBpm.load(std::memory_order_relaxed), 30.0f, 300.0f);
+        gDetRate48k.reset();
         mFlywheel.resetLiveState(curBpm);
         gSyncAnchorBpm.store(curBpm, std::memory_order_relaxed);
         gSmoothedSyncBpm.store(curBpm, std::memory_order_relaxed);
@@ -1490,7 +1496,10 @@ void AudioEngine::feedBeatDetectorSample(float monoSample, float sampleRate, boo
         const float gatedSample = (std::abs(monoSample) >= minActiveLevel || std::abs(focusedSample) >= minActiveLevel)
             ? focusedSample
             : 0.0f;
-        mFlywheel.processLiveMonoFrames(&gatedSample, 1);
+        // V7.5 (auditoria C4): o flywheel assume 48 kHz; a entrada real (ex.: interface a 44,1 kHz) é levada a 48 kHz
+        float at48k[stagereaper::RateTo48k::kMaxOut];
+        const int n48k = gDetRate48k.push(gatedSample, sampleRate, at48k);
+        if (n48k > 0) mFlywheel.processLiveMonoFrames(at48k, n48k);
     }
 
     mDetLowSqAccum += lowS * lowS;
