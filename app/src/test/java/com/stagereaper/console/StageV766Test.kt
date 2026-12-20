@@ -49,10 +49,10 @@ class StageV766Test {
 
         val low = ArrayList<String>()
         var tries = 0
-        val none = MuBudget.runChain(listOf(Variant.MEDIUM), mem = { tries++; mem(1.30) }, log = { low.add(it) }, pause = {}) { }
+        val none = MuBudget.runChain(listOf(Variant.MEDIUM), mem = { tries++; mem(1.10) }, log = { low.add(it) }, pause = {}) { }
         assertNull(none)
         assertEquals(MuBudget.READS, tries)
-        assertTrue(low.single().contains("RAM livre 1.30 GB < 1.47 GB"))
+        assertTrue(low.single().contains("RAM livre 1.10 GB < 1.25 GB"))
         assertTrue(low.single().contains("pulado, tentando Basic Pitch"))
     }
 

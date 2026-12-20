@@ -221,7 +221,7 @@ class MuMemoryTest {
         // pouca RAM livre: large nem abre (pulado antes de carregar 1,4 GB), medium roda
         simulate(chain, 2.5, emptySet()).let { (used, tried, log) ->
             assertEquals(Variant.MEDIUM, used); assertEquals(listOf(Variant.MEDIUM), tried)
-            assertTrue(log.single { "pulado" in it }.contains("RAM livre 2.50 GB < 4.22 GB"))
+            assertTrue(log.single { "pulado" in it }.contains("RAM livre 2.50 GB < 3.25 GB"))
         }
         // só cabe o small
         simulate(chain, 1.2, emptySet()).let { (used, tried, _) ->
