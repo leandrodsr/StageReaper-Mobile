@@ -351,9 +351,10 @@ object StudioTranscriber {
         // V7.5 (auditoria C6): bateria + status térmico do sistema (adianta o corte)
         val tempC = StageThermal.effectiveTempC(context)
         val info = android.app.ActivityManager.RunningAppProcessInfo()
-        val background = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
-            .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) >
-            android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        val importance = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
+            .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+        // V7.5 (S25 F8): serviço em primeiro plano (125) não é "segundo plano" e só o modo Frio corta por isso
+        val background = ThermalLadder.isBackground(importance, StudioThermalMode.active)
         return MuThreads.Reading(tempC, background, status = StageThermal.status(context))
     }
 
@@ -1162,7 +1163,9 @@ object StudioTranscriber {
                         voiceFound = hasVoice
                         // v6.3: filtro estrito por pista (programa GM do grupo certo E altura na extensão dela);
                         // v7.6.8 (A): com stems HD, rótulo pelo stem que soa (fundamental + 2º harmônico, dominância 1,3×)
+                        val tr = SystemClock.elapsedRealtime()
                         val assigned = MuRelabel.assign(notes, hasVoice, muParts, stems)
+                        mu.timing.relabelMs = SystemClock.elapsedRealtime() - tr
                         muNotes.putAll(assigned.notes)
                         relabel.putAll(assigned.relabel)
                         val outOfRange = assigned.outOfRange
@@ -1172,6 +1175,7 @@ object StudioTranscriber {
                         report.add(MuPost.programSummary(notes))
                         assigned.report()?.let { report.add(it) }
                         report.addAll(mu.runNotes)
+                        report.add("MuScriptor: " + mu.timing.outsideLine((SystemClock.elapsedRealtime() - t0)))
                         report.add(String.format(Locale.US, "MuScriptor: cache KV nativo, pico %.0f MB (fora do heap Java).",
                             mu.kvPeakBytes / 1_048_576.0))
                         if (mu.skippedBlocks > 0) report.add("MuScriptor: ${mu.skippedBlocks} bloco(s) de 5 s em silêncio (< −45 dB) pulados.")

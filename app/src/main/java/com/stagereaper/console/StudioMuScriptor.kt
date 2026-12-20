@@ -503,8 +503,21 @@ class MuTiming {
     var reopenMs = 0L
     var reopens = 0
     var tokens = 0L
+    /** V7.5 (S25 F8): abertura das sessões (cond + lm + reempacotamento) e rótulo pelo stem HD (fora de transcribe). */
+    var openMs = 0L
+    var relabelMs = 0L
 
     fun reset() { melMs = 0; condMs = 0; prefillMs = 0; decodeMs = 0; reopenMs = 0; reopens = 0; tokens = 0 }
+
+    /** Total medido (ms) das fases dentro e fora do decodificador. */
+    fun measuredMs(): Long = melMs + condMs + prefillMs + decodeMs + reopenMs + openMs + relabelMs
+
+    /** Fecha a conta do tempo total da variante: abertura, rótulo e o resto (laço, silêncio, cache, progresso). */
+    fun outsideLine(totalMs: Long): String {
+        fun s(ms: Long) = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+        return "fora das fases — abertura das sessões ${s(openMs)} · rótulo pelo stem ${s(relabelMs)} · resto ${s((totalMs - measuredMs()).coerceAtLeast(0))} " +
+            "(total ${s(totalMs)})."
+    }
 
     fun line(weightsNativeBytes: Long): String {
         fun s(ms: Long) = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
@@ -622,6 +635,7 @@ class StudioMuScriptor(
 ) : Closeable {
     /** V7.5 (S25): memória nativa antes de abrir as sessões (para medir o custo real dos pesos no relatório). */
     private val nativeBefore = nativeHeap()
+    private val initStart = SystemClock.elapsedRealtime()
     private val cfg = JSONObject(File(dir, prefix + "muscriptor.json").readText())
     val dim = cfg.getInt("dim")
     private val layers = cfg.getInt("num_layers")
@@ -647,7 +661,7 @@ class StudioMuScriptor(
     /** V7.5 (S25): heap nativo gasto ao abrir cond + lm (pesos + cópias reempacotadas do ORT), medido — não estimado. */
     val weightsNativeBytes: Long = (nativeHeap() - nativeBefore).coerceAtLeast(0L)
     /** V7.5 (S25): tempos por fase da última transcrição. */
-    val timing = MuTiming()
+    val timing = MuTiming().also { it.openMs = SystemClock.elapsedRealtime() - initStart }
     private val topThreads = threadCandidates.max()
     private val ladder = ThermalLadder.rungs(topThreads)
     private var lmThreads = calibrator.current

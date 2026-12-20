@@ -87,13 +87,27 @@ internal object MuRelabel {
         val c = 2.0 * cos(w)
         var s1 = 0.0
         var s2 = 0.0
+        val hann = hannOf(n)
         for (i in 0 until n) {
-            val hann = 0.5 - 0.5 * cos(2.0 * PI * i / (n - 1))
-            val s0 = buf.get(from + i) * hann + c * s1 - s2
+            val s0 = buf.get(from + i) * hann[i] + c * s1 - s2
             s2 = s1
             s1 = s0
         }
         return sqrt(max(0.0, s1 * s1 + s2 * s2 - c * s1 * s2))
+    }
+
+    /**
+     * V7.5 (S25 F8): janela de Hann da última largura usada (mesma fórmula, valores idênticos). Antes cada Goertzel
+     * recalculava `cos` por amostra: ~45 Goertzels × até 4096 amostras por nota × 5 stems — dezenas de segundos no
+     * relatório do MuScriptor fora das fases medidas.
+     */
+    private val lastHann = ThreadLocal<DoubleArray>()
+
+    fun hannOf(n: Int): DoubleArray {
+        lastHann.get()?.takeIf { it.size == n }?.let { return it }
+        val h = DoubleArray(n) { i -> 0.5 - 0.5 * cos(2.0 * PI * i / (n - 1)) }
+        lastHann.set(h)
+        return h
     }
 
     /** Energia da fundamental + 2º harmônico (banda ±3%, 3 pontos) da nota no stem; 0 sem áudio suficiente. */

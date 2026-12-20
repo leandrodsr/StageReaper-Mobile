@@ -100,6 +100,15 @@ object ThermalLadder {
         }
     }
 
+    /**
+     * V7.5 (S25 F8): "segundo plano" para o governador. O Estúdio transcreve num serviço em primeiro plano
+     * (IMPORTANCE_FOREGROUND_SERVICE = 125 > 100): antes isso contava como segundo plano e forçava WARM (6 threads sem
+     * spin) mesmo frio. Agora só conta abaixo do serviço em primeiro plano, e só no modo Frio; Sustentado/Máximo cortam
+     * apenas por pressão térmica real.
+     */
+    fun isBackground(importance: Int, mode: StudioThermalMode): Boolean =
+        mode == StudioThermalMode.FRIO && importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+
     /** Spin-wait só no topo e fora do modo Frio. */
     fun spin(mode: StudioThermalMode, rung: Int): Boolean = rung == 0 && mode != StudioThermalMode.FRIO
 

@@ -100,4 +100,34 @@ class StageS25ThermalTest {
         t.reset()
         assertTrue(t.line(0).contains("n/d") && !t.line(0).contains("pesos"))
     }
+
+    // V7.5 (S25 F8): serviço em primeiro plano não é segundo plano; só o modo Frio corta por estar fora da tela
+    @Test
+    fun foregroundServiceIsNotBackgroundAndOnlyColdModeCutsForBackground() {
+        val fg = 100; val fgs = 125; val cached = 400
+        for (m in StudioThermalMode.entries) {
+            assertTrue(!ThermalLadder.isBackground(fg, m))
+            assertTrue("serviço em primeiro plano em ${m.label}", !ThermalLadder.isBackground(fgs, m))
+        }
+        assertTrue(ThermalLadder.isBackground(cached, StudioThermalMode.FRIO))
+        assertTrue(!ThermalLadder.isBackground(cached, StudioThermalMode.SUSTENTADO))
+        // e o governador com headroom folgado e "fora da tela" segue no topo
+        val g = ThermalLadder.Governor(StudioThermalMode.SUSTENTADO, 4, ThermalLadder.thresholds(StudioThermalMode.SUSTENTADO))
+        assertEquals(0, g.update(MuThreads.Reading(38.0, ThermalLadder.isBackground(fgs, StudioThermalMode.SUSTENTADO), 0.3f, 0)))
+    }
+
+    // Dragon Ring: 916 s − (mel 4,2 + cond 0,6 + prefill 72,1 + decode 771,6 + reaberturas 3,8) = 63,7 s fora das fases
+    @Test
+    fun outsideLineClosesTheMuScriptorTotal() {
+        val t = MuTiming()
+        t.melMs = 4_200; t.condMs = 600; t.prefillMs = 72_100; t.decodeMs = 771_600; t.reopenMs = 3_800
+        t.openMs = 21_000; t.relabelMs = 38_000
+        val line = t.outsideLine(916_000)
+        assertTrue(line, line.contains("abertura das sessões 21.0 s") && line.contains("rótulo pelo stem 38.0 s") && line.contains("resto 4.7 s"))
+        assertEquals(916_000L - 4_700L, t.measuredMs())
+        // janela de Hann reaproveitada: valores idênticos aos da fórmula
+        val h = MuRelabel.hannOf(1024)
+        assertTrue(h === MuRelabel.hannOf(1024))
+        assertEquals(0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * 300 / 1023), h[300], 0.0)
+    }
 }
