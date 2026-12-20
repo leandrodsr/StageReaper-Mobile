@@ -153,25 +153,33 @@ std::shared_ptr<BeatMapExtras> extrasForManualEdit(const void* fromMap, const ch
     return next;
 }
 
-void retireBeatMap(std::shared_ptr<void> map) {
+// V7.5 (auditoria C2): libera o que passou da carência de 3 s. Chamado ao retirar algo e também pela thread de
+// serviço (~1 s), para o VS antigo não ficar na RAM até a próxima troca. Nunca no callback de áudio.
+void collectRetiredMaps() {
     using clock = std::chrono::steady_clock;
     const auto now = clock::now();
     std::vector<RetiredMap> expired;
     {
         std::lock_guard<std::mutex> lock(gRetiredMutex);
+        if (gRetiredMaps.empty()) return;
         auto split = std::partition(gRetiredMaps.begin(), gRetiredMaps.end(),
                                     [&](const RetiredMap& r) {
                                         return now - r.at <= std::chrono::seconds(3);
                                     });
         std::move(split, gRetiredMaps.end(), std::back_inserter(expired));
         gRetiredMaps.erase(split, gRetiredMaps.end());
-        gRetiredMaps.push_back({std::move(map), now});
     }
     if (!expired.empty()) {
         std::lock_guard<std::mutex> lock(gExtrasMutex);
         for (const RetiredMap& r : expired) gBeatMapExtras.erase(r.map.get());
     }
     // `expired` e liberado aqui, fora de qualquer lock e sempre fora do callback de audio.
+}
+
+void retireBeatMap(std::shared_ptr<void> map) {
+    collectRetiredMaps();
+    std::lock_guard<std::mutex> lock(gRetiredMutex);
+    gRetiredMaps.push_back({std::move(map), std::chrono::steady_clock::now()});
 }
 
 // ---------------------------------------------------------------------------
@@ -423,8 +431,14 @@ AudioEngine::AudioEngine()
     gLiveEvalRunning.store(true, std::memory_order_release);
     std::thread([this] {
         int clockTick = 0;
+        int janitorTick = 0;
         while (!gLiveEvalStop.load(std::memory_order_acquire)) {
             mFlywheel.serviceLiveEvaluation();
+            // V7.5 (auditoria C2): VS/mapa retirados saem da RAM ~3–4 s depois, sem esperar outra troca
+            if (++janitorTick >= 50) {
+                janitorTick = 0;
+                collectRetiredMaps();
+            }
             // Relogios do Oboe a cada ~100 ms (timestamps de saida/entrada e latencias medidas)
             if (++clockTick >= 5) {
                 clockTick = 0;
