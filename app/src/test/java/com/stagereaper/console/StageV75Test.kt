@@ -2,6 +2,7 @@ package com.stagereaper.console
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -822,5 +823,17 @@ class StageV75Test {
         assertEquals("{\"a\":2}", f.readText())
         assertFalse("sem temporário sobrando", java.io.File(dir, WorkspaceStore.FILE_NAME + ".tmp").exists())
         dir.deleteRecursively()
+    }
+
+    // ---------- Rodada S25 (Lote 1) ----------
+
+    @Test
+    fun vsMapLineCacheKeyFollowsTheSavedMap() {
+        val a = VsTrackItem(title = "x", filePath = "/x.pcm")
+        val b = a.copy(beatMapPayload = "{\"bpm\":170}")
+        assertNotEquals(VsMapLineCache.key(a), VsMapLineCache.key(b))
+        VsMapLineCache.put(VsMapLineCache.key(b), "170 BPM • 155 c. • 4/4")
+        assertEquals("170 BPM • 155 c. • 4/4", VsMapLineCache.get(VsMapLineCache.key(b)))
+        assertNull(VsMapLineCache.get(VsMapLineCache.key(a)))
     }
 }

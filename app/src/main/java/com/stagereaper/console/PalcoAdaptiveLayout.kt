@@ -153,7 +153,7 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
         PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, modifier)
         PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va, wide) }
         PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va, ui.m.bpm) }
-        PalcoSubTab.VS -> SubTabScroll(modifier) { PalcoVsPane(ui.v, act.va, ui.s, wide) }
+        PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier)
         PalcoSubTab.COCKPIT -> Unit
     }
 }

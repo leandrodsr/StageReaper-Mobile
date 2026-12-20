@@ -1,5 +1,12 @@
 package com.stagereaper.console
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.TextButton
@@ -64,15 +71,31 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean) {
-    MixerPanel {
-        VsPaneHeader(v, va)
-        VsLibraryList(v, va, s.song, wide)
+internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean, modifier: Modifier) {
+    // V7.5 (auditoria): LazyColumn — só as faixas visíveis compõem (antes todas, com o parse do mapa de cada uma)
+    val sorted = remember(v.library, s.song?.id, s.song?.title, s.song?.vsTrackId) { sortedVsLibrary(v.library, s.song) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    LazyColumn(
+        modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item(key = "vs-header") {
+            MixerPanel {
+                VsPaneHeader(v, va)
+                if (sorted.isEmpty()) Text("Nenhum áudio importado ainda. Toque em + Importar.", color = TextSecondary, fontSize = 12.sp)
+            }
+        }
+        items(sorted, key = { it.id }) { track ->
+            VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, s.song), renaming == track.id, if (wide) 1 else 2, va,
+                onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
+        }
+        item(key = "vs-spotify") {
+            SpotifyReferenceCard(
+                spotifyUrl = spotifyUrlOf(s), sourceLabel = spotifySourceOf(s), playerExpanded = s.spotifyExpanded,
+                onTogglePlayerExpanded = s.onToggleSpotify, onSaveSpotifyUrl = s.onSaveSpotify
+            )
+        }
     }
-    SpotifyReferenceCard(
-        spotifyUrl = spotifyUrlOf(s), sourceLabel = spotifySourceOf(s), playerExpanded = s.spotifyExpanded,
-        onTogglePlayerExpanded = s.onToggleSpotify, onSaveSpotifyUrl = s.onSaveSpotify
-    )
 }
 
 internal fun spotifyUrlOf(s: PalcoSongUi): String =
@@ -115,20 +138,6 @@ private fun HelpDot(open: Boolean, onClick: () -> Unit) {
         modifier = Modifier.size(32.dp).clip(CircleShape).background(if (open) AccentCyan.copy(alpha = 0.2f) else Color.Transparent)
             .stagePress(onClick = onClick)
     ) { Text("ⓘ", color = TextSecondary, fontSize = 16.sp) }
-}
-
-@Composable
-private fun VsLibraryList(v: PalcoVsUi, va: PalcoVsActions, song: SetlistSong?, wide: Boolean) {
-    val sorted = remember(v.library, song?.id, song?.title, song?.vsTrackId) { sortedVsLibrary(v.library, song) }
-    var renaming by remember { mutableStateOf<String?>(null) }
-    if (sorted.isEmpty()) {
-        Text("Nenhum áudio importado ainda. Toque em + Importar.", color = TextSecondary, fontSize = 12.sp)
-        return
-    }
-    sorted.forEach { track ->
-        VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, song), renaming == track.id, if (wide) 1 else 2, va,
-            onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
-    }
 }
 
 /** Biblioteca com o VS vinculado no topo e títulos parecidos com a música (≥ 80%) logo depois. */
@@ -175,7 +184,7 @@ private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, 
         }
         Text("${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}", color = TextSecondary, fontSize = 10.sp,
             style = TabularNums)
-        val mapLine = remember(track.id, track.manualBeatMapPayload, track.beatMapPayload, track.autoBeatMapPayload) { vsMapLineOf(track) }
+        val mapLine = rememberVsMapLine(track)
         Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, style = TabularNums, maxLines = 1)
     }
 }
@@ -239,4 +248,35 @@ internal fun vsMapLineOf(track: VsTrackItem): String {
     val segs = MeterStrip.segments(grid)
     val bars = segs.lastOrNull()?.lastBar ?: 0
     return vsMapLine(StageMapEdits.pulseBpm(map), bars, segs.map { it.meter })
+}
+
+/** Cache leve da linha de mapa por ID do VS + hash do JSON salvo (troca de mapa gera nova chave). */
+internal object VsMapLineCache {
+    private const val MAX = 256
+    private val map = LinkedHashMap<String, String>(64, 0.75f, true)
+
+    fun key(track: VsTrackItem): String =
+        track.id + ":" + (track.manualBeatMapPayload.hashCode() * 31 + track.beatMapPayload.hashCode()) * 31 +
+            track.autoBeatMapPayload.hashCode()
+
+    @Synchronized fun get(key: String): String? = map[key]
+
+    @Synchronized fun put(key: String, line: String) {
+        map[key] = line
+        if (map.size > MAX) map.remove(map.keys.first())
+    }
+}
+
+/** Parse do mapa fora da thread principal; enquanto calcula, mostra "…" (nunca decodifica áudio). */
+@Composable
+private fun rememberVsMapLine(track: VsTrackItem): String {
+    val key = VsMapLineCache.key(track)
+    val state = produceState(initialValue = VsMapLineCache.get(key) ?: "…", key) {
+        if (VsMapLineCache.get(key) == null) {
+            value = withContext(Dispatchers.Default) { vsMapLineOf(track).also { VsMapLineCache.put(key, it) } }
+        } else {
+            value = VsMapLineCache.get(key) ?: value
+        }
+    }
+    return state.value
 }
