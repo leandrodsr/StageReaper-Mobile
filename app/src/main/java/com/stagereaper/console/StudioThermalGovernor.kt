@@ -195,8 +195,9 @@ class ThermalHeadroomSampler(context: Context) : AutoCloseable {
     init {
         var m: Float? = null
         var s: Float? = null
-        if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) runCatching {
-            val t = pm.thermalHeadroomThresholds
+        val p = pm
+        if (p != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) runCatching {
+            val t = p.thermalHeadroomThresholds
             m = t[PowerManager.THERMAL_STATUS_MODERATE]
             s = t[PowerManager.THERMAL_STATUS_SEVERE]
         }
