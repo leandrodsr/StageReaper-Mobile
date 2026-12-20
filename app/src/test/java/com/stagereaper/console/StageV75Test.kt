@@ -760,4 +760,16 @@ class StageV75Test {
         for (r in floatArrayOf(0.85f, 0.90f, 0.95f)) assertTrue(AjustesSpec.rateChip(r).endsWith("tom cai"))
         assertEquals("1.0x", AjustesSpec.rateChip(1.0f))
     }
+
+    // ---------- Auditoria, Lote 2 ----------
+
+    @Test
+    fun videoStopsCleanlyBelow300MbAndNeverOnUnknownSpace() {
+        val mb = 1024L * 1024L
+        assertTrue(VideoDiskGuard.shouldStop(299 * mb))
+        assertFalse(VideoDiskGuard.shouldStop(300 * mb))
+        assertFalse("leitura falhou: não para por dúvida", VideoDiskGuard.shouldStop(-1L))
+        assertTrue(VideoDiskGuard.lowSpaceMessage(120 * mb).contains("120 MB"))
+        assertTrue(VideoDiskGuard.writeFailedMessage(null).contains("disco cheio"))
+    }
 }

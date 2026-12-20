@@ -269,6 +269,8 @@ class StageVideoController(private val context: Context) {
 
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val abortRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var lastDiskCheckNs = 0L
     private var cameraThread: HandlerThread? = null
     private var cameraHandler: Handler? = null
     private var cameraExecutor: Executor? = null
@@ -1298,8 +1300,29 @@ class StageVideoController(private val context: Context) {
         try {
             mediaMuxer?.writeSampleData(track, data, info)
             if (video) videoSamplesWritten++ else audioSamplesWritten++
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // V7.5 (auditoria C1): falha real de escrita (disco cheio, cartão removido) encerra limpo e avisa
+            abortRecording(VideoDiskGuard.writeFailedMessage(e.message))
         }
+    }
+
+    /** Encerra a gravação uma única vez por take (fecha o MP4 no fluxo normal) e mostra [msg] na tela do Vídeo. */
+    private fun abortRecording(msg: String) {
+        if (!isRecordingFlag.get() || !abortRequested.compareAndSet(false, true)) return
+        // sempre pela fila da thread principal: nunca dentro do muxerLock nem da thread que escreve o arquivo
+        mainHandler.post {
+            onError?.invoke(msg)
+            stopRecording {}
+        }
+    }
+
+    /** A cada ~2 s, com a gravação ativa: espaço livre abaixo de 300 MB encerra limpo antes de o disco acabar. */
+    private fun guardDiskSpace() {
+        val now = System.nanoTime()
+        if (now - lastDiskCheckNs < VideoDiskGuard.CHECK_EVERY_NS) return
+        lastDiskCheckNs = now
+        val free = VideoDiskGuard.freeBytes(context.getExternalFilesDir(null) ?: context.filesDir)
+        if (VideoDiskGuard.shouldStop(free)) abortRecording(VideoDiskGuard.lowSpaceMessage(free))
     }
 
     private fun flushPendingSamplesLocked() {
@@ -1311,6 +1334,8 @@ class StageVideoController(private val context: Context) {
     }
 
     private fun resetMuxerGuards() {
+        abortRequested.set(false)
+        lastDiskCheckNs = 0L
         synchronized(muxerLock) {
             pendingSamples.clear()
             pendingBytes = 0L
@@ -1383,6 +1408,7 @@ class StageVideoController(private val context: Context) {
                 }
                 feeder.push(drainShorts, pulled)
                 followHardwareClock(st, feeder)
+                if (isRecordingFlag.get()) guardDiskSpace()
             } else if (!isRecordingFlag.get() && !NativeAudioBridge.isRecording()) {
                 if (!feeder.decided) tryDecideAv(st, feeder, force = true)
                 eosSent = queueAudioEos(st, encoder)
