@@ -529,7 +529,18 @@ object StudioTranscriber {
                         Part.OTHER -> stem("other")
                         Part.CHORDS -> null
                     } ?: continue
-                    tracks.add(Track(p, path, 0.0, true, if (p == Part.DRUMS) File(dir, DRUMS_44K).absolutePath else null))
+                    if (p == Part.DRUMS) {
+                        // V7.5 (S25): ADTOF (treinado em mix cheia) lê o VS completo a 44,1 kHz; a velocity vem do stem de
+                        // bateria (sem a energia de guitarra/baixo inflar o golpe)
+                        val stem44 = File(dir, DRUMS_44K).absolutePath
+                        val full44 = File(work, "mix44.f32").absolutePath.takeIf { f ->
+                            adtofOn && (File(f).isFile || StudioTranscribeNative.pcmToMono44k(vsPcm!!, 2, f))
+                        }
+                        tracks.add(Track(p, path, 0.0, true, full44 ?: stem44, vel44 = stem44))
+                        if (full44 != null) report.add("Bateria: ADTOF no VS completo (44,1 kHz) · velocity e transiente também no stem.")
+                        continue
+                    }
+                    tracks.add(Track(p, path, 0.0, true, null))
                 }
                 chordPaths = if (hd) listOf(stem("guitar"), stem("piano"), stem("bass")) else listOf(stem("other"), stem("bass"))
                 report.add("Fonte: ${pack.label} — " + pack.sources.joinToString(", ") { stemLabel(it) } + ".")
@@ -767,7 +778,11 @@ object StudioTranscriber {
     }
 
     /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). v7.4: fora do `run` (usado por [assembleParts]). */
-    private class Track(val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null)
+    /** [path44] = onde o ADTOF detecta; [vel44] = de onde sai a velocity (null = o próprio [path44]). */
+    private class Track(
+        val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null,
+        val vel44: String? = null
+    )
 
     private class Assembled(val parts: ArrayList<Pair<Part, List<TxNote>>>, val bpOut: HashMap<String, BpOut>)
 
@@ -909,7 +924,7 @@ object StudioTranscriber {
             runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
                     StudioDrumNet.transcribeDetailed(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
-                        ?.let { d -> calibratedCymbals(d, p44, cymbalOn, report) }
+                        ?.let { d -> calibratedCymbals(d, p44, t.vel44?.takeIf { it != p44 }, cymbalOn, report) }
                         ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
                 }
@@ -929,7 +944,7 @@ object StudioTranscriber {
         if (neural) ledger.ran(TxPlan.Kind.ADTOF, Part.DRUMS)
         // v6.3: velocity real (45–127) pelo pico RMS do áudio da bateria em volta de cada golpe (ADTOF)
         val n3 = raw.size / 3
-        val realVel = if (neural && n3 > 0) t.path44?.let { p44 ->
+        val realVel = if (neural && n3 > 0) (t.vel44 ?: t.path44)?.let { p44 ->
             StudioTranscribeNative.drumVelocities(p44, FloatArray(n3) { raw[it * 3] }, IntArray(n3) { raw[it * 3 + 1].toInt() })
         }?.takeIf { it.size == n3 } else null
         val hits = ArrayList<TxNote>(n3)
@@ -948,13 +963,15 @@ object StudioTranscriber {
     }
 
     /** V7.5: pratos do ADTOF pelas 4 etapas do [CymbalCalib] (só no Estúdio; a grade do Palco usa o pico em C++). */
-    private fun calibratedCymbals(d: StudioDrumNet.Detailed, p44: String, on: Boolean, report: MutableList<String>): FloatArray {
+    private fun calibratedCymbals(
+        d: StudioDrumNet.Detailed, p44: String, alt44: String?, on: Boolean, report: MutableList<String>
+    ): FloatArray {
         // V7.5: "Filtro Pratos: OFF" no Estúdio = pico do modelo, como antes
         if (!on) {
             report.add(CymbalCalib.standardReport(d.triples))
             return d.triples
         }
-        val r = CymbalCalib.refine(d.triples, d.act, d.frames, CymbalCalib.mapAudio(p44), 44100)
+        val r = CymbalCalib.refine(d.triples, d.act, d.frames, CymbalCalib.mapAudio(p44), 44100, alt44?.let { CymbalCalib.mapAudio(it) })
         report.add(CymbalCalib.report(r))
         return r.triples
     }

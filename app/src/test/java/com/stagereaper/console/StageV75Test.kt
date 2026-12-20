@@ -226,8 +226,13 @@ class StageV75Test {
         val keys = CymbalCalib.classify(ride)
         assertEquals(CymbalCalib.CRASH, keys.first())
         assertTrue((1..4).all { keys[it] == CymbalCalib.RIDE })
-        val accented = listOf(CymbalCalib.Pick(1.0, 0.9f, 0.8f), CymbalCalib.Pick(1.3, 0.9f, 0.8f), CymbalCalib.Pick(1.6, 0.9f, 0.8f))
-        assertTrue("proeminência alta nunca é ride", CymbalCalib.classify(accented).none { it == CymbalCalib.RIDE })
+        // V7.5 (S25): condução forte e regular (metal) é ride; o acento que se destaca dos vizinhos é crash
+        val loudRide = (0 until 8).map { CymbalCalib.Pick(1.0 + it * 0.176, 0.9f, 0.8f) }
+        assertTrue("condução forte regular vira ride", (1..6).all { CymbalCalib.classify(loudRide)[it] == CymbalCalib.RIDE })
+        val accent = loudRide.toMutableList().also { it[4] = CymbalCalib.Pick(it[4].sec, 1f, 1f) }
+        assertEquals("acento que sobressai é crash", CymbalCalib.CRASH, CymbalCalib.classify(accent)[4])
+        val irregular = listOf(CymbalCalib.Pick(1.0, 0.9f, 0.8f), CymbalCalib.Pick(1.3, 0.9f, 0.8f), CymbalCalib.Pick(2.4, 0.9f, 0.8f))
+        assertTrue("sem condução regular não há ride", CymbalCalib.classify(irregular).none { it == CymbalCalib.RIDE })
         assertEquals(55, CymbalCalib.velocity(0.2f))
         assertEquals(55, CymbalCalib.velocity(0.42f))
         assertEquals(91, CymbalCalib.velocity(0.71f))
@@ -863,5 +868,21 @@ class StageV75Test {
             assertFalse(DemucsPlan.overlapHalf(p))
             assertEquals(1, DemucsPlan.passes(p, ultra = true))
         }
+    }
+
+    @Test
+    fun cymbalTransientCanComeFromTheFullMixWhenTheStemIsMuffled() {
+        val sr = 44100
+        val frames = 300
+        val act = FloatArray(frames * StudioDrumNet.CLASSES)
+        act[100 * StudioDrumNet.CLASSES + CymbalCalib.CYMBAL_CLASS] = 0.9f
+        val raw = floatArrayOf(1.0f, 49f, 0.9f)
+        val flat = FloatBuffer.wrap(noise(sr * 3, 0.05f, 3))                  // stem "abafado": só cauda contínua
+        val hit = noise(sr * 3, 0.05f, 5).also { h ->                          // VS completo: ataque real no 1,0 s
+            val burst = noise((0.05 * sr).toInt(), 0.6f, 9)
+            for (i in burst.indices) h[sr + i] += burst[i] * (1f - i.toFloat() / burst.size)
+        }
+        assertEquals("só o stem abafado derruba o prato", 1, CymbalCalib.refine(raw, act, frames, flat, sr).washDropped)
+        assertEquals("com o VS completo o prato fica", 0, CymbalCalib.refine(raw, act, frames, flat, sr, FloatBuffer.wrap(hit)).washDropped)
     }
 }

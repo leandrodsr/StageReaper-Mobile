@@ -43,6 +43,9 @@ object CymbalCalib {
     private const val RIDE_MAX_IOI = 0.75
     private const val RIDE_IOI_TOL = 0.20
     private const val RIDE_MAX_PROMINENCE = 0.45f
+    /** V7.5 (S25): condução forte (metal) — golpe que não se destaca dos vizinhos (≤ 1,15× o maior deles + 0,02). */
+    private const val RIDE_ACCENT_RATIO = 1.15f
+    private const val RIDE_ACCENT_MARGIN = 0.02f
     private const val DOUBLE_CRASH_SEC = 0.5
 
     class Pick(val sec: Double, val act: Float, val prominence: Float)
@@ -137,24 +140,36 @@ object CymbalCalib {
         return keys
     }
 
+    /**
+     * Ride = condução regular (os 2 intervalos vizinhos parecidos). Antes também exigia proeminência ≤ 0,45: no metal a
+     * condução vem forte em todo golpe e virava crash (S25, When The Lights Are Down: 275 crash · 4 ride). Agora o
+     * golpe forte também é ride se não se destacar dos vizinhos; o acento que sobressai continua crash.
+     */
     private fun isRide(picks: List<Pick>, i: Int): Boolean {
-        if (picks[i].prominence > RIDE_MAX_PROMINENCE) return false
         if (i == 0 || i == picks.size - 1) return false
         val a = picks[i].sec - picks[i - 1].sec
         val b = picks[i + 1].sec - picks[i].sec
         if (a < RIDE_MIN_IOI || b < RIDE_MIN_IOI || a > RIDE_MAX_IOI || b > RIDE_MAX_IOI) return false
-        return kotlin.math.abs(a - b) <= RIDE_IOI_TOL * maxOf(a, b)
+        if (kotlin.math.abs(a - b) > RIDE_IOI_TOL * maxOf(a, b)) return false
+        val p = picks[i].prominence
+        if (p <= RIDE_MAX_PROMINENCE) return true
+        val neighbor = maxOf(picks[i - 1].prominence, picks[i + 1].prominence)
+        return p <= neighbor * RIDE_ACCENT_RATIO + RIDE_ACCENT_MARGIN
     }
 
     /**
      * Troca os pratos do pico em C++ pelos calibrados. [raw] = triplas (s, tecla, ativação) do ADTOF; [act] = ativações
      * (quadros × 5); [audio] = áudio mono da bateria (null = sem etapa 2).
      */
-    fun refine(raw: FloatArray, act: FloatArray, frames: Int, audio: FloatBuffer?, sr: Int): Result {
+    fun refine(raw: FloatArray, act: FloatArray, frames: Int, audio: FloatBuffer?, sr: Int, audioAlt: FloatBuffer? = null): Result {
         val curve = FloatArray(frames) { act.getOrElse(it * StudioDrumNet.CLASSES + CYMBAL_CLASS) { 0f } }
         val anchors = anchorsOf(raw)
         val picks = pick(curve, anchors)
-        val kept = if (audio == null) picks else picks.filter { transientRatio(audio, sr, it.sec) >= TRANSIENT_RATIO }
+        // V7.5 (S25): com 2 áudios (VS completo + stem de bateria), basta o transiente aparecer em um deles — o stem
+        // abafado do separador sozinho derrubava pratos reais ("sem transiente 5–16 kHz")
+        val kept = if (audio == null) picks else picks.filter {
+            transientRatio(audio, sr, it.sec) >= TRANSIENT_RATIO || (audioAlt != null && transientRatio(audioAlt, sr, it.sec) >= TRANSIENT_RATIO)
+        }
         val keys = classify(kept)
         val others = (0 until raw.size / 3).filter { raw[it * 3 + 1].toInt() != CRASH }
         val out = ArrayList<FloatArray>(others.size + kept.size)
