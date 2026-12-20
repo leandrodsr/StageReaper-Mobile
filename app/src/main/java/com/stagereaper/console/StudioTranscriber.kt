@@ -354,7 +354,7 @@ object StudioTranscriber {
         val background = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
             .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) >
             android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-        return MuThreads.Reading(tempC, background)
+        return MuThreads.Reading(tempC, background, status = StageThermal.status(context))
     }
 
     private fun formatEta(sec: Double): String {
@@ -421,6 +421,10 @@ object StudioTranscriber {
         val started = SystemClock.elapsedRealtime()
         val report = mutableListOf<String>()
         val work = workDir(context, req.songId).apply { mkdirs() }
+        // V7.5 (S25): modo térmico do usuário vale para o job inteiro (teto do ONNX + degraus do MuScriptor)
+        StudioThermalMode.active = StudioThermalMode.load(context)
+        report.add("Modo térmico: ${StudioThermalMode.active.label} · ONNX até " +
+            "${StudioThermalMode.onnxCap(DevicePerformanceProfile.active, Runtime.getRuntime().availableProcessors())} threads.")
         var grid = TxGrid.from(req.beatMapJson)
         var gridJson: String? = null
         val vsPcm = req.vsPcmPath?.takeIf { File(it).isFile }
@@ -725,7 +729,8 @@ object StudioTranscriber {
                 val o = readF32(oFile.absolutePath)
                 val fresh = ArrayList<TxNote>()
                 StudioMuScriptor(StudioMuScriptorStore.dir(context), soloVariant.prefix, req.accel,
-                    MuThreads.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active)).use { mu ->
+                    ThermalLadder.candidates(Runtime.getRuntime().availableProcessors(), DevicePerformanceProfile.active, StudioThermalMode.active),
+                    thermalContext = context).use { mu ->
                     req.soloBars.forEachIndexed { k, bars ->
                         coroutineContext.ensureActive()
                         val (s, e) = SoloRescan.window(grid, q0, bars, marginBars = 1)
@@ -1140,7 +1145,8 @@ object StudioTranscriber {
                     chunks.clear()
                     val t0 = SystemClock.elapsedRealtime()
                     StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
-                        MuThreads.candidates(cores, DevicePerformanceProfile.active)).use { mu ->
+                        ThermalLadder.candidates(cores, DevicePerformanceProfile.active, StudioThermalMode.active),
+                        thermalContext = context).use { mu ->
                         // v7.6.6: sem corte preventivo (o da v7.6.5 perdia baixo/guitarra/voz que entram depois da metade)
                         val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
                             progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")

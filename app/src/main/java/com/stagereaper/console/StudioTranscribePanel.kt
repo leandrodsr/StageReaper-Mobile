@@ -612,6 +612,21 @@ internal fun OptionalModelPack(
     }
     if (installed && pack == StudioModelStore.Pack.ADTOF) CymbalFilterChip()
     if (installed && pack == StudioModelStore.Pack.HD) DemucsUltraChip()
+    if (installed && pack == StudioModelStore.Pack.HD) ThermalModeChips()
+}
+
+/** V7.5 (S25): modo térmico do Estúdio (Frio / Sustentado / Máximo), salvo nas preferências. */
+@Composable
+private fun ThermalModeChips() {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(StudioThermalMode.load(context)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (m in StudioThermalMode.entries) Chip(m.label, active = mode == m, color = AccentAmber) {
+            mode = m
+            StudioThermalMode.save(context, m)
+        }
+    }
+    Text(mode.hint, color = TextSecondary, fontSize = 10.sp)
 }
 
 /** V7.5 (S25): HD Ultra — cada janela do HD também com L/R invertidos (média de 2 passadas; ~2× o tempo). */

@@ -520,7 +520,11 @@ object MuThreads {
     enum class Level { FULL, WARM, HOT }
 
     /** Leitura entre blocos: temperatura da bateria (null = desconhecida) e app fora do primeiro plano. */
-    class Reading(val batteryTempC: Double?, val background: Boolean)
+    class Reading(
+        val batteryTempC: Double?, val background: Boolean,
+        /** V7.5 (S25): headroom térmico do ADPF (null = não informado) e status térmico do sistema (−1 = não informado). */
+        val headroom: Float? = null, val status: Int = -1
+    )
 
     /**
      * v7.0 — governador bloco a bloco com histerese. Desce na hora (≥ 43,5 °C ou segundo plano → 6; ≥ 46 °C → 4) e sobe
@@ -586,7 +590,10 @@ object MuThreads {
 class StudioMuScriptor(
     dir: File, prefix: String, private val accel: StudioAccel,
     threadCandidates: List<Int> = listOf(MuThreads.SAFE),
-    kvMemory: MuKvMemory = MuKvMemory.Native
+    kvMemory: MuKvMemory = MuKvMemory.Native,
+    /** V7.5 (S25): contexto para o leitor de headroom térmico (ADPF) durante cada [transcribe]; null = só bateria/status. */
+    private val thermalContext: android.content.Context? = null,
+    private val thermalMode: StudioThermalMode = StudioThermalMode.active
 ) : Closeable {
     private val cfg = JSONObject(File(dir, prefix + "muscriptor.json").readText())
     val dim = cfg.getInt("dim")
@@ -610,8 +617,8 @@ class StudioMuScriptor(
         cond.close(); throw t
     }
     private val kv = MuKvCache(kvMemory, layers, heads, headDim)
-    private val governor = MuThreads.Governor()
     private val topThreads = threadCandidates.max()
+    private val ladder = ThermalLadder.rungs(topThreads)
     private var lmThreads = calibrator.current
     private var lmSpin = true
     /** v6.3: blocos de 5 s pulados por silêncio na última transcrição. */
@@ -720,6 +727,9 @@ class StudioMuScriptor(
         // blocos decodificados por configuração ("8 threads + spin" → n) e trocas de faixa térmica
         val perConfig = LinkedHashMap<String, Int>()
         var changes = 0
+        val sampler = thermalContext?.let { c -> runCatching { ThermalHeadroomSampler(c) }.getOrNull() }
+        val governor = ThermalLadder.Governor(thermalMode, ladder.size,
+            ThermalLadder.thresholds(thermalMode, sampler?.moderate, sampler?.severe))
         try {
             for (i in 0 until n) {
                 coroutineContext.ensureActive()
@@ -734,14 +744,14 @@ class StudioMuScriptor(
                     progress(i + 1, n)
                     continue
                 }
-                val before = governor.level
-                val level = governor.update(runCatching(sense).getOrDefault(MuThreads.Reading(null, false)))
-                if (level != before) changes++
-                // FULL: a calibração (se ainda aberta) escolhe as threads; fora dela, a melhor medida
-                // v7.4: calibração interrompida pelo calor e de volta ao FULL → mede a próxima candidata (como antes);
-                // a melhor medida até aqui fica para as faixas mornas (MuThreads.plan)
+                val before = governor.rung
+                val r = runCatching(sense).getOrDefault(MuThreads.Reading(null, false))
+                val rung = governor.update(MuThreads.Reading(r.batteryTempC, r.background, sampler?.headroom ?: r.headroom, r.status))
+                if (rung != before) changes++
+                // V7.5 (S25): degrau 0 = calibração (se aberta) ou a melhor medida; abaixo, 6 → 5 → 4 (ThermalLadder)
                 val best = calibrator.chosen ?: calibrator.current
-                val (threads, spin) = MuThreads.plan(level, best, topThreads, calibrator.measured)
+                val threads = ThermalLadder.threadsFor(rung, ladder, best, calibrator.measured)
+                val spin = ThermalLadder.spin(thermalMode, rung)
                 reopenLm(threads, spin)
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
@@ -753,7 +763,7 @@ class StudioMuScriptor(
                 val key = "$threads${if (spin) "+spin" else ""}"
                 perConfig[key] = (perConfig[key] ?: 0) + 1
                 // só blocos rodados na faixa FULL com a candidata da vez entram na calibração
-                if (level == MuThreads.Level.FULL && !calibrator.done && threads == calibrator.current) {
+                if (rung == 0 && !calibrator.done && threads == calibrator.current) {
                     calibrator.record(c.timedTokens, c.timedMillis)
                     if (calibrator.done) runNotes.add("MuScriptor: threads calibradas — " +
                         calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } +
@@ -762,11 +772,12 @@ class StudioMuScriptor(
                 progress(i + 1, n)
             }
         } finally {
+            sampler?.close()
             kv.releaseAll()
             if (perConfig.isNotEmpty()) runNotes.add("MuScriptor: blocos por threads — " +
                 perConfig.entries.joinToString(", ") { (k, v) -> "${k.replace("+spin", " com spin")}: $v" } +
-                " · trocas de faixa térmica: $changes · bateria máx. " +
-                (governor.maxTempC?.let { String.format(java.util.Locale.US, "%.1f °C", it) } ?: "n/d") + ".")
+                " · trocas de degrau térmico: $changes.")
+            runNotes.add("MuScriptor: " + governor.summary())
             if (!calibrator.done && calibrator.measured.isNotEmpty()) runNotes.add("MuScriptor: calibração incompleta — " +
                 calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } + ".")
         }

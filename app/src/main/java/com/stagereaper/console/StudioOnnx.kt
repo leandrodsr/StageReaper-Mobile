@@ -274,7 +274,8 @@ object StudioOnnx {
      * só o do perfil e o número de núcleos (no S25, 8 núcleos, o Estúdio HD continua em 6 para os demais modelos).
      */
     private fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
-        .coerceAtMost(DevicePerformanceProfile.active.maxThreads).coerceAtMost(cap.coerceAtLeast(1))
+        .let { cores -> cores.coerceAtMost(StudioThermalMode.onnxCap(DevicePerformanceProfile.active, cores)) }
+        .coerceAtMost(cap.coerceAtLeast(1))
 
     /** V6.8: [exact] = threads escolhidas pela calibração do MuScriptor (limitadas aos núcleos); [spinning] = espera ativa. */
     private fun resolveThreads(cap: Int, exact: Int?): Int =
