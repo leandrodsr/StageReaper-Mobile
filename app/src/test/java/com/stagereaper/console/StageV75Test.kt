@@ -885,4 +885,15 @@ class StageV75Test {
         assertEquals("só o stem abafado derruba o prato", 1, CymbalCalib.refine(raw, act, frames, flat, sr).washDropped)
         assertEquals("com o VS completo o prato fica", 0, CymbalCalib.refine(raw, act, frames, flat, sr, FloatBuffer.wrap(hit)).washDropped)
     }
+
+    @Test
+    fun studioHdPresetsRouteVoiceToRmvpeAndKeysToTranskun() {
+        val v = StudioTranscriber.Part.VOCALS
+        val k = StudioTranscriber.Part.KEYS
+        assertEquals(TxEngine.PESTO, StudioEngines.hdPreset(v, PerfTier.ESTUDIO_HD, rmvpeInstalled = true, transkunInstalled = false))
+        assertNull("sem RMVPE segue o preset de sempre", StudioEngines.hdPreset(v, PerfTier.ESTUDIO_HD, false, false))
+        assertEquals(TxEngine.TRANSKUN, StudioEngines.hdPreset(k, PerfTier.ESTUDIO_HD, false, transkunInstalled = true))
+        assertNull("fora do Estúdio HD nada muda", StudioEngines.hdPreset(v, PerfTier.EQUILIBRADO, true, true))
+        assertNull(StudioEngines.hdPreset(StudioTranscriber.Part.GUITAR, PerfTier.ESTUDIO_HD, true, true))
+    }
 }

@@ -44,6 +44,9 @@ object StudioEngines {
      */
     fun preset(context: Context, part: StudioTranscriber.Part, tier: PerfTier): TxEngine {
         val wantMu = tier != PerfTier.LEVE && StudioMuScriptorStore.resolve(context, null, tier) != null
+        hdPreset(part, tier, StudioModelStore.isInstalled(context, StudioModelStore.Pack.RMVPE),
+            StudioModelStore.isInstalled(context, StudioModelStore.Pack.TRANSKUN))
+            ?.takeIf { it.available(context) }?.let { return it }
         val wish = when (part) {
             StudioTranscriber.Part.DRUMS -> TxEngine.ADTOF
             // v6.5: voz de volta ao MuScriptor em todos os perfis com MuScriptor (como na v6.3); o PESTO só entra quando ele
@@ -55,6 +58,21 @@ object StudioEngines {
             else -> TxEngine.BASIC_PITCH
         }
         return if (wish.available(context)) wish else fallback(context, part)
+    }
+
+    /**
+     * V7.5 (S25) — no Estúdio HD (stems limpos do HTDemucs 6): Voz no detector de f0 (RMVPE Pro FP16 quando instalado,
+     * PESTO com passa-faixa vocal de reserva) e Teclado no Transkun V2 (stem Piano). Antes ambos caíam no MuScriptor /
+     * Basic Pitch por padrão e o RMVPE/Transkun nunca rodavam. null = segue o preset de sempre.
+     * Atenção (bancada v6.4): PESTO direto já tirou a voz do compasso; com o RMVPE é preciso A/B no S25.
+     */
+    fun hdPreset(part: StudioTranscriber.Part, tier: PerfTier, rmvpeInstalled: Boolean, transkunInstalled: Boolean): TxEngine? {
+        if (tier != PerfTier.ESTUDIO_HD) return null
+        return when (part) {
+            StudioTranscriber.Part.VOCALS -> if (rmvpeInstalled) TxEngine.PESTO else null
+            StudioTranscriber.Part.KEYS -> if (transkunInstalled) TxEngine.TRANSKUN else null
+            else -> null
+        }
     }
 
     fun fallback(context: Context, part: StudioTranscriber.Part): TxEngine = when (part) {
