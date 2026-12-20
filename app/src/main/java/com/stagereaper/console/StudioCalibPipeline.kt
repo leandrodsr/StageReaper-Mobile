@@ -56,6 +56,12 @@ object TxCalibPipeline {
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
     }
 
+    /** Entrada do pós-processamento por pista + o que saiu antes dos filtros (extensão, programa pequeno…). */
+    fun dropsLine(inputs: List<Pair<String, Int>>, drops: Map<String, Int>): String =
+        "Entrada do pós-processamento: " + inputs.joinToString { "${it.first} ${it.second}" } +
+            (if (drops.isEmpty()) " (nada descartado antes dos filtros)." else " · descartadas antes dos filtros: " +
+                drops.entries.joinToString { "${it.key} ${it.value}" } + ".")
+
     /** Programa GM mais usado pelo MuScriptor em cada pista (destino das notas trocadas pelo rótulo do stem). */
     fun mainPrograms(notes: List<MuNote>, hasVoice: Boolean): Map<Part, Int> {
         val count = HashMap<Part, HashMap<Int, Int>>()
@@ -85,6 +91,10 @@ object TxCalibPipeline {
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
         val ownProgs = HashSet<Int>()
         val mainProg = mainPrograms(notes, mu.hasVoice)
+        // V7.5 (S25 F5): descartes ANTES dos filtros, por pista e motivo (antes sumiam do relatório: Dragon Ring
+        // Guitarra −5, Baixo −9 sem filtro que os explicasse)
+        val drops = LinkedHashMap<String, Int>()
+        fun drop(p: Part, why: String) { drops.merge("${p.label} $why", 1) { a, b -> a + b } }
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
@@ -98,10 +108,10 @@ object TxCalibPipeline {
             }
             val extra = s.gmTracks && part !in muDone && part !in others && (part == Part.KEYS || part == Part.OTHER)
             if (part !in muDone && !extra && !(part == Part.GUITAR && mu.keysOnMu)) continue
-            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) continue
+            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { drop(part, "fora da extensão"); continue }
             if (part == Part.KEYS || part == Part.OTHER) ownProgs.add(prog)
             if (part == Part.GUITAR && TxRaw.movedKey(n.pitch, n.start) in mu.moved) {
-                if (!mu.keysOnMu) continue
+                if (!mu.keysOnMu) { drop(part, "teclado no stem (sem pista de teclado)"); continue }
                 part = Part.KEYS
                 prog = 0
             }
@@ -116,9 +126,12 @@ object TxCalibPipeline {
         val list = if (!s.gmTracks) {
             muDone.map { p -> Track(p, null, byPart[p].orEmpty().sortedBy { it.start }) }
         } else {
-            val gm = TxGmTracks.build(byProg, mu.hasVoice) { p -> p in muDone || (p !in others && (p == Part.KEYS || p == Part.OTHER)) }
+            val small = LinkedHashMap<Part, Int>()
+            val gm = TxGmTracks.build(byProg, mu.hasVoice, small) { p -> p in muDone || (p !in others && (p == Part.KEYS || p == Part.OTHER)) }
+            for ((p, k) in small) drops.merge("${p.label} programa pequeno sem pista da família", k) { a, b -> a + b }
             gm.map { Track(it.part, it.name to it.program, it.notes, ownKeys = it.program in OWN_KEYS && it.program in ownProgs) }
         }
+        log.add(dropsLine(list.groupBy { it.part }.map { (p, ts) -> p.label to ts.sumOf { it.notes.size } }, drops))
         if (mu.soloFresh.isEmpty() && mu.soloSec.isEmpty()) return list
         // re-scan de solo (v7.1): só na maior pista de guitarra
         val g = list.filter { it.part == Part.GUITAR }.maxByOrNull { it.notes.size } ?: return list
@@ -139,7 +152,9 @@ object TxCalibPipeline {
         if (s.voices) ns = TxVoiceLayout.apply(ns, tab = t.program in 24..39)
         if (s.expression && t.part == Part.VOCALS) raw.voiceF0?.let { f0 ->
             ns = TxNoteExpression.apply(ns, f0, TxRaw.ENV_HOP_SEC).also { r ->
-                log.add("Expressão (${name(t)}): ${r.count { it.expr?.bend != null }} bend(s), ${r.count { it.expr?.vibrato == true }} vibrato(s).")
+                // V7.5 (S25 F5): a nota-alvo "quebrada" absorvida pelo bend sai da contagem — agora aparece (Voz −3)
+                log.add("Expressão (${name(t)}): ${r.count { it.expr?.bend != null }} bend(s), ${r.count { it.expr?.vibrato == true }} vibrato(s)" +
+                    (if (ns.size > r.size) ", ${ns.size - r.size} nota(s) absorvida(s) pelo bend" else "") + ".")
             }
         }
         if (s.baseSolo && t.part == Part.GUITAR && ns.size >= 40) {

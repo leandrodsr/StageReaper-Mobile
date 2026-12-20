@@ -21,6 +21,11 @@ object TxHarmonicPrune {
     const val WIN_SEC = 0.03
     /** A nota aguda é "claramente mais fraca" quando dura menos que esta fração da grave (o MuScriptor não dá dinâmica). */
     const val SHORTER = 0.7
+    /**
+     * V7.5 (S25 F5): pinch harmonic — o "grito" a +19 que SUSTENTA (≥ 250 ms) é nota tocada, não fantasma da
+     * distorção (o fantasma acompanha a palhetada e morre junto). Só a +12 continua sempre podável.
+     */
+    const val PINCH_MIN_SEC = 0.25
 
     fun apply(notes: List<TxNote>): List<TxNote> {
         if (notes.size < 2) return notes
@@ -32,12 +37,14 @@ object TxHarmonicPrune {
             while (j < xs.size && xs[j].start <= h.start + WIN_SEC) {
                 val lo = xs[j]
                 val iv = h.key - lo.key
-                if (j != i && (iv == 12 || iv == 19) && isWeaker(h, lo)) { drop[i] = true; break }
+                if (j != i && (iv == 12 || (iv == 19 && !isPinch(h))) && isWeaker(h, lo)) { drop[i] = true; break }
                 j++
             }
         }
         return xs.filterIndexed { i, _ -> !drop[i] }
     }
+
+    fun isPinch(h: TxNote): Boolean = h.end - h.start >= PINCH_MIN_SEC
 
     private fun isWeaker(h: TxNote, lo: TxNote): Boolean =
         (h.end - h.start) < SHORTER * (lo.end - lo.start) || h.velocity * 10 < lo.velocity * 7
@@ -104,6 +111,13 @@ object TxOnsetSnap {
 object TxGapStitch {
     const val GAP_SEC = 0.085
     const val RISE = 1.12
+    /**
+     * V7.5 (S25 F5): só emenda lacuna PEQUENA perto das notas (≤ 25% da menor) — nota longa partida pelo modelo.
+     * Em riff rápido (semicolcheias a 155–170 BPM: notas de 60–90 ms com 20–40 ms de lacuna) a lacuna é do tamanho
+     * da nota: são re-ataques, e a envoltória do VS inteiro (bateria + distorção) quase nunca "sobe" entre eles.
+     * Dragon Ring: Lacunas tirava 112 da Guitarra e 101 do Baixo.
+     */
+    const val GAP_FRAC = 0.25
 
     fun apply(notes: List<TxNote>, env: FloatArray?, hopSec: Double = 0.01): List<TxNote> {
         val out = ArrayList<TxNote>(notes.size)
@@ -113,7 +127,8 @@ object TxGapStitch {
             for (k in 1 until sorted.size) {
                 val b = sorted[k]
                 val gap = b.start - cur.end
-                if (gap > 0.0 && gap < GAP_SEC && !rises(env, hopSec, cur.end, b.start)) {
+                if (gap > 0.0 && gap < GAP_SEC && gap <= GAP_FRAC * min(cur.end - cur.start, b.end - b.start) &&
+                    !rises(env, hopSec, cur.end, b.start)) {
                     cur = TxNote(cur.start, max(cur.end, b.end), cur.key, cur.velocity, cur.expr)
                     continue
                 }

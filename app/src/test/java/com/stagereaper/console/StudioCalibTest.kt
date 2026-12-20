@@ -320,4 +320,22 @@ class StudioCalibTest {
         val names = TxCalibPipeline.run(r, TxCalibSettings.CALIBRATED).labels.mapNotNull { it?.first }
         assertTrue(names.toString(), names.count { it.startsWith("Voz") } == 1)
     }
+
+    // V7.5 (S25 F5): pinch harmonic sustentado fica; riff rápido de notas repetidas não vira nota longa
+    @Test
+    fun pinchHarmonicsSurviveAndFastRiffsAreNotStitched() {
+        val ns = listOf(n(1.0, 2.0, 40), n(1.01, 1.4, 59), n(3.0, 4.0, 40), n(3.01, 3.1, 59), n(5.0, 6.0, 40), n(5.01, 5.4, 52))
+        val out = TxHarmonicPrune.apply(ns).map { it.start to it.key }
+        assertTrue("+19 de 390 ms sustentando = pinch", 1.01 to 59 in out)
+        assertFalse("+19 de 90 ms colado na palhetada = fantasma", 3.01 to 59 in out)
+        assertFalse("+12 curto segue podado", 5.01 to 52 in out)
+        val flat = FloatArray(4000) { 0.5f }
+        // semicolcheias a 170 BPM (88 ms): 60 ms de nota + 28 ms de lacuna, 16 re-ataques da mesma corda
+        val riff = (0 until 16).map { n(1.0 + it * 0.088, 1.0 + it * 0.088 + 0.06, 40) }
+        assertEquals(16, TxGapStitch.apply(riff, flat).size)
+        // nota longa partida pelo modelo (400 + 300 ms, lacuna de 50 ms) continua emendada
+        assertEquals(1, TxGapStitch.apply(listOf(n(0.5, 0.9, 50), n(0.95, 1.25, 50)), flat).size)
+        val line = TxCalibPipeline.dropsLine(listOf("Guitarra" to 1983), mapOf("Guitarra fora da extensão" to 5))
+        assertTrue(line, line.contains("Guitarra 1983") && line.contains("Guitarra fora da extensão 5"))
+    }
 }

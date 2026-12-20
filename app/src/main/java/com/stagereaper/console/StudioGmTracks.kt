@@ -19,7 +19,10 @@ object TxGmTracks {
     class GmTrack(val part: Part, val program: Int, val name: String, val notes: List<TxNote>)
 
     /** [byProgram]: notas já filtradas por extensão, agrupadas pelo programa do MuScriptor (128 = bateria). */
-    fun build(byProgram: Map<Int, List<TxNote>>, hasVoice: Boolean, allowed: (Part) -> Boolean): List<GmTrack> {
+    fun build(byProgram: Map<Int, List<TxNote>>, hasVoice: Boolean,
+              /** V7.5 (S25 F5): notas de programas pequenos sem pista da família (saem), por pista — para o relatório. */
+              dropped: MutableMap<Part, Int>? = null,
+              allowed: (Part) -> Boolean): List<GmTrack> {
         val big = ArrayList<GmTrack>()
         val small = ArrayList<GmTrack>()
         for ((prog, notes) in byProgram) {
@@ -32,7 +35,8 @@ object TxGmTracks {
         // piso: o programa pequeno entra na maior pista da mesma família
         val merged = big.map { it.part to ArrayList(it.notes) }.toMutableList()
         for (s in small) {
-            val host = big.indices.filter { big[it].part == s.part }.maxByOrNull { big[it].notes.size } ?: continue
+            val host = big.indices.filter { big[it].part == s.part }.maxByOrNull { big[it].notes.size }
+            if (host == null) { dropped?.merge(s.part, s.notes.size) { a, b -> a + b }; continue }
             merged[host].second.addAll(s.notes)
         }
         return big.indices.map { i ->
