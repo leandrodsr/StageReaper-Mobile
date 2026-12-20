@@ -537,14 +537,15 @@ object StudioTranscriber {
                         Part.CHORDS -> null
                     } ?: continue
                     if (p == Part.DRUMS) {
-                        // V7.5 (S25): ADTOF (treinado em mix cheia) lê o VS completo a 44,1 kHz; a velocity vem do stem de
-                        // bateria (sem a energia de guitarra/baixo inflar o golpe)
+                        // V7.5 (S25 F6): ADTOF volta a DETECTAR no stem de bateria; o VS completo só confirma o transiente
+                        // dos pratos (stem abafado). No VS inteiro a distorção cobre o chimbal: Dragon Ring saiu com
+                        // chimbal 46 × ride 292 × crash 237 (o 93951c2 trocou a entrada do modelo)
                         val stem44 = File(dir, DRUMS_44K).absolutePath
                         val full44 = File(work, "mix44.f32").absolutePath.takeIf { f ->
                             adtofOn && (File(f).isFile || StudioTranscribeNative.pcmToMono44k(vsPcm!!, 2, f))
                         }
-                        tracks.add(Track(p, path, 0.0, true, full44 ?: stem44, vel44 = stem44))
-                        if (full44 != null) report.add("Bateria: ADTOF no VS completo (44,1 kHz) · velocity e transiente também no stem.")
+                        tracks.add(Track(p, path, 0.0, true, stem44, vel44 = stem44, alt44 = full44))
+                        if (full44 != null) report.add("Bateria: ADTOF no stem de bateria (44,1 kHz) · transiente dos pratos também no VS completo.")
                         continue
                     }
                     tracks.add(Track(p, path, 0.0, true, null))
@@ -789,7 +790,9 @@ object StudioTranscriber {
     /** [path44] = onde o ADTOF detecta; [vel44] = de onde sai a velocity (null = o próprio [path44]). */
     private class Track(
         val part: Part, val path: String, val shiftSec: Double, val isolated: Boolean, val path44: String? = null,
-        val vel44: String? = null
+        val vel44: String? = null,
+        /** V7.5 (S25 F6): 2º áudio só para o transiente dos pratos (VS completo); null = só [path44]. */
+        val alt44: String? = null
     )
 
     private class Assembled(val parts: ArrayList<Pair<Part, List<TxNote>>>, val bpOut: HashMap<String, BpOut>)
@@ -932,7 +935,7 @@ object StudioTranscriber {
             runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(context, StudioModelStore.Pack.ADTOF).absolutePath, req.accel).use { s ->
                     StudioDrumNet.transcribeDetailed(s.session, p44) { f -> progress(0.9f + 0.02f * f, "Bateria neural (ADTOF): ${(100 * f).roundToInt()}%") }
-                        ?.let { d -> calibratedCymbals(d, p44, t.vel44?.takeIf { it != p44 }, cymbalOn, report) }
+                        ?.let { d -> calibratedCymbals(d, p44, t.alt44 ?: t.vel44?.takeIf { it != p44 }, cymbalOn, report) }
                         ?.also { report.add(String.format(Locale.US, "Bateria neural ADTOF em %.1f s · %s",
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, s.accelerator)) }
                 }
