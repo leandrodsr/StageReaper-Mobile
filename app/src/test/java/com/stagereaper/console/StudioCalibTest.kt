@@ -269,4 +269,24 @@ class StudioCalibTest {
         assertNotNull(vNotes.firstOrNull { it.hasBend })
         assertTrue(vNotes.any { it.vibrato != VibratoType.None })
     }
+
+    // V7.5 (S25): o rótulo pelo stem HD vai para o cache bruto e a partitura/SYNTH/MIDI usam a mesma lista do relatório
+    @Test
+    fun stemRelabelFromTheTranscriptionReachesTheFinalTracks() {
+        val relabel = (0 until 45).associate { TxRaw.movedKey(52, 0.2 * it) to Part.BASS.ordinal }
+        val mu = TxRaw.Mu(guitarChunks(), false, emptySet(), false, emptyList(), emptyList(), relabel)
+        val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
+            listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.BASS, true, emptyList())), mu, null, null, null)
+        val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
+        val byPart = res.parts.associate { it.first to it.second.size }
+        assertEquals("as notas graves trocadas para o Baixo", 45, byPart[Part.BASS])
+        assertEquals(45, byPart[Part.GUITAR])
+        assertTrue(res.notes.last().startsWith("Pistas finais (SYNTH/MIDI/Cifra): "))
+        // cache bruto v2 guarda as trocas
+        val f = File.createTempFile("txraw2", ".bin")
+        TxRaw.write(f, r)
+        val b = TxRaw.read(f)!!
+        f.delete()
+        assertEquals(relabel, b.mu!!.relabel)
+    }
 }

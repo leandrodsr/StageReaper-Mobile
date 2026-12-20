@@ -1094,7 +1094,9 @@ object StudioTranscriber {
 
     /** v7.4: resultado da passada do MuScriptor (notas por pista da v7.3 + tokens por bloco para o cache bruto). */
     internal class MuRun(val notes: HashMap<Part, MutableList<TxNote>>, val voiceFound: Boolean,
-                         val used: StudioMuScriptorStore.Variant?, val chunks: List<TxRaw.Chunk>)
+                         val used: StudioMuScriptorStore.Variant?, val chunks: List<TxRaw.Chunk>,
+                         /** V7.5 (S25): trocas de pista do rótulo pelo stem HD (vão para o cache bruto). */
+                         val relabel: Map<Long, Int> = emptyMap())
 
     /** v6.2/v7.4: MuScriptor no VS completo — extraído do `run` (método menor no DEX), mesma lógica da v7.3. */
     /** v7.6.8 (A): stems do Estúdio HD válidos para este VS (rótulo das notas do MuScriptor) ou null. */
@@ -1111,6 +1113,7 @@ object StudioTranscriber {
         val muNotes = HashMap<Part, MutableList<TxNote>>()
         val chunks = ArrayList<TxRaw.Chunk>()
         var voiceFound = false
+        val relabel = HashMap<Long, Int>()
         var muUsed: StudioMuScriptorStore.Variant? = null
         if (muParts.isNotEmpty()) {
             val variant = StudioMuScriptorStore.resolve(context, req.muVariant, DevicePerformanceProfile.active)
@@ -1148,6 +1151,7 @@ object StudioTranscriber {
                         // v7.6.8 (A): com stems HD, rótulo pelo stem que soa (fundamental + 2º harmônico, dominância 1,3×)
                         val assigned = MuRelabel.assign(notes, hasVoice, muParts, stems)
                         muNotes.putAll(assigned.notes)
+                        relabel.putAll(assigned.relabel)
                         val outOfRange = assigned.outOfRange
                         report.add(String.format(Locale.US, "%s em %.0f s · %s · %d notas (%s)", v.label,
                             (SystemClock.elapsedRealtime() - t0) / 1000.0, mu.accelerator, notes.size,
@@ -1178,7 +1182,8 @@ object StudioTranscriber {
             }
         }
 
-        return MuRun(muNotes, voiceFound, muUsed, chunks)
+        if (muUsed == null) relabel.clear()
+        return MuRun(muNotes, voiceFound, muUsed, chunks, relabel)
     }
 
     /** v7.3: a pista é o stem de VOZ isolado do separador (não a melodia instrumental lida do stem Outros). */

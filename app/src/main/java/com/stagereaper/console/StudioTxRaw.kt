@@ -48,13 +48,16 @@ class TxRaw(
         val keysOnMu: Boolean,
         /** Re-scan de solo (v7.1): notas novas e janelas (s) — aplicado depois da decodificação. */
         val soloFresh: List<TxNote>,
-        val soloSec: List<Pair<Double, Double>>
+        val soloSec: List<Pair<Double, Double>>,
+        /** V7.5 (S25, formato 2): nota ([movedKey]) → pista (ordinal de [Part]) decidida pelo rótulo do stem HD. */
+        val relabel: Map<Long, Int> = emptyMap()
     )
 
     companion object {
         const val FILE = "tx_raw.bin"
         private const val MAGIC = 0x53525458 // "SRTX"
-        private const val VERSION = 1
+        /** 2 = V7.5 (rótulo pelo stem HD no cache). O formato 1 ainda é lido (sem trocas de rótulo). */
+        private const val VERSION = 2
         const val ENV_HOP_SEC = 0.01
 
         fun movedKey(pitch: Int, start: Double): Long = pitch.toLong() * 100_000_000L + Math.round(start * 100.0)
@@ -92,6 +95,7 @@ class TxRaw(
                     o.writeInt(m.moved.size); for (k in m.moved) o.writeLong(k)
                     writeNotes(o, m.soloFresh)
                     o.writeInt(m.soloSec.size); for ((a, b) in m.soloSec) { o.writeDouble(a); o.writeDouble(b) }
+                    o.writeInt(m.relabel.size); for ((k, v) in m.relabel) { o.writeLong(k); o.writeInt(v) }
                 }
                 writeFloats(o, r.voiceF0)
                 o.writeInt(r.onsets?.size ?: -1); r.onsets?.forEach { o.writeFloat(it.toFloat()) }
@@ -102,7 +106,9 @@ class TxRaw(
 
         fun read(file: File): TxRaw? = runCatching {
             DataInputStream(FileInputStream(file).buffered()).use { i ->
-                check(i.readInt() == MAGIC && i.readInt() == VERSION) { "formato" }
+                check(i.readInt() == MAGIC) { "formato" }
+                val version = i.readInt()
+                check(version == 1 || version == VERSION) { "formato" }
                 val key = i.readUTF(); val engines = readBig(i); val title = i.readUTF(); val artist = i.readUTF()
                 val grid = readBig(i)
                 val nc = i.readInt()
@@ -118,7 +124,8 @@ class TxRaw(
                     val moved = HashSet<Long>().apply { repeat(i.readInt()) { add(i.readLong()) } }
                     val fresh = readNotes(i)
                     val sec = List(i.readInt()) { i.readDouble() to i.readDouble() }
-                    Mu(chunks, hv, moved, keys, fresh, sec)
+                    val relabel = if (version < 2) emptyMap() else HashMap<Long, Int>().apply { repeat(i.readInt()) { put(i.readLong(), i.readInt()) } }
+                    Mu(chunks, hv, moved, keys, fresh, sec, relabel)
                 }
                 val f0 = readFloats(i)
                 val no = i.readInt()

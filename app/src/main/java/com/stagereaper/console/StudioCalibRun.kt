@@ -43,7 +43,7 @@ object TxCalibRun {
         val key = runCatching { TxRaw.keyOf(x.vsPcm?.let { File(it) }, req.beatMapJson, engines) }.getOrDefault("")
         val slots = x.parts.mapIndexed { i, (p, ns) -> TxRaw.Slot(p, i < x.muCount, if (i < x.muCount) emptyList() else ns) }
         val mu = if (x.muCount > 0 && x.mu.chunks.isNotEmpty())
-            TxRaw.Mu(x.mu.chunks, x.mu.voiceFound, x.moved, Part.KEYS in x.muParts, x.soloFresh, x.soloSec) else null
+            TxRaw.Mu(x.mu.chunks, x.mu.voiceFound, x.moved, Part.KEYS in x.muParts, x.soloFresh, x.soloSec, x.mu.relabel) else null
         // MuScriptor sem tokens (não deveria acontecer): as pistas dele ficam como notas prontas
         val safeSlots = if (mu == null) x.parts.map { (p, ns) -> TxRaw.Slot(p, false, ns) } else slots
         val raw = TxRaw(key, engines, req.title, req.artist, x.gridJson ?: x.grid.json ?: "", x.chordBeats, x.cifraSync?.toJson(),

@@ -51,8 +51,14 @@ object TxCalibPipeline {
         tracks.addAll(firstOther, muTracks.filter { it !in placed })
         val out = ArrayList<Track>()
         for (t in tracks) out.addAll(filtered(t, raw, s, log))
+        // V7.5 (S25): contagem final, depois de todos os filtros — a mesma lista que vai para SYNTH, MIDI, Cifra e partitura
+        log.add(finalTracksLine(out.map { (it.label?.first ?: it.part.label) to it.notes.size }))
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
     }
+
+    /** Linha do relatório com as pistas finais (nome · notas) — a mesma lista do SYNTH/MIDI/Cifra. */
+    fun finalTracksLine(tracks: List<Pair<String, Int>>): String =
+        "Pistas finais (SYNTH/MIDI/Cifra): " + tracks.joinToString { "${it.first} ${it.second}" } + "."
 
     private class Track(val part: Part, val label: Pair<String, Int>?, val notes: List<TxNote>, val ownKeys: Boolean = false) {
         val program: Int get() = label?.second ?: part.program
@@ -70,6 +76,11 @@ object TxCalibPipeline {
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
+            // V7.5 (S25): a mesma troca de pista que o rótulo pelo stem HD fez na transcrição (antes só o relatório a via)
+            mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.takeIf { !n.isDrum }?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone }?.let { to ->
+                part = to
+                prog = to.program
+            }
             val extra = s.gmTracks && part !in muDone && part !in others && (part == Part.KEYS || part == Part.OTHER)
             if (part !in muDone && !extra && !(part == Part.GUITAR && mu.keysOnMu)) continue
             if (!n.isDrum && !MuPost.inRange(part, n.pitch)) continue
@@ -91,7 +102,6 @@ object TxCalibPipeline {
             muDone.map { p -> Track(p, null, byPart[p].orEmpty().sortedBy { it.start }) }
         } else {
             val gm = TxGmTracks.build(byProg, mu.hasVoice) { p -> p in muDone || (p !in others && (p == Part.KEYS || p == Part.OTHER)) }
-            log.add("Pistas GM: " + gm.joinToString { "${it.name} ${it.notes.size}" } + ".")
             gm.map { Track(it.part, it.name to it.program, it.notes, ownKeys = it.program in OWN_KEYS && it.program in ownProgs) }
         }
         if (mu.soloFresh.isEmpty() && mu.soloSec.isEmpty()) return list

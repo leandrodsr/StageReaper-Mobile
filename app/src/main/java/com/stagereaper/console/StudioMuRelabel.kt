@@ -57,7 +57,14 @@ internal object MuRelabel {
         }
     }
 
-    class Assigned(val notes: HashMap<Part, MutableList<StudioTranscriber.TxNote>>, val outOfRange: Int, val moved: Map<String, Int>) {
+    /**
+     * [relabel]: V7.5 (S25) — nota do MuScriptor ([TxRaw.movedKey]) → pista de destino (ordinal de [Part]) de cada troca,
+     * gravada no cache bruto para a partitura/SYNTH/MIDI/Cifra usarem a MESMA lista do relatório.
+     */
+    class Assigned(
+        val notes: HashMap<Part, MutableList<StudioTranscriber.TxNote>>, val outOfRange: Int, val moved: Map<String, Int>,
+        val relabel: Map<Long, Int> = emptyMap()
+    ) {
         /** Linha do relatório com as trocas de pista (null = nenhuma). */
         fun report(): String? = if (moved.isEmpty()) null else
             "MuScriptor: rótulo pelo stem HD (fundamental + 2º harmônico, dominância ${String.format(Locale.US, "%.1f", DOMINANCE)}×): " +
@@ -115,17 +122,21 @@ internal object MuRelabel {
     fun assign(notes: List<MuNote>, hasVoice: Boolean, parts: Set<Part>, stems: Stems?): Assigned {
         val out = HashMap<Part, MutableList<StudioTranscriber.TxNote>>()
         val moved = LinkedHashMap<String, Int>()
+        val relabel = HashMap<Long, Int>()
         var outOfRange = 0
         for (n in notes) {
             val label = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
             val part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems)
-            if (part != label) moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
+            if (part != label) {
+                moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
+                relabel[TxRaw.movedKey(n.pitch, n.start)] = part.ordinal
+            }
             if (part !in parts) continue
             if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
             val vel = if (n.isDrum) 100 else 90
             out.getOrPut(part) { ArrayList() }.add(StudioTranscriber.TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
         }
-        return Assigned(out, outOfRange, moved)
+        return Assigned(out, outOfRange, moved, relabel)
     }
 
     private fun relabel(n: MuNote, label: Part, parts: Set<Part>, stems: Stems): Part {
