@@ -24,25 +24,26 @@ class StageV766Test {
     @Test
     fun mediumRunsWithTheMemoryTheS25Had() {
         // When the Lights Are Down no S25: 1,8 GB livres → antes "1.8 GB < 1.8 GB" (exigia 1,85 GB); agora ~1,47 GB
-        assertEquals(0.968, MuBudget.estimateBytes(Variant.MEDIUM) / gb, 0.005)
+        // V7.5 (S25 F9): pesos ×1,25 (medido ~1,0×) + KV no teto: 0,75 GB (antes ×2 = 0,97 GB)
+        assertEquals(0.748, MuBudget.estimateBytes(Variant.MEDIUM) / gb, 0.005)
         assertTrue(MuBudget.fits(Variant.MEDIUM, mem(1.78)))
         assertEquals("folga mínima de 512 MB", 0.5, MuBudget.headroomBytes(0L) / gb, 1e-9)
         // limite de memória baixa do Android maior que o mínimo vira a folga
         assertEquals(0.9, MuBudget.headroomBytes((0.9 * gb).toLong()) / gb, 1e-6)
-        assertFalse(MuBudget.fits(Variant.MEDIUM, mem(1.78, threshold = 0.9)))
-        assertTrue(MuBudget.fits(Variant.MEDIUM, mem(1.90, threshold = 0.9)))
+        assertFalse(MuBudget.fits(Variant.MEDIUM, mem(1.60, threshold = 0.9)))
+        assertTrue(MuBudget.fits(Variant.MEDIUM, mem(1.70, threshold = 0.9)))
     }
 
     @Test
     fun ramIsReadThreeTimesBeforeGivingUpAndReportedWithTwoDecimals() = runBlocking {
-        val reads = ArrayDeque(listOf(1.20, 1.35, 1.60))
+        val reads = ArrayDeque(listOf(1.00, 1.15, 1.60))
         var pauses = 0
         val log = ArrayList<String>()
         val used = MuBudget.runChain(listOf(Variant.MEDIUM), mem = { mem(reads.removeFirst()) }, log = { log.add(it) },
             pause = { pauses++ }) { }
         assertEquals("3ª leitura (1,60 GB) coube", Variant.MEDIUM, used)
         assertEquals(2, pauses)
-        assertTrue(log.single().contains("RAM livre 1.60 GB ≥ 1.47 GB"))
+        assertTrue(log.single(), log.single().contains("RAM livre 1.60 GB ≥ 1.25 GB"))
         assertTrue(log.single().contains("3 leituras"))
         assertTrue(log.single().contains("RAM total 11.20 GB"))
 

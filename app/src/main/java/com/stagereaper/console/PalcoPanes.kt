@@ -261,6 +261,9 @@ internal object VsMapLineCache {
 
     @Synchronized fun get(key: String): String? = map[key]
 
+    /** V7.5 (S25 F9): memória do sistema crítica — o cache se refaz sob demanda. */
+    @Synchronized fun clear() = map.clear()
+
     @Synchronized fun put(key: String, line: String) {
         map[key] = line
         if (map.size > MAX) map.remove(map.keys.first())

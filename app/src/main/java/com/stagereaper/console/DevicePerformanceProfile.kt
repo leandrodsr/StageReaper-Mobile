@@ -71,7 +71,8 @@ object DevicePerformanceProfile {
      * em 5,5 e 8,5 GB: abaixo de 6 GB nominais = Leve, 6–8 GB = Equilibrado, acima de 8 GB (S25: 12 GB) = Estúdio HD.
      */
     fun recommended(hw: Hardware): PerfTier = when {
-        hw.totalRamGb < 5.5 -> PerfTier.LEVE
+        // V7.5 (S25 F9): 6 GB físicos (~5,1–5,4 GB informados) não são mais "Leve" (2 threads): vão a Equilibrado
+        hw.totalRamGb < DeviceTiers.ENTRADA_MAX_GB -> PerfTier.LEVE
         hw.totalRamGb <= 8.5 -> PerfTier.EQUILIBRADO
         else -> PerfTier.ESTUDIO_HD
     }

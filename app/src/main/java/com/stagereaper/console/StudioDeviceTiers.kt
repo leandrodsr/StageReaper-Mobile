@@ -24,8 +24,14 @@ object DeviceTiers {
         val fallback: String
     )
 
+    /**
+     * V7.5 (S25 F9): Entrada só abaixo de [ENTRADA_MAX_GB] informados (4 GB físicos ≈ 3,6 GB) — um aparelho de 6 GB
+     * físicos mostra ~5,1–5,4 GB e caía em Entrada (2 threads) mesmo com 8 núcleos.
+     */
+    const val ENTRADA_MAX_GB = 4.5
+
     fun tier(totalRamGb: Double, cores: Int): Tier = when {
-        totalRamGb < 5.5 || cores < 6 -> Tier.ENTRADA
+        totalRamGb < ENTRADA_MAX_GB || cores < 6 -> Tier.ENTRADA
         totalRamGb <= 8.5 -> Tier.INTERMEDIARIO
         else -> Tier.TOPO
     }

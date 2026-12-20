@@ -1145,7 +1145,7 @@ object StudioTranscriber {
                 val cores = Runtime.getRuntime().availableProcessors()
                 val stems = muStems(context, req, vsPcm, report)
                 // V6.8/v7.6.6: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ pesos ×2 + KV + folga do Android
-                val used = if (audio16 == null) null else MuBudget.runChain(chain,
+                val used = if (audio16 == null) null else StudioMemoryPressure.watching(context) { MuBudget.runChain(chain,
                     mem = { muMem(am) },
                     log = { report.add(it) }
                 ) { v ->
@@ -1184,7 +1184,7 @@ object StudioTranscriber {
                         // ela derrubou a guitarra de F1 0,852 (VS completo) para 0,307 — ritmo 0,951 → 0,493, a guitarra saía do
                         // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                     }
-                }
+                } }
                 muUsed = used
                 if (used == null) { muNotes.clear(); chunks.clear() }
                 else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)

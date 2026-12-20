@@ -174,13 +174,13 @@ class MuMemoryTest {
         val need = Variant.entries.associateWith { MuBudget.requiredAvailBytes(it) / gb }
         println("V6.8 orçamento (RAM livre exigida): " + need.entries.joinToString { "${it.key.name} %.2f GB".format(java.util.Locale.US, it.value) })
         assertTrue(need[Variant.SMALL]!! < need[Variant.MEDIUM]!! && need[Variant.MEDIUM]!! < need[Variant.LARGE]!!)
-        // v7.6.6: pesos ×2 (cópia do XNNPACK) + KV + folga mínima de 512 MB (o limite do Android, se maior)
-        assertTrue(need[Variant.LARGE]!! in 4.1..4.3)
-        assertTrue(need[Variant.MEDIUM]!! in 1.4..1.5)
-        assertTrue(need[Variant.SMALL]!! in 0.8..0.9)
+        // V7.5 (S25 F9): pesos ×1,25 (medido no S25 ~1,0×) + KV no teto + folga mínima de 512 MB
+        assertTrue(need[Variant.LARGE]!! in 3.2..3.3)
+        assertTrue(need[Variant.MEDIUM]!! in 1.2..1.3)
+        assertTrue(need[Variant.SMALL]!! in 0.75..0.85)
         fun mem(g: Double) = MuBudget.Mem((g * gb).toLong(), 0L, (12 * gb).toLong())
-        assertFalse(MuBudget.fits(Variant.LARGE, mem(4.0)))
-        assertTrue(MuBudget.fits(Variant.LARGE, mem(4.3)))
+        assertFalse(MuBudget.fits(Variant.LARGE, mem(3.2)))
+        assertTrue(MuBudget.fits(Variant.LARGE, mem(3.3)))
         assertTrue(MuBudget.fits(Variant.MEDIUM, mem(3.0)))
     }
 

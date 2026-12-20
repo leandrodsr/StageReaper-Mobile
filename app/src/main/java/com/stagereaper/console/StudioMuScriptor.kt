@@ -421,7 +421,14 @@ object MuBudget {
         return kvBytesPerToken(dims(v)) * max(l + (2 * l + 2) / 3, PREFIX_OUT_ROWS + PREFIX_OUT_ROWS + 384)
     }
 
-    fun estimateBytes(v: StudioMuScriptorStore.Variant): Long = 2 * v.bytes + kvPeakBytes(v)
+    /**
+     * V7.5 (S25 F9): pesos × [WEIGHT_FACTOR] — medido no S25, abrir cond + lm custa ~1,0× o pacote no heap nativo
+     * (medium: 308 MB para 293 MB de arquivo); o ×2 exigia 1,47 GB e quase derrubou para o small com 1,49 GB livres.
+     * O cache KV segue no teto (2000 tokens num bloco); se mesmo assim faltar, o OOM desce de variante sem travar.
+     */
+    const val WEIGHT_FACTOR = 1.25
+
+    fun estimateBytes(v: StudioMuScriptorStore.Variant): Long = (WEIGHT_FACTOR * v.bytes).toLong() + kvPeakBytes(v)
 
     fun headroomBytes(threshold: Long): Long = max(threshold, MIN_HEADROOM_BYTES)
 
@@ -440,7 +447,7 @@ object MuBudget {
     fun describe(v: StudioMuScriptorStore.Variant, m: Mem, reads: Int): String {
         val ok = fits(v, m)
         return "${v.label}: RAM livre ${gb(m.avail)} ${if (ok) "≥" else "<"} ${gb(requiredAvailBytes(v, m.threshold))} exigidos " +
-            "(pesos ×2 reempacotados + cache KV ${gb(estimateBytes(v))} + folga ${gb(headroomBytes(m.threshold))}; " +
+            "(pesos ×${WEIGHT_FACTOR} + cache KV ${gb(estimateBytes(v))} + folga ${gb(headroomBytes(m.threshold))}; " +
             "limite de memória baixa do Android ${gb(m.threshold)}, RAM total ${gb(m.total)}" +
             (if (reads > 1) ", $reads leituras" else "") + ")"
     }
@@ -487,6 +494,48 @@ object MuBudget {
         used == null -> Alert.RED
         used.ordinal < chosen.ordinal -> Alert.AMBER
         else -> null
+    }
+}
+
+/** V7.5 (S25 F9): o sistema avisou memória crítica no meio da variante (o [MuBudget.runChain] desce de variante). */
+class MuMemoryPressure(level: Int) : RuntimeException("memória do sistema crítica (onTrimMemory $level)")
+
+/**
+ * V7.5 (S25 F9) — último aviso de memória do sistema ([android.content.ComponentCallbacks2.onTrimMemory]) durante um
+ * job pesado do Estúdio. RUNNING_CRITICAL (15) com o app rodando, ou MODERATE/COMPLETE (60/80) já em segundo plano,
+ * = o sistema está prestes a matar processos: os caches transitórios saem e o MuScriptor troca para a variante menor.
+ * UI_HIDDEN (20) e BACKGROUND (40) são só "a tela saiu" — não contam.
+ */
+object StudioMemoryPressure {
+    const val RUNNING_CRITICAL = 15
+    const val UI_HIDDEN = 20
+    const val BACKGROUND = 40
+    const val TRIM_COMPLETE = 80
+    @Volatile var level = 0
+        private set
+
+    val critical: Boolean get() = isCritical(level)
+
+    fun isCritical(l: Int): Boolean = l >= RUNNING_CRITICAL && l != UI_HIDDEN && l != BACKGROUND
+
+    fun onTrim(l: Int) {
+        level = l
+        if (isCritical(l)) VsMapLineCache.clear()
+    }
+
+    fun reset() { level = 0 }
+
+    /** Registra o ouvinte do sistema durante [block] (job pesado) e remove ao sair. */
+    suspend fun <T> watching(context: android.content.Context, block: suspend () -> T): T {
+        val cb = object : android.content.ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) = onTrim(level)
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
+            @Deprecated("API antiga") override fun onLowMemory() = onTrim(TRIM_COMPLETE)
+        }
+        val app = context.applicationContext
+        reset()
+        app.registerComponentCallbacks(cb)
+        try { return block() } finally { app.unregisterComponentCallbacks(cb); reset() }
     }
 }
 
@@ -800,6 +849,13 @@ class StudioMuScriptor(
                     skippedBlocks++
                     progress(i + 1, n)
                     continue
+                }
+                // V7.5 (S25 F9): pressão de memória do sistema (onTrimMemory) — sai limpo antes do OOM/LMK; o
+                // MuBudget.runChain desce para a variante menor (ou Basic Pitch)
+                if (StudioMemoryPressure.critical) {
+                    val l = StudioMemoryPressure.level
+                    StudioMemoryPressure.reset()        // a variante menor começa sem o aviso antigo
+                    throw MuMemoryPressure(l)
                 }
                 val before = governor.rung
                 val r = runCatching(sense).getOrDefault(MuThreads.Reading(null, false))
