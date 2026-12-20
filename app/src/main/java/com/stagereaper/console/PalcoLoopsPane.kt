@@ -38,6 +38,9 @@ internal object LoopsSpec {
     }
 
     /** Salto para seção: "~ c. 121 12/8". */
+    /** Cue gravado fora da grade atual (antes do 1º Tempo 1 depois de re-editar o mapa): "A ?" — não reencaixa. */
+    fun storedCueLabel(slot: Int, bar: Int?): String = if (bar == null) ('A' + slot) + " ?" else cueLabel(slot, bar)
+
     fun jumpLabel(section: String): String = "~ $section"
 
     fun abLabel(on: Boolean): String = if (on) "A-B ON" else "A-B"
@@ -115,7 +118,7 @@ private fun CuePills(grid: BeatgridOps.Grid, path: String, pos: Double) {
     for (slot in 0 until StageLoopCues.SLOTS) {
         val c = cues.getOrNull(slot)
         val bar = c?.let { t -> grid.barHeadAt(t + 1e-3).takeIf { it >= 0 }?.let { grid.barNo[it] } }
-        LoopPill(LoopsSpec.cueLabel(slot, if (c == null) null else bar ?: 0), AccentGreen, c != null, true) {
+        LoopPill(if (c == null) LoopsSpec.cueLabel(slot, null) else LoopsSpec.storedCueLabel(slot, bar), AccentGreen, c != null, true) {
             StageLoopCues.tapCue(grid, path, slot, pos)
         }
     }

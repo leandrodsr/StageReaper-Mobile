@@ -675,7 +675,8 @@ class StageV75Test {
     @Test
     fun mapTempoShowsTheRingValueOnlyWhenItDiffers() {
         assertEquals("165", ringBpmText(165f))
-        assertEquals("164.95 BPM (anel: ${ringBpmText(164.95f)})", MeterStrip.tempoLine("164.95", 164.95f))
+        assertEquals("anel e Mapa batem", "164.95 BPM", MeterStrip.tempoLine("164.95", 164.95f))
+        assertEquals("164.95 BPM (anel: 165)", MeterStrip.tempoLine("164.95", 165f))
         assertEquals("170 BPM", MeterStrip.tempoLine("170", 170f))
         assertEquals("98.5 BPM", MeterStrip.tempoLine("98.5", 98.5f))
         assertEquals("170 BPM", MeterStrip.tempoLine("170", null))
@@ -695,7 +696,7 @@ class StageV75Test {
     fun ajustesWarnsOnlyWhenTheShowSetupDiffers() {
         val lr = NativeAudioBridge.ROUTE_LR
         assertTrue(AjustesSpec.warnings(1.0f, lr, lr).isEmpty())
-        assertEquals(listOf("0.90x"), AjustesSpec.warnings(0.9f, lr, lr))
+        assertEquals(listOf("0.90x tom cai"), AjustesSpec.warnings(0.9f, lr, lr))
         assertEquals(listOf("VS: Mudo"), AjustesSpec.warnings(1.0f, NativeAudioBridge.ROUTE_MUTE, lr))
         assertEquals(listOf("Click: L"), AjustesSpec.warnings(1.0f, lr, NativeAudioBridge.ROUTE_L))
         assertEquals(3, AjustesSpec.warnings(0.85f, NativeAudioBridge.ROUTE_R, NativeAudioBridge.ROUTE_L).size)
@@ -720,5 +721,43 @@ class StageV75Test {
         assertTrue(shouldShowGlobalHeader(null))
         assertEquals("IN: OFF", gravarInLabel("Mic interno", false))
         assertTrue(gravarInLabel("Samsung S25", true).startsWith("IN: "))
+    }
+
+    // ---------- Auditoria, Lote 1 ----------
+
+    @Test
+    fun ringBpmTextKeepsTwoDecimalsWithoutTrailingZeros() {
+        assertEquals("164.95", ringBpmText(164.95f))
+        assertEquals("98.5", ringBpmText(98.5f))
+        assertEquals("165", ringBpmText(165.00002f))
+        assertEquals("165", ringBpmText(164.996f))
+        assertEquals("120.1", ringBpmText(120.1f))
+        assertEquals("72", ringBpmText(72f))
+    }
+
+    @Test
+    fun meterStripLabelsOddSimpleAndCompoundMeters() {
+        assertEquals("3/4", MeterStrip.meterLabel(false, 3))
+        assertEquals("5/4", MeterStrip.meterLabel(false, 5))
+        assertEquals("6/8", MeterStrip.meterLabel(true, 2))
+        assertEquals("9/8", MeterStrip.meterLabel(true, 3))
+        assertEquals("12/8", MeterStrip.meterLabel(true, 4))
+        // 2 compassos 3/4 + 1 de 4/4 + 1 composto de 3 pulsos (9/8) — 0,5 s por tempo
+        val bars = listOf(3 to false, 3 to false, 4 to false, 3 to true)
+        val n = bars.sumOf { it.first }
+        val secs = DoubleArray(n) { it * 0.5 }
+        val inBar = IntArray(n); val barNo = IntArray(n); val compound = BooleanArray(n)
+        var i = 0
+        bars.forEachIndexed { b, (p, c) -> repeat(p) { inBar[i] = it + 1; barNo[i] = b + 1; compound[i] = c; i++ } }
+        val segs = MeterStrip.segments(BeatgridOps.Grid(secs, inBar, barNo, compound))
+        assertEquals(listOf("c. 1–2 3/4", "c. 3–3 4/4", "c. 4–4 9/8"), segs.map { it.label })
+    }
+
+    @Test
+    fun orphanCueAndPitchDropWarnings() {
+        assertEquals("A ?", LoopsSpec.storedCueLabel(0, null))
+        assertEquals("B c.7", LoopsSpec.storedCueLabel(1, 7))
+        for (r in floatArrayOf(0.85f, 0.90f, 0.95f)) assertTrue(AjustesSpec.rateChip(r).endsWith("tom cai"))
+        assertEquals("1.0x", AjustesSpec.rateChip(1.0f))
     }
 }

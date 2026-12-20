@@ -58,10 +58,17 @@ internal object AjustesSpec {
 
     fun rateLabel(r: Float): String = String.format(Locale.US, "%.2fx", r).replace(".00x", ".0x")
 
+    /** No Palco a velocidade é varispeed: abaixo de 1.0x o VS fica mais grave. */
+    fun slowsPitch(rate: Float): Boolean = rate < 0.995f
+    const val PITCH_DROP_NOTE = "tom cai"
+    const val PITCH_DROP_HINT = "Abaixo de 1.0x o VS fica mais lento e mais grave (tom cai)."
+
+    fun rateChip(rate: Float): String = if (slowsPitch(rate)) rateLabel(rate) + " " + PITCH_DROP_NOTE else rateLabel(rate)
+
     /** Chips ao lado do ícone de Ajustes: só o que difere do padrão de show (1.0x, L+R nos dois). */
     fun warnings(rate: Float, vsRoute: Int, clickRoute: Int): List<String> {
         val out = ArrayList<String>(3)
-        if (abs(rate - 1f) > 0.005f) out.add(rateLabel(rate))
+        if (abs(rate - 1f) > 0.005f) out.add(rateChip(rate))
         if (vsRoute != NativeAudioBridge.ROUTE_LR) out.add("VS: " + routeShortLabel(vsRoute))
         if (clickRoute != NativeAudioBridge.ROUTE_LR) out.add("Click: " + routeShortLabel(clickRoute))
         return out
@@ -113,7 +120,10 @@ internal fun PalcoCalibrationSheet(m: MetronomeUi, ma: MetronomeActions, v: Palc
         SegmentRow("Saída Click", AjustesSpec.CLICK_ROUTES, m.clickRouting, AccentGreen, ma.onChangeClickRouting)
         SegmentRow("Saída VS", AjustesSpec.VS_ROUTES, v.routing, AccentCyan, va.onRouting)
     }
-    SheetBlock("VELOCIDADE DO VS") { RateRow(v, va) }
+    SheetBlock("VELOCIDADE DO VS") {
+        RateRow(v, va)
+        if (AjustesSpec.slowsPitch(v.rate)) Text(AjustesSpec.PITCH_DROP_HINT, color = AccentAmber, fontSize = 11.sp)
+    }
     SheetBlock("CLICK & COMPASSO") { ClickBlock(m, ma, v, va, open) { open = CalibMenu.toggle(open, it) } }
     SheetBlock("ANDAMENTO / AUTO-SYNC") { SyncBlock(m, ma, open) { open = CalibMenu.toggle(open, it) } }
 }

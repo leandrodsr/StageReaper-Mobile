@@ -30,19 +30,33 @@ internal object MeterStrip {
         val label: String get() = "c. $firstBar–$lastBar $meter"
     }
 
+    /**
+     * Pulsos do compasso [k]. O último conta até o fim da grade; se vier mais curto que o anterior com a mesma
+     * natureza (simples/composta), é a música cortada no meio do compasso e vale o anterior.
+     */
+    fun barPulses(heads: IntArray, size: Int, compound: BooleanArray, k: Int): Int {
+        if (k + 1 < heads.size) return heads[k + 1] - heads[k]
+        val last = size - heads[k]
+        if (k == 0) return last
+        val prev = heads[k] - heads[k - 1]
+        return if (last < prev && compound[heads[k]] == compound[heads[k - 1]]) prev else last
+    }
+
+    /** Simples: N/4 (3/4, 4/4, 5/4…); composta: pulsos pontuados × 3 / 8 (6/8, 9/8, 12/8). */
+    fun meterLabel(compound: Boolean, pulses: Int): String = if (compound) "${pulses * 3}/8" else "$pulses/4"
+
     fun segments(g: BeatgridOps.Grid?): List<Segment> {
         if (g == null) return emptyList()
         val heads = g.barHeads
         if (heads.isEmpty()) return emptyList()
+        val labels = List(heads.size) { meterLabel(g.compound[heads[it]], barPulses(heads, g.size, g.compound, it)) }
         val out = ArrayList<Segment>()
         var k0 = 0
         for (k in 1..heads.size) {
-            if (k < heads.size && g.compound[heads[k]] == g.compound[heads[k0]]) continue
+            if (k < heads.size && labels[k] == labels[k0]) continue
             val i = heads[k0]
-            val pulses = if (k0 + 1 < heads.size) heads[k0 + 1] - i else 4
-            val meter = if (!g.compound[i]) "4/4" else if (pulses == 2) "6/8" else "12/8"
             val end = if (k < heads.size) g.secs[heads[k]] else g.secs[g.size - 1]
-            out.add(Segment(g.barNo[i], g.barNo[heads[k - 1]], meter, g.compound[i], g.secs[i], end))
+            out.add(Segment(g.barNo[i], g.barNo[heads[k - 1]], labels[k0], g.compound[i], g.secs[i], end))
             k0 = k
         }
         return out

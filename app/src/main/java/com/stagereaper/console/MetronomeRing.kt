@@ -187,5 +187,12 @@ private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Bool
     }
 }
 
-/** O número que o anel mostra (o Mapa usa o mesmo para "164.95 BPM (anel: 165)"). */
-internal fun ringBpmText(bpm: Float): String = String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f" else "%.1f", bpm)
+/**
+ * O número que o anel mostra (o Mapa usa o mesmo): até 2 casas sem zeros à direita ("98.5", "164.95") e inteiro
+ * quando está a menos de 0,005 de um (165.00002f → "165"; o float de 164.95 não vira mais "164.9").
+ */
+internal fun ringBpmText(bpm: Float): String {
+    val whole = Math.round(bpm)
+    if (kotlin.math.abs(bpm - whole) < 0.005f) return whole.toString()
+    return String.format(Locale.US, "%.2f", bpm).trimEnd('0').trimEnd('.')
+}
