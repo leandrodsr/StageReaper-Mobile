@@ -893,7 +893,14 @@ class StageV75Test {
         assertEquals(TxEngine.PESTO, StudioEngines.hdPreset(v, PerfTier.ESTUDIO_HD, rmvpeInstalled = true, transkunInstalled = false))
         assertNull("sem RMVPE segue o preset de sempre", StudioEngines.hdPreset(v, PerfTier.ESTUDIO_HD, false, false))
         assertEquals(TxEngine.TRANSKUN, StudioEngines.hdPreset(k, PerfTier.ESTUDIO_HD, false, transkunInstalled = true))
-        assertNull("fora do Estúdio HD nada muda", StudioEngines.hdPreset(v, PerfTier.EQUILIBRADO, true, true))
+        // V7.5 (S25 F3): fora do HD a Voz também vai ao RMVPE (separador de 4 stems tem voz); o Transkun segue só no HD
+        assertEquals(TxEngine.PESTO, StudioEngines.hdPreset(v, PerfTier.EQUILIBRADO, true, true))
+        assertNull(StudioEngines.hdPreset(v, PerfTier.LEVE, true, true))
+        assertNull(StudioEngines.hdPreset(k, PerfTier.EQUILIBRADO, true, true))
+        assertTrue(TxEngine.PESTO.label.startsWith("RMVPE"))
+        // o usuário pode continuar escolhendo o MuScriptor na Voz
+        assertTrue(TxEngine.MUSCRIPTOR in StudioEngines.options(v) && TxEngine.PESTO in StudioEngines.options(v))
+        assertTrue(TxEngine.TRANSKUN in StudioEngines.options(k))
         assertNull(StudioEngines.hdPreset(StudioTranscriber.Part.GUITAR, PerfTier.ESTUDIO_HD, true, true))
     }
 

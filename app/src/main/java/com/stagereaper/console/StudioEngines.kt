@@ -5,7 +5,8 @@ import android.content.Context
 /** v6.2 — Motores de transcrição por pista (seletor modular estilo DAW). */
 enum class TxEngine(val label: String) {
     BASIC_PITCH("Basic Pitch"),
-    PESTO("PESTO"),
+    /** V7.5 (S25): detector de f0 da voz — RMVPE Pro no stem vocal quando instalado, PESTO de reserva. */
+    PESTO("RMVPE / PESTO"),
     ADTOF("ADTOF"),
     ENERGY("Energia (embutido)"),
     MUSCRIPTOR("MuScriptor"),
@@ -17,7 +18,10 @@ enum class TxEngine(val label: String) {
     /** Precisa de pacote baixado? (Basic Pitch e o detector por energia vêm no APK.) */
     fun available(context: Context): Boolean = when (this) {
         BASIC_PITCH, ENERGY, NOTES -> true
-        PESTO -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO)
+        // V7.5 (S25 F3): o RMVPE sozinho já basta (o executor usa o RMVPE no stem vocal e o Basic Pitch de reserva);
+        // antes, sem o pacote PESTO, o preset caía para o MuScriptor e o RMVPE nunca rodava
+        PESTO -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.PESTO) ||
+            StudioModelStore.isInstalled(context, StudioModelStore.Pack.RMVPE)
         ADTOF -> StudioModelStore.isInstalled(context, StudioModelStore.Pack.ADTOF)
         MUSCRIPTOR -> StudioMuScriptorStore.installed(context).isNotEmpty()
         // ~2 GB de pico por segmento de 16 s (segmentos de 8 s derrubam o F1 de 0,91 para 0,50): só no Estúdio HD
@@ -67,10 +71,12 @@ object StudioEngines {
      * Atenção (bancada v6.4): PESTO direto já tirou a voz do compasso; com o RMVPE é preciso A/B no S25.
      */
     fun hdPreset(part: StudioTranscriber.Part, tier: PerfTier, rmvpeInstalled: Boolean, transkunInstalled: Boolean): TxEngine? {
-        if (tier != PerfTier.ESTUDIO_HD) return null
         return when (part) {
-            StudioTranscriber.Part.VOCALS -> if (rmvpeInstalled) TxEngine.PESTO else null
-            StudioTranscriber.Part.KEYS -> if (transkunInstalled) TxEngine.TRANSKUN else null
+            // V7.5 (S25 F3): Voz no RMVPE em todo perfil com separador (Equilibrado = 4 stems com voz), não só no HD;
+            // o usuário ainda pode escolher o MuScriptor à mão
+            StudioTranscriber.Part.VOCALS -> if (rmvpeInstalled && tier != PerfTier.LEVE) TxEngine.PESTO else null
+            // Transkun: ~2 GB por segmento — só no Estúdio HD (TxEngine.available já exige)
+            StudioTranscriber.Part.KEYS -> if (transkunInstalled && tier == PerfTier.ESTUDIO_HD) TxEngine.TRANSKUN else null
             else -> null
         }
     }
