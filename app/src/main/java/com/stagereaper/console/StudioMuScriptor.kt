@@ -491,6 +491,31 @@ object MuBudget {
 }
 
 /**
+ * V7.5 (S25) — tempos por fase do MuScriptor para o relatório (o medium levou 1127 s no S25 sem dizer onde):
+ * mel (nativo), cond.onnx, prefill do lm (prefixo de ~503 linhas), decode token a token e reaberturas do lm (cada troca
+ * de threads/spin relê e reempacota os pesos).
+ */
+class MuTiming {
+    var melMs = 0L
+    var condMs = 0L
+    var prefillMs = 0L
+    var decodeMs = 0L
+    var reopenMs = 0L
+    var reopens = 0
+    var tokens = 0L
+
+    fun reset() { melMs = 0; condMs = 0; prefillMs = 0; decodeMs = 0; reopenMs = 0; reopens = 0; tokens = 0 }
+
+    fun line(weightsNativeBytes: Long): String {
+        fun s(ms: Long) = String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+        val perTok = if (tokens > 0) String.format(java.util.Locale.US, "%.1f ms/token", decodeMs.toDouble() / tokens) else "n/d"
+        return "tempo por fase — mel ${s(melMs)} · cond ${s(condMs)} · prefill ${s(prefillMs)} · decode ${s(decodeMs)} " +
+            "($tokens tokens, $perTok) · reaberturas do lm $reopens em ${s(reopenMs)}" +
+            (if (weightsNativeBytes > 0) String.format(java.util.Locale.US, " · pesos na RAM nativa %.0f MB (medido)", weightsNativeBytes / 1_048_576.0) else "") + "."
+    }
+}
+
+/**
  * Threads do decodificador do MuScriptor (regras puras, testadas na JVM).
  *
  * V6.8: sem o teto fixo de 4 threads (v6.3) — no Estúdio HD os 3 primeiros blocos com fala medem 4, 6 e 8 threads (até
@@ -595,6 +620,8 @@ class StudioMuScriptor(
     private val thermalContext: android.content.Context? = null,
     private val thermalMode: StudioThermalMode = StudioThermalMode.active
 ) : Closeable {
+    /** V7.5 (S25): memória nativa antes de abrir as sessões (para medir o custo real dos pesos no relatório). */
+    private val nativeBefore = nativeHeap()
     private val cfg = JSONObject(File(dir, prefix + "muscriptor.json").readText())
     val dim = cfg.getInt("dim")
     private val layers = cfg.getInt("num_layers")
@@ -617,6 +644,10 @@ class StudioMuScriptor(
         cond.close(); throw t
     }
     private val kv = MuKvCache(kvMemory, layers, heads, headDim)
+    /** V7.5 (S25): heap nativo gasto ao abrir cond + lm (pesos + cópias reempacotadas do ORT), medido — não estimado. */
+    val weightsNativeBytes: Long = (nativeHeap() - nativeBefore).coerceAtLeast(0L)
+    /** V7.5 (S25): tempos por fase da última transcrição. */
+    val timing = MuTiming()
     private val topThreads = threadCandidates.max()
     private val ladder = ThermalLadder.rungs(topThreads)
     private var lmThreads = calibrator.current
@@ -634,9 +665,12 @@ class StudioMuScriptor(
 
     private fun reopenLm(threads: Int, spinning: Boolean) {
         if (threads == lmThreads && spinning == lmSpin) return
+        val t0 = SystemClock.elapsedRealtime()
         lm.close()
         lm = openLm(threads, spinning)
         lmThreads = threads; lmSpin = spinning
+        timing.reopenMs += SystemClock.elapsedRealtime() - t0
+        timing.reopens++
     }
 
     /** Uma passada do lm: [rows] linhas a partir de [start]; o kv_new vai direto para a saída nativa do cache. */
@@ -663,6 +697,7 @@ class StudioMuScriptor(
 
     private suspend fun chunk(mel: FloatArray, prompt: IntArray): Chunk {
         val frames = mel.size / StudioTranscribeNative.MU_MEL_BINS
+        val tc = SystemClock.elapsedRealtime()
         val prefix = OnnxTensor.createTensor(StudioOnnx.env, FloatBuffer.wrap(mel), longArrayOf(frames.toLong(), StudioTranscribeNative.MU_MEL_BINS.toLong())).use { t ->
             cond.session.run(mapOf("mel" to t)).use { r -> (r.get(0) as OnnxTensor).floatBuffer.let { b -> FloatArray(b.remaining()).also { b.get(it) } } }
         }
@@ -671,10 +706,16 @@ class StudioMuScriptor(
         val inp = FloatArray((pre + toks.size) * dim)
         System.arraycopy(prefix, 0, inp, 0, prefix.size)
         toks.forEachIndexed { i, t -> System.arraycopy(emb, t * dim, inp, (pre + i) * dim, dim) }
+        val tp = SystemClock.elapsedRealtime()
+        timing.condMs += tp - tc
+        var td = tp
+        var steps = 0
         try {
             // prefixo: cache de 1 posição zerada (o modelo mascara por `start`), kv_new do prefixo inteiro
             kv.reset(1)
             var logits = runLm(inp, pre + toks.size, 0)
+            td = SystemClock.elapsedRealtime()
+            timing.prefillMs += td - tp
             var s = pre + toks.size
             val limit = pre + 1 + maxGen + 1
             val kvNew = s
@@ -682,7 +723,6 @@ class StudioMuScriptor(
             kv.commit(kvNew, 0)
             val out = ArrayList<Int>(prompt.toList())
             val one = FloatArray(dim)
-            var steps = 0
             var t0 = 0L
             while (out.size < maxGen) {
                 // v6.3: Cancelar responde dentro do bloco (no large um bloco pode levar minutos)
@@ -703,6 +743,8 @@ class StudioMuScriptor(
             val timed = (steps - 1).coerceAtLeast(0)
             return Chunk(out.toIntArray(), timed, if (timed > 0) SystemClock.elapsedRealtime() - t0 else 0L)
         } finally {
+            timing.decodeMs += SystemClock.elapsedRealtime() - td
+            timing.tokens += steps
             // libera o cache do bloco (memória constante entre blocos), inclusive em erro/cancelamento
             kv.releaseCache()
         }
@@ -724,6 +766,7 @@ class StudioMuScriptor(
         val n = (audio16k.size + seg - 1) / seg
         val tracker = MuTracker()
         skippedBlocks = 0
+        timing.reset()
         // blocos decodificados por configuração ("8 threads + spin" → n) e trocas de faixa térmica
         val perConfig = LinkedHashMap<String, Int>()
         var changes = 0
@@ -754,7 +797,9 @@ class StudioMuScriptor(
                 val spin = ThermalLadder.spin(thermalMode, rung)
                 reopenLm(threads, spin)
                 val prompt = if (i > 0) tracker.tiePrompt() else IntArray(0)
+                val tm = SystemClock.elapsedRealtime()
                 val mel = StudioTranscribeNative.muMel(chunkAudio)
+                timing.melMs += SystemClock.elapsedRealtime() - tm
                 val c = chunk(mel, prompt)
                 // v7.6.8 (G): assinatura do 1º bloco com som (mel + 32 tokens) para comparar com a bancada no PC
                 if (runNotes.none { it.startsWith(MuDiag.PREFIX) }) runNotes.add(MuDiag.line(i * 5.0, mel, c.tokens))
@@ -778,12 +823,15 @@ class StudioMuScriptor(
                 perConfig.entries.joinToString(", ") { (k, v) -> "${k.replace("+spin", " com spin")}: $v" } +
                 " · trocas de degrau térmico: $changes.")
             runNotes.add("MuScriptor: " + governor.summary())
+            runNotes.add("MuScriptor: " + timing.line(weightsNativeBytes))
             if (!calibrator.done && calibrator.measured.isNotEmpty()) runNotes.add("MuScriptor: calibração incompleta — " +
                 calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } + ".")
         }
         tracker.finish()
         return tracker.notes.sortedBy { it.start }
     }
+
+    private fun nativeHeap(): Long = runCatching { android.os.Debug.getNativeHeapAllocatedSize() }.getOrDefault(0L)
 
     override fun close() {
         kv.close()

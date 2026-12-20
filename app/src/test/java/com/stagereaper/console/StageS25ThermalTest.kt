@@ -86,4 +86,18 @@ class StageS25ThermalTest {
         assertEquals(StudioThermalMode.SUSTENTADO, StudioThermalMode.parse(null))
         assertEquals(StudioThermalMode.MAXIMO, StudioThermalMode.parse("MAXIMO"))
     }
+
+    // V7.5 (S25 L3.3): o relatório do MuScriptor diz onde foi o tempo (medium 1127 s)
+    @Test
+    fun muTimingLineSplitsMelCondPrefillDecodeAndReopens() {
+        val t = MuTiming()
+        t.melMs = 12_000; t.condMs = 30_000; t.prefillMs = 95_000; t.decodeMs = 980_000; t.tokens = 35_000
+        t.reopens = 2; t.reopenMs = 9_000
+        val line = t.line(612L * 1_048_576)
+        assertTrue(line, line.contains("mel 12.0 s") && line.contains("prefill 95.0 s") && line.contains("decode 980.0 s"))
+        assertTrue(line, line.contains("28.0 ms/token") && line.contains("reaberturas do lm 2 em 9.0 s"))
+        assertTrue(line, line.contains("pesos na RAM nativa 612 MB (medido)"))
+        t.reset()
+        assertTrue(t.line(0).contains("n/d") && !t.line(0).contains("pesos"))
+    }
 }
