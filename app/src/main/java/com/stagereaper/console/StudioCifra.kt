@@ -280,6 +280,36 @@ object NoteChords {
 
     val HARMONIC_PARTS = setOf(StudioTranscriber.Part.GUITAR, StudioTranscriber.Part.BASS, StudioTranscriber.Part.KEYS, StudioTranscriber.Part.OTHER)
 
+    /**
+     * V7.5 (S25 F7): a Cifra "Notas transcritas" sai das pistas FINAIS do pós-processamento (as mesmas do SYNTH/MIDI);
+     * antes vinha das notas cruas do MuScriptor (Dragon Ring: Cifra 3479 notas = 1988 + 1491, com 1854 + 1379 finais).
+     */
+    fun byNotesEngine(enginesKey: String): Boolean = enginesKey.contains("CHORDS=NOTES")
+
+    fun harmonicNotes(parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>): List<StudioTranscriber.TxNote> =
+        parts.filter { it.first in HARMONIC_PARTS }.flatMap { it.second }
+
+    /** Cifra (por batida) + sincronia a partir das pistas dadas, na grade [grid]; null sem notas/decodificador. */
+    fun fromParts(grid: TxGrid, parts: List<Pair<StudioTranscriber.Part, List<StudioTranscriber.TxNote>>>): Pair<List<String?>, CifraSync>? {
+        val harmonic = harmonicNotes(parts)
+        if (harmonic.isEmpty() || grid.frames.size < 2) return null
+        val roll = pianoRoll(harmonic.map { Triple(it.start, it.end, it.key) })
+        val nf = frames(roll)
+        if (nf <= 0) return null
+        val nb = grid.frames.size
+        val vsBeat = DoubleArray(nb) { grid.frames[it] / 48000.0 }
+        val pairs = StudioTranscribeNative.chords(roll, nf, vsBeat)
+        if (pairs.isEmpty()) return null
+        val roots = IntArray(nb) { pairs.getOrElse(2 * it) { -1 } }
+        val quals = IntArray(nb) { pairs.getOrElse(2 * it + 1) { 0 } }
+        val bass = parts.firstOrNull { it.first == StudioTranscriber.Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
+        val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
+        val barQ = grid.barQuarters
+        val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
+        val voice = parts.firstOrNull { it.first == StudioTranscriber.Part.VOCALS }?.second.orEmpty().map { it.start to it.end }
+        return cb to CifraSync(CifraHarmony.changes(vsBeat, cb), bars, CifraSync.vocalBlocks(voice))
+    }
+
     fun frameTime(frame: Int): Double = frame * HOP_SEC - WINDOW_OFFSET * kotlin.math.floor(frame.toDouble() / ANNOT_FRAMES)
 
     fun frames(roll: FloatArray): Int = roll.size / KEYS

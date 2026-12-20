@@ -47,9 +47,11 @@ object TxRegrid {
         val gridJson = grid.json
         val chords = remapChords(oldGrid, grid, raw.chordBeats)
         val title = fullTitle.ifBlank { raw.title }
-        val built = TxScoreBuilder.build(title, raw.artist, grid, res.parts, chords, res.labels)
+        // V7.5 (S25 F7): cifra das pistas finais na grade nova (a do cache segue no cache, remapeada)
+        val final = TxCalibRun.finalCifra(raw.engines, grid, res.parts, chords, report)
+        val built = TxScoreBuilder.build(title, raw.artist, grid, res.parts, final?.first ?: chords, res.labels)
         val saved = ScoreStorage.saveTranscription(context, songId, built.score, displayName, built.barOffset, built.cifra,
-            gridJson, raw.cifraSyncJson?.let { CifraSync.fromJson(it) })
+            gridJson, final?.second ?: raw.cifraSyncJson?.let { CifraSync.fromJson(it) })
         // cache bruto com a grade nova e a chave do .beatmap atual (a calibração volta a funcionar)
         runCatching {
             val key = TxRaw.keyOf(vsPcmPath?.let { File(it) }, beatMapJson, raw.engines)

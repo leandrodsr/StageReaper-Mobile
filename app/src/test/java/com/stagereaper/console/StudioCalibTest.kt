@@ -338,4 +338,21 @@ class StudioCalibTest {
         val line = TxCalibPipeline.dropsLine(listOf("Guitarra" to 1983), mapOf("Guitarra fora da extensão" to 5))
         assertTrue(line, line.contains("Guitarra 1983") && line.contains("Guitarra fora da extensão 5"))
     }
+
+    // V7.5 (S25 F7): Cifra "Notas transcritas" = as mesmas notas de "Pistas finais" (não as cruas do MuScriptor)
+    @Test
+    fun cifraByNotesReadsTheFinalTracks() {
+        val r = raw(guitarChunks(), listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.BASS, false, listOf(n(1.0, 2.0, 40)))))
+        val res = TxCalibPipeline.run(r, TxCalibSettings.CALIBRATED)
+        val finalCount = res.parts.filter { it.first in NoteChords.HARMONIC_PARTS }.sumOf { it.second.size }
+        assertEquals(finalCount, NoteChords.harmonicNotes(res.parts).size)
+        val line = res.notes.last()
+        assertTrue(line, line.startsWith("Pistas finais") && finalCount == Regex("(\\d+)").findAll(line.substringAfter(":")).sumOf { it.value.toInt() })
+        assertTrue(NoteChords.byNotesEngine(TxCalibRun.enginesKey("NEURAL_HD", listOf("BASS", "CHORDS", "GUITAR"),
+            listOf("CHORDS=NOTES", "GUITAR=MUSCRIPTOR"), "", "MEDIUM", emptyList())))
+        assertFalse(NoteChords.byNotesEngine("CHORDS=BASIC_PITCH"))
+        // Basic Pitch na Cifra (ou sem cifra): fica a da transcrição, sem decodificar nada
+        assertNull(TxCalibRun.finalCifra("CHORDS=BASIC_PITCH", TxGrid.from(null), res.parts, listOf("C"), null))
+        assertNull(TxCalibRun.finalCifra("CHORDS=NOTES", TxGrid.from(null), res.parts, null, null))
+    }
 }

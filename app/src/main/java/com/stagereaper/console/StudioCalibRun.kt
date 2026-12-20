@@ -30,7 +30,10 @@ object TxCalibRun {
         val soloSec: List<Pair<Double, Double>>,
         val voiceCurve: FloatArray?,
         val vocalPath: String?
-    )
+    ) {
+        /** V7.5 (S25 F7): sincronia da cifra refeita das pistas finais (null = a da transcrição vale). */
+        var cifraSyncOut: CifraSync? = null
+    }
 
     internal suspend fun finish(context: Context, req: StudioTranscriber.Request, x: Inputs, report: MutableList<String>): TxScoreBuilder.Built {
         val curve = x.voiceCurve ?: if (req.calib.expression && x.vocalPath != null) extractCurve(context, req.accel, x.vocalPath) else null
@@ -56,7 +59,22 @@ object TxCalibRun {
         val res = TxCalibPipeline.run(raw, req.calib)
         report.add(String.format(Locale.US, "Pós-processamento: %s em %.0f ms.", req.calib.profile.label, (System.nanoTime() - t0) / 1e6))
         report.addAll(res.notes)
-        return TxScoreBuilder.build(req.title, req.artist, x.grid, res.parts, x.chordBeats, res.labels)
+        val final = finalCifra(engines, x.grid, res.parts, x.chordBeats, report)
+        if (final != null) x.cifraSyncOut = final.second
+        return TxScoreBuilder.build(req.title, req.artist, x.grid, res.parts, final?.first ?: x.chordBeats, res.labels)
+    }
+
+    /**
+     * V7.5 (S25 F7): com a Cifra por "Notas transcritas", refaz os acordes das pistas finais (mesma lista do SYNTH/MIDI e
+     * de "Pistas finais"). null = cifra por Basic Pitch / sem cifra / decodificador indisponível (fica a da transcrição).
+     */
+    fun finalCifra(
+        engines: String, grid: TxGrid, parts: List<Pair<Part, List<TxNote>>>, chordBeats: List<String?>?, report: MutableList<String>?
+    ): Pair<List<String?>, CifraSync>? {
+        if (chordBeats == null || !NoteChords.byNotesEngine(engines)) return null
+        val r = runCatching { NoteChords.fromParts(grid, parts) }.getOrNull() ?: return null
+        report?.add("Cifra (notas finais): ${NoteChords.harmonicNotes(parts).size} notas — as mesmas das pistas finais.")
+        return r
     }
 
     /** RMS por quadro de 10 ms do VS mono 22,05 kHz (envelope para as emendas). */

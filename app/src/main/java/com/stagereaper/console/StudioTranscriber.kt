@@ -774,8 +774,9 @@ object StudioTranscriber {
 
         // v7.4: cache bruto + pós-processamento calibrado (mesmo caminho da regeneração instantânea)
         val vocalPath = tracks.firstOrNull { it.part == Part.VOCALS && it.isolated && isVocalStem(it.path) }?.path
-        val built = TxCalibRun.finish(context, req, TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
-            cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath), report)
+        val inputs = TxCalibRun.Inputs(vsPcm, work, grid, gridJson, parts, muDone.size, chordBeats,
+            cifraSync, muRun, muParts, movedKeys, soloFresh, soloWin, vocalPath?.let { voiceCurves[it] }, vocalPath)
+        val built = TxCalibRun.finish(context, req, inputs, report)
         report.add(String.format(Locale.US, "Grade: %.1f BPM, %d/%d, %d compassos%s · tempo total %.0f s",
             grid.bpm, grid.num, grid.den, built.bars, TxScoreBuilder.barsNote(built.barOffset),
             (SystemClock.elapsedRealtime() - started) / 1000.0))
@@ -783,7 +784,7 @@ object StudioTranscriber {
         val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
         val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
         report.addAll(topEnd, fb + ledger.reportBlock())
-        Outcome(built.score, built.barOffset, built.cifra, report, gridJson, cifraSync)
+        Outcome(built.score, built.barOffset, built.cifra, report, gridJson, inputs.cifraSyncOut ?: cifraSync)
     }
 
     /** [path44]: mono 44,1 kHz em banda cheia (só bateria, entrada do ADTOF). v7.4: fora do `run` (usado por [assembleParts]). */
