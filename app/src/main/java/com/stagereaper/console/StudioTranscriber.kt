@@ -423,6 +423,9 @@ object StudioTranscriber {
         val work = workDir(context, req.songId).apply { mkdirs() }
         // V7.5 (S25): modo térmico do usuário vale para o job inteiro (teto do ONNX + degraus do MuScriptor)
         StudioThermalMode.active = StudioThermalMode.load(context)
+        runCatching { DevicePerformanceProfile.hardware(context) }.getOrNull()?.let { hw ->
+            report.add(DeviceTiers.line(DeviceTiers.policy(hw.totalRamGb, hw.cores, android.os.Build.VERSION.SDK_INT)))
+        }
         report.add("Modo térmico: ${StudioThermalMode.active.label} · ONNX até " +
             "${StudioThermalMode.onnxCap(DevicePerformanceProfile.active, Runtime.getRuntime().availableProcessors())} threads.")
         var grid = TxGrid.from(req.beatMapJson)
