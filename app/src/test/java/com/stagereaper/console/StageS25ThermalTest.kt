@@ -44,8 +44,8 @@ class StageS25ThermalTest {
     @Test
     fun statusCrossChecksAndBatteryIsTheFallback() {
         val g = ThermalLadder.Governor(StudioThermalMode.MAXIMO, 4, ThermalLadder.thresholds(StudioThermalMode.MAXIMO))
-        assertEquals(1, g.update(read(0.30f, status = 3)))   // MODERATE: no máximo o 2º degrau mesmo com headroom folgado
-        assertEquals(3, g.update(read(0.30f, status = 4)))   // SEVERE: piso
+        assertEquals(1, g.update(read(0.30f, status = android.os.PowerManager.THERMAL_STATUS_MODERATE)))   // MODERATE: no máximo o 2º degrau mesmo com headroom folgado
+        assertEquals(3, g.update(read(0.30f, status = android.os.PowerManager.THERMAL_STATUS_SEVERE)))   // SEVERE: piso
         val f = ThermalLadder.Governor(StudioThermalMode.SUSTENTADO, 4, ThermalLadder.thresholds(StudioThermalMode.SUSTENTADO))
         assertEquals(0, f.update(read(null, batt = 38.0)))
         assertEquals(1, f.update(read(null, batt = 44.0)))
