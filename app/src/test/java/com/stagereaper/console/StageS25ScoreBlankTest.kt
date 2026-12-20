@@ -6,30 +6,29 @@ import org.junit.Test
 
 /** V7.5 (S25 F1): visor da partitura nunca fica preto e mudo — tenta, recria e por fim avisa. */
 class StageS25ScoreBlankTest {
-    private val A = ScoreBlankWatch.Action
 
     @Test
     fun blankScoreIsKickedThenRemountedTwiceThenANoticeShows() {
         val w = ScoreBlankWatch()
-        assertEquals(A.NONE, w.onCheck(ready = false, blank = true))     // renderização em voo: não julga
-        assertEquals(A.KICK, w.onCheck(true, true))
-        assertEquals(A.REMOUNT, w.onCheck(true, true))
-        assertEquals(A.REMOUNT, w.onCheck(true, true))
-        assertEquals(A.NOTICE, w.onCheck(true, true))
-        assertEquals(A.NONE, w.onCheck(true, true))                     // aviso uma vez só (sem laço de recriação)
+        assertEquals(ScoreBlankWatch.Action.NONE, w.onCheck(ready = false, blank = true))     // renderização em voo: não julga
+        assertEquals(ScoreBlankWatch.Action.KICK, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.REMOUNT, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.REMOUNT, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.NOTICE, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.NONE, w.onCheck(true, true))                     // aviso uma vez só (sem laço de recriação)
         assertTrue(w.noticeShown)
         w.userRetry()
-        assertEquals(A.KICK, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.KICK, w.onCheck(true, true))
     }
 
     @Test
     fun aDrawnCheckResetsTheRescue() {
         val w = ScoreBlankWatch()
-        assertEquals(A.KICK, w.onCheck(true, true))
-        assertEquals(A.REMOUNT, w.onCheck(true, true))
-        assertEquals(A.NONE, w.onCheck(true, false))
+        assertEquals(ScoreBlankWatch.Action.KICK, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.REMOUNT, w.onCheck(true, true))
+        assertEquals(ScoreBlankWatch.Action.NONE, w.onCheck(true, false))
         assertEquals(0, w.remounts)
-        assertEquals(A.KICK, w.onCheck(true, true))                     // nova falha começa do 1º passo
+        assertEquals(ScoreBlankWatch.Action.KICK, w.onCheck(true, true))                     // nova falha começa do 1º passo
     }
 
     @Test
