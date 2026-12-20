@@ -1,5 +1,6 @@
 package com.stagereaper.console
 
+import java.io.File
 import android.content.Context
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,8 +46,16 @@ object StageLoopCues {
     fun load(pcmPath: String) {
         if (pcmPath == cuesPath) return
         cuesPath = pcmPath
-        val raw = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.getString(key(pcmPath), null)
-        cues.value = decode(raw)
+        val prefs = appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = prefs?.getString(key(pcmPath), null)
+        if (raw != null || prefs == null) {
+            cues.value = decode(raw)
+            return
+        }
+        // V7.5 (auditoria C12): migra a chave antiga (hash do caminho) para a chave pelo ID do VS, sem perder cues
+        val legacy = prefs.getString(legacyKey(pcmPath), null)
+        cues.value = decode(legacy)
+        if (legacy != null) prefs.edit().putString(key(pcmPath), legacy).remove(legacyKey(pcmPath)).apply()
     }
 
     /** Slot vazio grava a cabeça de compasso mais próxima de [posSec]; slot gravado salta para ela. */
@@ -69,7 +78,12 @@ object StageLoopCues {
         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putString(key(pcmPath), encode(cues.value))?.apply()
     }
 
-    private fun key(path: String) = "cues:" + path.hashCode()
+    /** Chave pelo ID do VS (o PCM do cache se chama "<id>.pcm"): sem colisão de hash e estável se a pasta mudar. */
+    fun key(path: String): String = "cues:id:" + vsIdOf(path)
+
+    fun vsIdOf(path: String): String = File(path).nameWithoutExtension.ifBlank { path }
+
+    private fun legacyKey(path: String) = "cues:" + path.hashCode()
 
     fun encode(v: List<Double?>): String = JSONObject().put("c", JSONArray().apply { v.forEach { put(it ?: -1.0) } }).toString()
 

@@ -153,6 +153,30 @@ object StageRegistry {
     /** Tela automática do Palco (CLICK ou VS tocando) e o que o cabeçalho pede ("Tela ON" manual, gravação, Estúdio). */
     val autoScreen = mutableStateOf(false)
 
+    /** V7.5 (auditoria C11): donos da tela acesa automática ("palco", "estudio", "video"); acesa enquanto houver algum. */
+    private val screenOwners = HashSet<String>()
+
+    /** Liga [owner] (thread principal). */
+    fun acquireScreen(owner: String) {
+        screenOwners.add(owner)
+        autoScreen.value = true
+    }
+
+    /** Solta [owner]; devolve true se ninguém mais pede a tela acesa (pode limpar a flag, se o músico não pediu). */
+    fun releaseScreen(owner: String): Boolean {
+        screenOwners.remove(owner)
+        val empty = screenOwners.isEmpty()
+        autoScreen.value = !empty
+        return empty
+    }
+
+    /** Encerramento real da Activity: solta os lambdas que prendiam a tela antiga. */
+    fun clearCallbacks() {
+        studioExpand = null
+        onVsRoute = {}
+        onClickRoute = {}
+    }
+
     /** Aba que pediu o topo global escondido (Gravar / Vídeo); null = topo normal. */
     val focusTab = mutableStateOf<String?>(null)
 

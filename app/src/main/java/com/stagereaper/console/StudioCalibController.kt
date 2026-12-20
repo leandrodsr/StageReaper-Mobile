@@ -91,6 +91,8 @@ internal class StudioCalibController(private val context: Context, private val s
         busy = true
         scope.launch {
             val r = runCatching { withContext(Dispatchers.Default) { TxRegen.regenerate(context, songId, raw, next, displayName) } }
+            // V7.5 (auditoria C13): cancelamento não vira "Falha ao regerar" falso
+            (r.exceptionOrNull() as? kotlinx.coroutines.CancellationException)?.let { busy = false; throw it }
             r.onSuccess { res ->
                 lastReport = res.report + String.format(Locale.US, "Pós-processamento em %.0f ms (sem rede neural).", res.millis)
                 // v7.4: o relatório salvo ganha o bloco do perfil novo (Ver relatório / Compartilhar)

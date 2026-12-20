@@ -13,7 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** V7.5 — as 5 sub-abas fixas do Palco (barra em pé / trilho deitado, [StageSubNavBar] / [StageSubNavRail]). */
+/** V7.5 — as 5 sub-abas fixas do Palco (barra em pé / trilho deitado, [StageSubNavBar] — barra densa deitada). */
 internal enum class PalcoSubTab(val id: String, val label: String, val icon: String) {
     COCKPIT("cockpit", "Cockpit", "◎"),
     LYRICS("letra", "Letra", "♪"),

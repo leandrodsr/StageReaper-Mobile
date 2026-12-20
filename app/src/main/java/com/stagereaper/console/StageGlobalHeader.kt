@@ -508,20 +508,26 @@ internal fun HideGlobalHeaderWhileShown(tabId: String) {
  * devolve o que o músico escolheu no cabeçalho (desligar manualmente parado continua valendo).
  */
 @Composable
-internal fun StageKeepScreen(active: Boolean) {
+internal fun StageKeepScreen(active: Boolean, owner: String) {
     val window = (LocalContext.current as? android.app.Activity)?.window
-    DisposableEffect(active, window) {
+    DisposableEffect(active, window, owner) {
         if (active) {
-            StageRegistry.autoScreen.value = true
+            StageRegistry.acquireScreen(owner)
             window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
-            if (active) {
-                StageRegistry.autoScreen.value = false
-                if (!StageRegistry.userKeepScreen) window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (active && StageRegistry.releaseScreen(owner) && !StageRegistry.userKeepScreen) {
+                window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
     }
+}
+
+/** Donos da tela acesa automática. */
+internal object ScreenOwners {
+    const val PALCO = "palco"
+    const val ESTUDIO = "estudio"
+    const val VIDEO = "video"
 }
 
 /**
@@ -531,14 +537,13 @@ internal fun StageKeepScreen(active: Boolean) {
 internal object VideoFocus {
     fun enter(owner: Any?) {
         StageRegistry.focusTab.value = FocusTabs.VIDEO
-        StageRegistry.autoScreen.value = true
+        StageRegistry.acquireScreen(ScreenOwners.VIDEO)
         (owner as? android.app.Activity)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     fun leave(owner: Any?) {
         if (StageRegistry.focusTab.value == FocusTabs.VIDEO) StageRegistry.focusTab.value = null
-        StageRegistry.autoScreen.value = false
-        if (!StageRegistry.userKeepScreen) {
+        if (StageRegistry.releaseScreen(ScreenOwners.VIDEO) && !StageRegistry.userKeepScreen) {
             (owner as? android.app.Activity)?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }

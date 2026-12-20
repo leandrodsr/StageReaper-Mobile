@@ -772,4 +772,27 @@ class StageV75Test {
         assertTrue(VideoDiskGuard.lowSpaceMessage(120 * mb).contains("120 MB"))
         assertTrue(VideoDiskGuard.writeFailedMessage(null).contains("disco cheio"))
     }
+
+    // ---------- Auditoria, Lote 3 ----------
+
+    @Test
+    fun screenStaysOnWhileAnyOwnerHoldsIt() {
+        StageRegistry.acquireScreen(ScreenOwners.PALCO)
+        StageRegistry.acquireScreen(ScreenOwners.VIDEO)
+        assertFalse("Vídeo ainda segura a tela", StageRegistry.releaseScreen(ScreenOwners.PALCO))
+        assertTrue(StageRegistry.autoScreen.value)
+        assertTrue(StageRegistry.releaseScreen(ScreenOwners.VIDEO))
+        assertFalse(StageRegistry.autoScreen.value)
+        assertTrue("soltar 2× não quebra", StageRegistry.releaseScreen(ScreenOwners.VIDEO))
+    }
+
+    @Test
+    fun cuesAreKeyedByVsIdFromTheCacheFileName() {
+        assertEquals("cues:id:3f2a-77", StageLoopCues.key("/data/user/0/app/files/vs_cache/3f2a-77.pcm"))
+        assertEquals("pasta mudou, mesma chave", StageLoopCues.key("/outra/pasta/3f2a-77.pcm"),
+            StageLoopCues.key("/data/x/vs_cache/3f2a-77.pcm"))
+        StageRegistry.studioExpand = {}
+        StageRegistry.clearCallbacks()
+        assertNull(StageRegistry.studioExpand)
+    }
 }

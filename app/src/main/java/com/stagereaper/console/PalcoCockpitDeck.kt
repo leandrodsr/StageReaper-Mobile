@@ -119,65 +119,12 @@ internal class PalcoUiState(val m: MetronomeUi, val v: PalcoVsUi, val s: PalcoSo
 /** V7.5 — todas as ações do Palco (as mesmas lambdas que o StageReaperApp já passava). */
 internal class PalcoActions(val ma: MetronomeActions, val va: PalcoVsActions)
 
-/**
- * V7.5 — Cockpit em pilha (Modos A e C): anel de BPM entre os passos (−1 ÷2 | +1 ×2), barra do VS, os 3 disparos,
- * Vol. Click / Vol. VS e a gaveta Ajustes. Cada bloco é uma função pequena (DEX ≤ 120 registradores).
- */
-@Composable
-internal fun PalcoCockpitStack(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
-    CockpitPanel(compact) {
-        RingWithSteps(ui, act, taps, compact)
-        CockpitProgress(ui.v, act.va, ui.m)
-        ActionTrio(ui, act, taps)
-        CockpitFaders(ui.m, act.ma, ui.v, act.va)
-        AjustesDrawer(ui, act)
-    }
-}
-
-/** Anel de BPM com −1 / ÷2 à esquerda e +1 / ×2 à direita. */
-@Composable
-private fun RingWithSteps(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StepColumn(ui.m, act.ma, taps, "-1", "÷2")
-        PalcoRing(ui, act, compact, Modifier.weight(1f).widthIn(max = PalcoLayout.RING_MAX_DP.dp))
-        StepColumn(ui.m, act.ma, taps, "+1", "×2")
-    }
-}
-
-@Composable
-private fun StepColumn(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder, a: String, b: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BpmStep(a, Modifier.width(56.dp)) { applyStep(a, m, ma, taps) }
-        BpmStep(b, Modifier.width(56.dp)) { applyStep(b, m, ma, taps) }
-    }
-}
-
-/** Grade 2×2 de passos (Modo B): ÷2 ×2 / −1 +1. */
-@Composable
-internal fun StepGrid(m: MetronomeUi, ma: MetronomeActions, taps: TapHolder) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BpmStep("÷2", Modifier.weight(1f)) { applyStep("÷2", m, ma, taps) }
-            BpmStep("×2", Modifier.weight(1f)) { applyStep("×2", m, ma, taps) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BpmStep("-1", Modifier.weight(1f)) { applyStep("-1", m, ma, taps) }
-            BpmStep("+1", Modifier.weight(1f)) { applyStep("+1", m, ma, taps) }
-        }
-    }
-}
-
 /** BPM depois de um passo (limites 30–300). */
 internal fun bpmAfterStep(label: String, bpm: Float): Float = when (label) {
     "÷2" -> (bpm * 0.5f).coerceAtLeast(30f)
     "×2" -> (bpm * 2f).coerceAtMost(300f)
     "-1" -> (bpm - 1f).coerceAtLeast(30f)
     else -> (bpm + 1f).coerceAtMost(300f)
-}
-
-private fun applyStep(label: String, m: MetronomeUi, ma: MetronomeActions, taps: TapHolder) {
-    taps.taps = emptyList()
-    ma.onChangeBpm(bpmAfterStep(label, m.bpm))
 }
 
 /** Anel com compasso atual e pré-virada pelo mapa do VS; toque abre o BPM exato. */
@@ -192,16 +139,6 @@ internal fun PalcoRing(ui: PalcoUiState, act: PalcoActions, compact: Boolean, mo
             typing = false
             act.ma.onChangeBpm(bpm.toFloat())
         }
-    }
-}
-
-/** TAP · CLICK · TOCAR VS em linha (Modos A e C). */
-@Composable
-private fun ActionTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TapButton(act.ma, taps, Modifier.weight(0.8f))
-        ClickButton(ui.m, act.ma, Modifier.weight(1f))
-        VsButton(ui, act.va, Modifier.weight(1.25f))
     }
 }
 
@@ -231,14 +168,6 @@ internal fun CockpitPanel(compact: Boolean, modifier: Modifier = Modifier, conte
         verticalArrangement = Arrangement.spacedBy(PalcoLayout.cockpitSpacingDp(compact).dp),
         content = content
     )
-}
-
-/** Chip "Ajustes ▾" + gaveta (Sub, Acento 1, Virada Composta, Count-In, Link Click, andamento). */
-@Composable
-internal fun AjustesDrawer(ui: PalcoUiState, act: PalcoActions) {
-    var drawer by rememberSaveable { mutableStateOf(false) }
-    DrawerChip(ui.m, ui.v, drawer) { drawer = !drawer }
-    StageSubmenuReveal(visible = drawer, topSpacing = 0.dp) { PalcoCalibrationSheet(ui.m, act.ma, ui.v, act.va) }
 }
 
 @Composable
@@ -305,34 +234,6 @@ internal fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, v
     }
 }
 
-@Composable
-internal fun ThinFader(label: String, value: Float, onChange: (Float) -> Unit, modifier: Modifier) {
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth()) {
-            Text(label, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
-            Text("${(value * 100).toInt()}%", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, style = TabularNums)
-        }
-        StageFader(value, 1.3f, enabled = true, onChange = onChange, onCommit = onChange, modifier = Modifier.fillMaxWidth())
-    }
-}
-
-/** Chip "Ajustes ▾" com o resumo do que está ligado; a seta gira ao abrir. */
-@Composable
-private fun DrawerChip(m: MetronomeUi, v: PalcoVsUi, open: Boolean, onToggle: () -> Unit) {
-    val angle by animateFloatAsState(if (open) 180f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "seta")
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(stageShape(10.dp)).background(BgDark)
-            .border(1.dp, if (open) AccentAmber else BorderSubtle, stageShape(10.dp)).stagePress(onClick = onToggle)
-            .padding(horizontal = 10.dp)
-    ) {
-        Text("Ajustes", color = AccentAmber, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        Text(calibrationSummary(m, v), color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-        Text("▾", color = AccentAmber, fontSize = 15.sp, modifier = Modifier.rotate(angle))
-    }
-}
-
 /** Resumo da gaveta: "Sub 1x • Acento ON • Count-In • Link Click". */
 internal fun calibrationSummary(m: MetronomeUi, v: PalcoVsUi): String = buildString {
     append("Sub ").append(m.clickSubdivision).append('x')
@@ -343,29 +244,8 @@ internal fun calibrationSummary(m: MetronomeUi, v: PalcoVsUi): String = buildStr
 }
 
 // =====================================================================================================================
-// V7.5 (teste no S25) — Cockpit deitado em 2 zonas e mini-barra de transporte das outras sub-abas
+// V7.5 — texto da mini-barra de transporte das outras sub-abas
 // =====================================================================================================================
-
-/**
- * Cockpit deitado: zona esquerda (~44%) com o anel e −1 / ÷2 | +1 / ×2; zona direita (~56%) com música + progresso,
- * TAP · CLICK · TOCAR VS, Vol. Click e Vol. VS e Ajustes (a rolagem é só proteção).
- */
-@Composable
-internal fun CockpitTwoZones(ui: PalcoUiState, act: PalcoActions, taps: TapHolder) {
-    Row(Modifier.fillMaxSize().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CockpitPanel(compact = true, Modifier.weight(PalcoLayout.COCKPIT_LEFT_WEIGHT).fillMaxHeight()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { RingWithSteps(ui, act, taps, true) }
-        }
-        Column(Modifier.weight(1f - PalcoLayout.COCKPIT_LEFT_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
-            CockpitPanel(compact = true) {
-                CockpitProgress(ui.v, act.va, ui.m)
-                ActionTrio(ui, act, taps)
-                CockpitFaders(ui.m, act.ma, ui.v, act.va)
-                AjustesDrawer(ui, act)
-            }
-        }
-    }
-}
 
 /** Texto da mini-barra: "170 BPM • c. 49/155" (mapa do VS) ou "• c. 12" (só o Click). */
 internal fun miniTransportLabel(bpm: Float, bars: Pair<Int, Int>?, clickBar: Int?): String {

@@ -148,6 +148,12 @@ private fun prevWiredLabelEquals(prevLabel: String, nextLabel: String): Boolean 
 }
 
 class MainActivity : ComponentActivity() {
+    // V7.5 (auditoria C10): os lambdas globais do StageRegistry seguravam a Activity encerrada
+    override fun onDestroy() {
+        if (isFinishing) StageRegistry.clearCallbacks()
+        super.onDestroy()
+    }
+
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()

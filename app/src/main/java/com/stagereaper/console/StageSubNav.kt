@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 
 /**
  * V7.5 — sub-navegação fixa reutilizável, no mesmo desenho da barra global (Palco | Mixer | Setlist …): ícone +
- * rótulo, pílula ciano no item ativo. [StageSubNavBar] (horizontal, em pé) e [StageSubNavRail] (vertical, ~68 dp,
+ * rótulo, pílula ciano no item ativo. [StageSubNavBar] (horizontal, em pé) (o trilho vertical saiu na auditoria C14,
  * deitado). Qualquer aba pode montar a sua lista de [SubNavItem].
  */
 internal class SubNavItem(
@@ -79,19 +79,6 @@ private fun cellTint(item: SubNavItem): Color = when {
     item.selected -> AccentCyan
     item.badge -> AccentAmber
     else -> TextSecondary
-}
-
-/** Trilho vertical (paisagem): fica colado à direita do trilho global, a sub-aba ativa leva o resto da largura. */
-@Composable
-internal fun StageSubNavRail(items: List<SubNavItem>, modifier: Modifier = Modifier) {
-    Column(
-        modifier.width(StageSubNavSpec.RAIL_WIDTH_DP.dp).fillMaxHeight().background(CardDark).border(1.dp, BorderSubtle)
-            .padding(vertical = 6.dp, horizontal = 3.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        for (item in items) SubNavCell(item, Modifier.fillMaxWidth())
-    }
 }
 
 @Composable

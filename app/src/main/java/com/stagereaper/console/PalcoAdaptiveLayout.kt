@@ -116,7 +116,7 @@ internal fun PalcoAdaptiveScreen(m: MetronomeUi, ma: MetronomeActions, v: PalcoV
 @Composable
 private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     SideEffect { StageRegistry.publishRouting(ui.v.routing, ui.m.clickRouting, act.va.onRouting, act.ma.onChangeClickRouting) }
-    StageKeepScreen(ui.m.playing || ui.v.playing)
+    StageKeepScreen(ui.m.playing || ui.v.playing, ScreenOwners.PALCO)
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     val tab = PalcoTabsState.fromIndex(selected)
     val items = PalcoTabsState.navItems(tab, ui.v.review) { selected = it.ordinal }

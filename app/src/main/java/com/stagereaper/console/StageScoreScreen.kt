@@ -232,7 +232,7 @@ fun StudioTab(
     onApplyStemBeatMap: (((Long) -> String?) -> String)? = null
 ) {
     val context = LocalContext.current
-    StageKeepScreen(isVsPlaying)
+    StageKeepScreen(isVsPlaying, ScreenOwners.ESTUDIO)
     val scope = rememberCoroutineScope()
     val songId = activeSong?.id
     // v7.2.3: decisões de layout pela classe da janela (LocalStageWindow), não por isLandscape
