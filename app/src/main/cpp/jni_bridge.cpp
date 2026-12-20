@@ -506,19 +506,22 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeLoadVsTrack(
         return;
     }
 
-    // GetPrimitiveArrayCritical evita copiar dezenas de MB; a regiao critica faz apenas o memcpy interno.
-    void* elements = env->GetPrimitiveArrayCritical(pcmData, nullptr);
-    if (!elements) {
+    // V7.5 (auditoria C3): uma única cópia, por GetShortArrayRegion (sem região crítica: o GC não fica travado)
+    // e antes de qualquer mutex do motor; o motor só publica o buffer pronto.
+    std::shared_ptr<std::vector<int16_t>> pcm;
+    try {
+        pcm = std::make_shared<std::vector<int16_t>>(static_cast<size_t>(requiredSamples));
+    } catch (const std::bad_alloc&) {
         getEngine().unloadVsTrack();
         return;
     }
-
-    getEngine().loadVsTrack(
-            static_cast<const int16_t*>(elements),
-            static_cast<int>(numFrames),
-            static_cast<int>(channels));
-
-    env->ReleasePrimitiveArrayCritical(pcmData, elements, JNI_ABORT);
+    env->GetShortArrayRegion(pcmData, 0, static_cast<jsize>(requiredSamples), reinterpret_cast<jshort*>(pcm->data()));
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        getEngine().unloadVsTrack();
+        return;
+    }
+    getEngine().loadVsTrackOwned(std::move(pcm), static_cast<int>(numFrames), static_cast<int>(channels));
 }
 
 JNIEXPORT void JNICALL

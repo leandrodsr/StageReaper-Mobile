@@ -2022,13 +2022,19 @@ void AudioEngine::setClickRouting(int mode) {
 }
 
 void AudioEngine::loadVsTrack(const int16_t* interleavedData, int numFrames, int channels) {
-    const bool valid = interleavedData && numFrames > 0 && channels > 0;
-
     std::shared_ptr<std::vector<int16_t>> pcm;
-    if (valid) {
+    if (interleavedData && numFrames > 0 && channels > 0) {
         size_t totalSamples = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
         pcm = std::make_shared<std::vector<int16_t>>(interleavedData, interleavedData + totalSamples);
     }
+    loadVsTrackOwned(std::move(pcm), numFrames, channels);
+}
+
+// V7.5 (auditoria C3): o PCM chega já copiado (o JNI copia fora de região crítica e antes de qualquer mutex)
+void AudioEngine::loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, int numFrames, int channels) {
+    const bool valid = pcm && !pcm->empty() && numFrames > 0 && channels > 0 &&
+        pcm->size() >= static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
+    if (!valid) pcm.reset();
 
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);

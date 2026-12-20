@@ -118,6 +118,8 @@ public:
 
     // Backing Track / VS (PCM 16-bit interleaved) e Cache .beatmap.json
     void loadVsTrack(const int16_t* interleavedData, int numFrames, int channels);
+    /** V7.5 (auditoria C3): mesmo que loadVsTrack, com o PCM já copiado pelo chamador (sem cópia sob mutex/JNI). */
+    void loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, int numFrames, int channels);
     void unloadVsTrack();
     void setVsPlaying(bool playing);
     void seekVs(float positionSec);
