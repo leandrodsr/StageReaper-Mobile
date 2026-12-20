@@ -844,4 +844,24 @@ class StageV75Test {
         assertEquals("164.95", ringBpmText(164.95f))
         assertEquals("135.01", ringBpmText(135.01f))
     }
+
+    // ---------- Rodada S25 (Lote 2) ----------
+
+    @Test
+    fun demucsHdUsesHalfOverlapAndUltraRunsTwoPassesWithLrSwap() {
+        val hd = StudioModelStore.Pack.HD
+        assertTrue(DemucsPlan.overlapHalf(hd))
+        assertEquals(1, DemucsPlan.passes(hd, ultra = false))
+        assertEquals(2, DemucsPlan.passes(hd, ultra = true))
+        assertFalse(DemucsPlan.swapLR(0))
+        assertTrue(DemucsPlan.swapLR(1))
+        assertFalse("1ª de 2 passadas não fecha o arquivo", DemucsPlan.finalPass(0, 2))
+        assertTrue(DemucsPlan.finalPass(1, 2))
+        assertEquals(171990, StudioTranscribeNative.DEMUCS_STRIDE_HALF)
+        assertEquals("overlap 50% + L/R (2 passadas)", DemucsPlan.overlapLabel(hd, true))
+        for (p in StudioModelStore.Pack.entries.filter { it != hd }) {
+            assertFalse(DemucsPlan.overlapHalf(p))
+            assertEquals(1, DemucsPlan.passes(p, ultra = true))
+        }
+    }
 }

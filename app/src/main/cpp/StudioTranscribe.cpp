@@ -1644,7 +1644,7 @@ void ispec(const float* re, const float* im, int length, float* out) {
 }
 }  // namespace demucs
 
-DemucsJob::DemucsJob(StereoPcm&& mix44k, int sources) : mix_(std::move(mix44k)), sources_(sources) {
+DemucsJob::DemucsJob(StereoPcm&& mix44k, int sources, int stride) : mix_(std::move(mix44k)), sources_(sources) {
     const size_t n = mix_.frames();
     // separate.py: ref = wav.mean(0); wav = (wav - ref.mean()) / ref.std()
     double sum = 0.0;
@@ -1662,7 +1662,8 @@ DemucsJob::DemucsJob(StereoPcm&& mix44k, int sources) : mix_(std::move(mix44k)),
         mix_.left[i] = (mix_.left[i] - mean_) / std_;
         mix_.right[i] = (mix_.right[i] - mean_) / std_;
     }
-    for (int off = 0; off < static_cast<int>(n); off += demucs::kStride) offsets_.push_back(off);
+    const int step = stride > 0 && stride <= demucs::kSegment ? stride : demucs::kStride;
+    for (int off = 0; off < static_cast<int>(n); off += step) offsets_.push_back(off);
     const int seg = demucs::kSegment;
     weight_.resize(static_cast<size_t>(seg));
     const int halfSeg = seg / 2;
@@ -1706,7 +1707,7 @@ bool DemucsJob::closeStereoSink() {
     return had && ok;
 }
 
-void DemucsJob::prepare(int k, float* mixOut, float* specOut) const {
+void DemucsJob::prepare(int k, float* mixOut, float* specOut, bool swapLR) const {
     const int n = static_cast<int>(mix_.frames());
     const int off = offsets_[static_cast<size_t>(k)];
     const int seg = demucs::kSegment;
@@ -1716,8 +1717,10 @@ void DemucsJob::prepare(int k, float* mixOut, float* specOut) const {
     for (int j = 0; j < seg; ++j) {
         const int src = start + j;
         const bool ok = src >= 0 && src < n;
-        mixOut[j] = ok ? mix_.left[static_cast<size_t>(src)] : 0.f;
-        mixOut[seg + j] = ok ? mix_.right[static_cast<size_t>(src)] : 0.f;
+        const float l = ok ? mix_.left[static_cast<size_t>(src)] : 0.f;
+        const float r = ok ? mix_.right[static_cast<size_t>(src)] : 0.f;
+        mixOut[j] = swapLR ? r : l;
+        mixOut[seg + j] = swapLR ? l : r;
     }
     demucs::spec(mixOut, mixOut + seg, seg, specOut);
 }
@@ -1788,7 +1791,7 @@ void DemucsJob::flushUntil(int pos) {
     winStart_ = pos;
 }
 
-void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
+void DemucsJob::consume(int k, const float* specIn, const float* waveIn, bool swapLR, bool finalPass) {
     const int n = static_cast<int>(mix_.frames());
     const int off = offsets_[static_cast<size_t>(k)];
     const int seg = demucs::kSegment;
@@ -1802,12 +1805,17 @@ void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
     for (int s = 0; s < sources_; ++s) {
         const float* base = specIn + static_cast<size_t>(s) * 4 * plane;
         demucs::ispec2(base, base + plane, base + 2 * plane, base + 3 * plane, seg, outL, outR);
-        const float* xtL = waveIn + (static_cast<size_t>(s) * 2 + 0) * static_cast<size_t>(seg);
-        const float* xtR = waveIn + (static_cast<size_t>(s) * 2 + 1) * static_cast<size_t>(seg);
+        const float* wv0 = waveIn + (static_cast<size_t>(s) * 2 + 0) * static_cast<size_t>(seg);
+        const float* wv1 = waveIn + (static_cast<size_t>(s) * 2 + 1) * static_cast<size_t>(seg);
+        // entrada invertida: a saída "esquerda" do modelo é a direita da música (ponteiros locais por fonte)
+        const float* fL = swapLR ? outR : outL;
+        const float* fR = swapLR ? outL : outR;
+        const float* xtL = swapLR ? wv1 : wv0;
+        const float* xtR = swapLR ? wv0 : wv1;
         std::vector<float>& w = win_[static_cast<size_t>(s)];
         for (int j = 0; j < chunkLen; ++j) {
             const int src = j + trim;
-            const float mono = 0.5f * ((outL[src] + xtL[src]) + (outR[src] + xtR[src]));
+            const float mono = 0.5f * ((fL[src] + xtL[src]) + (fR[src] + xtR[src]));
             const int dst = rel + j;
             if (dst >= 0 && dst < seg) w[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * mono;
         }
@@ -1818,8 +1826,8 @@ void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
                 const int src = j + trim;
                 const int dst = rel + j;
                 if (dst < 0 || dst >= seg) continue;
-                wl[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (outL[src] + xtL[src]);
-                wr[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (outR[src] + xtR[src]);
+                wl[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (fL[src] + xtL[src]);
+                wr[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)] * (fR[src] + xtR[src]);
             }
         }
     }
@@ -1827,7 +1835,7 @@ void DemucsJob::consume(int k, const float* specIn, const float* waveIn) {
         const int dst = rel + j;
         if (dst >= 0 && dst < seg) winWeight_[static_cast<size_t>(dst)] += weight_[static_cast<size_t>(j)];
     }
-    if (k == segmentCount() - 1) flushUntil(n);
+    if (finalPass && k == segmentCount() - 1) flushUntil(n);
 }
 
 std::vector<float> DemucsJob::sourceMono44k(int s) const {

@@ -11,6 +11,9 @@ import java.util.EnumSet
  * Tudo aqui roda numa thread de trabalho (nunca no callback de áudio nem na UI).
  */
 object StudioTranscribeNative {
+    /** Passo entre janelas do Demucs (amostras a 44,1 kHz): overlap 25% (separate.py) e 50% (HD). */
+    const val DEMUCS_STRIDE_QUARTER = 257985
+    const val DEMUCS_STRIDE_HALF = 171990
     private val ready: Boolean get() = NativeAudioBridge.isLoaded
 
     fun midSide(pcmPath: String, channels: Int, outMid: String, outSide: String): Boolean =
@@ -123,14 +126,18 @@ object StudioTranscribeNative {
         if (!ready) doubleArrayOf(0.0, 0.0) else runCatching { nativeTxAlign(pathA, pathB, maxLagSec) }
             .getOrDefault(doubleArrayOf(0.0, 0.0))
 
-    fun demucsCreate(pcmPath: String, channels: Int, sources: Int): Long =
-        if (!ready) 0L else runCatching { nativeDemucsCreate(pcmPath, channels, sources) }.getOrDefault(0L)
+    /** V7.5 (S25): [overlapHalf] = janelas com sobreposição de 50% (HD); senão 25% como o separate.py. */
+    fun demucsCreate(pcmPath: String, channels: Int, sources: Int, overlapHalf: Boolean = false): Long =
+        if (!ready) 0L else runCatching {
+            nativeDemucsCreate(pcmPath, channels, sources, if (overlapHalf) DEMUCS_STRIDE_HALF else DEMUCS_STRIDE_QUARTER)
+        }.getOrDefault(0L)
 
     fun demucsSegments(handle: Long): Int = if (handle == 0L) 0 else nativeDemucsSegments(handle)
-    fun demucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer): Boolean =
-        handle != 0L && nativeDemucsPrepare(handle, k, mix, spec)
-    fun demucsConsume(handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer): Boolean =
-        handle != 0L && nativeDemucsConsume(handle, k, spec, wave)
+    fun demucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer, swapLR: Boolean = false): Boolean =
+        handle != 0L && nativeDemucsPrepare(handle, k, mix, spec, swapLR)
+    fun demucsConsume(
+        handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer, swapLR: Boolean = false, finalPass: Boolean = true
+    ): Boolean = handle != 0L && nativeDemucsConsume(handle, k, spec, wave, swapLR, finalPass)
     fun demucsWriteSource(handle: Long, source: Int, outPath: String): Boolean =
         handle != 0L && nativeDemucsWriteSource(handle, source, outPath)
     fun demucsWriteSource44k(handle: Long, source: Int, outPath: String): Boolean =
@@ -195,10 +202,12 @@ object StudioTranscribeNative {
                                              trackFrames: Long, sixEightPref: Int): String
     private external fun nativeTxDrums(path22k: String, isolated: Boolean, sensitivity: Float): FloatArray
     private external fun nativeTxAlign(pathA: String, pathB: String, maxLagSec: Double): DoubleArray
-    private external fun nativeDemucsCreate(pcmPath: String, channels: Int, sources: Int): Long
+    private external fun nativeDemucsCreate(pcmPath: String, channels: Int, sources: Int, stride: Int): Long
     private external fun nativeDemucsSegments(handle: Long): Int
-    private external fun nativeDemucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer): Boolean
-    private external fun nativeDemucsConsume(handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer): Boolean
+    private external fun nativeDemucsPrepare(handle: Long, k: Int, mix: java.nio.ByteBuffer, spec: java.nio.ByteBuffer, swapLR: Boolean): Boolean
+    private external fun nativeDemucsConsume(
+        handle: Long, k: Int, spec: java.nio.ByteBuffer, wave: java.nio.ByteBuffer, swapLR: Boolean, finalPass: Boolean
+    ): Boolean
     private external fun nativeDemucsWriteSource(handle: Long, source: Int, outPath: String): Boolean
     private external fun nativeDemucsFree(handle: Long)
     private external fun nativeTxPcmToMono44k(pcmPath: String, channels: Int, outPath: String): Boolean

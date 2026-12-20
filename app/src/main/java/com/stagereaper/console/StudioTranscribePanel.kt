@@ -611,6 +611,20 @@ internal fun OptionalModelPack(
         }
     }
     if (installed && pack == StudioModelStore.Pack.ADTOF) CymbalFilterChip()
+    if (installed && pack == StudioModelStore.Pack.HD) DemucsUltraChip()
+}
+
+/** V7.5 (S25): HD Ultra — cada janela do HD também com L/R invertidos (média de 2 passadas; ~2× o tempo). */
+@Composable
+private fun DemucsUltraChip() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(DemucsPlan.isUltra(context)) }
+    Chip(DemucsPlan.ULTRA_LABEL, active = on, color = AccentCyan) {
+        on = !on
+        DemucsPlan.setUltra(context, on)
+    }
+    Text(if (on) "Cada janela do HD roda 2× (normal e L/R invertidos) e tira a média: menos artefato, ~2× o tempo."
+        else "HD com sobreposição de 50% (uma passada).", color = TextSecondary, fontSize = 10.sp)
 }
 
 /** V7.5: liga/desliga o filtro de 4 etapas dos pratos do ADTOF (salvo nas preferências do Estúdio). */

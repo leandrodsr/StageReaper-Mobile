@@ -259,7 +259,9 @@ object StudioTranscriber {
             "Pouca memória livre (${mi.availMem / (1024 * 1024)} MB). Feche outros apps e tente de novo."
         }
         progress(0.02f, "Preparando o áudio para o separador (${pack.label})…")
-        val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources)
+        val ultra = DemucsPlan.isUltra(context)
+        val passes = DemucsPlan.passes(pack, ultra)
+        val handle = StudioTranscribeNative.demucsCreate(vsPcm, 2, sources, DemucsPlan.overlapHalf(pack))
         check(handle != 0L) { "Memória insuficiente para separar esta música." }
         // v7.6.5: na transcrição, a MESMA separação grava também os stems de reprodução numa pasta provisória; eles só
         // são publicados (StudioStems.publishFromTranscription) depois que a transcrição inteira for salva
@@ -293,18 +295,23 @@ object StudioTranscriber {
                         for (k in 0 until segments) {
                             coroutineContext.ensureActive()
                             StageThermal.cooldown(context)   // V7.5 (auditoria C7): Demucs respeita o calor
-                            check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec)) { "Falha ao preparar a janela ${k + 1}" }
-                            s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
-                                .use { }
-                            check(StudioTranscribeNative.demucsConsume(handle, k, specOut, waveOut)) { "Falha ao montar a janela ${k + 1}" }
+                            for (pass in 0 until passes) {
+                                val swap = DemucsPlan.swapLR(pass)
+                                check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec, swap)) { "Falha ao preparar a janela ${k + 1}" }
+                                s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
+                                    .use { }
+                                check(StudioTranscribeNative.demucsConsume(handle, k, specOut, waveOut, swap, DemucsPlan.finalPass(pass, passes))) {
+                                    "Falha ao montar a janela ${k + 1}"
+                                }
+                            }
                             val elapsed = (SystemClock.elapsedRealtime() - t0) / 1000.0
                             val eta = elapsed / (k + 1) * (segments - k - 1)
                             progress(0.05f + 0.6f * (k + 1) / segments,
                                 String.format(Locale.US, "Separando stems: janela %d de %d · faltam ~%s", k + 1, segments, formatEta(eta)))
                         }
                         val total = (SystemClock.elapsedRealtime() - t0) / 1000.0
-                        report.add(String.format(Locale.US, "Separação: %d janelas de 7,8 s em %.0f s (%.1f s/janela) · %s",
-                            segments, total, total / max(1, segments), s.accelerator))
+                        report.add(String.format(Locale.US, "Separação: %d janelas de 7,8 s em %.0f s (%.1f s/janela) · %s · %s",
+                            segments, total, total / max(1, segments), s.accelerator, DemucsPlan.overlapLabel(pack, ultra)))
                     } finally {
                         tMix.close(); tSpec.close(); tSpecOut.close(); tWaveOut.close()
                     }

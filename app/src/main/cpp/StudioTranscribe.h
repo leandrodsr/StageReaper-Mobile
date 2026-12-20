@@ -257,7 +257,8 @@ constexpr int kNfft = 4096;
 constexpr int kHop = 1024;
 constexpr int kBins = 2048;
 constexpr int kFrames = 336;  // ceil(kSegment / kHop)
-constexpr int kStride = 257985;  // int(0.75 × kSegment)
+constexpr int kStride = 257985;  // int(0.75 × kSegment) — overlap 0,25 (padrão do separate.py)
+constexpr int kStrideHalf = 171990;  // V7.5 (S25): overlap 0,5 no HD (≈1,5× as janelas, costuras mais suaves)
 
 /** torch.stft(normalized, center, reflect, hann periódica) recortado como standalone_spec → CaC [4 × 2048 × 336]. */
 void spec(const float* left, const float* right, int length, float* outCac);
@@ -271,15 +272,20 @@ void ispec(const float* re, const float* im, int length, float* out);
  */
 class DemucsJob {
 public:
-    DemucsJob(StereoPcm&& mix44k, int sources);
+    /** [stride] = passo entre janelas (kStride = overlap 0,25; kStrideHalf = overlap 0,5). */
+    DemucsJob(StereoPcm&& mix44k, int sources, int stride = demucs::kStride);
 
     int segmentCount() const { return static_cast<int>(offsets_.size()); }
     int sources() const { return sources_; }
 
     /** mix [2 × kSegment] e spec CaC [4 × kBins × kFrames] da janela [k]. */
-    void prepare(int k, float* mixOut, float* specOut) const;
-    /** specOut [S × 4 × kBins × kFrames], waveOut [S × 2 × kSegment]. */
-    void consume(int k, const float* specIn, const float* waveIn);
+    void prepare(int k, float* mixOut, float* specOut, bool swapLR = false) const;
+    /**
+     * specOut [S × 4 × kBins × kFrames], waveOut [S × 2 × kSegment]. V7.5 "HD Ultra": a mesma janela pode ser consumida
+     * 2× (normal e com L/R invertidos, [swapLR] desinverte a saída); os pesos somados fazem a média. Só a passada
+     * [finalPass] da última janela grava o fim da música.
+     */
+    void consume(int k, const float* specIn, const float* waveIn, bool swapLR = false, bool finalPass = true);
     /** Fonte [s] em mono 22,05 kHz (válido depois de consumir todas as janelas). */
     std::vector<float> sourceMono22k(int s) const;
     /** Fonte [s] em mono 44,1 kHz, banda cheia (bateria neural: pratos/chimbal acima de 11 kHz). */

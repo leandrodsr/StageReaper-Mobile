@@ -342,7 +342,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeTxAlign(JNIEnv* env, j
 
 JNIEXPORT jlong JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsCreate(JNIEnv* env, jobject /*thiz*/, jstring pcmPath,
-                                                                      jint channels, jint sources) {
+                                                                      jint channels, jint sources, jint stride) {
     StereoPcm pcm;
     if (sources <= 0 || !loadPcm48k(toString(env, pcmPath), channels, pcm)) return 0;
     const Resampler rs(48000, demucs::kSampleRate);
@@ -353,7 +353,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsCreate(JNIEnv* e
     mix.right = rs.process(pcm.right.data(), pcm.right.size());
     std::vector<float>().swap(pcm.right);
     try {
-        return reinterpret_cast<jlong>(new DemucsJob(std::move(mix), sources));
+        return reinterpret_cast<jlong>(new DemucsJob(std::move(mix), sources, stride));
     } catch (...) {
         return 0;  // sem memória: o Kotlin avisa o músico
     }
@@ -367,7 +367,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsSegments(JNIEnv*
 
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsPrepare(JNIEnv* env, jobject /*thiz*/, jlong handle,
-                                                                       jint k, jobject mixBuf, jobject specBuf) {
+                                                                       jint k, jobject mixBuf, jobject specBuf, jboolean swapLR) {
     auto* job = reinterpret_cast<DemucsJob*>(handle);
     if (job == nullptr || k < 0 || k >= job->segmentCount()) return JNI_FALSE;
     auto* mix = static_cast<float*>(env->GetDirectBufferAddress(mixBuf));
@@ -376,13 +376,14 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsPrepare(JNIEnv* 
     if (env->GetDirectBufferCapacity(mixBuf) < static_cast<jlong>(2) * demucs::kSegment * 4 ||
         env->GetDirectBufferCapacity(specBuf) < static_cast<jlong>(4) * demucs::kBins * demucs::kFrames * 4)
         return JNI_FALSE;
-    job->prepare(k, mix, spec);
+    job->prepare(k, mix, spec, swapLR == JNI_TRUE);
     return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsConsume(JNIEnv* env, jobject /*thiz*/, jlong handle,
-                                                                       jint k, jobject specBuf, jobject waveBuf) {
+                                                                       jint k, jobject specBuf, jobject waveBuf, jboolean swapLR,
+                                                                       jboolean finalPass) {
     auto* job = reinterpret_cast<DemucsJob*>(handle);
     if (job == nullptr || k < 0 || k >= job->segmentCount()) return JNI_FALSE;
     auto* spec = static_cast<const float*>(env->GetDirectBufferAddress(specBuf));
@@ -392,7 +393,7 @@ Java_com_stagereaper_console_StudioTranscribeNative_nativeDemucsConsume(JNIEnv* 
     if (env->GetDirectBufferCapacity(specBuf) < s * 4 * demucs::kBins * demucs::kFrames * 4 ||
         env->GetDirectBufferCapacity(waveBuf) < s * 2 * demucs::kSegment * 4)
         return JNI_FALSE;
-    job->consume(k, spec, wave);
+    job->consume(k, spec, wave, swapLR == JNI_TRUE, finalPass == JNI_TRUE);
     return JNI_TRUE;
 }
 
