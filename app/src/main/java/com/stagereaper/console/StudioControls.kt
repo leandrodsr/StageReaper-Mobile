@@ -129,6 +129,15 @@ internal object StudioCategories {
      * partitura é o `masterBarIndex + barOffset` da grade (antes: c. 63 no Estúdio contra c. 62 no Palco).
      */
     fun gridBarNumber(masterBarNumber: Int?, barOffset: Int): Int? = masterBarNumber?.let { it + barOffset }
+
+    /**
+     * V7.5 (S25 F2): compasso do rodapé = o do MAPA do VS (a mesma conta do anel do Palco, [barProgress]); só sem mapa
+     * com compassos cai para a partitura ([gridBarNumber]). Na captura do S25 (0:28, 169,995 BPM, Tempo 1 em 0,379 s)
+     * o rodapé dizia c. 21 e o Palco c. 20: o número vinha da partitura, que pode ter o Tempo 1 conferido pela bateria
+     * (BarPhase) ou compassos a mais no início — o mapa do VS é a referência única.
+     */
+    fun footerBar(vsMap: BeatgridOps.Grid?, posSec: Float, scoreNumber: Int?, barOffset: Int): Int? =
+        barProgress(vsMap, posSec)?.first ?: gridBarNumber(scoreNumber, barOffset)
 }
 
 private fun StudioCategory.accent(): Color = when (this) {

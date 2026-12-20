@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -115,12 +116,19 @@ internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv) {
     StudioPlayButton(env.isVsPlaying, canPlay) { m.playPause(env) }
 }
 
+/** V7.5 (S25 F2): mapa do VS (compassos numerados como no Palco) para o rodapé. */
+@Composable
+private fun rememberVsBarMap(env: StudioEnv): BeatgridOps.Grid? {
+    val raw = env.activeVsTrack?.beatMapPayload
+    return remember(raw) { runCatching { BeatgridOps.grid(raw) }.getOrNull() }
+}
+
 @Composable
 internal fun StudioClockHost(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, modifier: Modifier) {
     val countIn = m.countInLeft
     val barLabel = if (countIn > 0) "Contagem $countIn"
-        else StudioCategories.currentBarLabel(
-            StudioCategories.gridBarNumber(m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number, m.meta?.barOffset ?: 0))
+        else StudioCategories.currentBarLabel(StudioCategories.footerBar(rememberVsBarMap(env), vsPosSec,
+            m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number, m.meta?.barOffset ?: 0))
     StudioClock(vsPosSec, env.vsDurSec, barLabel, m.speedPct, onSpeedTap = { m.openCategory = StudioCategory.TEMPO }, modifier = modifier)
 }
 
