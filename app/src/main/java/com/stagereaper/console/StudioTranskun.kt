@@ -86,6 +86,7 @@ object StudioTranskun {
         StudioOnnx.open(null, front.onnx.absolutePath, accel).use { sess ->
             for ((i, st) in starts.withIndex()) {
                 coroutineContext.ensureActive()
+                StageThermal.cooldown(context)   // V7.5 (auditoria C7): Transkun respeita o calor (pico ~2 GB/segmento)
                 val seg = a.copyOfRange(st, minOf(a.size, st + SEG))
                 val feat = StudioTranscribeNative.transkunFeatures(seg, front.freq2mels, front.windows)
                 val t = feat.size / (MELS * WINS)

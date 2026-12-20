@@ -795,4 +795,21 @@ class StageV75Test {
         StageRegistry.clearCallbacks()
         assertNull(StageRegistry.studioExpand)
     }
+
+    // ---------- Auditoria, Etapa 3 ----------
+
+    @Test
+    fun systemThermalStatusPullsTheGovernorEarlier() {
+        val severe = android.os.PowerManager.THERMAL_STATUS_SEVERE
+        val moderate = android.os.PowerManager.THERMAL_STATUS_MODERATE
+        assertEquals(MuThreads.HOT_C, StageThermal.effectiveTempC(38.0, severe)!!, 0.0)
+        assertEquals(MuThreads.WARM_C, StageThermal.effectiveTempC(38.0, moderate)!!, 0.0)
+        assertEquals("bateria mais quente que o status vence", 47.0, StageThermal.effectiveTempC(47.0, moderate)!!, 0.0)
+        assertEquals(39.0, StageThermal.effectiveTempC(39.0, StageThermal.STATUS_UNKNOWN)!!, 0.0)
+        assertNull(StageThermal.effectiveTempC(null, StageThermal.STATUS_UNKNOWN))
+        assertEquals(StageThermal.HOT_PAUSE_MS, StageThermal.pauseMs(46.5))
+        assertEquals(StageThermal.WARM_PAUSE_MS, StageThermal.pauseMs(44.0))
+        assertEquals(0L, StageThermal.pauseMs(40.0))
+        assertEquals(0L, StageThermal.pauseMs(null))
+    }
 }

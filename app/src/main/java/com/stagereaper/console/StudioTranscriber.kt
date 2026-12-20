@@ -292,6 +292,7 @@ object StudioTranscriber {
                         val t0 = SystemClock.elapsedRealtime()
                         for (k in 0 until segments) {
                             coroutineContext.ensureActive()
+                            StageThermal.cooldown(context)   // V7.5 (auditoria C7): Demucs respeita o calor
                             check(StudioTranscribeNative.demucsPrepare(handle, k, mix, spec)) { "Falha ao preparar a janela ${k + 1}" }
                             s.session.run(mapOf("mix" to tMix, "spec" to tSpec), mapOf("spec_out" to tSpecOut, "wave_out" to tWaveOut))
                                 .use { }
@@ -340,11 +341,8 @@ object StudioTranscriber {
     }
 
     private fun muSense(context: Context): MuThreads.Reading {
-        val tempC = runCatching {
-            context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-                ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
-                ?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 }
-        }.getOrNull()
+        // V7.5 (auditoria C6): bateria + status térmico do sistema (adianta o corte)
+        val tempC = StageThermal.effectiveTempC(context)
         val info = android.app.ActivityManager.RunningAppProcessInfo()
         val background = runCatching { android.app.ActivityManager.getMyMemoryState(info); info.importance }
             .getOrDefault(android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) >
