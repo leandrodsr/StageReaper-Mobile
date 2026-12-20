@@ -875,17 +875,26 @@ std::vector<float> rmvpeMel(const std::vector<float>& x16, int* frames) {
     return out;
 }
 
+// V7.5 (S25): saliência não finita (NaN/Inf do FP16) conta como 0 — a saída é sempre finita, e um quadro só de NaN
+// vira silêncio (confiança 0), nunca uma nota.
+static inline float finiteSal(float v) { return std::isfinite(v) ? v : 0.0f; }
+
 void rmvpeDecode(const float* sal, int frames, float* hz, float* conf) {
     for (int t = 0; t < frames; ++t) {
         const float* s = sal + static_cast<size_t>(t) * 360;
         int c = 0;
-        for (int k = 1; k < 360; ++k) if (s[k] > s[c]) c = k;
+        for (int k = 1; k < 360; ++k) if (finiteSal(s[k]) > finiteSal(s[c])) c = k;
         const int lo = std::max(0, c - 4), hi = std::min(360, c + 5);
         double ws = 0.0, acc = 0.0;
-        for (int k = lo; k < hi; ++k) { ws += s[k]; acc += s[k] * (20.0 * k + 1997.3794084376191); }
+        for (int k = lo; k < hi; ++k) {
+            const float v = finiteSal(s[k]);
+            ws += v;
+            acc += v * (20.0 * k + 1997.3794084376191);
+        }
         const double cents = ws > 1e-9 ? acc / ws : 20.0 * c + 1997.3794084376191;
-        hz[t] = static_cast<float>(10.0 * std::pow(2.0, cents / 1200.0));
-        conf[t] = s[c];
+        const float f = static_cast<float>(10.0 * std::pow(2.0, cents / 1200.0));
+        hz[t] = std::isfinite(f) ? f : 0.0f;
+        conf[t] = std::clamp(finiteSal(s[c]), 0.0f, 1.0f);
     }
 }
 
