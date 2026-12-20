@@ -289,4 +289,35 @@ class StudioCalibTest {
         f.delete()
         assertEquals(relabel, b.mu!!.relabel)
     }
+
+    // V7.5 (S25 F4): Guitarra → Voz só com dominância real do stem vocal e sem nota de voz por cima; a nota trocada
+    // entra na pista de Voz que já existe (antes abria "Voz 2": Dragon Ring Voz 97 + Voz 2 50)
+    @Test
+    fun guitarToVoiceNeedsRealDominanceNoOverlapAndJoinsTheMainVoiceTrack() {
+        val e = mapOf(Part.VOCALS to 1.5, Part.GUITAR to 1.0, Part.BASS to 0.1)
+        assertTrue("1,5× passava na regra geral de 1,3×", MuRelabel.choose(e, Part.GUITAR, 64) == Part.VOCALS)
+        assertFalse("mas não chega aos 2× da Voz", MuRelabel.acceptVoice(e, Part.GUITAR, overlapsVoice = false))
+        assertTrue(MuRelabel.acceptVoice(mapOf(Part.VOCALS to 2.5, Part.GUITAR to 1.0), Part.GUITAR, false))
+        assertFalse("nota de voz já soando por cima", MuRelabel.acceptVoice(mapOf(Part.VOCALS to 9.0, Part.GUITAR to 1.0), Part.GUITAR, true))
+        val voiced = listOf(1.0 to 2.0, 5.0 to 5.2)
+        assertTrue(MuRelabel.overlapsVoice(voiced, 1.5, 2.5))
+        assertFalse(MuRelabel.overlapsVoice(voiced, 1.9, 2.9))           // só 10% coberta
+        assertFalse(MuRelabel.overlapsVoice(voiced, 3.0, 4.0))
+
+        // cadeia: voz do MuScriptor no programa 52 + 45 notas de guitarra trocadas para a Voz pelo stem
+        val voiceProg = 1135 + 52
+        val a = ArrayList<Int>().apply { add(tie) }
+        for (i in 0 until 45) {
+            val t = 0.2 * i
+            a.addAll(listOf(shift(t), voiceProg, on, pitch(60), shift(t + 0.15), voiceProg, off, pitch(60)))
+        }
+        val chunks = listOf(TxRaw.Chunk(0.0, 10.0, a.toIntArray())) + guitarChunks().map { TxRaw.Chunk(10.0, -1.0, it.tokens) }
+        val relabel = (0 until 45).associate { TxRaw.movedKey(64, 10.0 + 0.2 * it + 0.05) to Part.VOCALS.ordinal }
+        val mu = TxRaw.Mu(chunks, true, emptySet(), false, emptyList(), emptyList(), relabel)
+        assertEquals(52, TxCalibPipeline.mainPrograms(TxCalibPipeline.decodeMu(mu, false).first, true)[Part.VOCALS])
+        val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
+            listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.VOCALS, true, emptyList())), mu, null, null, null)
+        val names = TxCalibPipeline.run(r, TxCalibSettings.CALIBRATED).labels.mapNotNull { it?.first }
+        assertTrue(names.toString(), names.count { it.startsWith("Voz") } == 1)
+    }
 }

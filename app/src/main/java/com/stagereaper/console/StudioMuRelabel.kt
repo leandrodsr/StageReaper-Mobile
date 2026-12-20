@@ -30,6 +30,14 @@ internal object MuRelabel {
      * rótulo original fica. When The Lights Are Down: 1606 notas Guitarra→Baixo com a regra antiga.
      */
     const val SUB_OCTAVE_RATIO = 1.0
+    /**
+     * V7.5 (S25 F4): para ir À Voz a nota precisa de dominância real do stem vocal sobre o stem da pista original
+     * (≥ 2×, não 1,3×) e não pode cair em cima de uma nota que o MuScriptor já pôs na Voz (a voz principal é
+     * monofônica: a sobra virava "Voz 2"). Dragon Ring: 52 Guitarra→Voz, terminando em Voz 97 + Voz 2 50.
+     */
+    const val VOICE_DOMINANCE = 2.0
+    /** Fração da nota coberta por uma nota de voz já existente a partir da qual é conflito. */
+    const val VOICE_OVERLAP = 0.3
     const val SAMPLE_RATE = 22050
     private const val MAX_WIN_SEC = 0.3
     private const val MAX_WIN = 4096
@@ -124,9 +132,12 @@ internal object MuRelabel {
         val moved = LinkedHashMap<String, Int>()
         val relabel = HashMap<Long, Int>()
         var outOfRange = 0
+        // notas que o próprio MuScriptor já pôs na Voz (para a guarda de conflito de Guitarra/Outros → Voz)
+        val voiced = notes.filter { !it.isDrum && StudioMuScriptor.partOf(it.program, hasVoice) == Part.VOCALS }
+            .map { it.start to it.end }.sortedBy { it.first }
         for (n in notes) {
             val label = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
-            val part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems)
+            val part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems, voiced)
             if (part != label) {
                 moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
                 relabel[TxRaw.movedKey(n.pitch, n.start)] = part.ordinal
@@ -139,15 +150,35 @@ internal object MuRelabel {
         return Assigned(out, outOfRange, moved, relabel)
     }
 
-    private fun relabel(n: MuNote, label: Part, parts: Set<Part>, stems: Stems): Part {
+    private fun relabel(n: MuNote, label: Part, parts: Set<Part>, stems: Stems, voiced: List<Pair<Double, Double>>): Part {
         val e = HashMap<Part, Double>()
         for ((part, buf) in stems.buffers) e[part] = energy(buf, n.pitch, n.start, n.end)
         val chosen = choose(e, label, n.pitch)
         if (chosen == label || chosen !in parts) return label
+        if (chosen == Part.VOCALS && !acceptVoice(e, label, overlapsVoice(voiced, n.start, n.end))) return label
         val buf = stems.buffers[chosen] ?: return label
         val atPitch = bandEnergy(buf, midiHz(n.pitch), n.start, n.end)
         val below = bandEnergy(buf, midiHz(n.pitch) / 2.0, n.start, n.end)
         return if (isHarmonicOfLower(atPitch, below)) label else chosen
+    }
+
+    /** Guarda da Voz: stem vocal ≥ [VOICE_DOMINANCE]× o stem da pista original e sem nota de voz por cima. */
+    fun acceptVoice(energies: Map<Part, Double>, original: Part, overlapsVoice: Boolean): Boolean {
+        if (overlapsVoice) return false
+        val v = energies[Part.VOCALS] ?: return false
+        val o = energies[original] ?: 0.0
+        return v > 0.0 && v >= VOICE_DOMINANCE * o
+    }
+
+    /** A nota [start, end] tem ≥ [VOICE_OVERLAP] coberta por alguma nota de [voiced] (ordenadas pelo início). */
+    fun overlapsVoice(voiced: List<Pair<Double, Double>>, start: Double, end: Double): Boolean {
+        val len = (end - start).coerceAtLeast(1e-3)
+        for ((a, b) in voiced) {
+            if (a >= end) break
+            val ov = min(b, end) - max(a, start)
+            if (ov >= VOICE_OVERLAP * len) return true
+        }
+        return false
     }
 
     /** A nota é harmônico de uma nota uma oitava abaixo no mesmo stem (não é fundamental dele). */

@@ -56,6 +56,17 @@ object TxCalibPipeline {
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
     }
 
+    /** Programa GM mais usado pelo MuScriptor em cada pista (destino das notas trocadas pelo rótulo do stem). */
+    fun mainPrograms(notes: List<MuNote>, hasVoice: Boolean): Map<Part, Int> {
+        val count = HashMap<Part, HashMap<Int, Int>>()
+        for (n in notes) {
+            if (n.isDrum) continue
+            val p = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
+            count.getOrPut(p) { HashMap() }.merge(n.program, 1) { a, b -> a + b }
+        }
+        return count.mapValues { (_, m) -> m.maxByOrNull { it.value }!!.key }
+    }
+
     /** Linha do relatório com as pistas finais (nome · notas) — a mesma lista do SYNTH/MIDI/Cifra. */
     fun finalTracksLine(tracks: List<Pair<String, Int>>): String =
         "Pistas finais (SYNTH/MIDI/Cifra): " + tracks.joinToString { "${it.first} ${it.second}" } + "."
@@ -73,13 +84,17 @@ object TxCalibPipeline {
         val byPart = LinkedHashMap<Part, MutableList<TxNote>>()
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
         val ownProgs = HashSet<Int>()
+        val mainProg = mainPrograms(notes, mu.hasVoice)
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
             // V7.5 (S25): a mesma troca de pista que o rótulo pelo stem HD fez na transcrição (antes só o relatório a via)
             mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.takeIf { !n.isDrum }?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone }?.let { to ->
                 part = to
-                prog = to.program
+                // V7.5 (S25 F4): a nota trocada entra na pista PRINCIPAL da pista de destino (o programa mais usado
+                // pelo MuScriptor nela); com o programa genérico da pista ela abria outra pista GM — "Voz 2" com as 50
+                // notas vindas da guitarra na Dragon Ring
+                prog = mainProg[to] ?: to.program
             }
             val extra = s.gmTracks && part !in muDone && part !in others && (part == Part.KEYS || part == Part.OTHER)
             if (part !in muDone && !extra && !(part == Part.GUITAR && mu.keysOnMu)) continue
