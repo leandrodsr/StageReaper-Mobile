@@ -249,7 +249,8 @@ internal fun calibrationSummary(m: MetronomeUi, v: PalcoVsUi): String = buildStr
 
 /** Texto da mini-barra: "170 BPM • c. 49/155" (mapa do VS) ou "• c. 12" (só o Click). */
 internal fun miniTransportLabel(bpm: Float, bars: Pair<Int, Int>?, clickBar: Int?): String {
-    val b = String.format(Locale.US, if (bpmIsWhole(bpm)) "%.0f BPM" else "%.1f BPM", bpm)
+    // V7.5 (S25): o mesmo número do anel (135.01, não 135)
+    val b = ringBpmText(bpm) + " BPM"
     return when {
         bars != null -> "$b • c. ${bars.first}/${bars.second}"
         clickBar != null && clickBar > 0 -> "$b • c. $clickBar"

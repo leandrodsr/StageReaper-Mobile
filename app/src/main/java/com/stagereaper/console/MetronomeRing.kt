@@ -194,5 +194,7 @@ private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Bool
 internal fun ringBpmText(bpm: Float): String {
     val whole = Math.round(bpm)
     if (kotlin.math.abs(bpm - whole) < 0.005f) return whole.toString()
-    return String.format(Locale.US, "%.2f", bpm).trimEnd('0').trimEnd('.')
+    if (!bpm.isFinite()) return "--"
+    // V7.5 (S25): arredonda o decimal curto do float ("169.995"), não o binário (169.99499…, que saía "169.99")
+    return java.math.BigDecimal(bpm.toString()).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }

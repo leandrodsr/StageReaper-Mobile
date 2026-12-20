@@ -836,4 +836,12 @@ class StageV75Test {
         assertEquals("170 BPM • 155 c. • 4/4", VsMapLineCache.get(VsMapLineCache.key(b)))
         assertNull(VsMapLineCache.get(VsMapLineCache.key(a)))
     }
+
+    @Test
+    fun miniBarAndRingShareTheBpmText() {
+        assertEquals("135.01 BPM", miniTransportLabel(135.01f, null, null))
+        assertEquals("float32 de 169.995 não trunca para 169.99", "170", ringBpmText(169.995f))
+        assertEquals("164.95", ringBpmText(164.95f))
+        assertEquals("135.01", ringBpmText(135.01f))
+    }
 }
