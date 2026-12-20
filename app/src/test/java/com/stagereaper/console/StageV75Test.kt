@@ -812,4 +812,15 @@ class StageV75Test {
         assertEquals(0L, StageThermal.pauseMs(40.0))
         assertEquals(0L, StageThermal.pauseMs(null))
     }
+
+    @Test
+    fun workspaceIsWrittenAtomicallyAndOverwritesCleanly() {
+        val dir = java.nio.file.Files.createTempDirectory("ws").toFile()
+        val f = java.io.File(dir, WorkspaceStore.FILE_NAME)
+        assertTrue(WorkspaceStore.atomicWrite(f, "{\"a\":1}"))
+        assertTrue(WorkspaceStore.atomicWrite(f, "{\"a\":2}"))
+        assertEquals("{\"a\":2}", f.readText())
+        assertFalse("sem temporário sobrando", java.io.File(dir, WorkspaceStore.FILE_NAME + ".tmp").exists())
+        dir.deleteRecursively()
+    }
 }

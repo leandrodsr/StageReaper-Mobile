@@ -287,8 +287,8 @@ private fun saveMixerPrefs(context: Context, m: SavedMixerPrefs) {
 }
 
 private fun loadWorkspaceFromPrefs(context: Context): StageWorkspace {
-    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
-    val raw = prefs.getString("workspace_json", null)
+    // V7.5 (auditoria C8): arquivo próprio com escrita atômica (migra a chave antiga do SharedPreferences)
+    val raw = WorkspaceStore.read(context)
     val parsed = StageWorkspace.fromJsonString(raw)
     if (raw.isNullOrBlank()) return parsed
     val relinked = parsed.relinkMissingFiles(context)
@@ -299,8 +299,7 @@ private fun loadWorkspaceFromPrefs(context: Context): StageWorkspace {
 }
 
 private fun saveWorkspaceToPrefs(context: Context, ws: StageWorkspace) {
-    val prefs = context.getSharedPreferences("stagereaper_prefs", Context.MODE_PRIVATE)
-    prefs.edit().putString("workspace_json", ws.toJsonString()).apply()
+    WorkspaceStore.write(context, ws.toJsonString())
 }
 
 private fun isSplashEnabledInPrefs(context: Context): Boolean {
