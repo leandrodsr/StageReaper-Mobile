@@ -32,6 +32,8 @@ import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -298,10 +300,58 @@ internal fun AlphaTabScoreView(
     onBeatTapped: (Beat) -> Unit
 ) {
     // v7.4: troca de pista que deixou a tela vazia recria a view (o mesmo caminho de sair da aba e voltar)
+    // V7.5 (S25): a vigia de tela vazia vale para QUALQUER renderização (não só troca de pista) e avisa se não recuperar
     var remount by remember { mutableIntStateOf(0) }
-    key(remount) {
-        AlphaTabScoreViewBody(modifier, score, trackIndex, landscape, staveMode, scale, vsDurSec, isVsPlaying, syncRevision,
-            playbackSpeed, visualOffsetMs, editing, onBeatTapped) { remount++ }
+    var blankNotice by remember { mutableStateOf(false) }
+    val rescue = remember { ScoreRescue(ScoreBlankWatch()) }
+    rescue.onRemount = { remount++ }
+    rescue.onNotice = { blankNotice = true }
+    Box(modifier) {
+        key(remount) {
+            AlphaTabScoreViewBody(Modifier.fillMaxSize(), score, trackIndex, landscape, staveMode, scale, vsDurSec, isVsPlaying,
+                syncRevision, playbackSpeed, visualOffsetMs, editing, onBeatTapped, rescue)
+        }
+        if (blankNotice) ScoreBlankNotice(Modifier.align(Alignment.Center)) {
+            blankNotice = false
+            rescue.watch.userRetry()
+            remount++
+        }
+    }
+}
+
+/** V7.5 (S25): ações da vigia de tela vazia (sobrevive à recriação da view). */
+internal class ScoreRescue(val watch: ScoreBlankWatch) {
+    var onRemount: () -> Unit = {}
+    var onNotice: () -> Unit = {}
+}
+
+/** V7.5 (S25): a partitura não desenhou nem recriando a view — aviso visível no lugar da tela preta muda. */
+@Composable
+private fun ScoreBlankNotice(modifier: Modifier, onRetry: () -> Unit) {
+    Surface(modifier.padding(16.dp).clickable(onClick = onRetry), color = CardDark, shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, AccentAmber)) {
+        Text("A partitura não desenhou nesta tela (o visor ficou vazio). Toque para recarregar — a pista, a posição e a " +
+            "sincronia continuam as mesmas.", color = TextPrimary, fontSize = 13.sp, modifier = Modifier.padding(14.dp))
+    }
+}
+
+/** V7.5 (S25): a cada 2 s com a partitura pronta, confere se o visor está vazio e aplica a ação da [ScoreBlankWatch]. */
+@Composable
+private fun ScoreBlankEffect(atView: AlphaTabView?, guard: AlphaTabGuard, bg: Int, rescue: ScoreRescue) {
+    LaunchedEffect(atView) {
+        val view = atView ?: return@LaunchedEffect
+        while (isActive) {
+            kotlinx.coroutines.delay(ScoreBlankWatch.CHECK_MS)
+            if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) continue
+            val ready = guard.gate.canControlPlayer
+            val blank = ready && ScoreSurfaceKick.looksBlank(view, bg)
+            when (rescue.watch.onCheck(ready, blank)) {
+                ScoreBlankWatch.Action.KICK -> ScoreSurfaceKick.kick(view)
+                ScoreBlankWatch.Action.REMOUNT -> { rescue.onRemount(); return@LaunchedEffect }
+                ScoreBlankWatch.Action.NOTICE -> rescue.onNotice()
+                ScoreBlankWatch.Action.NONE -> Unit
+            }
+        }
     }
 }
 
@@ -320,9 +370,8 @@ private fun AlphaTabScoreViewBody(
     visualOffsetMs: Int,
     editing: Boolean,
     onBeatTapped: (Beat) -> Unit,
-    onRemount: () -> Unit
+    rescue: ScoreRescue
 ) {
-    val currentOnRemount by rememberUpdatedState(onRemount)
     val watch = remember { TrackSwitchWatch() }
     val currentVisualOffset by rememberUpdatedState(visualOffsetMs)
     val currentSpeed by rememberUpdatedState(playbackSpeed)
@@ -381,7 +430,7 @@ private fun AlphaTabScoreViewBody(
                 view.api.postRenderFinished.on {
                     guard.onPostRenderFinished(view, frame) {
                         readyGen++
-                        watch.onRendered()?.let { gen -> trackSwitchRescue(view, frame, watch, gen, bgColor) { currentOnRemount() } }
+                        watch.onRendered()?.let { gen -> trackSwitchRescue(view, frame, watch, gen, bgColor) { rescue.onRemount() } }
                     }
                 }
                 view.api.beatMouseDown.on { beat -> frame.post { currentOnBeat(beat) } }
@@ -395,6 +444,8 @@ private fun AlphaTabScoreViewBody(
             frame.unfreeze()
         }
     )
+
+    ScoreBlankEffect(atView, guard, bgColor, rescue)
 
     // Orientação: só as configurações de layout mudam
     LaunchedEffect(atView, landscape, staveMode, scale) {

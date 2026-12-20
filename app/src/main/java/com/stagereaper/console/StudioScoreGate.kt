@@ -261,3 +261,50 @@ internal object ScoreSurfaceKick {
         if (v is android.view.ViewGroup) for (i in 0 until v.childCount) visit(v.getChildAt(i), f)
     }
 }
+
+/**
+ * V7.5 (S25) — vigia permanente de partitura vazia (tela 100% preta em "Voz • 6 stems", 0:28 / c. 21).
+ *
+ * A [TrackSwitchWatch] só cobria a TROCA de pista: a 1ª renderização de uma partitura nova (a carga inicial não conta
+ * como troca), as renderizações que o próprio alphaTab dispara (redimensionar, configurações, rolagem contínua para um
+ * trecho ainda não desenhado) e a recriação da view ficavam sem rede — se a superfície "lazy" do alphaTab 1.8 não
+ * pedisse os pedaços visíveis, o visor ficava no fundo escuro para sempre, sem aviso.
+ *
+ * A cada [CHECK_MS] com a partitura pronta: vazia 1× → [Action.KICK] (layout + rolagem de 1 px); vazia de novo →
+ * [Action.REMOUNT] (recria a view), no máximo [MAX_REMOUNTS] seguidas; se nem assim desenhar → [Action.NOTICE]
+ * (aviso visível com "tocar para recarregar"). Uma conferência com desenho zera tudo.
+ */
+class ScoreBlankWatch {
+    enum class Action { NONE, KICK, REMOUNT, NOTICE }
+
+    private var blankChecks = 0
+    var remounts = 0
+        private set
+    var noticeShown = false
+        private set
+
+    @Synchronized
+    fun onCheck(ready: Boolean, blank: Boolean): Action {
+        if (!ready) return Action.NONE
+        if (!blank) {
+            blankChecks = 0; remounts = 0; noticeShown = false
+            return Action.NONE
+        }
+        blankChecks++
+        return when {
+            blankChecks == 1 -> Action.KICK
+            remounts < MAX_REMOUNTS -> { remounts++; Action.REMOUNT }
+            !noticeShown -> { noticeShown = true; Action.NOTICE }
+            else -> Action.NONE
+        }
+    }
+
+    /** O usuário tocou em "recarregar": nova rodada completa de tentativas. */
+    @Synchronized
+    fun userRetry() { blankChecks = 0; remounts = 0; noticeShown = false }
+
+    companion object {
+        const val CHECK_MS = 2_000L
+        const val MAX_REMOUNTS = 2
+    }
+}
