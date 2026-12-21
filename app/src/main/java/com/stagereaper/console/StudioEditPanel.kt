@@ -370,7 +370,8 @@ internal fun StudioCifraView(
             }
         }
         if (sync != null && sync.chords.isNotEmpty()) {
-            CifraClubLines(sync, lyrics, transpose, preferFlats, fontSp, positionSec.toDouble(), playing && follow)
+            // V7.5: "Seguir" também com o VS pausado (abre/rola até o compasso da posição atual, não só tocando)
+            CifraClubLines(sync, lyrics, transpose, preferFlats, fontSp, positionSec.toDouble(), follow)
         } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             itemsIndexed(lines) { _, line ->
                 val chordLine = StudioChordPro.isChordLine(line)
@@ -403,8 +404,10 @@ private fun CifraClubLines(
     positionSec: Double,
     follow: Boolean
 ) {
-    val layout = remember(sync, lyrics) { CifraLayout.build(sync, lyrics) }
-    val nowChord = CifraLayout.currentChord(sync, positionSec)
+    val spelled = remember(sync) { CifraSpelling.respell(sync) }
+    val flats = remember(spelled) { preferFlats || CifraSpelling.flats(spelled.chords.map { it.second }) }
+    val layout = remember(spelled, lyrics) { CifraLayout.build(spelled, lyrics) }
+    val nowChord = CifraLayout.currentChord(spelled, positionSec)
     val nowLine = CifraLayout.currentLine(layout, positionSec)
     val listState = rememberLazyListState()
     LaunchedEffect(nowLine, follow) {
@@ -415,7 +418,7 @@ private fun CifraClubLines(
             val chordText = buildAnnotatedString {
                 var col = 0
                 for (p in line.chords) {
-                    val name = if (transpose % 12 == 0) p.name else StudioChordPro.transposeChord(p.name, transpose, preferFlats)
+                    val name = if (p.repeat) "%" else if (transpose % 12 == 0) p.name else StudioChordPro.transposeChord(p.name, transpose, flats)
                     if (p.col > col) { append(" ".repeat(p.col - col)); col = p.col }
                     val now = p.index == nowChord
                     withStyle(SpanStyle(color = if (now) Color.Black else CifraChordColor, fontWeight = FontWeight.Bold,

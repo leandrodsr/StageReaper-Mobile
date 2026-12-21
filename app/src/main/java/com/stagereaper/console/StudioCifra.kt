@@ -100,7 +100,7 @@ object CifraHarmony {
             for (k in i until end) out.add(name)
             i = end
         }
-        return out
+        return CifraSpelling.respell(out)
     }
 
     /** Trocas de acorde (tempo da batida, nome) — só onde o nome muda. */
@@ -116,8 +116,76 @@ object CifraHarmony {
     }
 }
 
+/**
+ * V7.5 — grafia enarmônica pelo tom estimado: o nativo sai sempre em sustenidos (G#, A#5, D#5); em Dó menor (= Mi♭
+ * maior) a cifra certa é Ab, Bb5, Eb5. O tom é o maior (ou o relativo menor) cujos acordes diatônicos (I, IV, V maiores;
+ * ii, iii, vi menores; power em qualquer grau) somam mais batidas; tons de F, Bb, Eb, Ab e Db escrevem em bemóis.
+ */
+object CifraSpelling {
+    private val SHARP = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    private val FLAT = arrayOf("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
+    private val FLAT_KEYS = setOf(5, 10, 3, 8, 1)
+    private val MAJOR_DEG = intArrayOf(0, 5, 7)
+    private val MINOR_DEG = intArrayOf(2, 4, 9)
+    private val ROOT = Regex("^([A-G])([#b]?)(.*)$")
+
+    private fun pc(letter: String, acc: String): Int =
+        (SHARP.indexOf(letter) + when (acc) { "#" -> 1; "b" -> -1; else -> 0 } + 12) % 12
+
+    /** Tom maior estimado (0 = C … 11 = B), ou −1 sem acordes. */
+    fun majorKey(names: List<String?>): Int {
+        val score = IntArray(12)
+        var any = false
+        for (n in names) {
+            val m = ROOT.find(n?.substringBefore('/') ?: continue) ?: continue
+            val r = pc(m.groupValues[1], m.groupValues[2])
+            val q = m.groupValues[3]
+            any = true
+            for (k in 0 until 12) {
+                val deg = ((r - k) % 12 + 12) % 12
+                val fits = when {
+                    q.startsWith("5") -> deg in MAJOR_DEG || deg in MINOR_DEG
+                    q.startsWith("m") && !q.startsWith("maj") -> deg in MINOR_DEG
+                    else -> deg in MAJOR_DEG
+                }
+                if (fits) score[k] += 2
+                if (deg == 0 || (deg == 9 && q.startsWith("m"))) score[k] += 1
+            }
+        }
+        if (!any) return -1
+        return score.indices.maxByOrNull { score[it] } ?: -1
+    }
+
+    fun flats(names: List<String?>): Boolean = majorKey(names) in FLAT_KEYS
+
+    fun spell(name: String, flats: Boolean): String {
+        val table = if (flats) FLAT else SHARP
+        fun one(part: String): String {
+            val m = ROOT.find(part) ?: return part
+            return table[pc(m.groupValues[1], m.groupValues[2])] + m.groupValues[3]
+        }
+        val slash = name.indexOf('/')
+        return if (slash < 0) one(name) else one(name.substring(0, slash)) + "/" + one(name.substring(slash + 1))
+    }
+
+    fun respell(names: List<String?>): List<String?> {
+        val f = flats(names)
+        return names.map { it?.let { n -> spell(n, f) } }
+    }
+
+    /** Cifras já salvas (sustenidos de antes da V7.5) ganham a mesma grafia na tela. */
+    fun respell(sync: CifraSync): CifraSync {
+        val f = flats(sync.chords.map { it.second })
+        return sync.copy(chords = sync.chords.map { (t, n) -> t to spell(n, f) })
+    }
+}
+
 object CifraLayout {
-    data class Placed(val col: Int, val name: String, val timeSec: Double, val index: Int)
+    /**
+     * [repeat] (V7.5): é o mesmo acorde que já fechava a linha anterior, só repetido no começo desta linha — a tela
+     * mostra "%" (repetição) em vez de "7 Cm · 9 Cm"; a linha e o número do compasso continuam (navegação intacta).
+     */
+    data class Placed(val col: Int, val name: String, val timeSec: Double, val index: Int, val repeat: Boolean = false)
     /** [bar]: número do compasso (1 = primeiro do .beatmap) em que a linha começa; 0 = sem compassos. */
     data class Line(val startSec: Double, val endSec: Double, val text: String, val chords: List<Placed>, val bar: Int = 0)
 
@@ -190,11 +258,13 @@ object CifraLayout {
             active(start).takeIf { it >= 0 }?.let { idx.add(it) }
             for (k in chords.indices) if (chords[k].first > start + 1e-6 && chords[k].first < end - 1e-6) idx.add(k)
             var nextFree = 0
+            val prevLast = out.lastOrNull()?.chords?.lastOrNull()?.index
             val placed = idx.distinct().map { k ->
                 val (t, name) = chords[k]
                 val col = maxOf(nextFree, ((pos(t) - pos(start)).coerceAtLeast(0.0) * colsPerBar).roundToInt())
-                nextFree = col + name.length + 1
-                Placed(col, name, t, k)
+                val rep = k == prevLast && t < start - 1e-6
+                nextFree = col + (if (rep) 1 else name.length) + 1
+                Placed(col, name, t, k, rep)
             }
             out.add(Line(start, end, text, placed, kotlin.math.floor(pos(start) + 1e-6).toInt() + 1))
         }

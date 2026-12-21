@@ -79,4 +79,21 @@ class CifraTest {
     fun vocalBlocksMergeShortBreaths() {
         assertEquals(listOf(1.0 to 3.5, 6.0 to 7.0), CifraSync.vocalBlocks(listOf(1.0 to 2.0, 2.5 to 3.5, 6.0 to 7.0)))
     }
+
+    @Test
+    fun aVilaRespellsInCMinorAndRepeatsAreMarked() {
+        // V7.5: o nativo sai em sustenidos; em Dó menor a cifra é Ab, Bb5, Eb5 (A Vila: Cm · G# · A#5 · G5 · C5 · D#5)
+        val raw = listOf("Cm", "Cm", "G#", "A#5", "Cm", "G5", "C5", "D#5", "A#5", null)
+        assertEquals(3, CifraSpelling.majorKey(raw))
+        assertEquals(listOf("Cm", "Cm", "Ab", "Bb5", "Cm", "G5", "C5", "Eb5", "Bb5", null), CifraSpelling.respell(raw))
+        assertEquals("Ab/C", CifraSpelling.spell("G#/C", true))
+        // tons de sustenido continuam em sustenido
+        assertEquals(listOf("E", "C#m", "A", "B"), CifraSpelling.respell(listOf("E", "C#m", "A", "B")))
+        // o mesmo Cm que fecha uma linha e só continua na próxima vira "%" (a linha/compasso continua na lista)
+        val bars = (0..8).map { it * 2.0 }
+        val lines = CifraLayout.build(CifraSync(listOf(0.0 to "Cm", 9.0 to "Ab"), bars, emptyList()), emptyList())
+        assertEquals(listOf(false), lines[0].chords.map { it.repeat })
+        assertTrue(lines[1].chords.single().repeat)
+        assertEquals(1, lines.first { l -> l.chords.any { it.name == "Ab" } }.chords.count { it.repeat })
+    }
 }
