@@ -91,6 +91,8 @@ object TxCalibPipeline {
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
         val ownProgs = HashSet<Int>()
         val mainProg = mainPrograms(notes, mu.hasVoice)
+        // V7.5 (S25 G2): pistas entregues por especialistas (RMVPE/PESTO, Basic Pitch) com notas válidas
+        val specialists = raw.slots.filter { !it.mu && it.notes.isNotEmpty() }.map { it.part }.toSet()
         // V7.5 (S25 F5): descartes ANTES dos filtros, por pista e motivo (antes sumiam do relatório: Dragon Ring
         // Guitarra −5, Baixo −9 sem filtro que os explicasse)
         val drops = LinkedHashMap<String, Int>()
@@ -98,6 +100,13 @@ object TxCalibPipeline {
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
+            // V7.5 (S25 G2): o stem diz que a nota é de uma pista que OUTRO motor já entregou → sai daqui (antes ficava
+            // duplicada: A Vila 20/12, Guitarra→Baixo 703 e Guitarra→Voz 545 com Baixo/Voz fora do MuScriptor)
+            val claim = if (n.isDrum) null else mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.let { Part.entries.getOrNull(it) }
+            if (claim != null && claim !in muDone && claim in specialists && claim != part) {
+                drop(part, "levada para ${claim.label} (outro motor)")
+                continue
+            }
             // V7.5 (S25): a mesma troca de pista que o rótulo pelo stem HD fez na transcrição (antes só o relatório a via)
             mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.takeIf { !n.isDrum }?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone }?.let { to ->
                 part = to

@@ -84,6 +84,8 @@ class StageV768Test {
         // pista fora da transcrição: a nota fica no rótulo do modelo
         val noBass = MuRelabel.assign(notes, false, setOf(Part.KEYS, Part.VOCALS), stems)
         assertEquals(listOf(40, 60), noBass.notes[Part.KEYS]?.map { it.key }?.sorted())
+        // V7.5 (S25 G2): …mas a troca fica marcada para o pós-processamento tirar se o Baixo vier de outro motor
+        assertEquals(Part.BASS.ordinal, noBass.relabel[TxRaw.movedKey(40, 0.5)])
         // sem stems HD: exatamente o mapeamento antigo (programa GM + extensão)
         val plain = MuRelabel.assign(notes, false, parts, null)
         assertEquals(3, plain.notes[Part.KEYS]?.size)

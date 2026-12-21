@@ -597,9 +597,9 @@ object StudioTranscriber {
         val gStem = tracks.firstOrNull { it.part == Part.GUITAR && it.isolated && it.shiftSec == 0.0 }?.path?.let { File(it) }
         val gNotes = muNotes[Part.GUITAR]
         if (gStem != null && gNotes != null && gNotes.isNotEmpty()) {
-            val piano = File(gStem.parentFile, "piano.f32")
-            val other = File(gStem.parentFile, "other.f32")
-            if (piano.isFile && other.isFile) {
+            val gate = keysGateFiles(gStem, report)
+            if (gate != null) {
+                val (piano, other) = gate
                 val se = FloatArray(gNotes.size * 2) { if (it % 2 == 0) gNotes[it / 2].start.toFloat() else gNotes[it / 2].end.toFloat() }
                 val keep = StudioTranscribeNative.dominanceGate(gStem.absolutePath, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
                 val moved = gNotes.filterIndexed { i, _ -> !keep.getOrElse(i) { true } }
@@ -1013,10 +1013,9 @@ object StudioTranscriber {
             }
             // v6.2: trecho em que teclado + outros soam ≥ 1,5 × a guitarra (sintetizador no stem de guitarra) →
             // a nota é do teclado (Spring Yard Zone, sem guitarra: 271 → 79 notas falsas; Kiss inalterado)
-            val dir = File(t.path).parentFile
-            val piano = File(dir, "piano.f32")
-            val other = File(dir, "other.f32")
-            if (piano.isFile && other.isFile && notes.isNotEmpty()) {
+            val gate = if (notes.isNotEmpty()) keysGateFiles(File(t.path), report) else null
+            if (gate != null) {
+                val (piano, other) = gate
                 val se = FloatArray(notes.size * 2) { if (it % 2 == 0) notes[it / 2].start.toFloat() else notes[it / 2].end.toFloat() }
                 val keep = StudioTranscribeNative.dominanceGate(t.path, piano.absolutePath, other.absolutePath, 22050, se, 1f / 1.5f)
                 val before = notes.size
@@ -1300,7 +1299,33 @@ object StudioTranscriber {
         }
     }
 
+    /**
+     * V7.5 (S25 G2): arquivos do portão "onde o teclado domina" (piano + other ao lado do stem de guitarra), ou null
+     * quando o stem de PIANO está vazio. Em 21/12 o piano a −76 dBFS foi "ignorado" e mesmo assim o portão cortou 52 notas
+     * de guitarra — quem dominava era o "other" (piano + other somados no portão nativo). Com o piano vazio não há
+     * teclado para levar a nota: o portão sai e o relatório diz por quê (uma vez por transcrição).
+     */
+    private fun keysGateFiles(guitarStem: File, report: MutableList<String>): Pair<File, File>? {
+        val piano = File(guitarStem.parentFile, "piano.f32")
+        val other = File(guitarStem.parentFile, "other.f32")
+        if (!piano.isFile || !other.isFile) return null
+        val pr = rmsOf(piano.absolutePath)
+        if (KeysGate.pianoActive(pr, rmsOf(guitarStem.absolutePath))) return piano to other
+        val line = KeysGate.offLine(pr)
+        if (line !in report) report.add(line)
+        return null
+    }
+
+    private val rmsMemo = java.util.concurrent.ConcurrentHashMap<String, Double>()
+
     private fun rmsOf(path: String): Double {
+        val f = File(path)
+        val key = "$path|${f.length()}|${f.lastModified()}"
+        rmsMemo[key]?.let { return it }
+        return rmsOfUncached(path).also { if (rmsMemo.size > 64) rmsMemo.clear(); rmsMemo[key] = it }
+    }
+
+    private fun rmsOfUncached(path: String): Double {
         val x = runCatching { readF32(path) }.getOrNull() ?: return 0.0
         if (x.isEmpty()) return 0.0
         var sum = 0.0
@@ -1881,4 +1906,21 @@ internal object TxDerived {
         }
         return true
     }
+}
+
+/**
+ * V7.5 (S25 G2) — o portão "onde o teclado domina" só vale com teclado de verdade no stem de piano: RMS ≥ 12% do stem
+ * de guitarra (o mesmo corte do "stem quase vazio") E acima de [FLOOR_DBFS].
+ */
+internal object KeysGate {
+    const val FLOOR_DBFS = -60.0
+    const val REL = 0.12
+
+    fun dbfs(rms: Double): Double = 20 * kotlin.math.log10(kotlin.math.max(1e-6, rms))
+
+    fun pianoActive(pianoRms: Double, guitarRms: Double): Boolean = dbfs(pianoRms) > FLOOR_DBFS && pianoRms >= REL * guitarRms
+
+    fun offLine(pianoRms: Double): String =
+        "Teclado (piano): stem vazio (${String.format(Locale.US, "%.0f", dbfs(pianoRms))} dBFS) — portão \"onde o teclado domina\" " +
+            "desligado; o stem Outros sozinho não corta a guitarra."
 }

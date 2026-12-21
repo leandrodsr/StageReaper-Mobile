@@ -355,4 +355,28 @@ class StudioCalibTest {
         assertNull(TxCalibRun.finalCifra("CHORDS=BASIC_PITCH", TxGrid.from(null), res.parts, listOf("C"), null))
         assertNull(TxCalibRun.finalCifra("CHORDS=NOTES", TxGrid.from(null), res.parts, null, null))
     }
+
+    // V7.5 (S25 G2): nota que o stem dá a uma pista de OUTRO motor sai da guitarra só se esse motor entregou notas
+    @Test
+    fun guitarNotesClaimedByASpecialistTrackLeaveOnlyWhenTheSpecialistDelivered() {
+        val claimed = (0 until 45).associate { TxRaw.movedKey(64, 0.2 * it + 0.05) to Part.VOCALS.ordinal }
+        fun run(voiceNotes: List<TxNote>): Map<Part, Int> {
+            val mu = TxRaw.Mu(guitarChunks(), false, emptySet(), false, emptyList(), emptyList(), claimed)
+            val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
+                listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voiceNotes)), mu, null, null, null)
+            val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
+            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || res.notes.any { "levada para Voz (outro motor) 45" in it })
+            return res.parts.groupBy { it.first }.mapValues { (_, v) -> v.sumOf { it.second.size } }
+        }
+        // RMVPE entregou a voz: as 45 notas que o stem vocal "reclamou" saem da guitarra (sem duplicar a melodia)
+        assertEquals(45, run(listOf(n(1.0, 1.5, 64)))[Part.GUITAR])
+        // especialista sem saída: a guitarra fica com tudo (nada se perde)
+        assertEquals(90, run(emptyList())[Part.GUITAR])
+        // portão do teclado: piano a −76 dBFS nunca corta guitarra
+        val minus76 = Math.pow(10.0, -76.0 / 20)
+        assertFalse(KeysGate.pianoActive(minus76, 0.1))
+        assertTrue(KeysGate.offLine(minus76).contains("−76 dBFS") || KeysGate.offLine(minus76).contains("-76 dBFS"))
+        assertTrue(KeysGate.pianoActive(0.05, 0.1))
+        assertFalse("piano audível mas 10× abaixo da guitarra", KeysGate.pianoActive(0.01, 0.1))
+    }
 }

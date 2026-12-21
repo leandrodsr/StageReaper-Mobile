@@ -156,10 +156,13 @@ internal object MuRelabel {
                 moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
                 relabel[TxRaw.movedKey(n.pitch, n.start)] = part.ordinal
             }
-            if (part !in parts) continue
-            if (!n.isDrum && !MuPost.inRange(part, n.pitch)) { outOfRange++; continue }
+            // V7.5 (S25 G2): destino de outro motor (RMVPE/PESTO, Basic Pitch) — a nota fica provisoriamente na pista
+            // original; o pós-processamento a tira de lá se o especialista entregar notas (TxCalibPipeline.muTracks)
+            val dest = if (part !in parts && part != label && label in parts) label else part
+            if (dest !in parts) continue
+            if (!n.isDrum && !MuPost.inRange(dest, n.pitch)) { outOfRange++; continue }
             val vel = if (n.isDrum) 100 else 90
-            out.getOrPut(part) { ArrayList() }.add(StudioTranscriber.TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
+            out.getOrPut(dest) { ArrayList() }.add(StudioTranscriber.TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
         }
         return Assigned(out, outOfRange, moved, relabel)
     }
@@ -168,7 +171,8 @@ internal object MuRelabel {
         val e = HashMap<Part, Double>()
         for ((part, buf) in stems.buffers) e[part] = energy(buf, n.pitch, n.start, n.end)
         val chosen = choose(e, label, n.pitch)
-        if (chosen == label || chosen !in parts) return label
+        // V7.5 (S25 G2): destino fora do MuScriptor também é marcado (o especialista decide depois se leva a nota)
+        if (chosen == label || (chosen !in parts && label !in parts)) return label
         if (chosen == Part.VOCALS && !acceptVoice(e, label, overlapsVoice(voiced, n.start, n.end))) return label
         val buf = stems.buffers[chosen] ?: return label
         val atPitch = bandEnergy(buf, midiHz(n.pitch), n.start, n.end)
