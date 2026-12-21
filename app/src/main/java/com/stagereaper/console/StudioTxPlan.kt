@@ -100,6 +100,15 @@ class TxPlan private constructor(
             list.add(Entry(step, detail, engine))
         }
 
+        /**
+         * V7.5: troca o detalhe de um passo já registrado — a Cifra por notas registra a contagem ANTES dos filtros (é a
+         * passada da transcrição); depois do pós-processamento vale a lista final (A Vila: 8827 → 8266).
+         */
+        fun retag(kind: Kind, part: Part?, detail: String) {
+            val i = list.indexOfLast { it.step.kind == kind && it.step.part == part }
+            if (i >= 0) list[i] = Entry(list[i].step, detail, list[i].engine)
+        }
+
         /** Fallback usado (sempre um passo já declarado como FALLBACK no plano). */
         fun fellBack(part: Part, chosen: TxEngine, used: String, why: String) {
             fallbacks.add("${part.label}: $why → $used (fallback de ${chosen.label})")

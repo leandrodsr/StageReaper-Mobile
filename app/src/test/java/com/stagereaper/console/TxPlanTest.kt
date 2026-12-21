@@ -118,8 +118,11 @@ class TxPlanTest {
             ledger.ran(Kind.TRANSKUN, Part.KEYS); fail("ledger aceitou motor fora do plano")
         } catch (_: IllegalStateException) { }
         ledger.ran(Kind.MUSCRIPTOR, Part.GUITAR, "medium")
-        ledger.ran(Kind.CHORDS_FROM_NOTES, Part.CHORDS)
+        ledger.ran(Kind.CHORDS_FROM_NOTES, Part.CHORDS, "8827 notas")
+        // V7.5: "Motores executados" mostra a lista final da Cifra (A Vila: 8827 antes dos filtros → 8266 finais)
+        ledger.retag(Kind.CHORDS_FROM_NOTES, Part.CHORDS, "8266 notas (pistas finais)")
         val block = ledger.reportBlock()
+        assertTrue(block.any { it.contains("8266 notas (pistas finais)") } && block.none { it.contains("8827") })
         assertTrue(block.first().startsWith("Motores executados (2)"))
         assertTrue(block.none { it.contains("Basic Pitch") || it.contains("HPSS") })
     }

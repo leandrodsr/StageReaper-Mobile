@@ -33,6 +33,8 @@ object TxCalibRun {
     ) {
         /** V7.5 (S25 F7): sincronia da cifra refeita das pistas finais (null = a da transcrição vale). */
         var cifraSyncOut: CifraSync? = null
+        /** V7.5: notas que de fato entraram na Cifra final (pós-filtros) — vai para "Motores executados". */
+        var finalChordNotes: Int? = null
     }
 
     internal suspend fun finish(context: Context, req: StudioTranscriber.Request, x: Inputs, report: MutableList<String>): TxScoreBuilder.Built {
@@ -60,7 +62,7 @@ object TxCalibRun {
         report.add(String.format(Locale.US, "Pós-processamento: %s em %.0f ms.", req.calib.profile.label, (System.nanoTime() - t0) / 1e6))
         report.addAll(res.notes)
         val final = finalCifra(engines, x.grid, res.parts, x.chordBeats, report)
-        if (final != null) x.cifraSyncOut = final.second
+        if (final != null) { x.cifraSyncOut = final.second; x.finalChordNotes = NoteChords.harmonicNotes(res.parts).size }
         return TxScoreBuilder.build(req.title, req.artist, x.grid, res.parts, final?.first ?: x.chordBeats, res.labels)
     }
 
@@ -73,7 +75,8 @@ object TxCalibRun {
     ): Pair<List<String?>, CifraSync>? {
         if (chordBeats == null || !NoteChords.byNotesEngine(engines)) return null
         val r = runCatching { NoteChords.fromParts(grid, parts) }.getOrNull() ?: return null
-        report?.add("Cifra (notas finais): ${NoteChords.harmonicNotes(parts).size} notas — as mesmas das pistas finais.")
+        val flips = r.first.zipWithNext().count { (a, b) -> a != b }
+        report?.add("Cifra (notas finais): ${NoteChords.harmonicNotes(parts).size} notas — as mesmas das pistas finais; trocas $flips.")
         return r
     }
 

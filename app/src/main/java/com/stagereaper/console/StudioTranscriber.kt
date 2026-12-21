@@ -770,6 +770,7 @@ object StudioTranscriber {
         // v7.1: avisos de fallback (âmbar) no topo, logo depois dos avisos do MuScriptor; depois o bloco "Motores executados"
         val topEnd = report.indexOfFirst { TxAlert.parse(it).first == null }.let { if (it < 0) report.size else it }
         val fb = ledger.fallbacks.map { TxAlert.tag(MuBudget.Alert.AMBER, it) }
+        inputs.finalChordNotes?.let { ledger.retag(TxPlan.Kind.CHORDS_FROM_NOTES, Part.CHORDS, "$it notas (pistas finais)") }
         report.addAll(topEnd, fb + ledger.reportBlock())
         Outcome(built.score, built.barOffset, built.cifra, report, gridJson, inputs.cifraSyncOut ?: cifraSync)
     }
