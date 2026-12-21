@@ -273,7 +273,7 @@ object StudioOnnx {
      * v6.1: teto do perfil de desempenho (Leve 2, Equilibrado 4, Estúdio HD 6). V6.8: sem o teto fixo de 6 — o teto é
      * só o do perfil e o número de núcleos (no S25, 8 núcleos, o Estúdio HD continua em 6 para os demais modelos).
      */
-    private fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+    internal fun threads(cap: Int = Int.MAX_VALUE): Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         .let { cores -> cores.coerceAtMost(StudioThermalMode.onnxCap(DevicePerformanceProfile.active, cores)) }
         .coerceAtMost(cap.coerceAtLeast(1))
 
@@ -281,7 +281,9 @@ object StudioOnnx {
     private fun resolveThreads(cap: Int, exact: Int?): Int =
         exact?.coerceIn(1, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)) ?: threads(cap)
 
-    private fun options(accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean, nThreads: Int, spinning: Boolean): OrtSession.SessionOptions {
+    private fun options(
+        accel: StudioAccel, useXnnpack: Boolean, lowMemory: Boolean, nThreads: Int, spinning: Boolean, ortThreadsWithXnn: Int
+    ): OrtSession.SessionOptions {
         val o = OrtSession.SessionOptions()
         if (lowMemory) {
             // Separador neural: sem arena nem plano de memória — o pico de RAM cai e nada fica retido entre janelas
@@ -289,10 +291,13 @@ object StudioOnnx {
             o.setMemoryPatternOptimization(false)
         }
         o.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        o.setIntraOpNumThreads(nThreads)
+        // V7.5 (S25 G3): com XNNPACK o pool de threads é dele — o do ORT fica com [ortThreadsWithXnn] (1 = recomendação
+        // oficial) e sem espera ativa; antes eram N + N threads girando no mesmo núcleo
+        val xnn = accel == StudioAccel.AUTO && useXnnpack
+        o.setIntraOpNumThreads(if (xnn) XnnPolicy.ortThreads(nThreads, ortThreadsWithXnn) else nThreads)
         // Sem espera ativa por padrão: as threads não ficam girando entre janelas (menos calor e bateria).
         // V6.8: só o decodificador do MuScriptor liga o spin (milhares de passos curtos seguidos, token a token).
-        o.addConfigEntry("session.intra_op.allow_spinning", if (spinning) "1" else "0")
+        o.addConfigEntry("session.intra_op.allow_spinning", if (spinning && !xnn) "1" else "0")
         when (accel) {
             StudioAccel.NNAPI -> o.addNnapi(EnumSet.of(NNAPIFlags.USE_FP16))
             StudioAccel.AUTO -> if (useXnnpack) o.addXnnpack(mapOf("intra_op_num_threads" to nThreads.toString()))
@@ -308,7 +313,11 @@ object StudioOnnx {
      */
     fun open(
         bytes: ByteArray?, path: String?, accel: StudioAccel, lowMemory: Boolean = false, maxThreads: Int = Int.MAX_VALUE,
-        exactThreads: Int? = null, spinning: Boolean = false
+        exactThreads: Int? = null, spinning: Boolean = false,
+        /** V7.5 (S25 G3): threads do ORT ao lado do XNNPACK (1 = oficial; o HTDemucs pede mais: ops fora do XNNPACK). */
+        ortThreadsWithXnn: Int = 1,
+        /** Modo pedido pelo usuário (para o relatório "pedido × real"); o MuScriptor abre em CPU mesmo com Auto pedido. */
+        requested: StudioAccel = accel
     ): Session {
         val attempts = when (accel) {
             StudioAccel.NNAPI -> listOf(StudioAccel.NNAPI to false, StudioAccel.AUTO to true, StudioAccel.CPU to false)
@@ -316,17 +325,12 @@ object StudioOnnx {
             StudioAccel.CPU -> listOf(StudioAccel.CPU to false)
         }
         val n = resolveThreads(maxThreads, exactThreads)
-        val spin = if (spinning) " · spin" else ""
         var last: Throwable? = null
         for ((mode, xnn) in attempts) {
-            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory, n, spinning)
+            val opts = options(mode, xnn, lowMemory || DevicePerformanceProfile.active.lowMemory, n, spinning, ortThreadsWithXnn)
             try {
                 val s = if (bytes != null) env.createSession(bytes, opts) else env.createSession(path!!, opts)
-                val label = when {
-                    mode == StudioAccel.NNAPI -> "NNAPI (FP16)"
-                    xnn -> "XNNPACK + CPU ($n threads$spin)"
-                    else -> "CPU ($n threads$spin)"
-                }
+                val label = XnnPolicy.label(requested, mode, xnn, n, XnnPolicy.ortThreads(n, ortThreadsWithXnn), spinning)
                 return Session(s, label, opts)
             } catch (t: Throwable) {
                 last = t
@@ -338,4 +342,27 @@ object StudioOnnx {
 
     fun basicPitchBytes(context: Context): ByteArray =
         context.assets.open(BASIC_PITCH_ASSET).use { it.readBytes() }
+}
+
+/**
+ * V7.5 (S25 G3) — divisão de threads entre XNNPACK e ONNX Runtime e o texto "pedido × real" de cada motor no relatório.
+ * A documentação do ORT recomenda, com o XNNPACK, o pool do ORT em 1 thread e sem espera ativa; quando o modelo tem
+ * operações pesadas que o XNNPACK não cobre (HTDemucs: LayerNorm/Transpose/atenção), o ORT fica com mais threads —
+ * ainda sem spin — para essas ops não rodarem numa thread só.
+ */
+object XnnPolicy {
+    /** Threads do ORT ao lado do XNNPACK: [wanted] limitado a 1…[n]. */
+    fun ortThreads(n: Int, wanted: Int): Int = wanted.coerceIn(1, n.coerceAtLeast(1))
+
+    /** Threads do ORT para o HTDemucs com XNNPACK: metade (ops fora do XNNPACK precisam de pool próprio). */
+    fun demucsOrtThreads(n: Int): Int = (n / 2).coerceAtLeast(1)
+
+    fun label(requested: StudioAccel, real: StudioAccel, xnn: Boolean, n: Int, ortWithXnn: Int, spinning: Boolean): String {
+        val realText = when {
+            real == StudioAccel.NNAPI -> "NNAPI (FP16)"
+            xnn -> "XNNPACK $n threads + ORT $ortWithXnn sem spin"
+            else -> "CPU $n threads" + if (spinning) " · spin" else ""
+        }
+        return "pedido ${requested.label} → $realText"
+    }
 }

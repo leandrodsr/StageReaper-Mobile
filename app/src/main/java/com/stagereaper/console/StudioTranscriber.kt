@@ -272,7 +272,8 @@ object StudioTranscriber {
                 StudioStems.dropStaging(outDir.parentFile)
             }
             val model = StudioModelStore.file(context, pack).absolutePath
-            StudioOnnx.open(null, model, accel, lowMemory = true).use { s ->
+            StudioOnnx.open(null, model, accel, lowMemory = true,
+                ortThreadsWithXnn = XnnPolicy.demucsOrtThreads(StudioOnnx.threads(Int.MAX_VALUE))).use { s ->
                 val env = StudioOnnx.env
                 // V6.8: entradas/saídas (~96 MB no 6 stems) em memória nativa, devolvidas no finally — antes eram
                 // allocateDirect (heap Java no Android) e ficavam esperando o GC quando o MuScriptor abria em seguida

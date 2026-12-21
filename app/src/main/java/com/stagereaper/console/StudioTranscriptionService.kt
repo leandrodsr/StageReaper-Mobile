@@ -177,7 +177,7 @@ object TranscriptionJobs {
         _state.value = State(songId, title, kind = Kind.STEMS)
         val ok = queue.launch(work = {
             withContext(Dispatchers.IO) { runCatching { StudioStems.sweepOrphans(app) } }
-            val r = StudioStems.generate(app, songId, vsPcmPath, pack, StudioAccel.AUTO) { p, phase ->
+            val r = StudioStems.generate(app, songId, vsPcmPath, pack, StudioPanelPrefs.accel(app)) { p, phase ->
                 _state.value = _state.value?.copy(progress = p, phase = phase)
             }
             StudioStems.saveMix(app, songId, StudioStems.Mix.unity(r.names.size))

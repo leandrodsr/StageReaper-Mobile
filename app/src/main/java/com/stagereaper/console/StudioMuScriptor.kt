@@ -765,7 +765,7 @@ class StudioMuScriptor(
     val accelerator: String get() = lm.accelerator
 
     private fun openLm(threads: Int, spinning: Boolean) =
-        StudioOnnx.open(null, lmPath, MuAccel.lm(accel), exactThreads = threads, spinning = spinning)
+        StudioOnnx.open(null, lmPath, MuAccel.lm(accel), exactThreads = threads, spinning = spinning, requested = accel)
 
     private fun reopenLm(threads: Int, spinning: Boolean) {
         if (threads == lmThreads && spinning == lmSpin) return
