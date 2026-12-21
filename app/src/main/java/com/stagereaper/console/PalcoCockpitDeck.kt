@@ -228,7 +228,8 @@ internal fun VsButton(ui: PalcoUiState, va: PalcoVsActions, modifier: Modifier) 
 
 @Composable
 internal fun CockpitFaders(m: MetronomeUi, ma: MetronomeActions, v: PalcoVsUi, va: PalcoVsActions) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // V7.5 (S25): vão de 24 dp (dedo ao vivo: a bolinha do Click em 100% não encosta na trilha do VS)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(PalcoSpace.FADER_GUTTER_DP.dp)) {
         CapsuleFader("Vol. Click", m.clickVolume, AccentGreen, ma.onChangeClickVolume, Modifier.weight(1f))
         CapsuleFader("Vol. VS", v.volume, AccentCyan, va.onVolume, Modifier.weight(1f))
     }
