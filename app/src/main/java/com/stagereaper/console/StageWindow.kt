@@ -91,13 +91,17 @@ internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab:
             .border(1.dp, BorderSubtle)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
     ) {
-        val itemDp = StageLayout.railItemDp(maxHeight.value.toInt(), labels.size)
-        val fits = itemDp >= StageLayout.RAIL_ITEM_MIN_DP
+        // V7.5 (S25): folga fixa embaixo (o "Estúdio" encostava na divisória da barra inferior) e altura mínima da aba
+        // pela fonte do sistema — com fonte aumentada, a barra rola em vez de cortar o rótulo
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val itemDp = StageLayout.railItemDp(maxHeight.value.toInt() - StageLayout.RAIL_BOTTOM_GAP_DP, labels.size)
+        val minItem = StageLayout.railItemMinDp(fontScale)
+        val fits = itemDp >= minItem
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (fits) Modifier else Modifier.verticalScroll(rememberScrollState()))
-                .padding(vertical = StageLayout.RAIL_PAD_DP.dp, horizontal = 4.dp),
+                .padding(top = StageLayout.RAIL_PAD_DP.dp, bottom = (StageLayout.RAIL_PAD_DP + StageLayout.RAIL_BOTTOM_GAP_DP).dp, start = 4.dp, end = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             labels.forEachIndexed { idx, label ->
@@ -106,7 +110,7 @@ internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab:
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(maxOf(itemDp, StageLayout.RAIL_ITEM_MIN_DP).dp)
+                        .height(maxOf(itemDp, minItem).dp)
                         .padding(vertical = 2.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) AccentCyan.copy(alpha = 0.16f) else Color.Transparent)

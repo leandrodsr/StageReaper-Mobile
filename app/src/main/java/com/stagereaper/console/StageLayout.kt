@@ -40,6 +40,12 @@ object StageLayout {
     /** Barra lateral: alvo mínimo por aba e respiro em cima/embaixo. */
     const val RAIL_ITEM_MIN_DP = 44
     const val RAIL_PAD_DP = 6
+    /** V7.5 (S25): folga extra abaixo da última aba (divisória com a barra inferior). */
+    const val RAIL_BOTTOM_GAP_DP = 8
+
+    /** V7.5 (S25): altura mínima de uma aba da barra lateral: ícone 18 + rótulo 11 sp × fonte do sistema + respiros. */
+    fun railItemMinDp(fontScale: Float): Int =
+        maxOf(RAIL_ITEM_MIN_DP, kotlin.math.ceil(18f + 4f + 11f * 1.3f * fontScale.coerceAtLeast(1f) + 8f).toInt())
 
     data class Rect(val x: Int, val y: Int, val w: Int, val h: Int) {
         val right: Int get() = x + w
