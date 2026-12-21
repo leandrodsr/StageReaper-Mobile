@@ -52,7 +52,7 @@ class TxPlanTest {
         TxEngine.ENERGY -> setOf(Kind.ENERGY_DRUMS)
         TxEngine.TRANSKUN -> setOf(Kind.TRANSKUN)
         TxEngine.NOTES -> setOf(Kind.CHORDS_FROM_NOTES)
-        TxEngine.BASIC_PITCH -> if (part == Part.GUITAR || part == Part.KEYS) setOf(Kind.BASIC_PITCH, Kind.HPSS) else setOf(Kind.BASIC_PITCH)
+        TxEngine.BASIC_PITCH -> if (part == Part.KEYS) setOf(Kind.BASIC_PITCH, Kind.HPSS) else setOf(Kind.BASIC_PITCH)
     }
 
     private fun assertNoHiddenEngine(p: TxPlan, label: String) {
@@ -170,6 +170,8 @@ class TxPlanTest {
         assertTrue(p.guitarSideForBp(setOf(Part.GUITAR)))
         // HPSS só onde o Basic Pitch roda e só em stem isolado
         assertEquals(setOf(Part.KEYS), p.hpssParts(setOf(Part.BASS, Part.KEYS)) { true })
+        // V7.5 (S25 G4): guitarra no Basic Pitch sem HPSS (a palhetada fica)
+        assertTrue(p.hpssParts(setOf(Part.GUITAR)) { true }.isEmpty())
         assertTrue(p.hpssParts(setOf(Part.KEYS)) { false }.isEmpty())
         assertTrue(p.chordsByBasicPitch)
     }

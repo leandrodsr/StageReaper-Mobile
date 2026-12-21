@@ -50,7 +50,9 @@ object TxCalibPipeline {
         val firstOther = tracks.indexOfFirst { t -> raw.slots.none { it.mu && it.part == t.part } }.let { if (it < 0) tracks.size else it }
         tracks.addAll(firstOther, muTracks.filter { it !in placed })
         val out = ArrayList<Track>()
-        for (t in tracks) out.addAll(filtered(t, raw, s, log))
+        // V7.5 (S25 G4): Lacunas pela batida da grade da transcrição (sem grade: regra do F5)
+        val beatAt = runCatching { TxGrid.from(raw.gridJson) }.getOrNull()?.takeIf { !it.fallback }?.let { TxGapStitch.beatAt(it) }
+        for (t in tracks) out.addAll(filtered(t, raw, s, log, beatAt))
         // V7.5 (S25): contagem final, depois de todos os filtros — a mesma lista que vai para SYNTH, MIDI, Cifra e partitura
         log.add(finalTracksLine(out.map { (it.label?.first ?: it.part.label) to it.notes.size }))
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
@@ -149,7 +151,7 @@ object TxCalibPipeline {
     }
 
     /** b) a h), por pista. Devolve 1 pista (ou 2 no divisor Base × Solo). */
-    private fun filtered(t: Track, raw: TxRaw, s: TxCalibSettings, log: MutableList<String>): List<Track> {
+    private fun filtered(t: Track, raw: TxRaw, s: TxCalibSettings, log: MutableList<String>, beatAt: ((Double) -> Double)?): List<Track> {
         var ns = t.notes
         if (t.part == Part.DRUMS) {
             if (s.drumRefractory) ns = TxDrumRefractory.apply(ns).also { count(log, "Refratária (bateria)", ns.size - it.size) }
@@ -157,7 +159,7 @@ object TxCalibPipeline {
         }
         if (s.harmonics && t.part != Part.VOCALS) ns = TxHarmonicPrune.apply(ns).also { count(log, "Harmônicos (${name(t)})", ns.size - it.size) }
         if (s.onsetSnap) raw.onsets?.let { on -> ns = TxOnsetSnap.apply(ns, on) }
-        if (s.gapStitch) ns = TxGapStitch.apply(ns, raw.env, TxRaw.ENV_HOP_SEC).also { count(log, "Lacunas (${name(t)})", ns.size - it.size) }
+        if (s.gapStitch) ns = TxGapStitch.apply(ns, raw.env, TxRaw.ENV_HOP_SEC, beatAt).also { count(log, "Lacunas (${name(t)})", ns.size - it.size) }
         if (s.voices) ns = TxVoiceLayout.apply(ns, tab = t.program in 24..39)
         if (s.expression && t.part == Part.VOCALS) raw.voiceF0?.let { f0 ->
             ns = TxNoteExpression.apply(ns, f0, TxRaw.ENV_HOP_SEC).also { r ->

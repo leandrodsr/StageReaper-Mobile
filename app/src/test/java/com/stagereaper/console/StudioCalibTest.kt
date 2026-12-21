@@ -379,4 +379,23 @@ class StudioCalibTest {
         assertTrue(KeysGate.pianoActive(0.05, 0.1))
         assertFalse("piano audível mas 10× abaixo da guitarra", KeysGate.pianoActive(0.01, 0.1))
     }
+
+    // V7.5 (S25 G4): Lacunas pela batida — os 5 cenários do S25 (sem envoltória: só a regra de tempo decide)
+    @Test
+    fun gapStitchAnchoredOnTheBeatSeparatesRiffsAndJoinsBrokenSustains() {
+        val flat = FloatArray(4000) { 0.5f }
+        fun beats(bpm: Double): (Double) -> Double = { _ -> 60.0 / bpm }
+        fun pair(d1: Double, gap: Double, d2: Double, bpm: Double) =
+            TxGapStitch.apply(listOf(n(1.0, 1.0 + d1, 40), n(1.0 + d1 + gap, 1.0 + d1 + gap + d2, 40)), flat, 0.01, beats(bpm)).size
+        assertEquals("semicolcheias 155 BPM", 2, pair(0.070, 0.027, 0.070, 155.0))
+        assertEquals("semicolcheias 170 BPM", 2, pair(0.060, 0.028, 0.060, 170.0))
+        assertEquals("colcheias abafadas 170 BPM (o F5 emendava)", 2, pair(0.150, 0.026, 0.150, 170.0))
+        assertEquals("nota longa partida 250+250/70 ms (o F5 não emendava)", 1, pair(0.250, 0.070, 0.250, 140.0))
+        assertEquals("baixo legato 200+200/60 ms (o F5 não emendava)", 1, pair(0.200, 0.060, 0.200, 140.0))
+        // batida local pela grade (quadros a 48 kHz)
+        val g = TxGrid.from(TxGrid.straightJson(120.0, 4, 4, 48000.0))
+        assertEquals(0.5, TxGapStitch.beatAt(g)!!(10.0), 1e-6)
+        assertTrue(TxGapStitch.isReattack(0.150, 0.026, 60.0 / 170))
+        assertFalse(TxGapStitch.isReattack(0.250, 0.070, 60.0 / 140))
+    }
 }

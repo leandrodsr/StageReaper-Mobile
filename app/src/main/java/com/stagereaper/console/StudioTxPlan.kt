@@ -73,7 +73,7 @@ class TxPlan private constructor(
 
     /** HPSS só antes do Basic Pitch, só em Guitarra/Teclado de stem isolado e só se o Basic Pitch rodar nessa pista. */
     fun hpssParts(bpParts: Set<Part>, isolated: (Part) -> Boolean): Set<Part> =
-        bpParts.filter { (it == Part.GUITAR || it == Part.KEYS) && isolated(it) && allows(Kind.HPSS, it) }.toSet()
+        bpParts.filter { it == Part.KEYS && isolated(it) && allows(Kind.HPSS, it) }.toSet()
 
     /** Lados (L−R) da fonte VS completo entram no Basic Pitch só se a Guitarra for transcrita por ele. */
     fun guitarSideForBp(bpParts: Set<Part>): Boolean = source == Source.MIX && Part.GUITAR in bpParts
@@ -169,7 +169,9 @@ class TxPlan private constructor(
             }
             fun bp(p: Part, role: Role) {
                 steps.add(Step(Kind.BASIC_PITCH, p, role))
-                if (p == Part.GUITAR || p == Part.KEYS) steps.add(Step(Kind.HPSS, p, role))
+                // V7.5 (S25 G4): HPSS só no Teclado — na guitarra a parte harmônica tirava 57–59% dos ataques (medido no
+                // VS de A Vila e When The Lights Are Down com o hpssHarmonic do app) e o Basic Pitch perdia a palhetada
+                if (p == Part.KEYS) steps.add(Step(Kind.HPSS, p, role))
             }
             for ((p, e) in engines) {
                 when (p) {

@@ -118,8 +118,37 @@ object TxGapStitch {
      * Dragon Ring: Lacunas tirava 112 da Guitarra e 101 do Baixo.
      */
     const val GAP_FRAC = 0.25
+    /**
+     * V7.5 (S25 G4): com a grade, re-ataque = o intervalo entre ataques cai (±[SUBDIV_TOL]) em 1/4, 1/3, 1/2 ou 1 batida
+     * e a nota dura até [RIFF_NOTE_FRAC] da batida — aí nunca emenda. Nos gabaritos dos uploads (sem envoltória, pior
+     * caso), dos pares reais com lacuna < 85 ms: Kiss guitarra 1382 → o F5 emendaria 1373, esta regra 40; Kiss baixo
+     * 926 → 926 × 20. A nota longa partida (250+250/70 ms) e o baixo legato (200+200/60 ms) voltam a ser emendados.
+     */
+    val SUBDIVISIONS = doubleArrayOf(0.25, 1.0 / 3.0, 0.5, 1.0)
+    const val SUBDIV_TOL = 0.12
+    const val RIFF_NOTE_FRAC = 0.55
 
-    fun apply(notes: List<TxNote>, env: FloatArray?, hopSec: Double = 0.01): List<TxNote> {
+    fun isReattack(durA: Double, gap: Double, beatSec: Double): Boolean {
+        if (!(beatSec > 0.0)) return false
+        val ioi = durA + gap
+        return durA <= RIFF_NOTE_FRAC * beatSec && SUBDIVISIONS.any { kotlin.math.abs(ioi - beatSec * it) <= SUBDIV_TOL * beatSec * it }
+    }
+
+    /** Duração local da batida (s) na grade (quadros a 48 kHz); antes do 1º / depois do último usa a batida da ponta. */
+    fun beatAt(grid: TxGrid): ((Double) -> Double)? {
+        val f = grid.frames
+        if (f.size < 2) return if (grid.bpm > 0.0) ({ _: Double -> 60.0 / grid.bpm }) else null
+        val sec = DoubleArray(f.size) { f[it] / 48000.0 }
+        return { t ->
+            var a = 0
+            var b = sec.size - 1
+            while (a < b) { val m = (a + b + 1) ushr 1; if (sec[m] <= t) a = m else b = m - 1 }
+            val i = a.coerceAtMost(sec.size - 2)
+            sec[i + 1] - sec[i]
+        }
+    }
+
+    fun apply(notes: List<TxNote>, env: FloatArray?, hopSec: Double = 0.01, beatSecAt: ((Double) -> Double)? = null): List<TxNote> {
         val out = ArrayList<TxNote>(notes.size)
         for ((_, xs) in notes.groupBy { it.key }) {
             val sorted = xs.sortedBy { it.start }
@@ -127,8 +156,9 @@ object TxGapStitch {
             for (k in 1 until sorted.size) {
                 val b = sorted[k]
                 val gap = b.start - cur.end
-                if (gap > 0.0 && gap < GAP_SEC && gap <= GAP_FRAC * min(cur.end - cur.start, b.end - b.start) &&
-                    !rises(env, hopSec, cur.end, b.start)) {
+                val shortGap = if (beatSecAt != null) !isReattack(cur.end - cur.start, gap, beatSecAt(cur.start))
+                    else gap <= GAP_FRAC * min(cur.end - cur.start, b.end - b.start)
+                if (gap > 0.0 && gap < GAP_SEC && shortGap && !rises(env, hopSec, cur.end, b.start)) {
                     cur = TxNote(cur.start, max(cur.end, b.end), cur.key, cur.velocity, cur.expr)
                     continue
                 }
