@@ -139,19 +139,13 @@ internal fun StudioTranscribeDialog(
     fun applyPreset() {
         for (p in StudioTranscriber.Part.entries) engines[p] = StudioEngines.preset(context, p, DevicePerformanceProfile.active)
         muChoice = StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
-        StudioPanelPrefs.saveEngines(context, engines.toMap())
     }
-    // V7.5 (S25 G3): ao abrir, os motores escolhidos à mão continuam (só "Restaurar sugestão do perfil" reaplica o perfil)
-    LaunchedEffect(Unit) {
-        val saved = StudioPanelPrefs.engines(context)
-        for (p in StudioTranscriber.Part.entries)
-            engines[p] = StudioPanelPrefs.resolve(saved[p], { it.available(context) }) { StudioEngines.preset(context, p, DevicePerformanceProfile.active) }
-        muChoice = StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
-    }
+    // V7.5 (S25 G3): ao abrir, os motores escolhidos à mão continuam (só "Restaurar sugestão do perfil" reaplica o perfil);
+    // o que muda é salvo fora do corpo do diálogo (dex-guard)
+    PanelChoices(engines, accel) { muChoice = it }
     /** v7.1: apagar um pacote em uso devolve a pista ao pré-ajuste (que já cai para o motor disponível). */
     fun resetIfGone() {
         for ((p, e) in engines.toMap()) if (!e.available(context)) engines[p] = StudioEngines.preset(context, p, DevicePerformanceProfile.active)
-        StudioPanelPrefs.saveEngines(context, engines.toMap())
     }
     var packVersion by remember { mutableIntStateOf(0) }
     val downloadProgress = remember { mutableStateMapOf<StudioModelStore.Pack, Float>() }
@@ -389,8 +383,7 @@ internal fun StudioTranscribeDialog(
                                 if (installed) {
                                     if (status != StudioMuScriptorStore.Status.IN_USE) Chip("Usar", active = false, color = AccentGreen) { muChoice = v }
                                     Chip("Apagar", active = false, color = LedRed) {
-                                        StudioMuScriptorStore.delete(context, v); if (muChoice == v) muChoice = null; muStamp++; resetIfGone()
-                                        muChoice = muChoice ?: StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active)
+                                        StudioMuScriptorStore.delete(context, v); if (muChoice == v) muChoice = null; muStamp++; applyPreset()
                                     }
                                 } else if (prog == null && v.published) {
                                     Chip("Baixar ${v.sizeLabel}", active = true, color = AccentCyan) {
@@ -398,7 +391,7 @@ internal fun StudioTranscribeDialog(
                                         scope.launch {
                                             val r = StudioMuScriptorStore.download(context, v) { d, t -> muProgress[v] = (d.toDouble() / t).toFloat() }
                                             muProgress.remove(v); downloadMessage = r.exceptionOrNull()?.message; muStamp++
-                                            if (r.isSuccess) { muChoice = muChoice ?: v; resetIfGone() }
+                                            if (r.isSuccess) { muChoice = muChoice ?: v; applyPreset() }
                                         }
                                     }
                                 }
@@ -419,7 +412,6 @@ internal fun StudioTranscribeDialog(
                             val ok = (packVersion + muStamp) >= 0 && e.available(context)
                             Chip(e.label + if (engines[p] == e) " ✓" else "", active = engines[p] == e, color = AccentCyan, enabled = ok) {
                                 engines[p] = e
-                                StudioPanelPrefs.saveEngines(context, engines.toMap())
                             }
                         }
                     }
@@ -462,7 +454,7 @@ internal fun StudioTranscribeDialog(
 
                 SectionTitle("Aceleração (ONNX Runtime)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StudioAccel.entries.forEach { a -> Chip(a.label, active = accel == a, color = AccentCyan) { accel = a; StudioPanelPrefs.saveAccel(context, a) } }
+                    StudioAccel.entries.forEach { a -> Chip(a.label, active = accel == a, color = AccentCyan) { accel = a } }
                 }
                 Text("Auto = XNNPACK (NEON) com volta automática para a CPU. NNAPI usa o acelerador do aparelho quando disponível.",
                     color = TextSecondary, fontSize = 11.sp)
@@ -769,4 +761,25 @@ private fun StemBeatMapRow(
         )
     }
     message?.let { Text(it, color = AccentAmber, fontSize = 11.sp) }
+}
+
+/**
+ * V7.5 (S25 G3): carrega os motores salvos (ou a sugestão do perfil quando nunca escolhidos / indisponíveis) e a
+ * variante do MuScriptor ao abrir, e salva motores e aceleração sempre que mudam.
+ */
+@Composable
+private fun PanelChoices(
+    engines: androidx.compose.runtime.snapshots.SnapshotStateMap<StudioTranscriber.Part, TxEngine>,
+    accel: StudioAccel,
+    onMu: (StudioMuScriptorStore.Variant?) -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val saved = StudioPanelPrefs.engines(context)
+        for (p in StudioTranscriber.Part.entries)
+            engines[p] = StudioPanelPrefs.resolve(saved[p], { it.available(context) }) { StudioEngines.preset(context, p, DevicePerformanceProfile.active) }
+        onMu(StudioMuScriptorStore.resolve(context, null, DevicePerformanceProfile.active))
+        androidx.compose.runtime.snapshotFlow { engines.toMap() }.collect { StudioPanelPrefs.saveEngines(context, it) }
+    }
+    LaunchedEffect(accel) { StudioPanelPrefs.saveAccel(context, accel) }
 }
