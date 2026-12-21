@@ -175,7 +175,7 @@ object StageGridUnifier {
             val octave = if (kit != null) DrumOctave.factor(ref.bpm.toDouble(), nativeBeats, kit) else 1
             val refBpm = (ref.bpm.toDouble() * octave).takeIf { (ref.isTrusted || octave == 2) && it > 0.0 }
             val neural = runCatching {
-                StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioPanelPrefs.accel(ctx).use { s ->
+                StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioPanelPrefs.accel(ctx)).use { s ->
                     StudioBeatGrid.detect(s.session, mid.absolutePath, refBpm)
                 }
             }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
@@ -231,7 +231,7 @@ object StageGridUnifier {
         ctx: Context, midPath: String, drums: FloatArray, kit: DrumKit, nativeBeats: DoubleArray, ref: BeatMapPayload
     ): UnifiedGrid.Result? {
         val free = runCatching {
-            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioPanelPrefs.accel(ctx).use { s ->
+            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioPanelPrefs.accel(ctx)).use { s ->
                 StudioBeatGrid.detect(s.session, midPath, null)
             }
         }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull()
@@ -253,7 +253,7 @@ object StageGridUnifier {
         if (!StudioModelStore.isInstalled(ctx, StudioModelStore.Pack.ADTOF)) return null
         if (!StudioTranscribeNative.pcmToMono44k(pcmPath, 2, mix44.absolutePath)) return null
         val raw = runCatching {
-            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.ADTOF).absolutePath, StudioPanelPrefs.accel(ctx).use { s ->
+            StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.ADTOF).absolutePath, StudioPanelPrefs.accel(ctx)).use { s ->
                 StudioDrumNet.transcribe(s.session, mix44.absolutePath)
             }
         }.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e }.getOrNull() ?: return null
