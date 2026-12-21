@@ -49,25 +49,42 @@ class StageS25DeviceTiersTest {
         assertTrue(MuBudget.describe(medium, MuBudget.Mem((1.49 * gb).toLong(), 0L, (11.2 * gb).toLong()), 1).contains("pesos ×1.25"))
     }
 
+    // V7.5 (S25 G1): o aviso do sistema só derruba a variante com a RAM livre REAL abaixo do piso
     @Test
-    fun trimMemoryCriticalLevelsTriggerTheCleanFallback() {
-        assertTrue(StudioMemoryPressure.isCritical(15))      // RUNNING_CRITICAL
-        assertTrue(StudioMemoryPressure.isCritical(60))      // MODERATE (já em segundo plano)
-        assertTrue(StudioMemoryPressure.isCritical(80))      // COMPLETE
-        assertTrue(!StudioMemoryPressure.isCritical(20))     // UI_HIDDEN: só a tela saiu
-        assertTrue(!StudioMemoryPressure.isCritical(40))     // BACKGROUND
-        assertTrue(!StudioMemoryPressure.isCritical(10))     // RUNNING_LOW
+    fun aMemoryWarningOnlyAbortsWhenRealFreeRamIsBelowTheFloor() {
+        val gb = 1_073_741_824L
+        assertTrue(StudioMemoryPressure.isCritical(80) && StudioMemoryPressure.isCritical(15))
+        assertTrue(!StudioMemoryPressure.isCritical(20) && !StudioMemoryPressure.isCritical(40))
+        val floorMedium = StudioMemoryPressure.floorBytes(MuBudget.kvPeakBytes(StudioMuScriptorStore.Variant.MEDIUM))
+        assertEquals(StudioMemoryPressure.MIN_FLOOR_BYTES, floorMedium)            // KV do medium (0,38 GB) < 0,70 GB
+        assertTrue(StudioMemoryPressure.floorBytes(MuBudget.kvPeakBytes(StudioMuScriptorStore.Variant.LARGE)) > floorMedium)
+        StudioMemoryPressure.events.clear()
+        // 21/12: onTrimMemory 80 com 1,65 GB livres → segue (antes derrubava o medium direto para o Basic Pitch)
+        StudioMemoryPressure.onTrim(80)
+        assertEquals(null, StudioMemoryPressure.check((1.65 * gb).toLong(), floorMedium))
+        assertTrue(StudioMemoryPressure.events.single(), StudioMemoryPressure.events.single().contains("onTrimMemory 80 · RAM livre 1.65 GB ≥ piso 0.68 GB → segue"))
+        assertEquals(null, StudioMemoryPressure.pending)
+        // RAM curta de verdade: desce
+        StudioMemoryPressure.onTrim(80, "onLowMemory")
+        val abort = StudioMemoryPressure.check((0.40 * gb).toLong(), floorMedium)
+        assertTrue(abort!!, abort.contains("onLowMemory 80") && abort.contains("desce de variante"))
+        // leitura ilegível nunca derruba; aviso não crítico nem fica pendente
         StudioMemoryPressure.onTrim(15)
-        assertTrue(StudioMemoryPressure.critical)
-        StudioMemoryPressure.reset()
-        assertTrue(!StudioMemoryPressure.critical)
-        // a falha por memória desce de variante no runChain (fallback limpo, sem travar)
+        assertEquals(null, StudioMemoryPressure.check(null, floorMedium))
+        StudioMemoryPressure.onTrim(20)
+        assertEquals(null, StudioMemoryPressure.pending)
+        // o runChain desce para o small, registra o tempo da tentativa e avisa quando não há small
+        val log = ArrayList<String>()
         val used = kotlinx.coroutines.runBlocking {
             MuBudget.runChain(listOf(StudioMuScriptorStore.Variant.MEDIUM, StudioMuScriptorStore.Variant.SMALL),
-                mem = { MuBudget.Mem(8L shl 30, 0L, 12L shl 30) }, log = {}, pause = {}) { v ->
-                if (v == StudioMuScriptorStore.Variant.MEDIUM) throw MuMemoryPressure(15)
+                mem = { MuBudget.Mem(8L shl 30, 0L, 12L shl 30) }, log = { log.add(it) }, pause = {}) { v ->
+                if (v == StudioMuScriptorStore.Variant.MEDIUM) throw MuMemoryPressure("Memória: teste")
             }
         }
         assertEquals(StudioMuScriptorStore.Variant.SMALL, used)
+        assertTrue(log.toString(), log.any { Regex("falhou após \\d+\\.\\d s \\(Memória: teste\\) — tentando MuScriptor small").containsMatchIn(it) })
+        assertTrue(MuBudget.missingSmallWarning(StudioMuScriptorStore.Variant.MEDIUM, setOf(StudioMuScriptorStore.Variant.MEDIUM))!!.contains("cai direto no Basic Pitch"))
+        assertEquals(null, MuBudget.missingSmallWarning(StudioMuScriptorStore.Variant.MEDIUM, StudioMuScriptorStore.Variant.entries))
+        assertEquals(null, MuBudget.missingSmallWarning(StudioMuScriptorStore.Variant.SMALL, emptySet()))
     }
 }

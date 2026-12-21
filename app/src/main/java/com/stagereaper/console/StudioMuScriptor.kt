@@ -437,6 +437,16 @@ object MuBudget {
     fun fits(v: StudioMuScriptorStore.Variant, m: Mem): Boolean = m.avail >= requiredAvailBytes(v, m.threshold)
 
     /** Ordem de tentativa: a escolhida e depois só as MENORES já baixadas (medium → small). */
+    /**
+     * V7.5 (S25 G1): aviso quando a escolhida não tem o small instalado para descer — uma falha cai direto no
+     * Basic Pitch (21/12: medium → Basic Pitch). null = há degrau de reserva.
+     */
+    fun missingSmallWarning(chosen: StudioMuScriptorStore.Variant, installed: Collection<StudioMuScriptorStore.Variant>): String? =
+        if (chosen != StudioMuScriptorStore.Variant.SMALL && StudioMuScriptorStore.Variant.SMALL !in installed)
+            "Aviso: MuScriptor small não está instalado — se o ${chosen.label} falhar, a transcrição cai direto no Basic Pitch " +
+                "(baixe o small em Modelos para ter o degrau de reserva)."
+        else null
+
     fun chain(chosen: StudioMuScriptorStore.Variant, installed: Collection<StudioMuScriptorStore.Variant>): List<StudioMuScriptorStore.Variant> =
         listOf(chosen) + listOf(StudioMuScriptorStore.Variant.MEDIUM, StudioMuScriptorStore.Variant.SMALL)
             .filter { it.ordinal < chosen.ordinal && it in installed }
@@ -475,13 +485,16 @@ object MuBudget {
                 continue
             }
             log(describe(v, m, reads))
+            val t0 = System.nanoTime()
             try {
                 attempt(v)
                 return v
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                log("${v.label} falhou (${e.message ?: e.javaClass.simpleName}) — tentando $next.")
+                // V7.5 (S25 G1): o tempo gasto na tentativa entra no relatório (21/12: 147,6 s sem dono)
+                log(String.format(java.util.Locale.US, "%s falhou após %.1f s (%s) — tentando %s.", v.label,
+                    (System.nanoTime() - t0) / 1e9, e.message ?: e.javaClass.simpleName, next))
             }
         }
         return null
@@ -497,43 +510,68 @@ object MuBudget {
     }
 }
 
-/** V7.5 (S25 F9): o sistema avisou memória crítica no meio da variante (o [MuBudget.runChain] desce de variante). */
-class MuMemoryPressure(level: Int) : RuntimeException("memória do sistema crítica (onTrimMemory $level)")
+/** V7.5 (S25): a RAM livre real ficou abaixo do piso no meio da variante (o [MuBudget.runChain] desce de variante). */
+class MuMemoryPressure(detail: String) : RuntimeException(detail)
 
 /**
- * V7.5 (S25 F9) — último aviso de memória do sistema ([android.content.ComponentCallbacks2.onTrimMemory]) durante um
- * job pesado do Estúdio. RUNNING_CRITICAL (15) com o app rodando, ou MODERATE/COMPLETE (60/80) já em segundo plano,
- * = o sistema está prestes a matar processos: os caches transitórios saem e o MuScriptor troca para a variante menor.
- * UI_HIDDEN (20) e BACKGROUND (40) são só "a tela saiu" — não contam.
+ * V7.5 (S25 G1) — avisos de memória do sistema ([android.content.ComponentCallbacks2.onTrimMemory] / onLowMemory)
+ * durante o MuScriptor. O AVISO SOZINHO NÃO MATA a variante: em 21/12 um onTrimMemory 80 com 1,65 GB livres derrubou o
+ * medium direto para o Basic Pitch. Agora o aviso só marca "conferir"; no próximo bloco a RAM livre REAL é lida e a
+ * variante só desce se ela estiver abaixo do piso ([floorBytes]: ≥ 0,70 GB e ≥ o cache KV da variante). Cada aviso
+ * vira uma linha no relatório: origem, nível, RAM livre e decisão.
  */
 object StudioMemoryPressure {
     const val RUNNING_CRITICAL = 15
     const val UI_HIDDEN = 20
     const val BACKGROUND = 40
     const val TRIM_COMPLETE = 80
-    @Volatile var level = 0
-        private set
+    /** Piso absoluto de RAM livre para seguir com a variante (abaixo disso o LMK já está perto). */
+    const val MIN_FLOOR_BYTES = 700L * 1_048_576L
 
-    val critical: Boolean get() = isCritical(level)
+    /** Último aviso ainda não conferido (origem + nível), ou null. */
+    @Volatile var pending: Pair<String, Int>? = null
+        private set
+    /** Linhas para o relatório (drenadas por quem chamou [watching]). */
+    val events: MutableList<String> = java.util.Collections.synchronizedList(ArrayList())
 
     fun isCritical(l: Int): Boolean = l >= RUNNING_CRITICAL && l != UI_HIDDEN && l != BACKGROUND
 
-    fun onTrim(l: Int) {
-        level = l
-        if (isCritical(l)) VsMapLineCache.clear()
+    fun onTrim(l: Int, origin: String = "onTrimMemory") {
+        if (!isCritical(l)) return
+        pending = origin to l
+        VsMapLineCache.clear()      // cache transitório da UI sai de qualquer jeito
     }
 
-    fun reset() { level = 0 }
+    /** Piso da variante: o maior entre [MIN_FLOOR_BYTES] e o cache KV que ela ainda pode precisar. */
+    fun floorBytes(kvPeakBytes: Long): Long = maxOf(MIN_FLOOR_BYTES, kvPeakBytes)
+
+    /**
+     * Confere o aviso pendente com a RAM livre real ([availBytes]; null = leitura falhou → não derruba).
+     * Devolve a mensagem de aborto, ou null para seguir. Sempre registra a decisão em [events].
+     */
+    fun check(availBytes: Long?, floorBytes: Long): String? {
+        val p = pending ?: return null
+        pending = null
+        val gb = { b: Long -> String.format(java.util.Locale.US, "%.2f GB", b / 1_073_741_824.0) }
+        val abort = availBytes != null && availBytes < floorBytes
+        val line = "Memória: aviso ${p.first} ${p.second} · RAM livre ${availBytes?.let(gb) ?: "ilegível"} " +
+            (if (abort) "< piso ${gb(floorBytes)} → desce de variante." else "≥ piso ${gb(floorBytes)} → segue.")
+        if (!abort) events.add(line)       // a que derruba vai na linha "falhou após…" do runChain
+        return if (abort) line else null
+    }
+
+    fun reset() { pending = null }
 
     /** Registra o ouvinte do sistema durante [block] (job pesado) e remove ao sair. */
     suspend fun <T> watching(context: android.content.Context, block: suspend () -> T): T {
         val cb = object : android.content.ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) = onTrim(level)
             override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {}
-            @Deprecated("API antiga") override fun onLowMemory() = onTrim(TRIM_COMPLETE)
+            @Deprecated("API antiga") override fun onLowMemory() = onTrim(TRIM_COMPLETE, "onLowMemory")
         }
         val app = context.applicationContext
         reset()
+        events.clear()
         app.registerComponentCallbacks(cb)
         try { return block() } finally { app.unregisterComponentCallbacks(cb); reset() }
     }
@@ -680,7 +718,10 @@ class StudioMuScriptor(
     kvMemory: MuKvMemory = MuKvMemory.Native,
     /** V7.5 (S25): contexto para o leitor de headroom térmico (ADPF) durante cada [transcribe]; null = só bateria/status. */
     private val thermalContext: android.content.Context? = null,
-    private val thermalMode: StudioThermalMode = StudioThermalMode.active
+    private val thermalMode: StudioThermalMode = StudioThermalMode.active,
+    /** V7.5 (S25 G1): leitura da RAM livre real (null = sem leitura) e piso da variante para o aviso do sistema. */
+    private val memAvail: () -> Long? = { null },
+    private val memFloorBytes: Long = StudioMemoryPressure.MIN_FLOOR_BYTES
 ) : Closeable {
     /** V7.5 (S25): memória nativa antes de abrir as sessões (para medir o custo real dos pesos no relatório). */
     private val nativeBefore = nativeHeap()
@@ -852,11 +893,9 @@ class StudioMuScriptor(
                 }
                 // V7.5 (S25 F9): pressão de memória do sistema (onTrimMemory) — sai limpo antes do OOM/LMK; o
                 // MuBudget.runChain desce para a variante menor (ou Basic Pitch)
-                if (StudioMemoryPressure.critical) {
-                    val l = StudioMemoryPressure.level
-                    StudioMemoryPressure.reset()        // a variante menor começa sem o aviso antigo
-                    throw MuMemoryPressure(l)
-                }
+                // V7.5 (S25 G1): aviso do sistema só derruba com a RAM livre REAL abaixo do piso
+                if (StudioMemoryPressure.pending != null)
+                    StudioMemoryPressure.check(memAvail(), memFloorBytes)?.let { throw MuMemoryPressure(it) }
                 val before = governor.rung
                 val r = runCatching(sense).getOrDefault(MuThreads.Reading(null, false))
                 val rung = governor.update(MuThreads.Reading(r.batteryTempC, r.background, sampler?.headroom ?: r.headroom, r.status))

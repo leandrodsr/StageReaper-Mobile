@@ -1141,7 +1141,9 @@ object StudioTranscriber {
                     StudioTranscribeNative.resample(readF32(vs22.absolutePath), 22050, 16000)
                 }.getOrElse { e -> report.add("MuScriptor: ${e.message ?: "VS ilegível"} — motores embutidos."); null }
                 val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-                val chain = MuBudget.chain(variant, StudioMuScriptorStore.installed(context))
+                val installedMu = StudioMuScriptorStore.installed(context)
+                val chain = MuBudget.chain(variant, installedMu)
+                MuBudget.missingSmallWarning(variant, installedMu)?.let { report.add(it) }
                 val cores = Runtime.getRuntime().availableProcessors()
                 val stems = muStems(context, req, vsPcm, report)
                 // V6.8/v7.6.6: escolhida → medium → small → Basic Pitch; cada degrau só abre com RAM livre ≥ pesos ×2 + KV + folga do Android
@@ -1154,7 +1156,8 @@ object StudioTranscriber {
                     val t0 = SystemClock.elapsedRealtime()
                     StudioMuScriptor(StudioMuScriptorStore.dir(context), v.prefix, req.accel,
                         ThermalLadder.candidates(cores, DevicePerformanceProfile.active, StudioThermalMode.active),
-                        thermalContext = context).use { mu ->
+                        thermalContext = context, memAvail = { runCatching { muMem(am).avail }.getOrNull() },
+                        memFloorBytes = StudioMemoryPressure.floorBytes(MuBudget.kvPeakBytes(v))).use { mu ->
                         // v7.6.6: sem corte preventivo (o da v7.6.5 perdia baixo/guitarra/voz que entram depois da metade)
                         val notes = mu.transcribe(audio16, sense = { muSense(context) }, progress = { i, n ->
                             progress(0.4f + 0.5f * i / n, "${v.label}: bloco $i de $n")
@@ -1185,6 +1188,7 @@ object StudioTranscriber {
                         // tempo das outras pistas — e custava 1,6× o tempo do VS. Guitarra volta a vir do VS completo, como na v6.3.
                     }
                 } }
+                if (StudioMemoryPressure.events.isNotEmpty()) { report.addAll(StudioMemoryPressure.events); StudioMemoryPressure.events.clear() }
                 muUsed = used
                 if (used == null) { muNotes.clear(); chunks.clear() }
                 else for (p in muParts) ledger.ran(TxPlan.Kind.MUSCRIPTOR, p, used.label)
