@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -77,11 +78,12 @@ internal object PalcoSpace {
         minOf(PalcoLayout.RING_MAX_DP.toFloat(), cardWidthDp - 2 * STEP_BUTTON_DP - 2 * 6f - 2 * 10f)
 
     /** Card de transporte deitado: título+Ajustes, barra do VS, disparos, faders, espaços e margens (sem gaveta). */
-    fun transportCardDp(): Float = AJUSTES_PILL_DP + WaveSeekSpec.COCKPIT_DP + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
+    fun transportCardDp(): Float = HEADER_ROW_DP + WaveSeekSpec.COCKPIT_DP + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
 
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
-        PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+        HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
+            PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
     /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f
@@ -99,6 +101,17 @@ internal object PalcoSpace {
 
     /** Altura da pílula "Ajustes ▾" (cabe na linha do título sem crescer o card). */
     const val AJUSTES_PILL_DP = 28f
+
+    /**
+     * V7.5 (S25): linha de cabeçalho dos 2 cards do Cockpit (avisos + ícone de Ajustes | título + c. X/Y), mesma
+     * altura nos dois para alinharem; [HEADER_GAP_DP] de folga entre o cabeçalho e −1 / ÷2 / anel / +1 / ×2.
+     */
+    const val HEADER_ROW_DP = 32f
+    const val HEADER_GAP_DP = 10f
+    const val HEADER_ICON_GAP_DP = 8f
+
+    /** V7.5 (S25): vão entre Vol. Click e Vol. VS (antes 10 dp: a bolinha em 100% quase tocava a trilha do VS). */
+    const val FADER_GUTTER_DP = 24f
 
     /** Margem externa dos cards do Cockpit deitado. */
     const val LANDSCAPE_OUTER_PAD_DP = 4
@@ -170,11 +183,8 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
-            AjustesWarnRow(ui, reserveEnd = PalcoSpace.AJUSTES_PILL_DP.dp + 12.dp)
-            Box(Modifier.fillMaxWidth()) {
-                RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
-                Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
-            }
+            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
             CockpitProgress(ui.v, act.va, ui.m)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
             CockpitFaders(ui.m, act.ma, ui.v, act.va)
@@ -200,13 +210,11 @@ private fun CompactCard(modifier: Modifier, content: @Composable ColumnScope.() 
 @Composable
 private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, modifier: Modifier) {
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        CockpitPanel(compact = true, Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            Column(Modifier.fillMaxSize()) {
-                AjustesWarnRow(ui, reserveEnd = PalcoSpace.AJUSTES_PILL_DP.dp + 12.dp)
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
-                    Box(Modifier.align(Alignment.TopEnd)) { AjustesButton(ui, act) }
-                }
+        // V7.5 (S25): mesmo card (margens 6 dp) do transporte para os dois cabeçalhos ficarem na mesma altura
+        CompactCard(Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
+            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
             }
         }
         // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
@@ -260,7 +268,8 @@ private fun TransportHeader(ui: PalcoUiState) {
     val v = ui.v
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = PalcoSpace.HEADER_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(v.title ?: "Nenhum VS — escolha em VS", color = if (v.hasAudio) TextPrimary else AccentAmber, fontSize = 13.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (bars != null) Text("c. ${bars.first}/${bars.second}", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,

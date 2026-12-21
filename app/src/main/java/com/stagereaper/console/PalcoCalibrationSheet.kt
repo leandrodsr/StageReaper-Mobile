@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -66,6 +69,9 @@ internal object AjustesSpec {
 
     fun rateChip(rate: Float): String = if (slowsPitch(rate)) rateLabel(rate) + " " + PITCH_DROP_NOTE else rateLabel(rate)
 
+    /** V7.5 (S25): o aviso é um botão (abre os Ajustes) — o "▾" deixa isso claro (não é etiqueta parada). */
+    fun warnChip(w: String): String = "$w ▾"
+
     /** Chips ao lado do ícone de Ajustes: só o que difere do padrão de show (1.0x, L+R nos dois). */
     fun warnings(rate: Float, vsRoute: Int, clickRoute: Int): List<String> {
         val out = ArrayList<String>(3)
@@ -77,40 +83,40 @@ internal object AjustesSpec {
 }
 
 /**
- * Ícone de Ajustes (pílula fosca) no card do anel + chips de aviso. Toca → ModalBottomSheet; onda, CLICK e VS ficam
- * intactos atrás (nada é empurrado para fora da tela).
- */
-@Composable
-internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions) {
-    var open by remember { mutableStateOf(false) }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(PalcoSpace.AJUSTES_PILL_DP.dp + 8.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
-            .stagePress { open = true }
-    ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
-    if (open) AjustesSheet(ui, act) { open = false }
-}
-
-/**
- * V7.5 (S25): os chips de aviso ganham linha própria ACIMA do anel (antes ficavam sobre o topo do anel e o arco passava
- * por cima do texto). Quebram linha sozinhos (3 chips em pé) e deixam [reserveEnd] livre para o ícone de Ajustes.
- * Sem aviso, não ocupa altura nenhuma.
+ * V7.5 (S25) — cabeçalho do card do anel: avisos à esquerda ("Click: L", "VS: R", "0.90x tom cai") e o ícone de
+ * Ajustes à direita, NA MESMA LINHA, com folga abaixo antes de −1 / ÷2 / anel / +1 / ×2. Antes o aviso ficava sozinho
+ * no topo e o ícone, sobreposto ao anel, encostava no +1.
+ *
+ * Os avisos são botões: mostram o que está fora do padrão de show (L+R, 1.0x) em âmbar e abrem os Ajustes onde isso se
+ * troca (o roteamento em si continua nos Ajustes → Roteamento, igual com qualquer saída — S25, fone ou interface).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AjustesWarnRow(ui: PalcoUiState, reserveEnd: Dp) {
+internal fun AjustesHeader(ui: PalcoUiState, act: PalcoActions, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
     val warns = AjustesSpec.warnings(ui.v.rate, ui.v.routing, ui.m.clickRouting)
-    if (warns.isEmpty()) return
-    FlowRow(
-        Modifier.fillMaxWidth().padding(end = reserveEnd, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = PalcoSpace.HEADER_ROW_DP.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
-        for (w in warns) {
-            Text(w, color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp))
+        FlowRow(
+            Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            for (w in warns) {
+                Text(AjustesSpec.warnChip(w), color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
+                        .border(1.dp, AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .stagePress { open = true }.padding(horizontal = 9.dp, vertical = 4.dp))
+            }
         }
+        Spacer(Modifier.width(PalcoSpace.HEADER_ICON_GAP_DP.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(PalcoSpace.HEADER_ROW_DP.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
+                .stagePress { open = true }
+        ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
     }
+    if (open) AjustesSheet(ui, act) { open = false }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
