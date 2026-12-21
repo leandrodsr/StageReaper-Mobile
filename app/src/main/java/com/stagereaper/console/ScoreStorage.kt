@@ -134,7 +134,7 @@ object ScoreStorage {
         val sourceName = "$SOURCE_BASENAME.$safeExt"
         replaceSources(dir, sourceName, bytes)
         val meta = saveNewMeta(context, songId, sourceName, displayName, format, score).let { m ->
-            if (ScoreSync.looksLikePickupBar(score)) m.copy(barOffset = -1).also { saveMeta(context, it) } else m
+            if (ScoreSync.looksLikePickupBar(score)) m.copy(barOffset = -1, originalBarOffset = -1).also { saveMeta(context, it) } else m
         }
         return ImportKind.ScoreImported(meta, score)
     }
@@ -157,6 +157,7 @@ object ScoreStorage {
         if (gridJson != null) writeAtomic(File(dir, GRID_FILE), gridJson.toByteArray(Charsets.UTF_8)) else File(dir, GRID_FILE).delete()
         val meta = saveNewMeta(context, songId, EDITED_FILE, displayName, StudioScoreFormat.TRANSCRIPTION, score).copy(
             barOffset = barOffset.coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT),
+            originalBarOffset = barOffset.coerceIn(-StudioScoreMeta.BAR_OFFSET_LIMIT, StudioScoreMeta.BAR_OFFSET_LIMIT),
             audioMode = StudioAudioMode.MIXED
         )
         if (!saveMeta(context, meta)) error("Falha ao salvar o projeto")
@@ -274,6 +275,8 @@ object ScoreStorage {
 
     /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida. */
     fun deleteProject(context: Context, songId: String): Boolean {
+        // V7.5 (S25 G5): stems da IA da música (pasta persistente) saem com a partitura
+        runCatching { StemCache.deleteSong(context, songId) }
         val dir = songDir(context, songId) ?: return false
         if (!dir.exists()) return true
         var ok = true

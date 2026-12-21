@@ -43,6 +43,16 @@ import java.util.Locale
 class TxReport(val title: String, val artist: String, val atMs: Long, val profile: String, val lines: List<String>, val post: List<String>) {
     val dateLabel: String get() = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("pt-BR")).format(Date(atMs))
 
+    /** Linha do relatório como texto: aviso âmbar/vermelho vira "Aviso:" / "Atenção:" legível. */
+    fun exportLine(line: String): String {
+        val (alert, text) = StudioTranscriber.TxAlert.parse(line)
+        return when (alert) {
+            MuBudget.Alert.RED -> "Atenção: $text"
+            MuBudget.Alert.AMBER -> "Aviso: $text"
+            null -> text.replace("\u0001", "")
+        }
+    }
+
     /** Texto formatado (o mesmo do arquivo, de Copiar e de Compartilhar). */
     fun toText(): String = buildString {
         append("StageReaper — Relatório da transcrição\n")
@@ -52,10 +62,14 @@ class TxReport(val title: String, val artist: String, val atMs: Long, val profil
         append("Data: ").append(dateLabel).append('\n')
         append("Perfil: ").append(profile).append('\n')
         append('\n')
-        for (l in lines) append(if (l.trimStart().startsWith("·")) "    ${l.trimStart()}" else "• $l").append('\n')
+        // V7.5 (S25 G5): sem os marcadores internos do aviso do topo (\u0001red\u0001 / \u0001amber\u0001) no texto
+        for (raw in lines) {
+            val l = exportLine(raw)
+            append(if (l.trimStart().startsWith("·")) "    ${l.trimStart()}" else "• $l").append('\n')
+        }
         if (post.isNotEmpty()) {
             append('\n').append(POST_HEADER).append('\n')
-            for (l in post) append("• ").append(l).append('\n')
+            for (l in post) append("• ").append(exportLine(l)).append('\n')
         }
     }
 

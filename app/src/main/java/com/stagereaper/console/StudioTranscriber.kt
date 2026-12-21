@@ -376,13 +376,10 @@ object StudioTranscriber {
         context: Context, songId: String, pack: StudioModelStore.Pack, vsPcm: String, accel: StudioAccel,
         stereoSink: List<File>, report: MutableList<String>, progress: (Float, String) -> Unit
     ) {
-        val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
+        val dir = StemCache.dir(context, songId, pack)
         dir.deleteRecursively()
         runDemucs(context, pack, vsPcm, dir, accel, report, progress, stereoSink)
-        val vs = File(vsPcm)
-        File(dir, "stamp.json").writeText(JSONObject().apply {
-            put("vs", vs.name); put("bytes", vs.length()); put("sha", pack.sha256)
-        }.toString())
+        File(dir, StemCache.STAMP).writeText(StemCache.stampJson(File(vsPcm), pack))
     }
 
     /** Pasta de trabalho (cache: o Android pode limpar; nada aqui entra no Backup). */
@@ -392,7 +389,7 @@ object StudioTranscriber {
     /** v7.1 (Frente 6a): há stems da IA em cache para este VS (HD ou Rápido)? */
     fun stemsForBeatMap(context: Context, songId: String, vsPcmPath: String?): File? =
         listOf(StudioModelStore.Pack.HD, StudioModelStore.Pack.FAST).firstOrNull { cachedNeuralStems(context, songId, it, vsPcmPath) }
-            ?.let { File(workDir(context, songId), "neural_${it.name.lowercase(Locale.ROOT)}") }
+            ?.let { StemCache.dir(context, songId, it) }
 
     /**
      * v7.1 (Frente 6a): "Recalibrar BPM / Tempo 1 com stems" — reaproveita bateria (44,1 kHz) + baixo (22,05 kHz) já
@@ -406,18 +403,9 @@ object StudioTranscriber {
         return StudioTranscribeNative.stemBeatMap(drums.absolutePath, 44100, bass?.absolutePath, 22050, vsFrames).takeIf { it.isNotBlank() }
     }
 
-    fun cachedNeuralStems(context: Context, songId: String, pack: StudioModelStore.Pack, vsPcmPath: String?): Boolean {
-        if (vsPcmPath == null) return false
-        val dir = File(workDir(context, songId), "neural_${pack.name.lowercase(Locale.ROOT)}")
-        val stamp = File(dir, "stamp.json")
-        if (!stamp.isFile) return false
-        val vs = File(vsPcmPath)
-        return runCatching {
-            val o = JSONObject(stamp.readText())
-            o.optString("vs") == vs.name && o.optLong("bytes") == vs.length() && o.optString("sha") == pack.sha256 &&
-                pack.sources.all { File(dir, "$it.f32").isFile } && File(dir, DRUMS_44K).isFile
-        }.getOrDefault(false)
-    }
+    /** V7.5 (S25 G5): carimbo com data do VS + integridade dos arquivos, em pasta persistente ([StemCache]). */
+    fun cachedNeuralStems(context: Context, songId: String, pack: StudioModelStore.Pack, vsPcmPath: String?): Boolean =
+        StemCache.isValid(context, songId, pack, vsPcmPath, DRUMS_44K)
 
     suspend fun run(context: Context, req: Request, progress: (Float, String) -> Unit): Outcome = withContext(Dispatchers.Default) {
         val started = SystemClock.elapsedRealtime()
@@ -512,7 +500,7 @@ object StudioTranscriber {
             Source.NEURAL_FAST, Source.NEURAL_HD -> {
                 val pack = if (req.source == Source.NEURAL_FAST) StudioModelStore.Pack.FAST else StudioModelStore.Pack.HD
                 check(StudioModelStore.isInstalled(context, pack)) { "Baixe o ${pack.label} antes de usar o separador neural." }
-                val dir = File(work, "neural_${pack.name.lowercase(Locale.ROOT)}")
+                val dir = StemCache.dir(context, req.songId, pack)
                 if (req.reuseSeparatedStems && cachedNeuralStems(context, req.songId, pack, vsPcm)) {
                     report.add("Stems da IA reaproveitados (mesmo VS, mesmo pacote).")
                     ledger.ran(TxPlan.Kind.DEMUCS, null, "stems reaproveitados do cache (sem nova separação)")
@@ -521,10 +509,7 @@ object StudioTranscriber {
                     val t0 = SystemClock.elapsedRealtime()
                     runDemucs(context, pack, vsPcm!!, dir, req.accel, report, progress)
                     ledger.ran(TxPlan.Kind.DEMUCS, null, String.format(Locale.US, "%.0f s", (SystemClock.elapsedRealtime() - t0) / 1000.0))
-                    val vs = File(vsPcm)
-                    File(dir, "stamp.json").writeText(JSONObject().apply {
-                        put("vs", vs.name); put("bytes", vs.length()); put("sha", pack.sha256)
-                    }.toString())
+                    File(dir, StemCache.STAMP).writeText(StemCache.stampJson(File(vsPcm), pack))
                 }
                 fun stem(name: String) = File(dir, "$name.f32").absolutePath
                 val hd = pack == StudioModelStore.Pack.HD
@@ -1115,7 +1100,7 @@ object StudioTranscriber {
     /** v7.6.8 (A): stems do Estúdio HD válidos para este VS (rótulo das notas do MuScriptor) ou null. */
     private fun muStems(context: Context, req: Request, vsPcm: String, report: MutableList<String>): MuRelabel.Stems? {
         if (!cachedNeuralStems(context, req.songId, StudioModelStore.Pack.HD, vsPcm)) return null
-        return runCatching { MuRelabel.Stems.open(File(workDir(context, req.songId), "neural_hd")) }
+        return runCatching { MuRelabel.Stems.open(StemCache.dir(context, req.songId, StudioModelStore.Pack.HD)) }
             .onFailure { report.add("MuScriptor: stems HD ilegíveis — rótulos do modelo mantidos.") }.getOrNull()
     }
 

@@ -383,7 +383,8 @@ internal class StudioSongModel(
     fun nudgeFineOffset(delta: Int) = updateMeta { m ->
         m.copy(fineOffsetMs = (m.fineOffsetMs + delta).coerceIn(-StudioScoreMeta.FINE_OFFSET_LIMIT_MS, StudioScoreMeta.FINE_OFFSET_LIMIT_MS))
     }
-    fun resetOffsets() = updateMeta { it.copy(barOffset = 0, fineOffsetMs = 0) }
+    // V7.5 (S25 G5): volta ao deslocamento de nascença (anacruse −1), não a 0
+    fun resetOffsets() = updateMeta { it.withOffsetsReset() }
     fun nudgeVisualOffset(delta: Int) {
         val next = (visualOffsetMs + delta).coerceIn(-StudioPrefs.VISUAL_OFFSET_LIMIT_MS, StudioPrefs.VISUAL_OFFSET_LIMIT_MS)
         visualOffsetMs = next
@@ -564,7 +565,7 @@ internal class StudioSongModel(
         stemsOn = false
         stemsReady = null
         StudioNativeBridge.stemsClear()
-        scope.launch { withContext(Dispatchers.IO) { StudioStems.dir(context, songId).deleteRecursively() } }
+        scope.launch { withContext(Dispatchers.IO) { StudioStems.dir(context, songId).deleteRecursively(); StemCache.deleteSong(context, songId) } }
     }
 
     fun setSynthVolumeAndSave(v: Float) {

@@ -36,8 +36,17 @@ data class StudioScoreMeta(
     /** Última chave de áudio usada nesta música. */
     val audioMode: StudioAudioMode = StudioAudioMode.VS,
     /** v7.3: pistas criadas à mão pelo "+ Nova Pista" (só essas podem ser excluídas na Central). */
-    val manualTracks: Set<Int> = emptySet()
+    val manualTracks: Set<Int> = emptySet(),
+    /**
+     * V7.5 (S25 G5): deslocamento com que a partitura nasceu (transcrição: −1 com anacruse; importação com compasso
+     * de anacruse: −1). "Zerar deslocamentos" volta para ele — 0 tirava a anacruse da conta e a partitura inteira
+     * andava 1 compasso. null = projeto antigo (volta para 0, como antes).
+     */
+    val originalBarOffset: Int? = null
 ) {
+    /** V7.5 (S25 G5): "Zerar deslocamentos" = deslocamento de nascença + ajuste fino zerado. */
+    fun withOffsetsReset(): StudioScoreMeta = copy(barOffset = originalBarOffset ?: 0, fineOffsetMs = 0)
+
     /** A faixa soa? (Solo tem prioridade sobre Mute, como no Songsterr/Guitar Pro.) */
     fun isTrackAudible(index: Int): Boolean =
         if (soloTracks.isNotEmpty()) index in soloTracks else index !in mutedTracks
@@ -63,6 +72,7 @@ data class StudioScoreMeta(
         put("trackVolumes", JSONObject().apply { trackVolumes.toSortedMap().forEach { (k, v) -> put(k.toString(), v.toDouble()) } })
         put("audioMode", audioMode.name)
         put("manualTracks", JSONArray(manualTracks.sorted()))
+        originalBarOffset?.let { put("originalBarOffset", it) }
     }
 
     companion object {
@@ -91,7 +101,9 @@ data class StudioScoreMeta(
                 trackVolumes = volumes(obj.optJSONObject("trackVolumes")),
                 audioMode = StudioAudioMode.entries.firstOrNull { it.name == obj.optString("audioMode", "") }
                     ?: StudioAudioMode.VS,
-                manualTracks = intSet(obj.optJSONArray("manualTracks"))
+                manualTracks = intSet(obj.optJSONArray("manualTracks")),
+                originalBarOffset = if (obj.has("originalBarOffset"))
+                    obj.optInt("originalBarOffset", 0).coerceIn(-BAR_OFFSET_LIMIT, BAR_OFFSET_LIMIT) else null
             )
         }
 

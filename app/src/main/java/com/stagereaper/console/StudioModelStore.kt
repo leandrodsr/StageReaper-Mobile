@@ -133,6 +133,8 @@ object StudioModelStore {
     fun partialBytes(context: Context, pack: Pack): Long = partial(context, pack).let { if (it.isFile) it.length() else 0L }
 
     fun delete(context: Context, pack: Pack): Boolean {
+        // V7.5 (S25 G5): os stems separados por este pacote saem junto (pasta persistente)
+        if (pack == Pack.HD || pack == Pack.FAST) runCatching { StemCache.deletePack(context, pack) }
         var ok = true
         listOf(file(context, pack), marker(context, pack), partial(context, pack)).forEach { if (it.exists() && !it.delete()) ok = false }
         return ok
