@@ -365,7 +365,7 @@ class StudioCalibTest {
             val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
                 listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voiceNotes)), mu, null, null, null)
             val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
-            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || res.notes.any { "levada para Voz (outro motor) 45" in it })
+            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || res.notes.any { "levada para ${Part.VOCALS.label} (outro motor) 45" in it })
             return res.parts.groupBy { it.first }.mapValues { (_, v) -> v.sumOf { it.second.size } }
         }
         // RMVPE entregou a voz: as 45 notas que o stem vocal "reclamou" saem da guitarra (sem duplicar a melodia)

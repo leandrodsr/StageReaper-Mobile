@@ -51,11 +51,21 @@ object TxCalibPipeline {
         tracks.addAll(firstOther, muTracks.filter { it !in placed })
         val out = ArrayList<Track>()
         // V7.5 (S25 G4): Lacunas pela batida da grade da transcrição (sem grade: regra do F5)
-        val beatAt = runCatching { TxGrid.from(raw.gridJson) }.getOrNull()?.takeIf { !it.fallback }?.let { TxGapStitch.beatAt(it) }
+        val beatAt = beatAtFor(raw.gridJson)
         for (t in tracks) out.addAll(filtered(t, raw, s, log, beatAt))
         // V7.5 (S25): contagem final, depois de todos os filtros — a mesma lista que vai para SYNTH, MIDI, Cifra e partitura
         log.add(finalTracksLine(out.map { (it.label?.first ?: it.part.label) to it.notes.size }))
         return Result(out.map { it.part to it.notes }, out.map { it.label }, log)
+    }
+
+    /** Batida local da grade, guardada para a mesma grade (trocar de perfil no painel não relê o JSON de milhares de batidas). */
+    @Volatile private var beatMemo: Pair<String, ((Double) -> Double)?>? = null
+
+    private fun beatAtFor(gridJson: String): ((Double) -> Double)? {
+        beatMemo?.let { (k, v) -> if (k === gridJson || k == gridJson) return v }
+        val v = runCatching { TxGrid.from(gridJson) }.getOrNull()?.takeIf { !it.fallback }?.let { TxGapStitch.beatAt(it) }
+        beatMemo = gridJson to v
+        return v
     }
 
     /** Entrada do pós-processamento por pista + o que saiu antes dos filtros (extensão, programa pequeno…). */
