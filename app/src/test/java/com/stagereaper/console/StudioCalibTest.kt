@@ -478,4 +478,14 @@ class StudioCalibTest {
         val line = TxCalibPipeline.dropsLine(listOf("Guitarra" to 4214, "Baixo" to 1635), mapOf("Guitarra emendada na costura" to 10, "Baixo emendada na costura" to 6))
         assertTrue(line, line.contains("Guitarra emendada na costura 10") && line.contains("Baixo emendada na costura 6"))
     }
+
+    // V7.6: aviso do piano vazio só no texto do relatório
+    @Test
+    fun emptyPianoStemSaysWhereTheKeyboardWent() {
+        val minus76 = Math.pow(10.0, -76.0 / 20)
+        val keys = KeysGate.silentLine(Part.KEYS, minus76)
+        assertTrue(keys, keys.contains("-76 dBFS") && keys.endsWith(KeysGate.EMPTY_PIANO_HINT))
+        assertFalse(KeysGate.silentLine(Part.GUITAR, minus76).contains("Outros"))
+        assertTrue(KeysGate.offLine(minus76).contains("teclado provavelmente em Outros"))
+    }
 }
