@@ -360,16 +360,22 @@ class StudioCalibTest {
     @Test
     fun guitarNotesClaimedByASpecialistTrackLeaveOnlyWhenTheSpecialistDelivered() {
         val claimed = (0 until 45).associate { TxRaw.movedKey(64, 0.2 * it + 0.05) to Part.VOCALS.ordinal }
-        fun run(voiceNotes: List<TxNote>): Map<Part, Int> {
+        fun run(voiceNotes: List<TxNote>, left: Int = 45): Map<Part, Int> {
             val mu = TxRaw.Mu(guitarChunks(), false, emptySet(), false, emptyList(), emptyList(), claimed)
             val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
                 listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voiceNotes)), mu, null, null, null)
             val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
-            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || res.notes.any { "levada para ${Part.VOCALS.label} (outro motor) 45" in it })
+            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || left == 0 || res.notes.any { "levada para ${Part.VOCALS.label} (outro motor) $left" in it })
+            if (voiceNotes.isNotEmpty() && left < 45) assertTrue(res.notes.toString(), res.notes.any { it.startsWith("Voz: ${45 - left} nota(s)") && "Guitarra ${45 - left}" in it })
             return res.parts.groupBy { it.first }.mapValues { (_, v) -> v.sumOf { it.second.size } }
         }
-        // RMVPE entregou a voz: as 45 notas que o stem vocal "reclamou" saem da guitarra (sem duplicar a melodia)
-        assertEquals(45, run(listOf(n(1.0, 1.5, 64)))[Part.GUITAR])
+        // RMVPE entregou a voz NA MESMA ALTURA durante as notas: as 45 que o stem vocal "reclamou" saem da guitarra
+        assertEquals(45, run(listOf(n(0.0, 9.5, 64)))[Part.GUITAR])
+        assertEquals("±1 semitom vale", 45, run(listOf(n(0.0, 9.5, 65)))[Part.GUITAR])
+        // V7.6: só as que têm par saem (voz em 1,0–1,5 s cobre 3 das 45); as outras 42 voltam para a guitarra
+        assertEquals(87, run(listOf(n(1.0, 1.5, 64)), left = 3)[Part.GUITAR])
+        assertEquals("altura diferente: nenhuma sai", 90, run(listOf(n(0.0, 9.5, 67)), left = 0)[Part.GUITAR])
+        assertEquals("oitava não conta (estrito)", 90, run(listOf(n(0.0, 9.5, 76)), left = 0)[Part.GUITAR])
         // especialista sem saída: a guitarra fica com tudo (nada se perde)
         assertEquals(90, run(emptyList())[Part.GUITAR])
         // portão do teclado: piano a −76 dBFS nunca corta guitarra
@@ -431,5 +437,32 @@ class StudioCalibTest {
                 }
             }
         }
+    }
+
+    // V7.6: Baixo→Voz passa pela mesma trava do par no RMVPE (com e sem par) + janelas exatas
+    @Test
+    fun bassNotesClaimedByTheVoiceLeaveOnlyWithAMatchingRmvpeNote() {
+        val bassProg = 1135 + 33
+        val a = ArrayList<Int>().apply { add(tie) }
+        for (i in 0 until 20) {
+            val t = 0.4 * i
+            a.addAll(listOf(shift(t), bassProg, on, pitch(52), shift(t + 0.3), bassProg, off, pitch(52)))
+        }
+        val claimed = (0 until 20).associate { TxRaw.movedKey(52, 0.4 * it) to Part.VOCALS.ordinal }
+        fun bass(voice: List<TxNote>): Int {
+            val mu = TxRaw.Mu(listOf(TxRaw.Chunk(0.0, -1.0, a.toIntArray())), false, emptySet(), false, emptyList(), emptyList(), claimed)
+            val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
+                listOf(TxRaw.Slot(Part.BASS, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voice)), mu, null, null, null)
+            return TxCalibPipeline.run(r, TxCalibSettings.RAW).parts.filter { it.first == Part.BASS }.sumOf { it.second.size }
+        }
+        assertEquals("com par: as 20 saem do baixo", 0, bass(listOf(n(0.0, 9.0, 52))))
+        assertEquals("sem par (voz em outra altura): ficam no baixo", 20, bass(listOf(n(0.0, 9.0, 60))))
+        // janelas: cobertura ≥ 50% com a nota de voz alargada ±50 ms
+        val v = listOf(n(1.0, 1.2, 60))
+        assertTrue(VoicePair.has(v, 1.0, 1.4, 61))                 // 0,25 de 0,4 s com a folga = 62%
+        assertFalse(VoicePair.has(v, 1.0, 1.4, 62))                // 2 semitons
+        assertFalse(VoicePair.has(v, 1.2, 1.6, 60))                // só 0,05 s de 0,4 s
+        assertTrue(VoicePair.has(v, 1.21, 1.27, 60))               // nota curta logo depois: 40 de 60 ms dentro da folga de 50 ms
+        assertFalse(VoicePair.has(emptyList(), 1.0, 1.4, 60))
     }
 }
