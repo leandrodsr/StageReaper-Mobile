@@ -108,7 +108,16 @@ internal object PalcoSpace {
      */
     const val HEADER_ROW_DP = 32f
     const val HEADER_GAP_DP = 10f
-    const val HEADER_ICON_GAP_DP = 8f
+    /**
+     * V7.6 (S25): deitado, 4 dp entre o botão de Ajustes e o anel (10 dp apertavam o círculo para ~154 dp; com 4 dp
+     * ~160 dp — [landscapeRingBoxDp]). Em pé segue [HEADER_GAP_DP].
+     */
+    const val HEADER_GAP_LANDSCAPE_DP = 4f
+    /** V7.6: largura mínima do botão único de Ajustes (alvo de toque largo na mesma altura do cabeçalho). */
+    const val AJUSTES_BUTTON_MIN_W_DP = 120f
+
+    /** Altura do anel no card esquerdo deitado, dada a altura útil da coluna [availableDp]. */
+    fun landscapeRingBoxDp(availableDp: Float): Float = availableDp - 2 * CARD_PAD_V_DP - HEADER_ROW_DP - HEADER_GAP_LANDSCAPE_DP
 
     /** V7.5 (S25): vão entre Vol. Click e Vol. VS (antes 10 dp: a bolinha em 100% quase tocava a trilha do VS). */
     const val FADER_GUTTER_DP = 24f
@@ -183,7 +192,7 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
-            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
             RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
             CockpitProgress(ui.v, act.va, ui.m)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
@@ -212,7 +221,7 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // V7.5 (S25): mesmo card (margens 6 dp) do transporte para os dois cabeçalhos ficarem na mesma altura
         CompactCard(Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_LANDSCAPE_DP.dp))
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
             }

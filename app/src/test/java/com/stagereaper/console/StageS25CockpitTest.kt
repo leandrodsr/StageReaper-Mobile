@@ -8,8 +8,15 @@ import org.junit.Test
 class StageS25CockpitTest {
     @Test
     fun ringCardHeaderKeepsWarningsAndAjustesOnOneRowWithRoomAboveTheSteps() {
-        // "Click: L" é botão (abre os Ajustes), não etiqueta: o ▾ deixa isso claro
-        assertEquals("Click: L ▾", AjustesSpec.warnChip("Click: L"))
+        // V7.6: UM botão — só os desvios ativos (VS em L+R e 1.0x não aparecem); tudo padrão = "Ajustes" neutro
+        val lr = NativeAudioBridge.ROUTE_LR
+        assertEquals("Click L", AjustesSpec.buttonLabel(1f, lr, NativeAudioBridge.ROUTE_L))
+        assertEquals(null, AjustesSpec.buttonLabel(1f, lr, lr))
+        assertEquals("Click R · VS Mudo · 0.90x", AjustesSpec.buttonLabel(0.9f, NativeAudioBridge.ROUTE_MUTE, NativeAudioBridge.ROUTE_R))
+        assertEquals("VS L", AjustesSpec.buttonLabel(1f, NativeAudioBridge.ROUTE_L, lr))
+        assertTrue("sem seta de menu", listOf(AjustesSpec.BUTTON_NEUTRAL, AjustesSpec.buttonLabel(0.9f, 0, 0)!!).none { "▾" in it })
+        assertTrue(PalcoSpace.AJUSTES_BUTTON_MIN_W_DP >= 120f)
+        assertEquals(32f, PalcoSpace.HEADER_ROW_DP)
         assertTrue(AjustesSpec.warnings(1f, NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_L).contains("Click: L"))
         assertTrue(AjustesSpec.warnings(1f, NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_LR).isEmpty())
         // mesma altura de cabeçalho nos 2 cards e ≥ 8 dp de folga antes de −1 / ÷2 / anel / +1 / ×2
@@ -19,6 +26,8 @@ class StageS25CockpitTest {
         assertTrue(PalcoSpace.portraitCockpitDp() <= 780f - 34f - 84f - 66f - 72f - 48f)
         val available = 360f - 24f - 80f - StageSubNavSpec.DENSE_BAR_HEIGHT_DP - 2 * PalcoSpace.LANDSCAPE_OUTER_PAD_DP
         assertTrue(available - PalcoSpace.transportCardDp() >= 16f)
+        // V7.6: anel deitado com 4 dp sob o botão: ≥ 160 dp (com 10 dp eram 154)
+        assertTrue("${PalcoSpace.landscapeRingBoxDp(available)} dp", PalcoSpace.landscapeRingBoxDp(available) >= 160f)
     }
 
     @Test

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -69,8 +71,19 @@ internal object AjustesSpec {
 
     fun rateChip(rate: Float): String = if (slowsPitch(rate)) rateLabel(rate) + " " + PITCH_DROP_NOTE else rateLabel(rate)
 
-    /** V7.5 (S25): o aviso é um botão (abre os Ajustes) — o "▾" deixa isso claro (não é etiqueta parada). */
-    fun warnChip(w: String): String = "$w ▾"
+    const val BUTTON_NEUTRAL = "Ajustes"
+
+    /**
+     * V7.6: texto do botão único de Ajustes — só os desvios ATIVOS do padrão de show (null = tudo padrão → "Ajustes").
+     * Click L com VS em L+R e 1.0x → "Click L" (o VS padrão não aparece).
+     */
+    fun buttonLabel(rate: Float, vsRoute: Int, clickRoute: Int): String? {
+        val out = ArrayList<String>(3)
+        if (clickRoute != NativeAudioBridge.ROUTE_LR) out.add("Click " + routeShortLabel(clickRoute))
+        if (vsRoute != NativeAudioBridge.ROUTE_LR) out.add("VS " + routeShortLabel(vsRoute))
+        if (abs(rate - 1f) > 0.005f) out.add(rateLabel(rate))
+        return out.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
 
     /** Chips ao lado do ícone de Ajustes: só o que difere do padrão de show (1.0x, L+R nos dois). */
     fun warnings(rate: Float, vsRoute: Int, clickRoute: Int): List<String> {
@@ -83,38 +96,29 @@ internal object AjustesSpec {
 }
 
 /**
- * V7.5 (S25) — cabeçalho do card do anel: avisos à esquerda ("Click: L", "VS: R", "0.90x tom cai") e o ícone de
- * Ajustes à direita, NA MESMA LINHA, com folga abaixo antes de −1 / ÷2 / anel / +1 / ×2. Antes o aviso ficava sozinho
- * no topo e o ícone, sobreposto ao anel, encostava no +1.
- *
- * Os avisos são botões: mostram o que está fora do padrão de show (L+R, 1.0x) em âmbar e abrem os Ajustes onde isso se
- * troca (o roteamento em si continua nos Ajustes → Roteamento, igual com qualquer saída — S25, fone ou interface).
+ * V7.6 (S25) — UM botão de Ajustes no cabeçalho do card do anel (antes: chip "Click: L ▾" + ícone de sliders, os dois
+ * abrindo a mesma sheet, e o ▾ parecia menu). Tudo no padrão de show: "Ajustes" neutro em cinza. Com desvio ativo: âmbar
+ * com o resumo só do que difere ("Click L", "VS Mudo · 0.90x"). Tocar SEMPRE abre a sheet — nunca alterna L/R direto
+ * (toque acidental ao vivo). 32 dp de altura (a mesma do cabeçalho do card de transporte), ≥ 120 dp de largura.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AjustesHeader(ui: PalcoUiState, act: PalcoActions, modifier: Modifier = Modifier) {
+internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    val warns = AjustesSpec.warnings(ui.v.rate, ui.v.routing, ui.m.clickRouting)
-    Row(
-        modifier.fillMaxWidth().heightIn(min = PalcoSpace.HEADER_ROW_DP.dp),
-        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
-    ) {
-        FlowRow(
-            Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)
+    val alert = AjustesSpec.buttonLabel(ui.v.rate, ui.v.routing, ui.m.clickRouting)
+    val tint = if (alert != null) AccentAmber else TextSecondary
+    Row(modifier.fillMaxWidth().height(PalcoSpace.HEADER_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.height(PalcoSpace.HEADER_ROW_DP.dp).widthIn(min = PalcoSpace.AJUSTES_BUTTON_MIN_W_DP.dp).clip(RoundedCornerShape(50))
+                .background(if (alert != null) AccentAmber.copy(alpha = 0.16f) else CardElevated.copy(alpha = 0.7f))
+                .then(if (alert != null) Modifier.border(1.dp, AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(50)) else Modifier)
+                .stagePress { open = true }.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            for (w in warns) {
-                Text(AjustesSpec.warnChip(w), color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(AccentAmber.copy(alpha = 0.16f))
-                        .border(1.dp, AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(50))
-                        .stagePress { open = true }.padding(horizontal = 9.dp, vertical = 4.dp))
-            }
+            Icon(Icons.Default.Tune, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(alert ?: AjustesSpec.BUTTON_NEUTRAL, color = tint, fontSize = 12.sp, fontWeight = if (alert != null) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.width(PalcoSpace.HEADER_ICON_GAP_DP.dp))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(PalcoSpace.HEADER_ROW_DP.dp).clip(CircleShape).background(CardElevated.copy(alpha = 0.7f))
-                .stagePress { open = true }
-        ) { Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
     }
     if (open) AjustesSheet(ui, act) { open = false }
 }
