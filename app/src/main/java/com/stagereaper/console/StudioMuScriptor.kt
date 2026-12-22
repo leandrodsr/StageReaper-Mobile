@@ -71,6 +71,8 @@ class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = 
     private var lastTime = 0.0
     /** Notas costuradas (relatório/bancada). */
     var stitched = 0
+    /** V7.6: (programa × 256 + altura, ataque da metade absorvida) de cada emenda — a costura contada por pista. */
+    val stitchedAt = ArrayList<Pair<Long, Double>>()
         private set
 
     private fun key(p: Int, k: Int): Long = p.toLong() * 256 + k
@@ -131,11 +133,11 @@ class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = 
     private fun stitchPitch(k: Long, v: Int, t: Double): Boolean {
         if (t - seek > STITCH_SEC) return false
         if (v > 0) {
-            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; return true }
-            held.remove(k)?.let { open[k] = it[0]; stitched++; return true }
+            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; stitchedAt.add(k to t); return true }
+            held.remove(k)?.let { open[k] = it[0]; stitched++; stitchedAt.add(k to t); return true }
             recentEnd.remove(k)?.let { idx ->
                 val n = notes[idx]
-                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; return true }
+                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; stitchedAt.add(k to t); return true }
             }
             return false
         }

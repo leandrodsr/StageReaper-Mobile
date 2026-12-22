@@ -691,7 +691,7 @@ object StudioTranscriber {
             val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
             val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
             val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
-            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
+            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}, pré-filtros): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
                 "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
             val barQ = grid.barQuarters
             val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }

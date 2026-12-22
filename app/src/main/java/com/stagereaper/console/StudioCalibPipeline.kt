@@ -24,14 +24,32 @@ object TxCalibPipeline {
     /** Pistas na ordem final; [labels] = nome/programa por pista (null = o padrão da [Part]). */
     class Result(val parts: List<Pair<Part, List<TxNote>>>, val labels: List<Pair<String, Int>?>, val notes: List<String>)
 
-    fun decodeMu(mu: TxRaw.Mu, stitch: Boolean): Pair<List<MuNote>, Int> {
+    fun decodeMu(mu: TxRaw.Mu, stitch: Boolean): Pair<List<MuNote>, Int> = tracker(mu, stitch).let { t -> t.notes.sortedBy { it.start } to t.stitched }
+
+    private fun tracker(mu: TxRaw.Mu, stitch: Boolean): MuTracker {
         val t = MuTracker(stitch = stitch)
         for (c in mu.chunks) {
             t.boundary(c.seek, c.nextOrNull)
             for (k in c.tokens) t.feed(k)
         }
         t.finish()
-        return t.notes.sortedBy { it.start } to t.stitched
+        return t
+    }
+
+    /**
+     * V7.6: pista de cada metade absorvida pela costura — a mesma que a nota teria no Relabel (troca do stem HD para
+     * uma pista do MuScriptor; senão o programa). Fecha a conta da Entrada: Relabel − descartadas − costura.
+     */
+    fun stitchedByPart(at: List<Pair<Long, Double>>, mu: TxRaw.Mu, muDone: Set<Part>): Map<Part, Int> {
+        val out = LinkedHashMap<Part, Int>()
+        for ((k, t) in at) {
+            val program = (k / 256).toInt()
+            val pitch = (k % 256).toInt()
+            val label = StudioMuScriptor.partOf(program, mu.hasVoice) ?: continue
+            val to = mu.relabel[TxRaw.movedKey(pitch, t)]?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone } ?: label
+            out.merge(to, 1) { a, b -> a + b }
+        }
+        return out
     }
 
     fun run(raw: TxRaw, s: TxCalibSettings): Result {
@@ -96,9 +114,12 @@ object TxCalibPipeline {
 
     /** Notas do MuScriptor já como pistas: por [Part] (v7.3) ou por programa GM (a), com o re-scan de solo aplicado. */
     private fun muTracks(raw: TxRaw, mu: TxRaw.Mu, s: TxCalibSettings, log: MutableList<String>): List<Track> {
-        val (notes, stitched) = decodeMu(mu, s.stitch)
-        if (s.stitch) log.add("Costura de 5 s: $stitched emenda(s) no decodificador.")
+        val tr = tracker(mu, s.stitch)
+        val notes = tr.notes.sortedBy { it.start }
         val muDone = raw.slots.filter { it.mu }.map { it.part }.toSet()
+        val seams = if (s.stitch) stitchedByPart(tr.stitchedAt, mu, muDone) else emptyMap()
+        if (s.stitch) log.add("Costura de 5 s: ${tr.stitched} emenda(s) no decodificador" +
+            (if (seams.isEmpty()) "." else " (" + seams.entries.joinToString { "${it.key.label} ${it.value}" } + ")."))
         val others = raw.slots.filter { !it.mu }.map { it.part }.toSet()
         val byPart = LinkedHashMap<Part, MutableList<TxNote>>()
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
@@ -113,6 +134,7 @@ object TxCalibPipeline {
         // V7.6: notas que o stem mandaria para a Voz, mas sem par no RMVPE/PESTO — voltam para a pista de origem
         val voicePairs = raw.slots.filter { !it.mu && it.part == Part.VOCALS }.flatMap { it.notes }.sortedBy { it.start }
         val returned = LinkedHashMap<String, Int>()
+        for ((p, k) in seams) drops["${p.label} emendada na costura"] = k
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program

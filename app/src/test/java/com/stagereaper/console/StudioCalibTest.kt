@@ -465,4 +465,17 @@ class StudioCalibTest {
         assertTrue(VoicePair.has(v, 1.21, 1.27, 60))               // nota curta logo depois: 40 de 60 ms dentro da folga de 50 ms
         assertFalse(VoicePair.has(emptyList(), 1.0, 1.4, 60))
     }
+
+    // V7.6 (S25 A Vila 16 = Guitarra 10 + Baixo 6; WTLAD 13 = 5 + 8): costura contada por pista, como o Relabel a contou
+    @Test
+    fun stitchedHalvesAreCountedPerTrackSoTheEntryLineAddsUp() {
+        fun k(program: Int, pitch: Int) = program.toLong() * 256 + pitch
+        val relabel = mapOf(TxRaw.movedKey(52, 3.0) to Part.BASS.ordinal, TxRaw.movedKey(60, 4.0) to Part.VOCALS.ordinal)
+        val mu = TxRaw.Mu(emptyList(), false, emptySet(), false, emptyList(), emptyList(), relabel)
+        val at = listOf(k(29, 64) to 1.0, k(33, 40) to 2.0, k(29, 52) to 3.0, k(29, 60) to 4.0)
+        // Guitarra→Baixo trocada pelo stem conta no Baixo; →Voz (fora do MuScriptor) fica na origem
+        assertEquals(mapOf(Part.GUITAR to 2, Part.BASS to 2), TxCalibPipeline.stitchedByPart(at, mu, setOf(Part.GUITAR, Part.BASS)))
+        val line = TxCalibPipeline.dropsLine(listOf("Guitarra" to 4214, "Baixo" to 1635), mapOf("Guitarra emendada na costura" to 10, "Baixo emendada na costura" to 6))
+        assertTrue(line, line.contains("Guitarra emendada na costura 10") && line.contains("Baixo emendada na costura 6"))
+    }
 }
