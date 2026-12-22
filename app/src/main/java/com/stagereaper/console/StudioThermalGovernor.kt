@@ -122,6 +122,22 @@ object ThermalLadder {
         return measured.filterKeys { it <= cap }.minByOrNull { it.value }?.key ?: cap
     }
 
+    /** V7.6: blocos E tempo por configuração de threads ("6 com spin: 25 blocos · 310 s"). */
+    fun configLine(blocks: Map<String, Int>, ms: Map<String, Long>, changes: Int): String =
+        "MuScriptor: blocos por threads — " + blocks.entries.joinToString(", ") { (k, v) ->
+            "${k.replace("+spin", " com spin")}: $v (" + String.format(java.util.Locale.US, "%.0f s", (ms[k] ?: 0L) / 1000.0) + ")"
+        } + " · trocas de degrau térmico: $changes."
+
+    /**
+     * V7.6: limiares do próprio aparelho (API 35: headroom em que o sistema entra em MODERATE e SEVERE) e os limiares de
+     * descida que o modo usou — para conferir se o piso de 4 threads veio cedo demais.
+     */
+    fun thresholdsLine(moderate: Float?, severe: Float?, mode: StudioThermalMode): String {
+        fun f(v: Float?) = v?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "n/d"
+        return "MuScriptor: limiares térmicos do aparelho (API 35) — moderado ${f(moderate)} · severo ${f(severe)}; descida " +
+            "(${mode.label}) em headroom " + thresholds(mode, moderate, severe).joinToString(" / ") { f(it) } + "."
+    }
+
     class Governor(val mode: StudioThermalMode, private val levels: Int, private val thr: FloatArray) {
         private val battery = MuThreads.Governor()
         var rung = 0

@@ -130,4 +130,16 @@ class StageS25ThermalTest {
         assertTrue(h === MuRelabel.hannOf(1024))
         assertEquals(0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * 300 / 1023), h[300], 0.0)
     }
+
+    // V7.6: relatório com os limiares MODERATE/SEVERE da API 35 e o tempo gasto em cada degrau de threads
+    @Test
+    fun thermalReportShowsDeviceThresholdsAndTimePerRung() {
+        val line = ThermalLadder.configLine(linkedMapOf("6+spin" to 25, "4" to 37), mapOf("6+spin" to 310_000L, "4" to 504_000L), 3)
+        assertTrue(line, line.contains("6 com spin: 25 (310 s)") && line.contains("4: 37 (504 s)") && line.contains("trocas de degrau térmico: 3"))
+        val t = ThermalLadder.thresholdsLine(0.85f, 1.0f, StudioThermalMode.SUSTENTADO)
+        assertTrue(t, t.contains("moderado 0.85 · severo 1.00") && t.contains("Sustentado"))
+        val nd = ThermalLadder.thresholdsLine(null, null, StudioThermalMode.SUSTENTADO)
+        assertTrue(nd, nd.contains("moderado n/d · severo n/d"))
+        assertEquals(ThermalLadder.thresholds(StudioThermalMode.SUSTENTADO, 0.85f, 1.0f).size, t.substringAfter("headroom ").split(" / ").size)
+    }
 }
