@@ -71,9 +71,9 @@ class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = 
     private var lastTime = 0.0
     /** Notas costuradas (relatório/bancada). */
     var stitched = 0
+        private set
     /** V7.6: (programa × 256 + altura, ataque da metade absorvida) de cada emenda — a costura contada por pista. */
     val stitchedAt = ArrayList<Pair<Long, Double>>()
-        private set
 
     private fun key(p: Int, k: Int): Long = p.toLong() * 256 + k
     private fun end(k: Long, time: Double) {
