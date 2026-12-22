@@ -38,6 +38,16 @@ internal object MuRelabel {
     const val VOICE_DOMINANCE = 2.0
     /** Fração da nota coberta por uma nota de voz já existente a partir da qual é conflito. */
     const val VOICE_OVERLAP = 0.3
+    /**
+     * V7.6 (S25 WTLAD, Guitarra→Baixo 1406 = 40,4%): o stem de baixo sempre "vence" na altura em que o baixo dobra o
+     * riff. Bancada (WTLAD 60–90 s, medium): das 357 trocas, 177 caíam no mesmo ataque de uma nota de baixo que o
+     * próprio MuScriptor já tinha (dobra) e 211 eram a nota grave de um acorde de guitarra. Com as 2 travas: ~100.
+     * Dobra = nota de Baixo do MuScriptor com ataque a ±[DOUBLE_WIN_SEC] e a mesma classe de altura (qualquer oitava).
+     */
+    const val DOUBLE_WIN_SEC = 0.06
+    /** Acorde = outra nota da Guitarra com ataque a ±[CHORD_WIN_SEC] e 5, 7 ou 12 semitons ACIMA (power chord/oitava). */
+    const val CHORD_WIN_SEC = 0.03
+    val CHORD_INTERVALS = intArrayOf(5, 7, 12)
     const val SAMPLE_RATE = 22050
     private const val MAX_WIN_SEC = 0.3
     private const val MAX_WIN = 4096
@@ -71,12 +81,13 @@ internal object MuRelabel {
      */
     class Assigned(
         val notes: HashMap<Part, MutableList<StudioTranscriber.TxNote>>, val outOfRange: Int, val moved: Map<String, Int>,
-        val relabel: Map<Long, Int> = emptyMap()
+        val relabel: Map<Long, Int> = emptyMap(), val kept: Map<String, Int> = emptyMap()
     ) {
         /** Linha do relatório com as trocas de pista (null = nenhuma). */
-        fun report(): String? = if (moved.isEmpty()) null else
+        fun report(): String? = if (moved.isEmpty() && kept.isEmpty()) null else
             "MuScriptor: rótulo pelo stem HD (fundamental + 2º harmônico, dominância ${String.format(Locale.US, "%.1f", DOMINANCE)}×): " +
-                moved.entries.sortedByDescending { it.value }.joinToString { "${it.key} ${it.value}" } + "."
+                (if (moved.isEmpty()) "nenhuma troca" else moved.entries.sortedByDescending { it.value }.joinToString { "${it.key} ${it.value}" }) +
+                (if (kept.isEmpty()) "" else " · ficaram na Guitarra: " + kept.entries.joinToString { "${it.value} ${it.key}" }) + "."
     }
 
     fun midiHz(pitch: Int): Double = 440.0 * 2.0.pow((pitch - 69) / 12.0)
@@ -149,9 +160,17 @@ internal object MuRelabel {
         // notas que o próprio MuScriptor já pôs na Voz (para a guarda de conflito de Guitarra/Outros → Voz)
         val voiced = notes.filter { !it.isDrum && StudioMuScriptor.partOf(it.program, hasVoice) == Part.VOCALS }
             .map { it.start to it.end }.sortedBy { it.first }
+        // V7.6: ataques do próprio MuScriptor no Baixo e na Guitarra (travas de dobra e de acorde do Guitarra→Baixo)
+        val bass = Attacks.of(notes.filter { !it.isDrum && StudioMuScriptor.partOf(it.program, hasVoice) == Part.BASS })
+        val guitar = Attacks.of(notes.filter { !it.isDrum && StudioMuScriptor.partOf(it.program, hasVoice) == Part.GUITAR })
+        val kept = LinkedHashMap<String, Int>()
         for (n in notes) {
             val label = StudioMuScriptor.partOf(n.program, hasVoice) ?: continue
-            val part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems, voiced)
+            var part = if (n.isDrum || stems == null) label else relabel(n, label, parts, stems, voiced)
+            if (label == Part.GUITAR && part == Part.BASS) bassGuard(n.start, n.pitch, bass, guitar)?.let { why ->
+                kept.merge(why, 1) { a, b -> a + b }
+                part = label
+            }
             if (part != label) {
                 moved.merge("${label.label}→${part.label}", 1) { a, b -> a + b }
                 relabel[TxRaw.movedKey(n.pitch, n.start)] = part.ordinal
@@ -164,7 +183,48 @@ internal object MuRelabel {
             val vel = if (n.isDrum) 100 else 90
             out.getOrPut(dest) { ArrayList() }.add(StudioTranscriber.TxNote(n.start, if (n.isDrum) n.start + 0.1 else n.end, n.pitch, vel))
         }
-        return Assigned(out, outOfRange, moved, relabel)
+        return Assigned(out, outOfRange, moved, relabel, kept)
+    }
+
+    /** Ataques (s) e alturas ordenados pelo início — busca binária para as travas do Guitarra→Baixo. */
+    class Attacks(val starts: DoubleArray, val pitches: IntArray) {
+        /** Índice do 1º ataque ≥ [t]. */
+        fun from(t: Double): Int {
+            var a = 0
+            var b = starts.size
+            while (a < b) { val m = (a + b) ushr 1; if (starts[m] < t) a = m + 1 else b = m }
+            return a
+        }
+
+        companion object {
+            fun of(notes: List<MuNote>): Attacks {
+                val xs = notes.sortedBy { it.start }
+                return Attacks(DoubleArray(xs.size) { xs[it].start }, IntArray(xs.size) { xs[it].pitch })
+            }
+            fun of(pairs: List<Pair<Double, Int>>): Attacks {
+                val xs = pairs.sortedBy { it.first }
+                return Attacks(DoubleArray(xs.size) { xs[it].first }, IntArray(xs.size) { xs[it].second })
+            }
+        }
+    }
+
+    /**
+     * V7.6: motivo para uma nota de Guitarra NÃO ir ao Baixo (null = pode ir): "dobra do baixo" (o MuScriptor já tem
+     * baixo no mesmo ataque, mesma classe de altura) ou "nota grave de acorde" (5ª, 4ª ou oitava da guitarra junto).
+     * Só vale para Guitarra→Baixo: Baixo→Guitarra e as outras trocas não passam por aqui.
+     */
+    fun bassGuard(start: Double, pitch: Int, bass: Attacks, guitar: Attacks): String? {
+        var i = bass.from(start - DOUBLE_WIN_SEC)
+        while (i < bass.starts.size && bass.starts[i] <= start + DOUBLE_WIN_SEC) {
+            if (Math.floorMod(bass.pitches[i] - pitch, 12) == 0) return "dobra do baixo"
+            i++
+        }
+        var j = guitar.from(start - CHORD_WIN_SEC)
+        while (j < guitar.starts.size && guitar.starts[j] <= start + CHORD_WIN_SEC) {
+            if (guitar.pitches[j] - pitch in CHORD_INTERVALS) return "nota grave de acorde"
+            j++
+        }
+        return null
     }
 
     private fun relabel(n: MuNote, label: Part, parts: Set<Part>, stems: Stems, voiced: List<Pair<Double, Double>>): Part {
