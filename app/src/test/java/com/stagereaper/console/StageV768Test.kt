@@ -341,13 +341,21 @@ class StageV768Test {
         assertTrue(MuDiag.line(0.0, FloatArray(0), IntArray(0)).contains("0 tokens"))
     }
 
+    /** Senoide (amplitude 0,3) só nos trechos dados; silêncio no resto. */
+    private fun pieces(sec: Double, vararg spans: Pair<Pair<Double, Double>, Double>, sr: Int = 22050): FloatBuffer {
+        val x = FloatArray((sec * sr).toInt())
+        for ((range, hz) in spans) for (i in (range.first * sr).toInt() until (range.second * sr).toInt())
+            x[i] += (0.3 * kotlin.math.sin(2 * Math.PI * hz * i / sr)).toFloat()
+        return FloatBuffer.wrap(x)
+    }
+
     // V7.6 (S25 WTLAD): Guitarra→Baixo com travas de dobra (±60 ms, mesma classe) e de nota grave de acorde (±30 ms)
     @Test
     fun guitarNotesDoubledByTheBassOrRootingAChordStayOnGuitar() {
         val sec = 5.0
         val stems = MuRelabel.Stems(mapOf(
             Part.BASS to sine(MuRelabel.midiHz(40), sec),             // baixo dobrando o riff em E2
-            Part.GUITAR to sine(MuRelabel.midiHz(64), sec, 0.3f),     // guitarra em E4
+            Part.GUITAR to pieces(sec, 1.3 to 2.2 to MuRelabel.midiHz(47), 3.3 to 4.2 to MuRelabel.midiHz(64)), // B2 no acorde, E4 depois
             Part.VOCALS to silence(sec), Part.KEYS to silence(sec), Part.OTHER to silence(sec)
         ))
         val notes = listOf(
@@ -364,12 +372,12 @@ class StageV768Test {
         assertEquals(listOf(28, 40), a.notes[Part.BASS]?.map { it.key }?.sorted())
         assertTrue(a.report()!!.contains("ficaram na Guitarra"))
         // janelas exatas
-        val bass = MuRelabel.Attacks.of(listOf(1.0 to 28))
-        val none = MuRelabel.Attacks.of(emptyList<Pair<Double, Int>>())
+        val bass = MuRelabel.Attacks.ofPairs(listOf(1.0 to 28))
+        val none = MuRelabel.Attacks.ofPairs(emptyList())
         assertEquals("dobra do baixo", MuRelabel.bassGuard(1.059, 40, bass, none))
         assertNull("61 ms: outro ataque", MuRelabel.bassGuard(1.061, 40, bass, none))
         assertNull("outra classe de altura", MuRelabel.bassGuard(1.0, 41, bass, none))
-        val gtr = MuRelabel.Attacks.of(listOf(2.0 to 47, 2.0 to 40))
+        val gtr = MuRelabel.Attacks.ofPairs(listOf(2.0 to 47, 2.0 to 40))
         assertEquals("nota grave de acorde", MuRelabel.bassGuard(2.029, 40, none, gtr))
         assertNull("31 ms: não é o mesmo acorde", MuRelabel.bassGuard(2.031, 40, none, gtr))
         assertNull("a nota de cima do acorde não é a grave", MuRelabel.bassGuard(2.0, 47, none, gtr))

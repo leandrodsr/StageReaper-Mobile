@@ -201,7 +201,7 @@ internal object MuRelabel {
                 val xs = notes.sortedBy { it.start }
                 return Attacks(DoubleArray(xs.size) { xs[it].start }, IntArray(xs.size) { xs[it].pitch })
             }
-            fun of(pairs: List<Pair<Double, Int>>): Attacks {
+            fun ofPairs(pairs: List<Pair<Double, Int>>): Attacks {
                 val xs = pairs.sortedBy { it.first }
                 return Attacks(DoubleArray(xs.size) { xs[it].first }, IntArray(xs.size) { xs[it].second })
             }
