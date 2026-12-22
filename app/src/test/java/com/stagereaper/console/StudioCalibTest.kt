@@ -398,4 +398,38 @@ class StudioCalibTest {
         assertTrue(TxGapStitch.isReattack(0.150, 0.026, 60.0 / 170))
         assertFalse(TxGapStitch.isReattack(0.250, 0.070, 60.0 / 140))
     }
+
+    // V7.6: sextina/fusa e 6/8 (grade por colcheia OU por semínima pontuada) a 100/140/170 BPM, sem envoltória
+    @Test
+    fun gapStitchKeepsSextupletsThirtySecondsAndCompoundMeterReattacks() {
+        val flat = FloatArray(40000) { 0.5f }
+        // grade reta: passo de [step] semínimas por batida da grade (1 = 4/4 e 3/4; 0,5 = 6/8 por colcheia; 1,5 = 6/8 pontuada)
+        fun grid(bpm: Double, step: Double, num: Int, den: Int): TxGrid {
+            val beat = 60.0 / bpm * step
+            val n = 400
+            return TxGrid(DoubleArray(n) { it * beat * 48000.0 }, DoubleArray(n) { it * step }, num * 4.0 / den, bpm, num, den, false)
+        }
+        for (bpm in listOf(100.0, 140.0, 170.0)) {
+            val q = 60.0 / bpm
+            for ((meter, g) in listOf("4/4" to grid(bpm, 1.0, 4, 4), "3/4" to grid(bpm, 1.0, 3, 4),
+                    "6/8 colcheia" to grid(bpm, 0.5, 6, 8), "6/8 pontuada" to grid(bpm, 1.5, 6, 8))) {
+                val beatAt = TxGapStitch.beatAt(g)!!
+                assertEquals("$meter $bpm: semínima", q, beatAt(10.0), 1e-9)
+                for ((fig, frac) in listOf("fusa" to 0.125, "sextina" to 1.0 / 6.0, "semicolcheia" to 0.25, "colcheia" to 0.5)) {
+                    for (r in listOf(0.6, 0.75, 0.9)) {
+                        val ioi = frac * q
+                        val d = r * ioi
+                        val notes = listOf(n(10.0, 10.0 + d, 40), n(10.0 + ioi, 10.0 + ioi + d, 40))
+                        assertEquals("$meter $bpm BPM $fig ${(r * 100).toInt()}%: re-ataque não emenda", 2,
+                            TxGapStitch.apply(notes, flat, 0.01, beatAt).size)
+                    }
+                }
+                if (bpm == 140.0) {
+                    // os 2 casos que DEVEM emendar continuam emendando com qualquer jeito de contar o compasso
+                    assertEquals("$meter nota longa partida", 1, TxGapStitch.apply(listOf(n(10.0, 10.25, 40), n(10.32, 10.57, 40)), flat, 0.01, beatAt).size)
+                    assertEquals("$meter baixo legato", 1, TxGapStitch.apply(listOf(n(10.0, 10.2, 40), n(10.26, 10.46, 40)), flat, 0.01, beatAt).size)
+                }
+            }
+        }
+    }
 }
