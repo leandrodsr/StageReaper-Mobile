@@ -1323,7 +1323,7 @@ internal fun BandsManagerDialog(
 private fun SetlistReferenceAndFilter(
     band: BandProfile, activeSongId: String?, query: String, onQuery: (String) -> Unit, onSavePlaylistUrl: (String) -> Unit
 ) {
-    SetlistSpotifyTapToggle()
+    SetlistTapModeSelector()
     val active = band.songs.firstOrNull { it.id == activeSongId }
     SetlistReferenceBar(band.spotifyPlaylistUrl, active?.id, active?.title, active?.spotifyUrl.orEmpty(), onSavePlaylistUrl)
     if (band.songs.isEmpty()) return

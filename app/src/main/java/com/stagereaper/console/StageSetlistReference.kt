@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +34,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
@@ -59,52 +56,87 @@ internal object SetlistReference {
     fun accepts(url: String): Boolean = isSpotifyCollectionUrl(url.trim())
 
     const val PREFS = "stagereaper_setlist_prefs"
+    /** v7.7.1 (chave liga/desliga) — lida só para migrar: ligada vira [TapMode.APP]. */
     const val KEY_OPEN_SPOTIFY = "open_spotify_on_tap"
-    const val TOGGLE_LABEL = "Abrir app Spotify ao tocar"
+    const val KEY_TAP_MODE = "tap_mode"
 
-    /** V7.7.1: padrão OFF (show) — tocar a música não tira ninguém do StageReaper. */
-    fun openSpotifyOnTap(ctx: Context): Boolean =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_OPEN_SPOTIFY, false)
+    /** V7.7.2 — o que um toque na música faz além de selecionar. */
+    enum class TapMode(val label: String) { SELECT("Só sel."), PREVIEW("Prévia"), APP("App") }
 
-    fun setOpenSpotifyOnTap(ctx: Context, on: Boolean) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_OPEN_SPOTIFY, on).apply()
+    /** Modo atual na tela (persistido em [PREFS]); padrão Só sel. — no show, tocar a música não abre nada. */
+    val mode = mutableStateOf(TapMode.SELECT)
+    private var loaded = false
+
+    /** Pedido de prévia (música, contador): a barra de referência abre e carrega a faixa daquela música. */
+    val previewRequest = mutableStateOf<Pair<String, Int>?>(null)
+
+    fun parseMode(saved: String?, legacyOpenApp: Boolean): TapMode =
+        TapMode.entries.firstOrNull { it.name == saved } ?: if (legacyOpenApp) TapMode.APP else TapMode.SELECT
+
+    fun load(ctx: Context): TapMode {
+        if (!loaded) {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            mode.value = parseMode(p.getString(KEY_TAP_MODE, null), p.getBoolean(KEY_OPEN_SPOTIFY, false))
+            loaded = true
+        }
+        return mode.value
     }
+
+    fun setMode(ctx: Context, m: TapMode) {
+        mode.value = m
+        loaded = true
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_TAP_MODE, m.name).apply()
+    }
+
+    /** Link próprio de FAIXA (spotify:track:… ou open.spotify.com/…/track/…); playlist/álbum da música não contam. */
+    fun isTrackUrl(url: String): Boolean = StageStudioExtensions.toSpotifyEmbedUrl(url)?.contains("/embed/track/") == true
+
+    /** Prévia: o embed da faixa (open.spotify.com/embed/track/{id}); sem link de faixa, null (só a seleção acontece). */
+    fun previewUrl(m: TapMode, songUrl: String): String? =
+        if (m == TapMode.PREVIEW && isTrackUrl(songUrl)) StageStudioExtensions.toSpotifyEmbedUrl(songUrl) else null
 
     /** O que a referência toca: o link da música selecionada; sem ele, a playlist do setlist. */
     fun referenceUrl(songUrl: String, playlistUrl: String): String = songUrl.trim().ifBlank { playlistUrl.trim() }
 
-    /** Abre o app Spotify ao tocar só com a chave ligada E a música com link próprio (nunca a playlist inteira). */
-    fun shouldOpenExternal(toggleOn: Boolean, songUrl: String): Boolean = toggleOn && songUrl.isNotBlank()
+    /** App: abre o Spotify externo só com o modo App E a música com link próprio de faixa (nunca a playlist inteira). */
+    fun shouldOpenExternal(m: TapMode, songUrl: String): Boolean = m == TapMode.APP && isTrackUrl(songUrl)
 
     /**
-     * V7.7.1 — toque na música do Setlist: seleção universal (Palco, Letra, Mapa; o VS só pelo vínculo manual — quem
-     * resolve é o onSelect de sempre) e, com a chave de ensaio ligada, o app Spotify na faixa.
+     * V7.7.2 — toque na música do Setlist: sempre a seleção universal (Palco, Letra, Mapa; o VS só pelo vínculo manual —
+     * quem resolve é o onSelect de sempre). Prévia: abre o mini player na faixa da música; App: o Spotify externo.
      */
     fun onTap(ctx: Context, song: SetlistSong, onSelect: (SetlistSong) -> Unit) {
         onSelect(song)
-        if (shouldOpenExternal(openSpotifyOnTap(ctx), song.spotifyUrl)) openSpotifyInApp(ctx, song.spotifyUrl)
+        val m = load(ctx)
+        if (previewUrl(m, song.spotifyUrl) != null) previewRequest.value = song.id to ((previewRequest.value?.second ?: 0) + 1)
+        if (shouldOpenExternal(m, song.spotifyUrl)) openSpotifyInApp(ctx, song.spotifyUrl)
     }
 }
 
-/** V7.7.1: chave compacta "Abrir app Spotify ao tocar" (padrão OFF; ligar só no ensaio). */
+/** V7.7.2: seletor compacto `Só sel. | Prévia | App` (pílula de 32 dp na paleta do Cockpit). */
 @Composable
-internal fun SetlistSpotifyTapToggle() {
+internal fun SetlistTapModeSelector() {
     val context = LocalContext.current
-    var on by remember { mutableStateOf(SetlistReference.openSpotifyOnTap(context)) }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 36.dp).stagePress {
-            on = !on
-            SetlistReference.setOpenSpotifyOnTap(context, on)
-        }.padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    remember { SetlistReference.load(context) }
+    val current by SetlistReference.mode
+    val shape = RoundedCornerShape(50)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         SpotifyGlyph(16)
         Spacer(Modifier.width(8.dp))
-        Text(SetlistReference.TOGGLE_LABEL, color = CockpitTone.Icon, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = { on = it; SetlistReference.setOpenSpotifyOnTap(context, it) },
-            modifier = Modifier.scale(0.75f),
-            colors = SwitchDefaults.colors(checkedTrackColor = CockpitTone.Mint, uncheckedTrackColor = CockpitTone.Card,
-                uncheckedBorderColor = CockpitTone.Border, uncheckedThumbColor = CockpitTone.Icon))
+        Text("Ao tocar", color = CockpitTone.Icon, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Row(Modifier.height(32.dp).clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape)) {
+            for (m in SetlistReference.TapMode.entries) {
+                val on = m == current
+                Box(
+                    Modifier.height(32.dp).clip(shape).background(if (on) CockpitTone.Border else Color.Transparent)
+                        .stagePress { SetlistReference.setMode(context, m) }.padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(m.label, color = if (on) CockpitTone.Mint else CockpitTone.Icon, fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -137,8 +169,9 @@ internal fun SetlistReferenceBar(
     var open by remember { mutableStateOf(false) }
     val url = SetlistReference.referenceUrl(songUrl, playlistUrl)
     val embed = remember(url) { StageStudioExtensions.toSpotifyEmbedUrl(url) }
-    // V7.7.1: escolher no Setlist uma música com link carrega a faixa aqui (abre a prévia; nada sai do app)
-    LaunchedEffect(songId) { if (songId != null && songUrl.isNotBlank()) open = true }
+    // V7.7.2: só no modo Prévia o toque numa música com faixa abre e carrega o mini player (Só sel./App não mexem aqui)
+    val request by SetlistReference.previewRequest
+    LaunchedEffect(request) { if (request != null && request?.first == songId) open = true }
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape),
