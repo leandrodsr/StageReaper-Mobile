@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * V7.7.3 — contrato único do "|◄ voltar ao início" (Palco, mini player, Estúdio, Gravar, Vídeo).
@@ -100,10 +101,22 @@ internal fun PalcoRestartButton(v: PalcoVsUi, m: MetronomeUi, va: PalcoVsActions
     }
 }
 
-/** Gravar: |◄ do take que está no player (fora dele, apagado). */
+/** Gravar: |◄ do take que está no player (fora dele, apagado) e o −10 s de sempre. */
 @Composable
-internal fun RecordingRestart(player: RecordingTimelinePlayer, isThisFile: Boolean, onRestarted: () -> Unit) {
-    RestartButton(isThisFile, TransportRestart.TOUCH_DP) { if (player.restartFromStart()) onRestarted() }
+internal fun RecordingBackControls(player: RecordingTimelinePlayer, isThisFile: Boolean, onPos: (Int) -> Unit) {
+    RestartButton(isThisFile, TransportRestart.TOUCH_DP) { if (player.restartFromStart()) onPos(0) }
+    androidx.compose.material3.OutlinedButton(
+        onClick = {
+            if (isThisFile) {
+                player.skipByMs(-10_000)
+                onPos(player.getCurrentMs())
+            }
+        },
+        border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        androidx.compose.material3.Text("-10s", color = TextPrimary, fontSize = 12.sp)
+    }
 }
 
 /** Vídeo: |◄ do player da galeria (MediaPlayer preparado; antes disso, apagado). */

@@ -2892,6 +2892,25 @@ private fun PlayerCircleButton(
     }
 }
 
+/** V7.7.3: |◄ (0:00) e −10 s do player da galeria. */
+@Composable
+private fun VideoBackControls(mediaPlayer: MediaPlayer?, isPrepared: Boolean, currentPosMs: Int, onPos: (Int) -> Unit) {
+    VideoRestart(mediaPlayer, isPrepared, 34) { onPos(0) }
+    PlayerCircleButton(
+        icon = Icons.Default.Replay10,
+        contentDescription = "-10s",
+        buttonSize = 34.dp,
+        iconSize = 18.dp,
+        backgroundColor = VidHudPill,
+        iconTint = VidTextPrimary,
+        borderColor = VidBorder,
+        onClick = {
+            val next = (currentPosMs - 10_000).coerceAtLeast(0)
+            runCatching { mediaPlayer?.seekTo(next) }
+        }
+    )
+}
+
 @Composable
 private fun EmbeddedStageMiniPlayer(
     item: StageVideoItem,
@@ -3160,21 +3179,8 @@ private fun EmbeddedStageMiniPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // V7.7.3: |◄ do contrato único (tocando segue do início; pausado só posiciona)
-                    VideoRestart(mediaPlayer, isPrepared, 34) { currentPosMs = 0 }
-                    PlayerCircleButton(
-                        icon = Icons.Default.Replay10,
-                        contentDescription = "-10s",
-                        buttonSize = 34.dp,
-                        iconSize = 18.dp,
-                        backgroundColor = VidHudPill,
-                        iconTint = VidTextPrimary,
-                        borderColor = VidBorder,
-                        onClick = {
-                            val next = (currentPosMs - 10_000).coerceAtLeast(0)
-                            runCatching { mediaPlayer?.seekTo(next) }
-                        }
-                    )
+                    // V7.7.3: |◄ do contrato único + −10 s num helper (o EmbeddedStageMiniPlayer não pode crescer no DEX)
+                    VideoBackControls(mediaPlayer, isPrepared, currentPosMs) { currentPosMs = it }
 
                     PlayerCircleButton(
                         icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
