@@ -75,4 +75,17 @@ class StageV773UiTest {
         assertEquals("Ref.", SetlistReference.SHORT_TITLE)
         assertEquals(32, SetlistReference.PILL_DP)
     }
+
+    // correção extra: a prévia do Spotify recarregava a cada recomposição e concedia todas as permissões pedidas
+    @Test
+    fun spotifyPreviewReloadsOnlyOnNewEmbedAndOnlyGrantsProtectedMedia() {
+        val e = "https://open.spotify.com/embed/track/abc?utm_source=generator&theme=0"
+        assertFalse(SetlistReference.needsReload(e, e))
+        assertTrue(SetlistReference.needsReload(null, e))
+        assertTrue(SetlistReference.needsReload("https://open.spotify.com/embed/track/xyz", e))
+        val asked = arrayOf(android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE, android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID,
+            android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+        assertEquals(listOf(android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID), SetlistReference.allowedResources(asked).toList())
+        assertEquals(0, SetlistReference.allowedResources(null).size)
+    }
 }

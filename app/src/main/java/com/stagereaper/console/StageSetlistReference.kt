@@ -54,6 +54,16 @@ internal object SetlistReference {
     const val PILL_DP = 32
     /** V7.7.3: só 2 ações com o bloco aberto (o ▴ já recolhe — "Ocultar" saiu). */
     val ACTIONS = listOf("Link", "Abrir no Spotify")
+
+    /**
+     * V7.7.3 (correção): a prévia só recarrega quando o embed pedido muda. Antes comparava com webView.url — o Spotify
+     * reescreve a URL do embed (parâmetros/redirecionamento), então cada recomposição podia recarregar o player.
+     */
+    fun needsReload(lastLoaded: Any?, embedUrl: String): Boolean = lastLoaded != embedUrl
+
+    /** V7.7.3 (correção): a prévia recebe só a mídia protegida (DRM do Spotify) — antes concedia tudo (até microfone/câmera). */
+    fun allowedResources(requested: Array<String>?): Array<String> =
+        requested.orEmpty().filter { it == android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }.toTypedArray()
     const val HINT_EMPTY = "Toque em Link e cole a playlist (ou álbum) do Spotify deste setlist."
     const val HINT_TRACK = "Aqui vai a playlist ou o álbum do setlist — o link de cada música fica no lápis da música."
 
@@ -254,13 +264,17 @@ internal fun SpotifyEmbedPlayer(embedUrl: String) {
                     webViewClient = WebViewClient()
                     webChromeClient = object : WebChromeClient() {
                         override fun onPermissionRequest(request: PermissionRequest?) {
-                            request?.grant(request.resources)
+                            val ok = SetlistReference.allowedResources(request?.resources)
+                            if (ok.isEmpty()) request?.deny() else request?.grant(ok)
                         }
                     }
+                    tag = embedUrl
                     loadUrl(embedUrl)
                 }
             },
-            update = { webView -> if (webView.url != embedUrl) webView.loadUrl(embedUrl) },
+            update = { webView ->
+                if (SetlistReference.needsReload(webView.tag, embedUrl)) { webView.tag = embedUrl; webView.loadUrl(embedUrl) }
+            },
             onRelease = { webView ->
                 runCatching {
                     webView.stopLoading()
