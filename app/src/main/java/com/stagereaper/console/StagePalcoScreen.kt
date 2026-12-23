@@ -906,10 +906,8 @@ internal fun GravarTab(
                                 fontSize = 11.sp
                             )
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                // V7.7.3: |◄ do contrato único + −10 s num helper (o lambda do GravarTab não pode crescer no DEX)
-                                RecordingBackControls(player, isThisFile) { playerPosMs = it }
-
+                            // V7.7.3: |◄ · −10 s · [Ouvir] · +10 s numa linha-helper (o lambda do GravarTab é dívida do dex-guard)
+                            RecordingTransportRow(player, isThisFile, { playerPosMs = it }) {
                                 Button(
                                     onClick = {
                                         if (isThisFile && isPlayerPlaying) {
@@ -937,19 +935,6 @@ internal fun GravarTab(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        if (isThisFile) {
-                                            player.skipByMs(10_000)
-                                            playerPosMs = player.getCurrentMs()
-                                        }
-                                    },
-                                    border = BorderStroke(1.dp, BorderSubtle),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                ) {
-                                    Text("+10s", color = TextPrimary, fontSize = 12.sp)
                                 }
                             }
 

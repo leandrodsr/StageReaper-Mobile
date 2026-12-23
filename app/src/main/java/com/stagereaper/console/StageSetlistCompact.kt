@@ -128,18 +128,26 @@ private fun SetlistSearchField(count: Int, query: String, onQuery: (String) -> U
     ) {
         Icon(Icons.Default.Search, contentDescription = null, tint = CockpitTone.Icon, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (query.isEmpty()) Text(SetlistCompact.searchHint(count), color = CockpitTone.Icon.copy(alpha = 0.75f), fontSize = 13.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicTextField(query, onQuery, singleLine = true, cursorBrush = SolidColor(AccentCyan),
-                textStyle = TextStyle(color = CockpitTone.Text, fontSize = 13.sp), modifier = Modifier.fillMaxWidth())
-        }
-        if (query.isNotEmpty()) {
-            Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onQuery("") }.semantics { contentDescription = "Limpar" },
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Clear, contentDescription = null, tint = CockpitTone.Icon, modifier = Modifier.size(18.dp))
-            }
-        }
+        SearchInput(count, query, onQuery, Modifier.weight(1f))
+        if (query.isNotEmpty()) SearchClear { onQuery("") }
+    }
+}
+
+@Composable
+private fun SearchInput(count: Int, query: String, onQuery: (String) -> Unit, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        if (query.isEmpty()) Text(SetlistCompact.searchHint(count), color = CockpitTone.Icon.copy(alpha = 0.75f), fontSize = 13.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicTextField(query, onQuery, singleLine = true, cursorBrush = SolidColor(AccentCyan),
+            textStyle = TextStyle(color = CockpitTone.Text, fontSize = 13.sp), modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun SearchClear(onClear: () -> Unit) {
+    Box(Modifier.size(34.dp).clip(CircleShape).stagePress(onClick = onClear).semantics { contentDescription = "Limpar" },
+        contentAlignment = Alignment.Center) {
+        Icon(Icons.Default.Clear, contentDescription = null, tint = CockpitTone.Icon, modifier = Modifier.size(18.dp))
     }
 }
 

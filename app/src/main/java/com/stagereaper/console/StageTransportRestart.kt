@@ -101,21 +101,33 @@ internal fun PalcoRestartButton(v: PalcoVsUi, m: MetronomeUi, va: PalcoVsActions
     }
 }
 
-/** Gravar: |◄ do take que está no player (fora dele, apagado) e o −10 s de sempre. */
+/** Gravar: |◄ do take que está no player (fora dele, apagado), −10 s, o botão Ouvir/Pausar ([center]) e +10 s. */
 @Composable
-internal fun RecordingBackControls(player: RecordingTimelinePlayer, isThisFile: Boolean, onPos: (Int) -> Unit) {
-    RestartButton(isThisFile, TransportRestart.TOUCH_DP) { if (player.restartFromStart()) onPos(0) }
+internal fun RecordingTransportRow(player: RecordingTimelinePlayer, isThisFile: Boolean, onPos: (Int) -> Unit, center: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.Row(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+    ) {
+        RestartButton(isThisFile, TransportRestart.TOUCH_DP) { if (player.restartFromStart()) onPos(0) }
+        RecordingSkipButton(player, isThisFile, -10_000, onPos)
+        center()
+        RecordingSkipButton(player, isThisFile, 10_000, onPos)
+    }
+}
+
+/** Gravar: −10 s / +10 s (helpers: o lambda do GravarTab é dívida do dex-guard e não pode crescer). */
+@Composable
+internal fun RecordingSkipButton(player: RecordingTimelinePlayer, isThisFile: Boolean, deltaMs: Int, onPos: (Int) -> Unit) {
     androidx.compose.material3.OutlinedButton(
         onClick = {
             if (isThisFile) {
-                player.skipByMs(-10_000)
+                player.skipByMs(deltaMs)
                 onPos(player.getCurrentMs())
             }
         },
         border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        androidx.compose.material3.Text("-10s", color = TextPrimary, fontSize = 12.sp)
+        androidx.compose.material3.Text(if (deltaMs < 0) "-10s" else "+10s", color = TextPrimary, fontSize = 12.sp)
     }
 }
 

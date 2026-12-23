@@ -2892,10 +2892,39 @@ private fun PlayerCircleButton(
     }
 }
 
-/** V7.7.3: |◄ (0:00) e −10 s do player da galeria. */
+/** V7.7.3: +10 s num helper (o EmbeddedStageMiniPlayer é dívida do dex-guard e não pode crescer). */
 @Composable
-private fun VideoBackControls(mediaPlayer: MediaPlayer?, isPrepared: Boolean, currentPosMs: Int, onPos: (Int) -> Unit) {
-    VideoRestart(mediaPlayer, isPrepared, 34) { onPos(0) }
+private fun VideoForwardButton(mediaPlayer: MediaPlayer?, currentPosMs: Int, durationMs: Int) {
+    PlayerCircleButton(
+        icon = Icons.Default.Forward10,
+        contentDescription = "+10s",
+        buttonSize = 34.dp,
+        iconSize = 18.dp,
+        backgroundColor = VidHudPill,
+        iconTint = VidTextPrimary,
+        borderColor = VidBorder,
+        onClick = {
+            val next = (currentPosMs + 10_000).coerceAtMost(durationMs)
+            runCatching { mediaPlayer?.seekTo(next) }
+        }
+    )
+}
+
+/** V7.7.3: |◄ (0:00), −10 s, os botões do meio ([center]: Play/Pause e Parar) e +10 s do player da galeria. */
+@Composable
+private fun VideoTransportRow(
+    mediaPlayer: MediaPlayer?, isPrepared: Boolean, currentPosMs: Int, durationMs: Int, onPos: (Int) -> Unit, center: @Composable () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        VideoRestart(mediaPlayer, isPrepared, 34) { onPos(0) }
+        VideoBackButton(mediaPlayer, currentPosMs)
+        center()
+        VideoForwardButton(mediaPlayer, currentPosMs, durationMs)
+    }
+}
+
+@Composable
+private fun VideoBackButton(mediaPlayer: MediaPlayer?, currentPosMs: Int) {
     PlayerCircleButton(
         icon = Icons.Default.Replay10,
         contentDescription = "-10s",
@@ -3174,14 +3203,9 @@ private fun EmbeddedStageMiniPlayer(
                     )
                 }
 
-                // Controles proporcionais: -10s, Play/Pause, Stop, +10s
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // V7.7.3: |◄ do contrato único + −10 s num helper (o EmbeddedStageMiniPlayer não pode crescer no DEX)
-                    VideoBackControls(mediaPlayer, isPrepared, currentPosMs) { currentPosMs = it }
-
+                // Controles proporcionais: |◄, -10s, Play/Pause, Stop, +10s
+                // V7.7.3: a linha virou helper com os botões do meio como slot (o EmbeddedStageMiniPlayer é dívida no DEX)
+                VideoTransportRow(mediaPlayer, isPrepared, currentPosMs, durationMs, { currentPosMs = it }) {
                     PlayerCircleButton(
                         icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = "Play/Pause",
@@ -3220,20 +3244,6 @@ private fun EmbeddedStageMiniPlayer(
                             }
                             isPlaying = false
                             currentPosMs = 0
-                        }
-                    )
-
-                    PlayerCircleButton(
-                        icon = Icons.Default.Forward10,
-                        contentDescription = "+10s",
-                        buttonSize = 34.dp,
-                        iconSize = 18.dp,
-                        backgroundColor = VidHudPill,
-                        iconTint = VidTextPrimary,
-                        borderColor = VidBorder,
-                        onClick = {
-                            val next = (currentPosMs + 10_000).coerceAtMost(durationMs)
-                            runCatching { mediaPlayer?.seekTo(next) }
                         }
                     )
                 }
