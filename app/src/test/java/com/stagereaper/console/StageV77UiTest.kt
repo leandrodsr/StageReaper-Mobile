@@ -32,4 +32,14 @@ class StageV77UiTest {
         assertTrue(!SetlistReference.accepts(""))
         assertEquals("Playlist do Setlist • Ouvir referência", SetlistReference.TITLE)
     }
+
+    @Test
+    fun setlistTapSelectsAndOnlyOpensSpotifyWhenRehearsalToggleIsOn() {
+        assertEquals("https://open.spotify.com/track/x", SetlistReference.referenceUrl(" https://open.spotify.com/track/x ", "https://open.spotify.com/playlist/p"))
+        assertEquals("sem link da música: a playlist", "https://open.spotify.com/playlist/p", SetlistReference.referenceUrl("", "https://open.spotify.com/playlist/p"))
+        assertTrue(!SetlistReference.shouldOpenExternal(false, "https://open.spotify.com/track/x"))   // padrão: show
+        assertTrue(SetlistReference.shouldOpenExternal(true, "spotify:track:4uLU6hMCjMI75M1A2tKUQC"))
+        assertTrue("nunca abre a playlist inteira", !SetlistReference.shouldOpenExternal(true, ""))
+        assertEquals("Abrir app Spotify ao tocar", SetlistReference.TOGGLE_LABEL)
+    }
 }

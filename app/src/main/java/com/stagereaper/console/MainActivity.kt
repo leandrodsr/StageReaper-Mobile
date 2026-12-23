@@ -3005,9 +3005,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             recordingsList = recordingsList,
                             onSelectSong = { song ->
                                 // Escolher a música no Setlist volta o Palco para o VS vinculado a ela (se houver).
+                                // V7.7.1: seleção universal sem sair do Setlist (a referência do Spotify carrega aqui)
                                 stageVsOverride = null
                                 updateWorkspace(workspace.copy(activeSongId = song.id))
-                                currentTab = 0
                             },
                             onQuickLoadVs = { song ->
                                 stageVsOverride = null

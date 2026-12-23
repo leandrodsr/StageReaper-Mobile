@@ -139,7 +139,7 @@ internal fun SetlistTab(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Toque na música para abrir no Palco",
+                    text = "Toque na música para selecionar — Palco, Letra, Mapa e VS seguem",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
@@ -187,7 +187,7 @@ internal fun SetlistTab(
             }
 
             // V7.7: referência do Spotify (saiu do Palco > VS) + filtro, num helper fora deste lambda (dex-guard)
-            SetlistReferenceAndFilter(band, searchQuery, { searchQuery = it }, onSavePlaylistUrl)
+            SetlistReferenceAndFilter(band, activeSongId, searchQuery, { searchQuery = it }, onSavePlaylistUrl)
         }
     }
 
@@ -322,8 +322,9 @@ private fun SetlistSongCard(
     val hasPlayableAudio = linkedVs != null || linkedRec != null
     val hasSpotify = song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()
 
+    val context = LocalContext.current
     Surface(
-        onClick = { onSelectSong(song) },
+        onClick = { SetlistReference.onTap(context, song, onSelectSong) },
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) CardElevated else CardDark,
         border = BorderStroke(1.5.dp, if (isSelected) AccentGreen else BorderSubtle)
@@ -1319,8 +1320,12 @@ internal fun BandsManagerDialog(
 
 /** V7.7 — barra recolhida da referência do Spotify e, com músicas, o filtro do setlist. */
 @Composable
-private fun SetlistReferenceAndFilter(band: BandProfile, query: String, onQuery: (String) -> Unit, onSavePlaylistUrl: (String) -> Unit) {
-    SetlistReferenceBar(band.spotifyPlaylistUrl, onSavePlaylistUrl)
+private fun SetlistReferenceAndFilter(
+    band: BandProfile, activeSongId: String?, query: String, onQuery: (String) -> Unit, onSavePlaylistUrl: (String) -> Unit
+) {
+    SetlistSpotifyTapToggle()
+    val active = band.songs.firstOrNull { it.id == activeSongId }
+    SetlistReferenceBar(band.spotifyPlaylistUrl, active?.id, active?.title, active?.spotifyUrl.orEmpty(), onSavePlaylistUrl)
     if (band.songs.isEmpty()) return
     OutlinedTextField(
         value = query,
