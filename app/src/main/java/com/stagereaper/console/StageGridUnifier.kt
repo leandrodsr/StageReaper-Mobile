@@ -26,6 +26,8 @@ object StageGridUnifier {
 
     /** Lido pelo painel do MAPA DO VS (fora do StageReaperApp: o DEX dele não cresce). */
     val busy = mutableStateOf(false)
+    /** V7.7.1: etapa atual do escaneamento (null = parado) — a barra de % do MAPA DO VS lê daqui. */
+    val scan = mutableStateOf<MapScan.Stage?>(null)
     val note = mutableStateOf("")
 
     fun attach(context: Context) {
@@ -130,6 +132,7 @@ object StageGridUnifier {
         // já analisado sem resultado nesta sessão: não refaz a cada carga (sem laço); "Recalcular grade" libera
         if (session.skip(pcmPath)) return importReserve(reserve)
         busy.value = true
+        scan.value = MapScan.Stage(0, System.currentTimeMillis(), 0f)
         pendingBpm = BeatMapPayload.parse(reserve)?.bpm
         try {
             StageStudioExtensions.awaitVsBeatMapReady(waitForCurrentAnalysis = true)
@@ -157,6 +160,7 @@ object StageGridUnifier {
             return NativeAudioBridge.importVsBeatMapJson(json)
         } finally {
             pendingBpm = null
+            scan.value = null
             busy.value = false
         }
     }
@@ -167,6 +171,8 @@ object StageGridUnifier {
         val side = File(work, "side.f32")
         val mix44 = File(work, "mix44.f32")
         try {
+            val durSec = (ref.trackFrames / 48000.0).toFloat()
+            scan.value = MapScan.stage(1, durSec)
             if (!StudioTranscribeNative.midSide(pcmPath, 2, mid.absolutePath, side.absolutePath)) return null
             // v7.6: ADTOF ANTES do Beat This! — a oitava (85 × 170) e o Tempo 1 saem dos golpes de bumbo/caixa/prato
             val drums = drumTriples(ctx, pcmPath, mix44)
@@ -174,6 +180,7 @@ object StageGridUnifier {
             val nativeBeats = BeatMapJson.frames(ref.rawJson)?.let { f -> DoubleArray(f.size) { f[it] / 48000.0 } } ?: DoubleArray(0)
             val octave = if (kit != null) DrumOctave.factor(ref.bpm.toDouble(), nativeBeats, kit) else 1
             val refBpm = (ref.bpm.toDouble() * octave).takeIf { (ref.isTrusted || octave == 2) && it > 0.0 }
+            scan.value = MapScan.stage(2, durSec)
             val neural = runCatching {
                 StudioOnnx.open(null, StudioModelStore.file(ctx, StudioModelStore.Pack.BEAT_THIS).absolutePath, StudioPanelPrefs.accel(ctx)).use { s ->
                     StudioBeatGrid.detect(s.session, mid.absolutePath, refBpm)
@@ -188,6 +195,7 @@ object StageGridUnifier {
                 note.value = "Grade do motor mantida (Beat This! fora da oitava do mapa ou sem batidas)."
                 return null
             }
+            scan.value = MapScan.stage(3, durSec)
             val hits = drums?.let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
                 ?: StudioTranscribeNative.drums(mid.absolutePath, false, 1f).let { raw -> DoubleArray(raw.size / 3) { raw[it * 3].toDouble() } }
             val errMap = StudioBeatRefine.fitError(hits, nativeBeats)
@@ -276,4 +284,37 @@ object RejectRescue {
 
     fun accept(errFree: Double, errMap: Double, hits: Int, freeBpm: Double): Boolean =
         hits >= MIN_HITS && freeBpm in 40.0..250.0 && errFree <= MAX_ERR && errFree <= MAX_RATIO * errMap
+}
+
+/**
+ * V7.7.1 — progresso do escaneamento do mapa (Palco > Mapa). As etapas são as reais do analisador (preparo → Passagem 1/3
+ * ADTOF → 2/3 Beat This! → 3/3 encaixe da grade); DENTRO de cada etapa o avanço é estimado pelo tempo decorrido contra a
+ * duração esperada (proporcional à música) e se aproxima do fim da faixa da etapa sem nunca alcançá-lo — nunca fica em 0%
+ * e nunca mostra 100% antes de a análise terminar (aí a barra some e volta o estado de sempre).
+ */
+object MapScan {
+    class Stage(val index: Int, val startedAt: Long, val expectedSec: Float)
+
+    /** Faixa de % de cada etapa: 0 preparo, 1 ADTOF, 2 Beat This!, 3 encaixe. */
+    private val FROM = intArrayOf(0, 5, 45, 90)
+    private val TO = intArrayOf(5, 45, 90, 99)
+    /** Segundos esperados por segundo de música em cada etapa (S25: ADTOF ~4 s e Beat This! ~10 s para 5 min). */
+    private val PER_SEC = floatArrayOf(0.01f, 0.015f, 0.035f, 0.005f)
+
+    fun stage(index: Int, durSec: Float): Stage =
+        Stage(index, System.currentTimeMillis(), (durSec.coerceAtLeast(30f) * PER_SEC[index.coerceIn(0, 3)]).coerceAtLeast(1f))
+
+    /** % mostrado (1..99) para a etapa e o tempo decorrido. */
+    fun percent(index: Int, elapsedSec: Float, expectedSec: Float): Int {
+        val i = index.coerceIn(0, 3)
+        val k = 1.0 - Math.exp(-(elapsedSec.coerceAtLeast(0f) / expectedSec.coerceAtLeast(0.1f)).toDouble())
+        return (FROM[i] + (TO[i] - FROM[i]) * k * 0.97).toInt().coerceIn(maxOf(1, FROM[i]), TO[i] - 1)
+    }
+
+    fun label(index: Int): String = when (index) {
+        1 -> "Passagem 1/3 • bateria (ADTOF)"
+        2 -> "Passagem 2/3 • batidas (Beat This!)"
+        3 -> "Passagem 3/3 • encaixe da grade"
+        else -> "Preparando o áudio"
+    }
 }

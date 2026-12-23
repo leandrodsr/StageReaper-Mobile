@@ -42,4 +42,19 @@ class StageV77UiTest {
         assertTrue("nunca abre a playlist inteira", !SetlistReference.shouldOpenExternal(true, ""))
         assertEquals("Abrir app Spotify ao tocar", SetlistReference.TOGGLE_LABEL)
     }
+
+    @Test
+    fun mapScanPercentMovesFromTheStartAndNeverHitsHundredEarly() {
+        assertTrue(MapScan.percent(0, 0f, 3f) >= 1)                      // nunca 0%
+        var last = 0
+        for (stage in 0..3) for (t in listOf(0f, 1f, 5f, 30f, 1e6f)) {
+            val p = MapScan.percent(stage, t, 5f)
+            assertTrue("etapa $stage t=$t: $p ≥ $last", p >= last)
+            assertTrue("nunca 100% antes do fim: $p", p <= 98)
+            last = p
+        }
+        assertTrue("a etapa seguinte começa adiante", MapScan.percent(2, 0f, 5f) >= MapScan.percent(1, 1e6f, 5f))
+        assertEquals("Passagem 2/3 • batidas (Beat This!)", MapScan.label(2))
+        assertTrue(MapScan.stage(1, 300f).expectedSec in 3f..6f)
+    }
 }

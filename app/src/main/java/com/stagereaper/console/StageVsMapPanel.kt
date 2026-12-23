@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +59,7 @@ internal fun StageVsMapPanel(
             if (review?.isManualActive == true) AccentGreen else AccentCyan
         )
         if (review == null || map == null) {
-            if (busy) MapNote("Grade unificada (Beat This! + ADTOF, a mesma do Estúdio): analisando esta faixa uma única vez…", AccentCyan)
+            if (busy) MapScanProgress()
             Text("O VS e o Click já podem ser usados; a revisão aparece aqui quando a análise terminar.", color = TextSecondary, fontSize = 11.sp)
         } else if (!adjusting) {
             MapCleanSummary(review, map, vsPosSec, vsDurSec, ringBpm) { adjusting = true }
@@ -107,7 +110,7 @@ private fun MapFullPanel(
     var details by remember(review.filePath) { mutableStateOf(false) }
     TactileButton("▲ Recolher (tela limpa)", onClick = onClose, accent = AccentCyan, fontSize = 11)
     if (review.filePath.isNotBlank()) MapRecalcRow(review, busy, onResetToAuto)
-    if (busy) MapNote("Grade unificada (Beat This! + ADTOF, a mesma do Estúdio): analisando esta faixa uma única vez…", AccentCyan)
+    if (busy) MapScanProgress()
     StageBeatgridEditor(review, map, onMapEdit, onNudgeMs)
     MapManualControls(review, map, onMapEdit)
     TactileButton(if (details) "▾ Detalhes técnicos (aderência, confiança, candidatos)" else "▸ Detalhes técnicos (aderência, confiança, candidatos)",
@@ -214,6 +217,38 @@ private fun MapCandidates(review: BeatMapReviewUiState, onMapEdit: (StageMapEdit
                 String.format(Locale.US, "%s%.1f %s · %.0f%%", if (c.selected) "✓ " else "", c.bpm, c.ratioLabel, c.confidencePct),
                 onClick = { if (!c.selected) onMapEdit(StageMapEdit.Candidate(c)) },
                 active = c.selected, accent = if (c.selected) AccentGreen else AccentCyan, enabled = usable, fontSize = 12
+            )
+        }
+    }
+}
+
+/**
+ * V7.7.1 — "Escaneando mapa… XX%" + etapa (Passagem 1/3, 2/3, 3/3) + barra arredondada de 6 dp (trilha #263740, degradê
+ * #0C7F99 → #00E5FF), ligada às etapas reais do analisador ([MapScan]). Atualiza 4×/s só enquanto escaneia.
+ */
+@Composable
+internal fun MapScanProgress() {
+    val stage = StageGridUnifier.scan.value ?: return
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(stage) {
+        while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }
+    }
+    val pct = MapScan.percent(stage.index, (now - stage.startedAt) / 1000f, stage.expectedSec)
+    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Escaneando mapa… $pct%", color = CockpitTone.Cyan, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                style = TabularNums)
+            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+            Text(MapScan.label(stage.index), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+            val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)
+            drawRoundRect(CockpitTone.Future, cornerRadius = r)
+            val w = size.width * pct / 100f
+            drawRoundRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(CockpitTone.CyanDeep, CockpitTone.Cyan), endX = w.coerceAtLeast(1f)),
+                size = androidx.compose.ui.geometry.Size(w, size.height), cornerRadius = r
             )
         }
     }
