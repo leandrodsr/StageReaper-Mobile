@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,9 +81,30 @@ internal object AjustesSpec {
     fun buttonLabel(rate: Float, vsRoute: Int, clickRoute: Int): String? {
         val out = ArrayList<String>(3)
         if (clickRoute != NativeAudioBridge.ROUTE_LR) out.add("Click " + routeShortLabel(clickRoute))
-        if (vsRoute != NativeAudioBridge.ROUTE_LR) out.add("VS " + routeShortLabel(vsRoute))
+        // V7.7: no split normal (Click L + VS R ou Click R + VS L) o VS é a outra metade óbvia — só "Click L"
+        if (vsRoute != NativeAudioBridge.ROUTE_LR && !isSplit(vsRoute, clickRoute)) out.add("VS " + routeShortLabel(vsRoute))
         if (abs(rate - 1f) > 0.005f) out.add(rateLabel(rate))
         return out.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    /** Click e VS em lados opostos (L/R): o roteamento de show "click no fone, VS na PA". */
+    fun isSplit(vsRoute: Int, clickRoute: Int): Boolean =
+        (clickRoute == NativeAudioBridge.ROUTE_L && vsRoute == NativeAudioBridge.ROUTE_R) ||
+            (clickRoute == NativeAudioBridge.ROUTE_R && vsRoute == NativeAudioBridge.ROUTE_L)
+
+    enum class Dot { NONE, MINT, CYAN, AMBER }
+
+    /**
+     * V7.7 — bolinha do botão de Ajustes. Critério: ÂMBAR só para alerta real — VS Mudo, Click Mudo, ou o Click dividindo
+     * um canal com o VS (Click L/R com VS L+R ou no mesmo lado: o click vaza na saída do VS). VERDE-MENTA = split normal
+     * (Click L + VS R / Click R + VS L). CIANO = só a velocidade fora de 1.0x. Tudo no padrão = sem bolinha.
+     */
+    fun dot(rate: Float, vsRoute: Int, clickRoute: Int): Dot {
+        val lr = NativeAudioBridge.ROUTE_LR
+        if (vsRoute == NativeAudioBridge.ROUTE_MUTE || clickRoute == NativeAudioBridge.ROUTE_MUTE) return Dot.AMBER
+        if (isSplit(vsRoute, clickRoute)) return Dot.MINT
+        if (clickRoute != lr || vsRoute != lr) return Dot.AMBER
+        return if (abs(rate - 1f) > 0.005f) Dot.CYAN else Dot.NONE
     }
 
     /** Chips ao lado do ícone de Ajustes: só o que difere do padrão de show (1.0x, L+R nos dois). */
@@ -95,29 +117,51 @@ internal object AjustesSpec {
     }
 }
 
+/** V7.7 — paleta discreta do Cockpit (a mesma do −1/+1): fundo, borda fina, textos e as cores da bolinha. */
+internal object CockpitTone {
+    val Card = Color(0xFF141F24)
+    val Border = Color(0xFF263840)
+    val Text = Color(0xFFE6EEF2)
+    val Icon = Color(0xFF9BB0B8)
+    val Mint = Color(0xFF1ED760)
+    val Cyan = Color(0xFF00E5FF)
+    val CyanDeep = Color(0xFF0C7F99)
+    val Amber = Color(0xFFF5A623)
+    val Future = Color(0xFF263740)
+
+    fun dotColor(d: AjustesSpec.Dot): Color? = when (d) {
+        AjustesSpec.Dot.NONE -> null
+        AjustesSpec.Dot.MINT -> Mint
+        AjustesSpec.Dot.CYAN -> Cyan
+        AjustesSpec.Dot.AMBER -> Amber
+    }
+}
+
 /**
- * V7.6 (S25) — UM botão de Ajustes no cabeçalho do card do anel (antes: chip "Click: L ▾" + ícone de sliders, os dois
- * abrindo a mesma sheet, e o ▾ parecia menu). Tudo no padrão de show: "Ajustes" neutro em cinza. Com desvio ativo: âmbar
- * com o resumo só do que difere ("Click L", "VS Mudo · 0.90x"). Tocar SEMPRE abre a sheet — nunca alterna L/R direto
- * (toque acidental ao vivo). 32 dp de altura (a mesma do cabeçalho do card de transporte), ≥ 120 dp de largura.
+ * V7.7 (S25) — UM botão de Ajustes discreto no cabeçalho do card do anel: fundo #141F24, borda 1 dp #263840, 32 dp de
+ * altura, largura do conteúdo (sem o buraco de 120 dp). Bolinha de 6 dp com o estado ([AjustesSpec.dot]) + sliders +
+ * texto só com os desvios ativos; tudo no padrão = "Ajustes" sem bolinha. Tocar SEMPRE abre a sheet (nunca alterna L/R).
  */
 @Composable
 internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
-    val alert = AjustesSpec.buttonLabel(ui.v.rate, ui.v.routing, ui.m.clickRouting)
-    val tint = if (alert != null) AccentAmber else TextSecondary
+    val label = AjustesSpec.buttonLabel(ui.v.rate, ui.v.routing, ui.m.clickRouting) ?: AjustesSpec.BUTTON_NEUTRAL
+    val dot = CockpitTone.dotColor(AjustesSpec.dot(ui.v.rate, ui.v.routing, ui.m.clickRouting))
+    val shape = RoundedCornerShape(50)
     Row(modifier.fillMaxWidth().height(PalcoSpace.HEADER_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.height(PalcoSpace.HEADER_ROW_DP.dp).widthIn(min = PalcoSpace.AJUSTES_BUTTON_MIN_W_DP.dp).clip(RoundedCornerShape(50))
-                .background(if (alert != null) AccentAmber.copy(alpha = 0.16f) else CardElevated.copy(alpha = 0.7f))
-                .then(if (alert != null) Modifier.border(1.dp, AccentAmber.copy(alpha = 0.55f), RoundedCornerShape(50)) else Modifier)
-                .stagePress { open = true }.padding(horizontal = 12.dp),
+            Modifier.height(PalcoSpace.HEADER_ROW_DP.dp).wrapContentWidth().clip(shape).background(CockpitTone.Card)
+                .border(1.dp, CockpitTone.Border, shape).stagePress { open = true }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Tune, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            if (dot != null) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(8.dp))
+            }
+            Icon(Icons.Default.Tune, contentDescription = "Ajustes", tint = CockpitTone.Icon, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
-            Text(alert ?: AjustesSpec.BUTTON_NEUTRAL, color = tint, fontSize = 12.sp, fontWeight = if (alert != null) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, color = CockpitTone.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
         }
     }
     if (open) AjustesSheet(ui, act) { open = false }

@@ -208,7 +208,8 @@ private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
 private fun ScreenToggleChip(io: HeaderIo) {
     val auto by StageRegistry.autoScreen
     val on = io.keepScreenOn
-    HeaderChip(HeaderMenus.screenLabel(on, auto), if (on || auto) AccentAmber else TextSecondary, on, quiet = !on,
+    // V7.7: sem bloco amarelo — ON em ciano discreto (só a borda), AUTO em texto claro, OFF apagado
+    HeaderChip(HeaderMenus.screenLabel(on, auto), HeaderMenus.screenColor(on, auto), on, quiet = true,
         onClick = io.onToggleKeepScreenOn)
 }
 
@@ -249,6 +250,13 @@ internal object HeaderMenus {
         on -> "Tela ON"
         auto -> "Tela AUTO"
         else -> "Tela OFF"
+    }
+
+    /** V7.7: cor do "Tela": ON ciano, AUTO texto claro (#E6EEF2), OFF secundário — nunca âmbar chapado. */
+    fun screenColor(on: Boolean, auto: Boolean): androidx.compose.ui.graphics.Color = when {
+        on -> CockpitTone.Cyan
+        auto -> CockpitTone.Text
+        else -> TextSecondary
     }
 
     /** Sair: 2º toque em até 3 s confirma. */

@@ -15,7 +15,25 @@ class StageS25CockpitTest {
         assertEquals("Click R · VS Mudo · 0.90x", AjustesSpec.buttonLabel(0.9f, NativeAudioBridge.ROUTE_MUTE, NativeAudioBridge.ROUTE_R))
         assertEquals("VS L", AjustesSpec.buttonLabel(1f, NativeAudioBridge.ROUTE_L, lr))
         assertTrue("sem seta de menu", listOf(AjustesSpec.BUTTON_NEUTRAL, AjustesSpec.buttonLabel(0.9f, 0, 0)!!).none { "▾" in it })
-        assertTrue(PalcoSpace.AJUSTES_BUTTON_MIN_W_DP >= 120f)
+        // V7.7: split normal mostra só "Click L" (verde-menta); Click dividindo canal com o VS ou algo mudo = âmbar
+        val L = NativeAudioBridge.ROUTE_L
+        val R = NativeAudioBridge.ROUTE_R
+        val mute = NativeAudioBridge.ROUTE_MUTE
+        assertEquals("Click L", AjustesSpec.buttonLabel(1f, R, L))
+        assertEquals("Click R · 0.90x", AjustesSpec.buttonLabel(0.9f, L, R))
+        assertEquals(AjustesSpec.Dot.MINT, AjustesSpec.dot(1f, R, L))
+        assertEquals(AjustesSpec.Dot.MINT, AjustesSpec.dot(0.9f, L, R))
+        assertEquals(AjustesSpec.Dot.AMBER, AjustesSpec.dot(1f, lr, L))
+        assertEquals(AjustesSpec.Dot.AMBER, AjustesSpec.dot(1f, L, L))
+        assertEquals(AjustesSpec.Dot.AMBER, AjustesSpec.dot(1f, mute, lr))
+        assertEquals(AjustesSpec.Dot.AMBER, AjustesSpec.dot(1f, mute, L))
+        assertEquals(AjustesSpec.Dot.CYAN, AjustesSpec.dot(0.9f, lr, lr))
+        assertEquals(AjustesSpec.Dot.NONE, AjustesSpec.dot(1f, lr, lr))
+        assertEquals(null, CockpitTone.dotColor(AjustesSpec.Dot.NONE))
+        assertEquals(CockpitTone.Amber, CockpitTone.dotColor(AjustesSpec.Dot.AMBER))
+        // Tela: nada de âmbar chapado
+        assertEquals(CockpitTone.Text, HeaderMenus.screenColor(false, true))
+        assertEquals(CockpitTone.Cyan, HeaderMenus.screenColor(true, false))
         assertEquals(32f, PalcoSpace.HEADER_ROW_DP)
         assertTrue(AjustesSpec.warnings(1f, NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_L).contains("Click: L"))
         assertTrue(AjustesSpec.warnings(1f, NativeAudioBridge.ROUTE_LR, NativeAudioBridge.ROUTE_LR).isEmpty())

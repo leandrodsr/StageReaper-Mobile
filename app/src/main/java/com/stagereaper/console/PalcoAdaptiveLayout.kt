@@ -113,8 +113,6 @@ internal object PalcoSpace {
      * ~160 dp — [landscapeRingBoxDp]). Em pé segue [HEADER_GAP_DP].
      */
     const val HEADER_GAP_LANDSCAPE_DP = 4f
-    /** V7.6: largura mínima do botão único de Ajustes (alvo de toque largo na mesma altura do cabeçalho). */
-    const val AJUSTES_BUTTON_MIN_W_DP = 120f
 
     /** Altura do anel no card esquerdo deitado, dada a altura útil da coluna [availableDp]. */
     fun landscapeRingBoxDp(availableDp: Float): Float = availableDp - 2 * CARD_PAD_V_DP - HEADER_ROW_DP - HEADER_GAP_LANDSCAPE_DP
