@@ -57,4 +57,16 @@ class StageV77UiTest {
         assertEquals("Passagem 2/3 • batidas (Beat This!)", MapScan.label(2))
         assertTrue(MapScan.stage(1, 300f).expectedSec in 3f..6f)
     }
+
+    @Test
+    fun vsDeleteAlwaysConfirmsAndWarnsAboutSetlistLinks() {
+        val band = BandProfile(name = "Thriller", songs = listOf(
+            SetlistSong(title = "WTLAD", vsTrackId = "t1"), SetlistSong(title = "A Vila", vsTrackId = "t2"), SetlistSong(title = "Bis", vsTrackId = "t1")
+        ))
+        assertEquals(listOf("WTLAD", "Bis"), VsLibraryActions.linkedSongs(band, "t1"))
+        assertEquals(emptyList<String>(), VsLibraryActions.linkedSongs(null, "t1"))
+        assertEquals("\"Solo\" sai da biblioteca.", VsLibraryActions.deleteMessage("Solo", emptyList()))
+        assertTrue(VsLibraryActions.deleteMessage("x", listOf("A Vila")).contains("vinculado a \"A Vila\""))
+        assertTrue(VsLibraryActions.deleteMessage("x", listOf("a", "b", "c", "d")).contains("4 músicas"))
+    }
 }
