@@ -2,6 +2,8 @@ package com.stagereaper.console
 
 import alphaTab.model.Score
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -75,8 +77,8 @@ private const val STUDIO_EMPTY_MESSAGE =
 @Composable
 private fun StudioCifraOnly(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, cifraLines: List<String>) {
     Column(Modifier.fillMaxSize()) {
-        StudioTopRow(songTitle = env.activeSong.title, subtitle = "Cifra", showAb = false, ab = {}, pill = null, editing = false,
-            onDoneEditing = {}, onOpenMenu = { m.showMenu = true })
+        StudioTitleStrip(title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, "") + " · Cifra", editing = false,
+            onDoneEditing = {}, onOpenMenu = { m.showMenu = true }, modifier = Modifier.background(CardDark))
         StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = { m.deleteCifra() },
             sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying)
         Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
@@ -121,7 +123,8 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
         }
     }
     val cifraLines = if (m.showCifra) m.cifra else null
-    BoxWithConstraints(modifier.then(closeOnTouch)) {
+    // V7.7: respiro acima da partitura (a afinação "③ = F ⑥ = C" no topo não encosta na borda)
+    BoxWithConstraints(modifier.then(closeOnTouch).padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp)) {
         val h = maxHeight.value.toInt()
         if (cifraLines != null) {
             StudioCifraView(cifraLines, Modifier.fillMaxSize(), onDelete = { m.deleteCifra() },
@@ -157,30 +160,41 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
     )
 }
 
-/** Cabeçalho: título, A/B compacto (retrato) e a pílula de Faixas & Mixer; ✓ quando está editando. */
+/** V7.7: faixa do título (retrato e paisagem) — título completo + ⋮; "✓ Concluir" quando está editando. */
 @Composable
-internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) {
-    val side = env.studioLayout.sidePanel
-    val subtitle = if (side) "" else listOf(score.title, score.artist).filter { it.isNotBlank() }.joinToString(" · ")
-    val abAvailable = m.abAvailable
-    val showAb = abAvailable && !side
-    val pillMax = studioPillMaxDp(abAvailable)
-    val pill: (@Composable () -> Unit)? = if (side) null else ({ StudioPillHost(m, env, score, Modifier, pillMax) })
-    StudioTopRow(
-        songTitle = env.activeSong.title,
-        subtitle = subtitle,
-        showAb = showAb,
-        ab = { StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.width(84.dp), compact = true) },
-        pill = pill,
+internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score) {
+    StudioTitleStrip(
+        title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, score.artist),
         editing = m.editing,
         onDoneEditing = { m.toggleEditFromMenu() },
         onOpenMenu = { m.showMenu = true }
     )
 }
 
+/**
+ * V7.7 — retrato: faixa do título e, logo abaixo, a linha inteira dos controles: [A | B] à esquerda e a pílula do
+ * instrumento ocupando o resto (sem truncar "Guitarra Overdrive · 6 stems").
+ */
+@Composable
+internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) {
+    Column(Modifier.fillMaxWidth().background(CardDark)) {
+        StudioTitleStripHost(m, env, score)
+        if (!m.editing) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.width(84.dp), compact = true)
+                StudioPillHost(m, env, score, Modifier.weight(1f), Int.MAX_VALUE / 4, chevron = true)
+            }
+        }
+    }
+}
+
 /** Pílula da pista exibida + estado dos stems (abre a Central de Faixas & Mixer). */
 @Composable
-internal fun StudioPillHost(m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int) {
+internal fun StudioPillHost(m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int, chevron: Boolean = false) {
     val displayed = m.displayedTrack
     val icon = remember(score, displayed) {
         runCatching { trackOf(score, displayed)?.let { instrumentOf(it).icon } }.getOrNull() ?: "🎼"
@@ -196,7 +210,7 @@ internal fun StudioPillHost(m: StudioSongModel, env: StudioEnv, score: Score, mo
     val stemsText = StudioCentralRules.pillStems(ready?.names?.size, generating)
     StudioAudioPill(
         icon = icon, trackName = m.trackLabel(score), stemsText = stemsText, ledColor = led,
-        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp
+        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp, chevron = chevron
     )
 }
 

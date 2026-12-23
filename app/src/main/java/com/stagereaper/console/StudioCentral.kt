@@ -115,7 +115,7 @@ internal class FaderThrottle(private val intervalMs: Long = 40L) {
 /** Pílula do cabeçalho: ícone + faixa exibida em cima, LED + estado dos stems embaixo. */
 @Composable
 internal fun StudioAudioPill(icon: String, trackName: String, stemsText: String, ledColor: Color, onClick: () -> Unit,
-                             modifier: Modifier = Modifier, maxWidthDp: Int = STUDIO_PILL_MAX_DP) {
+                             modifier: Modifier = Modifier, maxWidthDp: Int = STUDIO_PILL_MAX_DP, chevron: Boolean = false) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.heightIn(min = 44.dp).widthIn(max = maxWidthDp.dp).clip(stageShape(22.dp))
@@ -131,6 +131,11 @@ internal fun StudioAudioPill(icon: String, trackName: String, stemsText: String,
                 Spacer(Modifier.width(4.dp))
                 Text(stemsText, color = TextSecondary, fontSize = 10.sp, maxLines = 1)
             }
+        }
+        if (chevron) {
+            // V7.7: a pílula larga do retrato abre a Central de Faixas — o ▾ no fim avisa que expande
+            Spacer(Modifier.weight(1f))
+            Text("▾", color = AccentCyan, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
         }
     }
 }

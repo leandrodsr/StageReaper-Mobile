@@ -44,11 +44,14 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
         .fillMaxHeight()
         .background(CardDark)
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 10.dp, vertical = 8.dp)
+        .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = StudioHeaderSpec.SIDE_BOTTOM_PAD_DP.dp)
     Row(Modifier.fillMaxSize()) {
-        StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxHeight())
-        Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioTopRowHost(m, env, score)
+        // V7.7: o título vai para o topo da coluna da partitura; a coluna da direita começa direto na pílula
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            StudioTitleStripHost(m, env, score)
+            StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxWidth())
+        }
+        Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
             StudioJobBanner()
             if (editing) {
                 StudioEditPanelHost(m, env, score, Modifier)

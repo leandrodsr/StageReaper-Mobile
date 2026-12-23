@@ -154,7 +154,8 @@ internal fun StudioCategoryButton(
     open: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showArrow: Boolean = true
+    showArrow: Boolean = true,
+    heightDp: Int = 52
 ) {
     val active = StudioCategories.active(category, state)
     val warn = category == StudioCategory.SYNC && state.syncWarning
@@ -165,7 +166,7 @@ internal fun StudioCategoryButton(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(52.dp)
+            .height(heightDp.dp)
             .clip(stageShape(12.dp))
             .background(if (lit) accent.copy(alpha = 0.16f) else BgDark)
             .border(if (open) 2.dp else 1.dp, if (open || lit) accent else BorderSubtle, stageShape(12.dp))
@@ -201,8 +202,16 @@ internal fun StudioCategoryBar(
 ) {
     val cats = StudioCategory.entries
     if (grid) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            cats.forEach { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth()) }
+        // V7.7 (paisagem): grade compacta — Tempo & Loop na largura toda, Tom | Sincronia lado a lado, 40 dp cada
+        // (antes 3 × 52 dp em pilha: Sincronia encostava na borda de baixo em telas de 360 dp)
+        val h = StudioHeaderSpec.SIDE_CATEGORY_DP
+        Column(verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
+            cats.firstOrNull()?.let { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth(), heightDp = h) }
+            Row(horizontalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp), modifier = Modifier.fillMaxWidth()) {
+                cats.drop(1).forEach { c ->
+                    StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.weight(1f), showArrow = false, heightDp = h)
+                }
+            }
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -334,42 +343,58 @@ internal fun StudioChipFlow(content: @Composable () -> Unit) {
 }
 
 /**
- * v7.3 — linha do topo do Estúdio: título, chave A/B (quando há stems), a Pílula de Faixa & Áudio (abre a Central de
- * Faixas & Mixer, no lugar do lápis) e o menu ⋮ (onde ficou "Editar partitura"). Editando, um "Concluir" aparece.
+ * V7.7 — faixa fina do título no topo da partitura (retrato e paisagem): título completo (14 sp SemiBold, uma linha) e o
+ * menu ⋮ fixo à direita; editando, o "✓ Concluir" fica nessa mesma faixa. Os controles (A/B + pílula) vão na linha de
+ * baixo (retrato) ou na coluna da direita (paisagem), sem disputar largura com o título.
  */
 @Composable
-internal fun StudioTopRow(
-    songTitle: String,
-    subtitle: String,
-    showAb: Boolean,
-    ab: @Composable () -> Unit,
-    pill: (@Composable () -> Unit)?,
+internal fun StudioTitleStrip(
+    title: String,
     editing: Boolean,
     onDoneEditing: () -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().height(StudioHeaderSpec.TITLE_STRIP_DP.dp).padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-        }
+        Text(title, color = CockpitTone.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (editing) {
             Text("✓ Concluir", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(stageShape(10.dp)).background(LedAmber).stagePress(onClick = onDoneEditing)
-                    .padding(horizontal = 12.dp, vertical = 10.dp))
-        } else {
-            if (showAb) ab()
-            pill?.invoke()
+                    .padding(horizontal = 10.dp, vertical = 5.dp))
         }
         Icon(
             Icons.Default.MoreVert, contentDescription = "Importar, buscar, transcrever, editar e exportar", tint = TextSecondary,
-            modifier = Modifier.size(44.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(11.dp)
+            modifier = Modifier.size(StudioHeaderSpec.TITLE_STRIP_DP.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(6.dp)
         )
+    }
+}
+
+/** V7.7 — medidas do cabeçalho do Estúdio. */
+internal object StudioHeaderSpec {
+    /** Faixa do título + ⋮. */
+    const val TITLE_STRIP_DP = 32
+    /** Respiro acima da partitura (anotações "③ = F ⑥ = C" não encostam na borda). */
+    const val SCORE_TOP_PAD_DP = 8
+    /** Paisagem: espaço entre os blocos da coluna da direita (antes 8) e a folga limpa embaixo. */
+    const val SIDE_GAP_DP = 6
+    const val SIDE_BOTTOM_PAD_DP = 10
+    /** Paisagem: altura dos botões de categoria na grade compacta. */
+    const val SIDE_CATEGORY_DP = 40
+
+    /**
+     * Altura da coluna da direita em paisagem (sem gaveta aberta nem faixa de trabalho): pílula 44 · A/B 40 · Play 56 ·
+     * SYNTH|VS|MISTO 44 · categorias (40 + 40) · espaços e margens. Usada no teste de encaixe em 360 dp.
+     */
+    fun sidePanelDp(): Int = 6 + 44 + 40 + StageUi.MAIN_ACTION_MIN_DP + 44 + 2 * SIDE_CATEGORY_DP + 5 * SIDE_GAP_DP + SIDE_BOTTOM_PAD_DP
+
+    /** "Título — Artista" (artista da música do Setlist; senão o da partitura). */
+    fun title(song: String, songArtist: String, scoreArtist: String): String {
+        val artist = songArtist.ifBlank { scoreArtist }.trim()
+        return if (artist.isEmpty() || song.isBlank()) song.ifBlank { artist } else "$song — $artist"
     }
 }
