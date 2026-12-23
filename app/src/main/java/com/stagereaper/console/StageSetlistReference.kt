@@ -56,48 +56,62 @@ internal object SetlistReference {
  */
 @Composable
 internal fun SetlistReferenceBar(playlistUrl: String, onSaveUrl: (String) -> Unit) {
-    val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var draft by remember(playlistUrl) { mutableStateOf(playlistUrl) }
     val embed = remember(playlistUrl) { StageStudioExtensions.toSpotifyEmbedUrl(playlistUrl) }
     val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).stagePress { open = !open }.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.size(18.dp).clip(CircleShape).background(CockpitTone.Mint), contentAlignment = Alignment.Center) {
-                Text("≋", color = CockpitTone.Card, fontSize = 11.sp, fontWeight = FontWeight.Black)
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(SetlistReference.TITLE, color = CockpitTone.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text(if (open) "▴" else "▾", color = CockpitTone.Icon, fontSize = 14.sp)
+        ReferenceHeader(open) { open = !open }
+        if (open) ReferenceBody(playlistUrl, embed, onSaveUrl) { open = false }
+    }
+}
+
+/** Linha recolhida: ícone verde sutil + "Playlist do Setlist • Ouvir referência" + chevron. */
+@Composable
+private fun ReferenceHeader(open: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 44.dp).stagePress(onClick = onToggle).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(18.dp).clip(CircleShape).background(CockpitTone.Mint), contentAlignment = Alignment.Center) {
+            Text("≋", color = CockpitTone.Card, fontSize = 11.sp, fontWeight = FontWeight.Black)
         }
-        if (open) {
-            Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (embed != null) SpotifyEmbedPlayer(embed) else Text(SetlistReference.HINT_EMPTY, color = CockpitTone.Icon, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ReferenceAction(if (playlistUrl.isBlank()) "+ Link" else "Link", CockpitTone.Text) { editing = !editing }
-                    ReferenceAction("Ocultar", CockpitTone.Text) { open = false; editing = false }
-                    if (playlistUrl.isNotBlank()) ReferenceAction("Abrir Completo", CockpitTone.Mint) { openSpotifyInApp(context, playlistUrl) }
-                }
-                if (editing) {
-                    StageTextField(value = draft, onValueChange = { draft = it }, label = "Playlist ou álbum do Spotify",
-                        placeholder = "https://open.spotify.com/playlist/...")
-                    val ok = SetlistReference.accepts(draft)
-                    if (!ok && draft.isNotBlank()) Text(SetlistReference.HINT_TRACK, color = CockpitTone.Icon, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ReferenceAction("Cancelar", CockpitTone.Icon) { editing = false; draft = playlistUrl }
-                        if (ok) ReferenceAction("Salvar", CockpitTone.Mint) { onSaveUrl(draft.trim()); editing = false }
-                    }
-                }
-            }
+        Spacer(Modifier.width(10.dp))
+        Text(SetlistReference.TITLE, color = CockpitTone.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(if (open) "▴" else "▾", color = CockpitTone.Icon, fontSize = 14.sp)
+    }
+}
+
+/** Parte aberta: prévia + ações; Link abre a edição (helper próprio: métodos curtos no DEX). */
+@Composable
+private fun ReferenceBody(playlistUrl: String, embed: String?, onSaveUrl: (String) -> Unit, onHide: () -> Unit) {
+    val context = LocalContext.current
+    var editing by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (embed != null) SpotifyEmbedPlayer(embed) else Text(SetlistReference.HINT_EMPTY, color = CockpitTone.Icon, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReferenceAction(if (playlistUrl.isBlank()) "+ Link" else "Link", CockpitTone.Text) { editing = !editing }
+            ReferenceAction("Ocultar", CockpitTone.Text) { editing = false; onHide() }
+            if (playlistUrl.isNotBlank()) ReferenceAction("Abrir Completo", CockpitTone.Mint) { openSpotifyInApp(context, playlistUrl) }
         }
+        if (editing) ReferenceEditor(playlistUrl, onSaveUrl) { editing = false }
+    }
+}
+
+/** Edição do link: só playlist/álbum salva (o link de uma faixa é da música, no lápis dela). */
+@Composable
+private fun ReferenceEditor(playlistUrl: String, onSaveUrl: (String) -> Unit, onClose: () -> Unit) {
+    var draft by remember(playlistUrl) { mutableStateOf(playlistUrl) }
+    StageTextField(value = draft, onValueChange = { draft = it }, label = "Playlist ou álbum do Spotify",
+        placeholder = "https://open.spotify.com/playlist/...")
+    val ok = SetlistReference.accepts(draft)
+    if (!ok && draft.isNotBlank()) Text(SetlistReference.HINT_TRACK, color = CockpitTone.Icon, fontSize = 11.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ReferenceAction("Cancelar", CockpitTone.Icon) { draft = playlistUrl; onClose() }
+        if (ok) ReferenceAction("Salvar", CockpitTone.Mint) { onSaveUrl(draft.trim()); onClose() }
     }
 }
 

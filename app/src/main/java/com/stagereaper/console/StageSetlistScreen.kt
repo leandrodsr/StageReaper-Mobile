@@ -186,41 +186,8 @@ internal fun SetlistTab(
                 }
             }
 
-            // V7.7: a referência do Spotify saiu do Palco > VS e mora aqui, recolhida, acima do filtro
-            SetlistReferenceBar(band.spotifyPlaylistUrl, onSavePlaylistUrl)
-
-            if (band.songs.isNotEmpty()) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            "Filtrar músicas já salvas neste setlist...",
-                            color = TextSecondary.copy(alpha = 0.7f),
-                            fontSize = 12.sp
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
-                    },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = AccentCyan,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            // V7.7: referência do Spotify (saiu do Palco > VS) + filtro, num helper fora deste lambda (dex-guard)
+            SetlistReferenceAndFilter(band, searchQuery, { searchQuery = it }, onSavePlaylistUrl)
         }
     }
 
@@ -1348,4 +1315,41 @@ internal fun BandsManagerDialog(
             }
         }
     }
+}
+
+/** V7.7 — barra recolhida da referência do Spotify e, com músicas, o filtro do setlist. */
+@Composable
+private fun SetlistReferenceAndFilter(band: BandProfile, query: String, onQuery: (String) -> Unit, onSavePlaylistUrl: (String) -> Unit) {
+    SetlistReferenceBar(band.spotifyPlaylistUrl, onSavePlaylistUrl)
+    if (band.songs.isEmpty()) return
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQuery,
+        placeholder = {
+            Text(
+                "Filtrar músicas já salvas neste setlist...",
+                color = TextSecondary.copy(alpha = 0.7f),
+                fontSize = 12.sp
+            )
+        },
+        leadingIcon = {
+            Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            {
+                IconButton(onClick = { onQuery("") }) {
+                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
+        } else null,
+        singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AccentCyan,
+            unfocusedBorderColor = BorderSubtle,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
 }
