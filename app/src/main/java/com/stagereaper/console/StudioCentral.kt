@@ -118,7 +118,7 @@ internal fun StudioAudioPill(icon: String, trackName: String, stemsText: String,
                              modifier: Modifier = Modifier, maxWidthDp: Int = STUDIO_PILL_MAX_DP, chevron: Boolean = false) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.heightIn(min = 44.dp).widthIn(max = maxWidthDp.dp).clip(stageShape(22.dp))
+        modifier = modifier.heightIn(min = 44.dp).widthIn(max = safeWidthDp(maxWidthDp).dp).clip(stageShape(22.dp))
             .background(AccentCyan.copy(alpha = 0.14f)).border(1.dp, AccentCyan.copy(alpha = 0.55f), stageShape(22.dp))
             .stagePress(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
@@ -471,6 +471,17 @@ internal fun stemIcon(name: String): String = when (name) {
 
 /** Ponto de entrada usado por testes de layout (largura mínima da pílula + toque). */
 internal const val STUDIO_PILL_MAX_DP = 168
+
+/** V7.7.1: pílula larga do retrato (ocupa a linha; o limite real é a largura da tela). */
+internal const val STUDIO_PILL_WIDE_DP = 1200
+
+/**
+ * V7.7.1 (crash S25 "Can't represent a size of 1610612736 in Constraints"): a V7.7 passava Int.MAX_VALUE / 4 dp como
+ * largura máxima — × densidade 3 = 1 610 612 733 px, acima do limite das Constraints. Toda largura/altura em dp vinda de
+ * conta passa por aqui: finita e ≤ [MAX_LAYOUT_DP] (× densidade 4 = 16 000 px, muito abaixo de 262 143 px).
+ */
+internal const val MAX_LAYOUT_DP = 4000
+internal fun safeWidthDp(dp: Int): Int = dp.coerceIn(0, MAX_LAYOUT_DP)
 
 /** v7.3: botão de console "Timbres (.sf2)" — ícone de teclado, LED ciano, nome do banco ativo. */
 @Composable

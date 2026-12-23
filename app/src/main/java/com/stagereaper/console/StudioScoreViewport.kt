@@ -186,7 +186,7 @@ internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) 
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.width(84.dp), compact = true)
-                StudioPillHost(m, env, score, Modifier.weight(1f), Int.MAX_VALUE / 4, chevron = true)
+                StudioPillHost(m, env, score, Modifier.weight(1f), STUDIO_PILL_WIDE_DP, chevron = true)
             }
         }
     }
