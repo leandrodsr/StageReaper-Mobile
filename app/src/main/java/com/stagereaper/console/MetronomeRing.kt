@@ -191,10 +191,20 @@ private fun RingCenter(bpm: Float, line: String, preTurn: Boolean, compact: Bool
  * O número que o anel mostra (o Mapa usa o mesmo): até 2 casas sem zeros à direita ("98.5", "164.95") e inteiro
  * quando está a menos de 0,005 de um (165.00002f → "165"; o float de 164.95 não vira mais "164.9").
  */
-internal fun ringBpmText(bpm: Float): String {
-    val whole = Math.round(bpm)
-    if (kotlin.math.abs(bpm - whole) < 0.005f) return whole.toString()
+internal fun ringBpmText(bpm: Float): String =
+    // V7.5 (S25): lê o decimal curto do float ("169.995"), não o binário (169.99499…, que saía "169.99")
+    if (!bpm.isFinite()) "--" else formatBpmDisplay(bpm.toString().toDouble())
+
+/** V7.7: até ±[BPM_DISPLAY_SNAP] de um inteiro, a TELA mostra o inteiro (169.99 → 170, 99.99 → 100, 95.99 → 96). */
+internal const val BPM_DISPLAY_SNAP = 0.02
+
+/**
+ * V7.7 — BPM só para EXIBIR (anel do Cockpit, mini-barra, cartões da aba VS). O valor exato salvo e usado no motor,
+ * no click e no compasso não muda. Fora da janela de [BPM_DISPLAY_SNAP], até 2 casas sem zeros à direita.
+ */
+internal fun formatBpmDisplay(bpm: Double): String {
     if (!bpm.isFinite()) return "--"
-    // V7.5 (S25): arredonda o decimal curto do float ("169.995"), não o binário (169.99499…, que saía "169.99")
-    return java.math.BigDecimal(bpm.toString()).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    val whole = Math.rint(bpm)
+    if (kotlin.math.abs(bpm - whole) <= BPM_DISPLAY_SNAP + 1e-9) return whole.toLong().toString()
+    return java.math.BigDecimal(bpm).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
 }

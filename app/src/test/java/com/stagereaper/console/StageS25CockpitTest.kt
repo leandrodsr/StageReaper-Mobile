@@ -66,4 +66,20 @@ class StageS25CockpitTest {
         assertTrue("$item dp", item >= StageLayout.railItemMinDp(1f))
         assertTrue(item < StageLayout.railItemMinDp(2f))
     }
+
+    // V7.7: BPM arredondado SÓ na exibição (anel, mini-barra, cartões do VS)
+    @Test
+    fun bpmDisplaySnapsWithinTwoHundredthsOnly() {
+        assertEquals("170", formatBpmDisplay(169.99))
+        assertEquals("100", formatBpmDisplay(99.99))
+        assertEquals("96", formatBpmDisplay(95.99))
+        assertEquals("140", formatBpmDisplay(140.02))
+        assertEquals("140.03", formatBpmDisplay(140.03))
+        assertEquals("164.95", formatBpmDisplay(164.95))
+        assertEquals("98.5", formatBpmDisplay(98.5))
+        assertEquals("--", formatBpmDisplay(Double.NaN))
+        assertEquals("170", ringBpmText(169.99f))
+        assertEquals("100 BPM • 53 c. • 4/4", vsMapLine(99.99, 53, listOf("4/4")))
+        assertEquals("96 BPM • 137 c. • 4/4", vsMapLine(95.99, 137, listOf("4/4")))
+    }
 }

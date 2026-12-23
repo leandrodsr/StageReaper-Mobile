@@ -847,7 +847,8 @@ class StageV75Test {
         assertEquals("135.01 BPM", miniTransportLabel(135.01f, null, null))
         assertEquals("float32 de 169.995 não trunca para 169.99", "170", ringBpmText(169.995f))
         assertEquals("164.95", ringBpmText(164.95f))
-        assertEquals("135.01", ringBpmText(135.01f))
+        assertEquals("V7.7: ±0,02 mostra o inteiro", "135", ringBpmText(135.01f))
+        assertEquals("135.03", ringBpmText(135.03f))
     }
 
     // ---------- Rodada S25 (Lote 2) ----------
