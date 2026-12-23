@@ -47,9 +47,16 @@ internal object WaveSeek {
 
     /** V7.7: contraste da onda normalizada (vales baixos, picos altos — fim do "tijolo plano" do metal comprimido). */
     const val GAMMA = 1.8f
+    /** Faixa útil curta (p95 − p10 < [NARROW_SPAN]): reescala por mín..máx com expoente mais brando. */
+    const val NARROW_SPAN = 0.08f
+    const val GAMMA_NARROW = 1.3f
+    /** Sem dados (cache ainda carregando) ou música constante: silhueta neutra, nunca uma fila de pontos. */
+    fun neutral(i: Int): Float = 0.30f + 0.22f * kotlin.math.abs(kotlin.math.sin(i * 0.9f)) + 0.12f * kotlin.math.abs(kotlin.math.sin(i * 2.3f))
 
     /** Altura mínima (silêncio) e máxima (pico) da barra, em dp; o resto da altura é respiro / halo da agulha. */
-    const val MIN_BAR_DP = 4f
+    /** Em pé (≥ 40 dp de altura): 6..40 dp; deitado (28 dp): 5..26 dp. */
+    const val MIN_BAR_DP = 6f
+    const val MIN_BAR_LANDSCAPE_DP = 5f
     const val MAX_BAR_DP = 40f
 
     /**
@@ -60,43 +67,70 @@ internal object WaveSeek {
         val out = FloatArray(peaks.size)
         if (peaks.isEmpty()) return out
         val sorted = peaks.copyOf().also { it.sort() }
-        val p10 = sorted[((sorted.size - 1) * 0.10f).toInt()]
-        val p95 = sorted[((sorted.size - 1) * 0.95f).toInt()]
-        val span = maxOf(p95 - p10, 1e-4f)
+        var lo = sorted[((sorted.size - 1) * 0.10f).toInt()]
+        var hi = sorted[((sorted.size - 1) * 0.95f).toInt()]
+        var gamma = GAMMA
+        if (hi - lo < NARROW_SPAN) { lo = sorted.first(); hi = sorted.last(); gamma = GAMMA_NARROW }
+        if (!(hi - lo > 1e-3f)) {
+            for (i in out.indices) out[i] = neutral(i)
+            return out
+        }
+        val span = hi - lo
         for (i in peaks.indices) {
-            val n = ((peaks[i] - p10) / span).coerceIn(0f, 1f)
-            out[i] = Math.pow(n.toDouble(), GAMMA.toDouble()).toFloat()
+            val n = ((peaks[i] - lo) / span).coerceIn(0f, 1f)
+            out[i] = Math.pow(n.toDouble(), gamma.toDouble()).toFloat()
         }
         return out
     }
 
     /** Altura da barra (dp) para a fração normalizada, cabendo em [heightDp]. */
     fun barDp(frac: Float, heightDp: Float): Float {
-        val max = minOf(MAX_BAR_DP, heightDp - 2f).coerceAtLeast(MIN_BAR_DP)
-        return MIN_BAR_DP + (max - MIN_BAR_DP) * frac.coerceIn(0f, 1f)
+        val min = if (heightDp >= MAX_BAR_DP) MIN_BAR_DP else MIN_BAR_LANDSCAPE_DP
+        val max = minOf(MAX_BAR_DP, heightDp - 2f).coerceAtLeast(min)
+        val f = if (frac.isFinite()) frac.coerceIn(0f, 1f) else 0f
+        return min + (max - min) * f
     }
 
-    /** V7.7: só as barras a até [NEAR] da agulha pulsam (scaleY até 1 + [PULSE_MAX]); o resto fica parado. */
-    const val NEAR = 2
-    const val PULSE_MAX = 0.18f
+    /**
+     * V7.7.1: as 9 barras a até [NEAR] da agulha pulsam BEM visíveis com a energia do instante (scaleY até 1 + [PULSE_MAX]
+     * mais [PULSE_EXTRA_DP]); o resto fica parado.
+     */
+    const val NEAR = 4
+    const val PULSE_MAX = 0.5f
+    const val PULSE_EXTRA_DP = 14f
     fun pulseScale(dist: Int, level: Float): Float {
         val d = kotlin.math.abs(dist)
         if (d > NEAR) return 1f
         return 1f + PULSE_MAX * level.coerceIn(0f, 1f) * (1f - d / (NEAR + 1f))
     }
 
+    /** Altura extra (dp) do pulso: 0 fora da janela; até [PULSE_EXTRA_DP] na agulha com energia máxima. */
+    fun pulseExtraDp(dist: Int, level: Float): Float {
+        val d = kotlin.math.abs(dist)
+        if (d > NEAR) return 0f
+        return PULSE_EXTRA_DP * level.coerceIn(0f, 1f) * (1f - d / (NEAR + 1f))
+    }
+
     /** Intervalo do pulso: ~30 fps (não 60–120) para não esquentar o S25; parado = nenhum quadro. */
     const val PULSE_FRAME_MS = 33L
 
-    /** Pico 0..1 (maior das 3 bandas) de cada uma das [n] fatias da música. */
+    /**
+     * Nível 0..1 de cada uma das [n] fatias: MÉDIA das 3 bandas nos quadros de 10 ms da fatia.
+     *
+     * V7.7.1 (S25: barras viraram pontinhos): antes era o MÁXIMO da fatia. Cada banda já vem normalizada pelo próprio
+     * p99, então em ~4 s de música algum quadro sempre bate 1,0 — todas as fatias saíam 1,0 (o "tijolo plano" da V7.5) e
+     * a normalização p10/p95 da V7.7 zerava tudo (só sobravam as pontas redondas de 4 dp). A média segue a densidade real.
+     */
     fun peaks(w: WaveBands, durSec: Float, n: Int): FloatArray {
         val out = FloatArray(n)
         if (n <= 0 || durSec <= 0f || w.frames == 0) return out
-        val tmp = FloatArray(3)
         val step = durSec.toDouble() / n
         for (i in 0 until n) {
-            w.peak(i * step, (i + 1) * step, tmp)
-            out[i] = maxOf(tmp[0], tmp[1], tmp[2])
+            val a = (i * step / w.hopSec).toInt().coerceIn(0, w.frames - 1)
+            val b = ((i + 1) * step / w.hopSec).toInt().coerceIn(a + 1, w.frames)
+            var sum = 0L
+            for (k in a until b) sum += (w.low[k].toInt() and 0xFF) + (w.mid[k].toInt() and 0xFF) + (w.high[k].toInt() and 0xFF)
+            out[i] = sum / (3f * 255f * (b - a))
         }
         return out
     }
@@ -223,11 +257,11 @@ private fun DrawScope.drawWave(fracs: FloatArray?, n: Int, frac: Float, bands: F
     val cy = size.height / 2f
     val hDp = size.height / density
     val head = (frac * n).toInt()
-    val level = maxOf(bands.getOrElse(0) { 0f }, bands.getOrElse(1) { 0f }, bands.getOrElse(2) { 0f })
+    val level = (bands.getOrElse(0) { 0f } + bands.getOrElse(1) { 0f } + bands.getOrElse(2) { 0f }) / 3f
     for (i in 0 until n) {
         val f = fracs?.getOrNull(i) ?: 0.3f
         val scale = WaveSeek.pulseScale(i - head, level)
-        val h = (WaveSeek.barDp(f, hDp) * scale).dp.toPx().coerceAtMost(size.height)
+        val h = (WaveSeek.barDp(f, hDp) * scale + WaveSeek.pulseExtraDp(i - head, level)).dp.toPx().coerceAtMost(size.height)
         val played = (i + 0.5f) / n <= frac
         val c = if (played) lerp(CockpitTone.CyanDeep, CockpitTone.Cyan, if (head > 0) i.toFloat() / head else 1f)
             else CockpitTone.Future
@@ -237,7 +271,7 @@ private fun DrawScope.drawWave(fracs: FloatArray?, n: Int, frac: Float, bands: F
     }
     val x = size.width * frac
     val halo = 5.dp.toPx()
-    drawRect(CockpitTone.Cyan.copy(alpha = 0.25f), Offset(x - halo / 2f, 0f), Size(halo, size.height))
+    drawRect(CockpitTone.Cyan.copy(alpha = 0.25f + 0.35f * level.coerceIn(0f, 1f)), Offset(x - halo / 2f, 0f), Size(halo, size.height))
     drawRect(Color.White, Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
 }
 

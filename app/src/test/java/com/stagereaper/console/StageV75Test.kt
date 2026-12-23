@@ -645,9 +645,9 @@ class StageV75Test {
     fun wavePulseAttacksFastFallsSlowAndStaysInTheWindow() {
         assertEquals(0.55f, WaveSeek.follow(0f, 1f), 1e-6f)
         assertEquals("queda suave", 0.9f, WaveSeek.follow(1f, 0f), 1e-6f)
-        // V7.7: só 5 barras (±2) pulsam, até 1,18×; parado (energia 0) = escala 1
-        assertEquals(1.18f, WaveSeek.pulseScale(0, 1f), 1e-6f)
-        assertTrue(WaveSeek.pulseScale(2, 1f) in 1.0001f..1.1f)
+        // V7.7.1: 9 barras (±4) pulsam, até 1,5×; parado (energia 0) = escala 1
+        assertEquals(1.5f, WaveSeek.pulseScale(0, 1f), 1e-6f)
+        assertTrue(WaveSeek.pulseScale(4, 1f) in 1.0001f..1.2f)
         assertEquals(1f, WaveSeek.pulseScale(WaveSeek.NEAR + 1, 1f), 0f)
         assertEquals("parado: zero", 1f, WaveSeek.pulseScale(0, 0f), 0f)
     }

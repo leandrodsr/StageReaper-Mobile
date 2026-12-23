@@ -91,7 +91,7 @@ class StageS25CockpitTest {
         assertEquals(0f, n.minOrNull()!!, 1e-6f)
         assertEquals(1f, n.maxOrNull()!!, 1e-6f)
         assertTrue("vale fica baixo: ${n[2]}", n[2] < 0.1f)                 // 0,82 → ((0,02/0,09)^1,8) ≈ 0,07
-        assertEquals(0f, WaveSeek.normalized(FloatArray(5) { 0.5f })[0], 0f)  // música constante não explode
+        assertTrue(WaveSeek.normalized(FloatArray(5) { 0.5f }).all { it > 0.25f })  // constante: silhueta neutra
         assertEquals(40f, WaveSeek.barDp(1f, 44f), 1e-6f)
         assertEquals(26f, WaveSeek.barDp(1f, 28f), 1e-6f)                    // deitado cabe nos 28 dp
         assertEquals(33L, WaveSeek.PULSE_FRAME_MS)
