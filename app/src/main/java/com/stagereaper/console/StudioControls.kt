@@ -420,8 +420,8 @@ internal object StudioHeaderSpec {
     const val LINE_SP = 15
     const val CATEGORY_PAD_V_DP = 4
     /** Paisagem: blocos de cima mais baixos (pílula, A/B, Play, SYNTH|VS|MISTO). */
-    const val SIDE_PILL_DP = 40
-    const val SIDE_AB_DP = 36
+    const val SIDE_PILL_DP = 44
+    const val SIDE_AB_DP = 30
     const val SIDE_PLAY_DP = 48
     const val SIDE_MODE_DP = 40
 

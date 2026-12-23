@@ -88,4 +88,21 @@ class StageV773UiTest {
         assertEquals(listOf(android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID), SetlistReference.allowedResources(asked).toList())
         assertEquals(0, SetlistReference.allowedResources(null).size)
     }
+
+    @Test
+    fun studioInstrumentBarKeepsTheFullNameAndTheChevronWheneverThereIsAChoice() {
+        // ▼: mais de uma faixa ou stems — em pé e deitado (deitado sumia porque quem chamava não pedia o ▼)
+        assertTrue(StudioCentralRules.pillChevron(trackCount = 3, stemCount = null))
+        assertTrue(StudioCentralRules.pillChevron(trackCount = 1, stemCount = 6))
+        assertFalse(StudioCentralRules.pillChevron(trackCount = 1, stemCount = null))
+        assertEquals("6 stems", StudioCentralRules.pillStems(6, false))
+        assertEquals("sem stems", StudioCentralRules.pillStems(null, false))
+        assertEquals(42, StudioCentralRules.PILL_PORTRAIT_DP)
+        assertEquals(30, StudioCentralRules.AB_ROW_DP)
+        // deitado: pílula 44–46 dp, A/B fino de 30 dp e a coluna inteira ≤ 280 dp com Tempo & Loop / Tom / Sincronia inteiros
+        assertTrue(StudioHeaderSpec.SIDE_PILL_DP in 44..46)
+        assertEquals(30, StudioHeaderSpec.SIDE_AB_DP)
+        assertTrue("${StudioHeaderSpec.sidePanelDp()} dp", StudioHeaderSpec.sidePanelDp() <= 280)
+        assertTrue(StudioHeaderSpec.SIDE_ROW2_DP >= StudioHeaderSpec.twoLineMinDp(1.15f))
+    }
 }

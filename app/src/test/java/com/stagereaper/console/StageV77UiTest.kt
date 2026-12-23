@@ -26,7 +26,7 @@ class StageV77UiTest {
         // nenhum card menor que as próprias linhas de texto, nem com a fonte do sistema em 1,15×
         assertTrue(StudioHeaderSpec.twoLineMinDp(1.15f) <= StudioHeaderSpec.SIDE_ROW2_DP)
         assertTrue(Math.ceil(StudioHeaderSpec.LINE_SP * 1.15 + 2 * StudioHeaderSpec.CATEGORY_PAD_V_DP).toInt() <= StudioHeaderSpec.SIDE_ROW1_DP)
-        assertTrue("toque seguro", StudioHeaderSpec.SIDE_ROW1_DP >= 34 && StudioHeaderSpec.SIDE_AB_DP >= 36 && StudioHeaderSpec.SIDE_PLAY_DP >= 48)
+        assertTrue("toque seguro", StudioHeaderSpec.SIDE_ROW1_DP >= 34 && StudioHeaderSpec.SIDE_AB_DP >= 30 && StudioHeaderSpec.SIDE_PLAY_DP >= 48)
     }
 
     @Test

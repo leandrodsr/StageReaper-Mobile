@@ -182,13 +182,14 @@ internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) 
     Column(Modifier.fillMaxWidth().background(CardDark)) {
         StudioTitleStripHost(m, env, score)
         if (!m.editing) {
-            Row(
+            // V7.7.3: pílula em largura total (42 dp, nome inteiro); A · Stem | B · Synth numa linha fina só com stems
+            Column(
                 Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.width(84.dp), compact = true)
-                StudioPillHost(m, env, score, Modifier.weight(1f), STUDIO_PILL_WIDE_DP, chevron = true)
+                StudioPillHost(m, env, score, Modifier.fillMaxWidth(), STUDIO_PILL_WIDE_DP, minHeightDp = StudioCentralRules.PILL_PORTRAIT_DP,
+                    oneLine = true)
+                if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.fillMaxWidth(), heightDp = StudioCentralRules.AB_ROW_DP)
             }
         }
     }
@@ -197,7 +198,7 @@ internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) 
 /** Pílula da pista exibida + estado dos stems (abre a Central de Faixas & Mixer). */
 @Composable
 internal fun StudioPillHost(
-    m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int, chevron: Boolean = false, minHeightDp: Int = 44
+    m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int, minHeightDp: Int = 44, oneLine: Boolean = false
 ) {
     val displayed = m.displayedTrack
     val icon = remember(score, displayed) {
@@ -212,10 +213,11 @@ internal fun StudioPillHost(
         else -> TextSecondary
     }
     val stemsText = StudioCentralRules.pillStems(ready?.names?.size, generating)
+    val trackCount = remember(score) { runCatching { score.tracks.length.toInt() }.getOrDefault(1) }
     StudioAudioPill(
         icon = icon, trackName = m.trackLabel(score), stemsText = stemsText, ledColor = led,
-        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp, chevron = chevron,
-        minHeightDp = minHeightDp
+        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp,
+        chevron = StudioCentralRules.pillChevron(trackCount, ready?.names?.size), minHeightDp = minHeightDp, oneLine = oneLine
     )
 }
 
