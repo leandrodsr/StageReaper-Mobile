@@ -120,8 +120,8 @@ class StageV773UiTest {
         assertNull("arquivo salvo de novo (outra data) = outra chave", ScoreCache.get("a|10|2"))
         assertNull(ScoreCache.get(null))
         assertTrue(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
-        assertTrue(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
-        assertFalse(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
+        assertTrue(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
+        assertFalse("níveis RUNNING_* (obsoletos, 5–15) não liberam com o app na tela", ScoreCache.shouldRelease(10))
         ScoreCache.clear()
         assertNull(ScoreCache.get("a|10|1"))
     }

@@ -41,7 +41,7 @@ internal object AlphaTabPerf {
 /**
  * V7.7.3 — a última partitura lida fica na memória entre as visitas ao Estúdio (voltar do Palco não relê nem reparseia o
  * arquivo). Uma só, chaveada por caminho + tamanho + data do arquivo (qualquer edição salva muda a chave); o sistema
- * pedindo memória (onTrimMemory ≥ RUNNING_LOW ou app em segundo plano) a libera. Nada é pré-carregado no boot nem no Palco.
+ * pedindo memória (onTrimMemory ≥ UI_HIDDEN: app em segundo plano ou pressão) e onLowMemory a liberam. Nada é pré-carregado no boot nem no Palco.
  */
 internal object ScoreCache {
     private var key: String? = null
@@ -60,8 +60,8 @@ internal object ScoreCache {
 
     @Synchronized fun clear() { key = null; score = null }
 
-    /** Libera em pressão de memória ou ao ir para segundo plano (UI_HIDDEN = 20, RUNNING_LOW = 10). */
-    fun shouldRelease(level: Int): Boolean = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+    /** Libera ao ir para segundo plano ou sob pressão do sistema (≥ UI_HIDDEN = 20; os níveis RUNNING_* são obsoletos). */
+    fun shouldRelease(level: Int): Boolean = level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
 
     fun register(context: Context) {
         if (registered) return
