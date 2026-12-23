@@ -82,4 +82,20 @@ class StageS25CockpitTest {
         assertEquals("100 BPM • 53 c. • 4/4", vsMapLine(99.99, 53, listOf("4/4")))
         assertEquals("96 BPM • 137 c. • 4/4", vsMapLine(95.99, 137, listOf("4/4")))
     }
+
+    // V7.7: onda normalizada (p10 → 0, p95 → 1, ^1,8), barras de 4–40 dp, 30 fps e altura em pé de 44 dp
+    @Test
+    fun waveformNormalizesTheBrickWallAndFitsTheCockpit() {
+        val flat = FloatArray(100) { 0.8f + 0.01f * (it % 10) }      // metal comprimido: 0,80–0,89
+        val n = WaveSeek.normalized(flat)
+        assertEquals(0f, n.minOrNull()!!, 1e-6f)
+        assertEquals(1f, n.maxOrNull()!!, 1e-6f)
+        assertTrue("vale fica baixo: ${n[2]}", n[2] < 0.1f)                 // 0,82 → ((0,02/0,09)^1,8) ≈ 0,07
+        assertEquals(0f, WaveSeek.normalized(FloatArray(5) { 0.5f })[0], 0f)  // música constante não explode
+        assertEquals(40f, WaveSeek.barDp(1f, 44f), 1e-6f)
+        assertEquals(26f, WaveSeek.barDp(1f, 28f), 1e-6f)                    // deitado cabe nos 28 dp
+        assertEquals(33L, WaveSeek.PULSE_FRAME_MS)
+        assertEquals(44, WaveSeekSpec.COCKPIT_PORTRAIT_DP)
+        assertTrue("${PalcoSpace.portraitCockpitDp()}", PalcoSpace.portraitCockpitDp() <= 476f)
+    }
 }

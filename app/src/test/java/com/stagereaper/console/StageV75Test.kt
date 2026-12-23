@@ -587,15 +587,15 @@ class StageV75Test {
 
     @Test
     fun waveformUsesFewerBarsOnNarrowScreensAndRealPeaks() {
-        assertEquals("S25 em pé (~340 dp): ~68 barras", 68, WaveSeek.barCount(340f))
-        assertEquals(80, WaveSeek.barCount(900f))
+        assertEquals("V7.7: S25 em pé (~340 dp): 52 barras finas", 52, WaveSeek.barCount(340f))
+        assertEquals(60, WaveSeek.barCount(900f))
         assertEquals(24, WaveSeek.barCount(60f))
         val w = WaveBands(1.0, byteArrayOf(0, -1, 0, 0), byteArrayOf(0, 0, 0, 127), byteArrayOf(0, 0, 0, 0))
         val p = WaveSeek.peaks(w, 4f, 4)
         assertEquals(0f, p[0], 0f)
         assertEquals(1f, p[1], 1e-6f)
         assertEquals(127f / 255f, p[3], 1e-6f)
-        assertEquals("silêncio continua visível", 0.12f, WaveSeek.barHeight(0f), 1e-6f)
+        assertEquals("silêncio continua visível (4 dp)", WaveSeek.MIN_BAR_DP, WaveSeek.barDp(0f, 44f), 1e-6f)
         assertEquals("02:36 • c. 107", WaveSeek.previewLabel(156f, 107))
         assertEquals("00:05", WaveSeek.previewLabel(5f, null))
         assertEquals(0.25f, WaveSeek.fraction(50f, 200f), 1e-6f)
@@ -645,11 +645,11 @@ class StageV75Test {
     fun wavePulseAttacksFastFallsSlowAndStaysInTheWindow() {
         assertEquals(0.55f, WaveSeek.follow(0f, 1f), 1e-6f)
         assertEquals("queda suave", 0.9f, WaveSeek.follow(1f, 0f), 1e-6f)
-        val bands = floatArrayOf(1f, 0.5f, 0.25f)
-        assertEquals("graves no playhead", 1f, WaveSeek.pulseGain(0, bands), 1e-6f)
-        assertTrue(WaveSeek.pulseGain(1, bands) < 0.5f)
-        assertEquals(0f, WaveSeek.pulseGain(WaveSeek.PULSE_WINDOW + 1, bands), 0f)
-        assertEquals("parado: zero", 0f, WaveSeek.pulseGain(0, FloatArray(3)), 0f)
+        // V7.7: só 5 barras (±2) pulsam, até 1,18×; parado (energia 0) = escala 1
+        assertEquals(1.18f, WaveSeek.pulseScale(0, 1f), 1e-6f)
+        assertTrue(WaveSeek.pulseScale(2, 1f) in 1.0001f..1.1f)
+        assertEquals(1f, WaveSeek.pulseScale(WaveSeek.NEAR + 1, 1f), 0f)
+        assertEquals("parado: zero", 1f, WaveSeek.pulseScale(0, 0f), 0f)
     }
 
     @Test

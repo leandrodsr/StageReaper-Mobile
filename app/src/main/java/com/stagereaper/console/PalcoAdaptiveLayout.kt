@@ -83,7 +83,7 @@ internal object PalcoSpace {
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
-            PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+            PORTRAIT_RING_MAX_DP + 66f + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
     /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f

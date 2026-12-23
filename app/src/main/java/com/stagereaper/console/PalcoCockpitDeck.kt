@@ -182,7 +182,7 @@ internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi) {
             if (v.countInRemaining > 0) Text("Contagem: ${v.countInRemaining}", color = AccentAmber, fontSize = 12.sp,
                 fontWeight = FontWeight.Bold, style = TabularNums)
         }
-        WaveformSeekBar(v, va, m, grid, Modifier.fillMaxWidth().height(WaveSeekSpec.COCKPIT_DP.dp))
+        WaveformSeekBar(v, va, m, grid, Modifier.fillMaxWidth().height(WaveSeekSpec.COCKPIT_PORTRAIT_DP.dp))
         ProgressTimes(v, bars)
     }
 }

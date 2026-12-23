@@ -17,7 +17,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -28,7 +27,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,8 +40,53 @@ import androidx.compose.ui.unit.sp
  * editor de grade, sem processar áudio ao vivo). Sem VS: régua do compasso com os tempos, sem onda falsa.
  */
 internal object WaveSeek {
-    /** Barra de 3 dp + 2 dp de espaço; 24..80 barras pela largura (no S25 em pé ~68, nunca um bloco borrado). */
-    fun barCount(widthDp: Float): Int = (widthDp / 5f).toInt().coerceIn(24, 80)
+    /** V7.7: barra fina de [BAR_DP] + [GAP_DP] de espaço; 24..60 barras pela largura (S25 em pé ~340 dp → 52). */
+    const val BAR_DP = 3f
+    const val GAP_DP = 3.5f
+    fun barCount(widthDp: Float): Int = (widthDp / (BAR_DP + GAP_DP)).toInt().coerceIn(24, 60)
+
+    /** V7.7: contraste da onda normalizada (vales baixos, picos altos — fim do "tijolo plano" do metal comprimido). */
+    const val GAMMA = 1.8f
+
+    /** Altura mínima (silêncio) e máxima (pico) da barra, em dp; o resto da altura é respiro / halo da agulha. */
+    const val MIN_BAR_DP = 4f
+    const val MAX_BAR_DP = 40f
+
+    /**
+     * V7.7 — normalização dinâmica por música: p10 → 0 e p95 → 1, depois `norm^GAMMA`. Calculada UMA vez por onda (fora do
+     * desenho; o quadro só lê o resultado).
+     */
+    fun normalized(peaks: FloatArray): FloatArray {
+        val out = FloatArray(peaks.size)
+        if (peaks.isEmpty()) return out
+        val sorted = peaks.copyOf().also { it.sort() }
+        val p10 = sorted[((sorted.size - 1) * 0.10f).toInt()]
+        val p95 = sorted[((sorted.size - 1) * 0.95f).toInt()]
+        val span = maxOf(p95 - p10, 1e-4f)
+        for (i in peaks.indices) {
+            val n = ((peaks[i] - p10) / span).coerceIn(0f, 1f)
+            out[i] = Math.pow(n.toDouble(), GAMMA.toDouble()).toFloat()
+        }
+        return out
+    }
+
+    /** Altura da barra (dp) para a fração normalizada, cabendo em [heightDp]. */
+    fun barDp(frac: Float, heightDp: Float): Float {
+        val max = minOf(MAX_BAR_DP, heightDp - 2f).coerceAtLeast(MIN_BAR_DP)
+        return MIN_BAR_DP + (max - MIN_BAR_DP) * frac.coerceIn(0f, 1f)
+    }
+
+    /** V7.7: só as barras a até [NEAR] da agulha pulsam (scaleY até 1 + [PULSE_MAX]); o resto fica parado. */
+    const val NEAR = 2
+    const val PULSE_MAX = 0.18f
+    fun pulseScale(dist: Int, level: Float): Float {
+        val d = kotlin.math.abs(dist)
+        if (d > NEAR) return 1f
+        return 1f + PULSE_MAX * level.coerceIn(0f, 1f) * (1f - d / (NEAR + 1f))
+    }
+
+    /** Intervalo do pulso: ~30 fps (não 60–120) para não esquentar o S25; parado = nenhum quadro. */
+    const val PULSE_FRAME_MS = 33L
 
     /** Pico 0..1 (maior das 3 bandas) de cada uma das [n] fatias da música. */
     fun peaks(w: WaveBands, durSec: Float, n: Int): FloatArray {
@@ -55,29 +101,13 @@ internal object WaveSeek {
         return out
     }
 
-    /** Altura desenhada (fração da barra): piso de 12% para os silêncios continuarem visíveis. */
-    fun barHeight(peak: Float): Float = 0.12f + 0.88f * peak.coerceIn(0f, 1f)
 
     /** Prévia do arrasto: "02:36 • c. 107" (sem mapa: só o tempo). */
     fun previewLabel(sec: Float, bar: Int?): String =
         StageStudioExtensions.formatDuration(sec) + (bar?.let { " • c. $it" } ?: "")
 
-    /** Janela do pulso ao redor do playhead (barras de cada lado). */
-    const val PULSE_WINDOW = 6
-
-    /** Envelope com ataque rápido e queda suave (por quadro de vídeo). */
+    /** Envelope com ataque rápido e queda suave (por passo do pulso). */
     fun follow(prev: Float, target: Float): Float = prev + (target - prev) * if (target > prev) 0.55f else 0.10f
-
-    /**
-     * Ganho do pulso para a barra a [dist] barras do playhead: as bandas se alternam (graves, médios, agudos, como as
-     * barras verde/ciano da abertura) e o efeito some nas bordas da janela.
-     */
-    fun pulseGain(dist: Int, bands: FloatArray): Float {
-        val d = kotlin.math.abs(dist)
-        if (d > PULSE_WINDOW || bands.size < 3) return 0f
-        val fall = 1f - d / (PULSE_WINDOW + 1f)
-        return bands[d % 3] * fall * fall
-    }
 
     /** Fração 0..1 do toque em [x] numa barra de [width] px. */
     fun fraction(x: Float, width: Float): Float = if (width <= 0f) 0f else (x / width).coerceIn(0f, 1f)
@@ -128,14 +158,15 @@ private fun rememberBandPulse(w: WaveBands?, v: PalcoVsUi): BandPulse {
     val pos by rememberUpdatedState(v.posSec)
     LaunchedEffect(v.playing, w) {
         if (!v.playing) { p.rest(); return@LaunchedEffect }
-        // o motor atualiza a posição em degraus; entre eles soma o tempo do quadro (1x) para o pulso não travar
+        // o motor atualiza a posição em degraus; entre eles soma o tempo decorrido (1x) para o pulso não travar.
+        // V7.7: ~30 fps com delay (antes a cada quadro de vídeo, 60–120 fps) — sem alocação no laço
         var base = pos
         var at = 0L
         while (true) {
-            withFrameNanos { t ->
-                if (pos != base || at == 0L) { base = pos; at = t }
-                p.step(w, base + ((t - at) / 1e9f).coerceAtMost(0.25f))
-            }
+            val t = System.nanoTime()
+            if (pos != base || at == 0L) { base = pos; at = t }
+            p.step(w, base + ((t - at) / 1e9f).coerceAtMost(0.25f))
+            kotlinx.coroutines.delay(WaveSeek.PULSE_FRAME_MS)
         }
     }
     return p
@@ -154,14 +185,12 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
     BoxWithConstraints(modifier) {
         val n = WaveSeek.barCount(maxWidth.value)
         val w = rememberWave(v)
-        val peaks = remember(w, n, v.durSec) { w?.let { WaveSeek.peaks(it, v.durSec, n) } }
+        val peaks = remember(w, n, v.durSec) { w?.let { WaveSeek.normalized(WaveSeek.peaks(it, v.durSec, n)) } }
         val pulse = rememberBandPulse(w, v)
         var drag by remember { mutableFloatStateOf(-1f) }
         val seek by rememberUpdatedState(va.onSeek)
         val dur = v.durSec
         val shown = if (drag >= 0f) drag else (v.posSec / dur).coerceIn(0f, 1f)
-        val accent = AccentCyan
-        val idle = TextSecondary
         Canvas(
             Modifier.fillMaxSize()
                 .pointerInput(dur) { detectTapGestures { seek(WaveSeek.fraction(it.x, size.width.toFloat()) * dur) } }
@@ -177,33 +206,39 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
                 }
         ) {
             if (pulse.tick.intValue < 0) return@Canvas
-            drawWave(peaks, n, shown, accent, idle, pulse.levels)
+            drawWave(peaks, n, shown, pulse.levels)
         }
         if (drag >= 0f) DragPreview(WaveSeek.previewLabel(drag * dur, barProgress(grid, drag * dur)?.first))
     }
 }
 
-private fun DrawScope.drawWave(peaks: FloatArray?, n: Int, frac: Float, accent: Color, idle: Color, bands: FloatArray) {
+/**
+ * V7.7 — barras finas arredondadas centradas na linha média. Passado: degradê contínuo #0C7F99 → #00E5FF até a agulha
+ * (sem zebra verde/ciano); futuro: ardósia #263740. Agulha branca de 2 dp com halo ciano. Tocando, só as barras a até
+ * [WaveSeek.NEAR] da agulha pulsam com a energia atual; parado, a onda é estática.
+ */
+private fun DrawScope.drawWave(fracs: FloatArray?, n: Int, frac: Float, bands: FloatArray) {
     val slot = size.width / n
-    val bw = slot * 0.6f
+    val bw = minOf(WaveSeek.BAR_DP.dp.toPx(), slot * 0.8f)
     val cy = size.height / 2f
+    val hDp = size.height / density
     val head = (frac * n).toInt()
-    val green = AccentGreen
+    val level = maxOf(bands.getOrElse(0) { 0f }, bands.getOrElse(1) { 0f }, bands.getOrElse(2) { 0f })
     for (i in 0 until n) {
-        val base = if (peaks != null) WaveSeek.barHeight(peaks[i]) else 0.3f
-        // silhueta inteira da música + pulso por banda só na janela do playhead (verde/ciano como na abertura)
-        val g = WaveSeek.pulseGain(i - head, bands)
-        val h = size.height * minOf(1f, base * (1f + 0.7f * g) + 0.25f * g)
+        val f = fracs?.getOrNull(i) ?: 0.3f
+        val scale = WaveSeek.pulseScale(i - head, level)
+        val h = (WaveSeek.barDp(f, hDp) * scale).dp.toPx().coerceAtMost(size.height)
         val played = (i + 0.5f) / n <= frac
-        val c = when {
-            g > 0.05f -> if ((i - head) % 2 == 0) accent else green
-            played -> accent
-            else -> idle.copy(alpha = 0.35f)
-        }
-        drawRoundRect(c, Offset(i * slot + (slot - bw) / 2f, cy - h / 2f), Size(bw, h), CornerRadius(bw / 2f))
+        val c = if (played) lerp(CockpitTone.CyanDeep, CockpitTone.Cyan, if (head > 0) i.toFloat() / head else 1f)
+            else CockpitTone.Future
+        val x = i * slot + slot / 2f
+        drawLine(if (scale > 1.001f) c.copy(alpha = 1f) else c, Offset(x, cy - h / 2f + bw / 2f), Offset(x, cy + h / 2f - bw / 2f),
+            strokeWidth = bw, cap = StrokeCap.Round)
     }
     val x = size.width * frac
-    drawRect(TextPrimary, Offset(x - 1f, 0f), Size(2.dp.toPx(), size.height))
+    val halo = 5.dp.toPx()
+    drawRect(CockpitTone.Cyan.copy(alpha = 0.25f), Offset(x - halo / 2f, 0f), Size(halo, size.height))
+    drawRect(Color.White, Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
 }
 
 @Composable
@@ -258,7 +293,10 @@ internal fun MicroWave(v: PalcoVsUi, m: MetronomeUi, modifier: Modifier) {
 
 /** Altura padrão da barra em onda no Cockpit. */
 internal object WaveSeekSpec {
+    /** Deitado: 28 dp (o card de transporte não tem folga — teste de margem de 16 dp). */
     const val COCKPIT_DP = 28
+    /** V7.7: em pé a onda ganha altura visual de 44 dp (sobra no Cockpit em pé: 474 de 476 dp). */
+    const val COCKPIT_PORTRAIT_DP = 44
     const val MICRO_DP = 4
     const val MICRO_INSET_DP = 18
 }
