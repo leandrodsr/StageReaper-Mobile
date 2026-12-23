@@ -253,7 +253,7 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
         val hPx = constraints.maxHeight.toFloat()
         val vu = remember(hPx, pal.vuLow, pal.vuMid, pal.vuHigh) {
             Brush.verticalGradient(
-                colorStops = *WaveSeek.vuStops(maxHeight.value, pal.vuLow, pal.vuMid, pal.vuHigh), startY = 0f, endY = hPx
+                *WaveSeek.vuStops(maxHeight.value, pal.vuLow, pal.vuMid, pal.vuHigh), startY = 0f, endY = hPx
             )
         }
         val seek by rememberUpdatedState(va.onSeek)
