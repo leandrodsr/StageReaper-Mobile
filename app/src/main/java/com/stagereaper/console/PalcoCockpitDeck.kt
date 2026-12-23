@@ -91,13 +91,10 @@ internal class PalcoVsActions(
     val onResetToAuto: () -> Unit
 )
 
-/** V7.5 — música/banda ativas e o que a Letra e o Spotify precisam. */
+/** V7.5 — música/banda ativas e o que a Letra precisa (V7.7: a referência do Spotify mudou para o Setlist). */
 internal class PalcoSongUi(
     val band: BandProfile?,
     val song: SetlistSong?,
-    val spotifyExpanded: Boolean,
-    val onToggleSpotify: () -> Unit,
-    val onSaveSpotify: (String) -> Unit,
     val onGoToSetlist: () -> Unit,
     val onNotifyNoVs: () -> Unit
 )

@@ -23,4 +23,13 @@ class StageV77UiTest {
         assertTrue("$used dp de $available", available - used >= 8)
         assertTrue(StudioHeaderSpec.SIDE_CATEGORY_DP in 36..40)
     }
+
+    @Test
+    fun setlistReferenceTakesOnlyThePlaylistOrAlbum() {
+        assertTrue(SetlistReference.accepts("https://open.spotify.com/playlist/37i9dQZF1DX"))
+        assertTrue(SetlistReference.accepts(" https://open.spotify.com/album/1abc "))
+        assertTrue(!SetlistReference.accepts("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC"))
+        assertTrue(!SetlistReference.accepts(""))
+        assertEquals("Playlist do Setlist • Ouvir referência", SetlistReference.TITLE)
+    }
 }

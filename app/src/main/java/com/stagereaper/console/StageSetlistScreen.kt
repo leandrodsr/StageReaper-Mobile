@@ -107,7 +107,8 @@ internal fun SetlistTab(
     onNewSong: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
     onEditSong: (SetlistSong) -> Unit,
-    onImportVs: () -> Unit
+    onImportVs: () -> Unit,
+    onSavePlaylistUrl: (String) -> Unit = {}
 ) {
     if (band == null) return
     var searchQuery by remember { mutableStateOf("") }
@@ -184,6 +185,9 @@ internal fun SetlistTab(
                     Text("Música", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
+
+            // V7.7: a referência do Spotify saiu do Palco > VS e mora aqui, recolhida, acima do filtro
+            SetlistReferenceBar(band.spotifyPlaylistUrl, onSavePlaylistUrl)
 
             if (band.songs.isNotEmpty()) {
                 OutlinedTextField(

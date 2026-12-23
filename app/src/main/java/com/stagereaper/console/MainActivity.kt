@@ -1041,7 +1041,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     val installerMessage by StageApkInstaller.status.collectAsState()
     LaunchedEffect(installerMessage) { installerMessage?.let { statusToastBanner = it } }
 
-    var spotifyPlayerExpanded by remember { mutableStateOf(false) }
 
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
     var inputEnabled by remember { mutableStateOf(false) }
@@ -2662,8 +2661,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             loopEnabled = loopEnabled,
                             loopStartSec = loopStartSec,
                             loopEndSec = loopEndSec,
-                            spotifyPlayerExpanded = spotifyPlayerExpanded,
-                            onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
                             onToggleAutoSyncBpm = {
                                 val next = !autoSyncBpmEnabled
                                 if (NativeAudioBridge.isLoaded) {
@@ -2883,31 +2880,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     statusToastBanner = "VS removido do armazenamento"
                                 }
                             } },
-                            onSaveSpotifyUrl = { newUrl ->
-                                if (activeBand != null) {
-                                    val clean = newUrl.trim()
-                                    if (isSpotifyCollectionUrl(clean) || activeSong == null) {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na banda!"
-                                        if (isSpotifyCollectionUrl(clean)) {
-                                            syncSpotifyPlaylistToBand(activeBand.id, clean)
-                                        }
-                                    } else {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) {
-                                                b.copy(songs = b.songs.map { s ->
-                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
-                                                })
-                                            } else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na música!"
-                                    }
-                                }
-                            },
                             onGoToSetlist = { currentTab = 2 },
                             clickSubdivision = clickSubdivision,
                             autoSyncBandMode = autoSyncBandMode,
@@ -3065,6 +3037,31 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     timeSignature = "",
                                     musicalKey = ""
                                 )
+                            },
+                            onSavePlaylistUrl = { newUrl ->
+                                if (activeBand != null) {
+                                    val clean = newUrl.trim()
+                                    if (isSpotifyCollectionUrl(clean) || activeSong == null) {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na banda!"
+                                        if (isSpotifyCollectionUrl(clean)) {
+                                            syncSpotifyPlaylistToBand(activeBand.id, clean)
+                                        }
+                                    } else {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) {
+                                                b.copy(songs = b.songs.map { s ->
+                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
+                                                })
+                                            } else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na música!"
+                                    }
+                                }
                             },
                             onOpenOnlineSearch = { showOnlineSongDialog = true },
                             onEditSong = { song ->

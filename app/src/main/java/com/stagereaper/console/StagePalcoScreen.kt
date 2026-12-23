@@ -239,7 +239,7 @@ internal fun estimateWavDurationMs(file: File): Int {
 }
 
 // ============================================================================
-// ABA 0: PALCO (METRÔNOMO, VS, SPOTIFY REFERÊNCIA E KARAOKÊ)
+// ABA 0: PALCO (METRÔNOMO, VS E KARAOKÊ) — V7.7: a referência do Spotify foi para o Setlist
 // ============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -276,8 +276,6 @@ internal fun PalcoTab(
     loopEnabled: Boolean,
     loopStartSec: Float,
     loopEndSec: Float,
-    spotifyPlayerExpanded: Boolean,
-    onToggleSpotifyPlayerExpanded: () -> Unit,
     onToggleAutoSyncBpm: () -> Unit,
     onToggleSyncLink: () -> Unit,
     onToggleMetronome: () -> Unit,
@@ -300,7 +298,6 @@ internal fun PalcoTab(
     onSelectVsFromLibrary: (VsTrackItem) -> Unit,
     onRenameVsTrack: (String, String) -> Unit,
     onDeleteVsTrack: (VsTrackItem) -> Unit,
-    onSaveSpotifyUrl: (String) -> Unit,
     onGoToSetlist: () -> Unit,
     clickSubdivision: Int = 1,
     autoSyncBandMode: Int = 0,
@@ -337,7 +334,7 @@ internal fun PalcoTab(
             onToggleVsPlay, onSeekVs, onToggleCountIn, onToggleLoop, onChangeVsRouting, onChangeVsRate, onChangeVsVolume, onImportVs,
             onSelectVsFromLibrary, onRenameVsTrack, onDeleteVsTrack, onToggleSyncLink, onMapEdit, onSaveBeatMapDownbeat, onResetBeatMapToAuto
         ),
-        PalcoSongUi(activeBand, activeSong, spotifyPlayerExpanded, onToggleSpotifyPlayerExpanded, onSaveSpotifyUrl, onGoToSetlist,
+        PalcoSongUi(activeBand, activeSong, onGoToSetlist,
             onNotifyNoVsForLyricJump)
     )
 }
@@ -497,176 +494,6 @@ internal fun TimeSignatureSubmenuBox(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-            }
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-internal fun SpotifyReferenceCard(
-    spotifyUrl: String,
-    sourceLabel: String,
-    playerExpanded: Boolean,
-    onTogglePlayerExpanded: () -> Unit,
-    onSaveSpotifyUrl: (String) -> Unit
-) {
-    val context = LocalContext.current
-    val embedUrl = remember(spotifyUrl) { StageStudioExtensions.toSpotifyEmbedUrl(spotifyUrl) }
-    var editingLink by remember { mutableStateOf(false) }
-    var draftUrl by remember(spotifyUrl) { mutableStateOf(spotifyUrl) }
-
-    ConsoleCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "SPOTIFY REFERÊNCIA",
-                    color = AccentGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = sourceLabel,
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    onClick = { editingLink = !editingLink },
-                    shape = RoundedCornerShape(8.dp),
-                    color = CardElevated,
-                    border = BorderStroke(1.dp, AccentCyan)
-                ) {
-                    Text(
-                        text = if (spotifyUrl.isBlank()) "+ Link" else "Link",
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                    )
-                }
-
-                if (embedUrl != null) {
-                    Surface(
-                        onClick = onTogglePlayerExpanded,
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (playerExpanded) AccentRed.copy(alpha = 0.18f) else CardElevated,
-                        border = BorderStroke(1.dp, if (playerExpanded) AccentRed else BorderSubtle)
-                    ) {
-                        Text(
-                            text = if (playerExpanded) "Ocultar" else "Prévia",
-                            color = if (playerExpanded) AccentRed else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-
-                if (spotifyUrl.isNotBlank()) {
-                    Surface(
-                        onClick = { openSpotifyInApp(context, spotifyUrl) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = AccentGreen
-                    ) {
-                        Text(
-                            text = "Abrir Completo",
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (editingLink) {
-            Spacer(modifier = Modifier.height(10.dp))
-            StageTextField(
-                value = draftUrl,
-                onValueChange = { draftUrl = it },
-                label = "URL do Spotify (música, álbum ou playlist)",
-                placeholder = "https://open.spotify.com/playlist/..."
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { editingLink = false }) {
-                    Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                Button(
-                    onClick = {
-                        onSaveSpotifyUrl(draftUrl)
-                        editingLink = false
-                        if (!playerExpanded) onTogglePlayerExpanded()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Text("Salvar Link", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            }
-        }
-
-        if (playerExpanded && embedUrl != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(80.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF121212))
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            setBackgroundColor(android.graphics.Color.parseColor("#121212"))
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            webViewClient = WebViewClient()
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onPermissionRequest(request: PermissionRequest?) {
-                                    request?.grant(request.resources)
-                                }
-                            }
-                            loadUrl(embedUrl)
-                        }
-                    },
-                    update = { webView ->
-                        if (webView.url != embedUrl) {
-                            webView.loadUrl(embedUrl)
-                        }
-                    },
-                    onRelease = { webView ->
-                        runCatching {
-                            webView.stopLoading()
-                            webView.loadUrl("about:blank")
-                            webView.destroy()
-                        }
-                    },
-                    modifier = Modifier.matchParentSize()
-                )
             }
         }
     }

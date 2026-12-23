@@ -67,7 +67,7 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
 }
 
 // =====================================================================================================================
-// 4. VS & Spotify
+// 4. VS (V7.7: só as faixas do show; a referência do Spotify fica no Setlist)
 // =====================================================================================================================
 
 @Composable
@@ -89,22 +89,7 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
             VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, s.song), renaming == track.id, if (wide) 1 else 2, va,
                 onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
         }
-        item(key = "vs-spotify") {
-            SpotifyReferenceCard(
-                spotifyUrl = spotifyUrlOf(s), sourceLabel = spotifySourceOf(s), playerExpanded = s.spotifyExpanded,
-                onTogglePlayerExpanded = s.onToggleSpotify, onSaveSpotifyUrl = s.onSaveSpotify
-            )
-        }
     }
-}
-
-internal fun spotifyUrlOf(s: PalcoSongUi): String =
-    s.song?.spotifyUrl?.takeIf { it.isNotBlank() } ?: s.band?.spotifyPlaylistUrl?.takeIf { it.isNotBlank() } ?: ""
-
-internal fun spotifySourceOf(s: PalcoSongUi): String = when {
-    !s.song?.spotifyUrl.isNullOrBlank() -> "Música: ${s.song?.title}"
-    !s.band?.spotifyPlaylistUrl.isNullOrBlank() -> "Playlist da Banda: ${s.band?.name}"
-    else -> "Cole um link de música ou playlist do Spotify"
 }
 
 /** Rótulo do botão de saída/velocidade do VS: "L+R • 1.0x". */
