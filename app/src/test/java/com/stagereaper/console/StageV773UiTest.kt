@@ -105,4 +105,24 @@ class StageV773UiTest {
         assertTrue("${StudioHeaderSpec.sidePanelDp()} dp", StudioHeaderSpec.sidePanelDp() <= 280)
         assertTrue(StudioHeaderSpec.SIDE_ROW2_DP >= StudioHeaderSpec.twoLineMinDp(1.15f))
     }
+
+    @Test
+    fun alphaTabPerfMarksAndScoreCacheReleaseUnderMemoryPressure() {
+        assertEquals("renderFinished +812 ms", AlphaTabPerf.line(AlphaTabPerf.RENDERED, 812))
+        assertEquals("soundFontLoaded +95 ms (SONiVOX GM ok=true)", AlphaTabPerf.line(AlphaTabPerf.SOUNDFONT, 95, "SONiVOX GM ok=true"))
+        assertEquals(listOf("createWebView", "alphaTabReady", "soundFontLoaded", "renderFinished"),
+            listOf(AlphaTabPerf.CREATE_VIEW, AlphaTabPerf.READY, AlphaTabPerf.SOUNDFONT, AlphaTabPerf.RENDERED))
+        assertEquals("Carregando partitura...", AlphaTabPerf.LOADING_TEXT)
+        val s = alphaTab.model.Score()
+        ScoreCache.clear()
+        ScoreCache.put("a|10|1", s)
+        assertTrue(ScoreCache.get("a|10|1") === s)
+        assertNull("arquivo salvo de novo (outra data) = outra chave", ScoreCache.get("a|10|2"))
+        assertNull(ScoreCache.get(null))
+        assertTrue(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertTrue(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertFalse(ScoreCache.shouldRelease(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
+        ScoreCache.clear()
+        assertNull(ScoreCache.get("a|10|1"))
+    }
 }

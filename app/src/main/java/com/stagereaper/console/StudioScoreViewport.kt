@@ -33,9 +33,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun StudioBody(m: StudioSongModel, env: StudioEnv, vsPosSec: Float) {
     if (m.loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = AccentCyan)
-        }
+        // V7.7.3: "Carregando partitura…" com barra fina no lugar do círculo solto (lendo o arquivo)
+        Box(Modifier.fillMaxSize()) { ScoreLoadingHint(Modifier.align(Alignment.TopCenter)) }
         return
     }
     val readyMeta = m.meta

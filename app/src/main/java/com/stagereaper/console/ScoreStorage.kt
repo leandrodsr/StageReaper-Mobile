@@ -64,6 +64,10 @@ object ScoreStorage {
         }.getOrDefault(false)
     }
 
+    /** V7.7.3: o arquivo da partitura (chave do [ScoreCache]). */
+    fun sourceFile(context: Context, meta: StudioScoreMeta): File? =
+        songDir(context, meta.songId)?.let { File(it, meta.sourceFileName) }?.takeIf { it.isFile }
+
     fun readSource(context: Context, meta: StudioScoreMeta): ByteArray? {
         val dir = songDir(context, meta.songId) ?: return null
         val file = File(dir, meta.sourceFileName)
