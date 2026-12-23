@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -109,6 +110,30 @@ internal object WaveSeek {
         val d = kotlin.math.abs(dist)
         if (d > NEAR) return 0f
         return PULSE_EXTRA_DP * level.coerceIn(0f, 1f) * (1f - d / (NEAR + 1f))
+    }
+
+    /** V7.7.2: lado ainda não tocado = o mesmo degradê VU esmaecido; [FUTURE_SLATE] = true volta à ardósia #263740. */
+    const val FUTURE_ALPHA = 0.25f
+    const val FUTURE_SLATE = false
+
+    /** Zonas do medidor IN ([PeakMeterModel]): âmbar a partir de −12 dBFS, vermelho a partir de −3 dBFS (escala −48..0). */
+    val AMBER_AT = PeakMeterModel.fraction(PeakMeterModel.AMBER_DB)
+    val RED_AT = PeakMeterModel.fraction(PeakMeterModel.RED_DB)
+    private const val SOFT = 0.02f
+
+    /**
+     * V7.7.2 — paradas (0..1 da altura TOTAL da onda) do degradê espelhado: centro = cor baixa (verde), e a partir do
+     * centro as mesmas zonas do medidor IN medidas na meia-altura da maior barra ([MAX_BAR_DP] ou a altura − 2 dp).
+     */
+    fun vuStops(heightDp: Float, low: Color, mid: Color, high: Color): Array<Pair<Float, Color>> {
+        val h = heightDp.coerceAtLeast(8f)
+        val half = minOf(MAX_BAR_DP, h - 2f) / h / 2f
+        val yRed = 0.5f - half * RED_AT
+        val yAmber = 0.5f - half * AMBER_AT
+        return arrayOf(
+            0f to high, yRed to high, (yRed + SOFT) to mid, yAmber to mid, (yAmber + SOFT) to low,
+            (1f - yAmber - SOFT) to low, (1f - yAmber) to mid, (1f - yRed - SOFT) to mid, (1f - yRed) to high, 1f to high
+        )
     }
 
     /** Intervalo do pulso: ~30 fps (não 60–120) para não esquentar o S25; parado = nenhum quadro. */
@@ -222,6 +247,15 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
         val peaks = remember(w, n, v.durSec) { w?.let { WaveSeek.normalized(WaveSeek.peaks(it, v.durSec, n)) } }
         val pulse = rememberBandPulse(w, v)
         var drag by remember { mutableFloatStateOf(-1f) }
+        // V7.7.2: degradê do medidor IN (cores VU da skin), espelhado e ancorado na altura TOTAL da onda — criado uma vez
+        // por tamanho/skin, nunca por quadro
+        val pal = StageSkinState.palette
+        val hPx = constraints.maxHeight.toFloat()
+        val vu = remember(hPx, pal.vuLow, pal.vuMid, pal.vuHigh) {
+            Brush.verticalGradient(
+                colorStops = *WaveSeek.vuStops(maxHeight.value, pal.vuLow, pal.vuMid, pal.vuHigh), startY = 0f, endY = hPx
+            )
+        }
         val seek by rememberUpdatedState(va.onSeek)
         val dur = v.durSec
         val shown = if (drag >= 0f) drag else (v.posSec / dur).coerceIn(0f, 1f)
@@ -240,38 +274,44 @@ internal fun WaveformSeekBar(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, g
                 }
         ) {
             if (pulse.tick.intValue < 0) return@Canvas
-            drawWave(peaks, n, shown, pulse.levels)
+            drawWave(peaks, n, shown, pulse.levels, vu)
         }
         if (drag >= 0f) DragPreview(WaveSeek.previewLabel(drag * dur, barProgress(grid, drag * dur)?.first))
     }
 }
 
 /**
- * V7.7 — barras finas arredondadas centradas na linha média. Passado: degradê contínuo #0C7F99 → #00E5FF até a agulha
- * (sem zebra verde/ciano); futuro: ardósia #263740. Agulha branca de 2 dp com halo ciano. Tocando, só as barras a até
- * [WaveSeek.NEAR] da agulha pulsam com a energia atual; parado, a onda é estática.
+ * V7.7.2 — barras finas arredondadas centradas na linha média, pintadas com o degradê VU do medidor de entrada [vu]
+ * (ancorado na altura total: barra baixa = só o verde do centro; média ganha a faixa âmbar em cima e embaixo; só os
+ * picos fortes tocam o vermelho das pontas). Já tocado: 100%; futuro: o mesmo degradê a [WaveSeek.FUTURE_ALPHA] (ou
+ * ardósia #263740 com [WaveSeek.FUTURE_SLATE]). Agulha branca de 2 dp com halo branco/ciano pela energia; tocando,
+ * só as 9 barras da agulha pulsam (altura sempre limitada ao canvas); parado, nenhum quadro.
  */
-private fun DrawScope.drawWave(fracs: FloatArray?, n: Int, frac: Float, bands: FloatArray) {
+private fun DrawScope.drawWave(fracs: FloatArray?, n: Int, frac: Float, bands: FloatArray, vu: Brush) {
     val slot = size.width / n
     val bw = minOf(WaveSeek.BAR_DP.dp.toPx(), slot * 0.8f)
     val cy = size.height / 2f
     val hDp = size.height / density
     val head = (frac * n).toInt()
-    val level = (bands.getOrElse(0) { 0f } + bands.getOrElse(1) { 0f } + bands.getOrElse(2) { 0f }) / 3f
+    val level = ((bands.getOrElse(0) { 0f } + bands.getOrElse(1) { 0f } + bands.getOrElse(2) { 0f }) / 3f).coerceIn(0f, 1f)
     for (i in 0 until n) {
         val f = fracs?.getOrNull(i) ?: 0.3f
         val scale = WaveSeek.pulseScale(i - head, level)
         val h = (WaveSeek.barDp(f, hDp) * scale + WaveSeek.pulseExtraDp(i - head, level)).dp.toPx().coerceAtMost(size.height)
         val played = (i + 0.5f) / n <= frac
-        val c = if (played) lerp(CockpitTone.CyanDeep, CockpitTone.Cyan, if (head > 0) i.toFloat() / head else 1f)
-            else CockpitTone.Future
         val x = i * slot + slot / 2f
-        drawLine(if (scale > 1.001f) c.copy(alpha = 1f) else c, Offset(x, cy - h / 2f + bw / 2f), Offset(x, cy + h / 2f - bw / 2f),
-            strokeWidth = bw, cap = StrokeCap.Round)
+        val top = Offset(x, cy - h / 2f + bw / 2f)
+        val bottom = Offset(x, cy + h / 2f - bw / 2f)
+        when {
+            played || scale > 1.001f -> drawLine(vu, top, bottom, strokeWidth = bw, cap = StrokeCap.Round)
+            WaveSeek.FUTURE_SLATE -> drawLine(CockpitTone.Future, top, bottom, strokeWidth = bw, cap = StrokeCap.Round)
+            else -> drawLine(vu, top, bottom, strokeWidth = bw, cap = StrokeCap.Round, alpha = WaveSeek.FUTURE_ALPHA)
+        }
     }
     val x = size.width * frac
-    val halo = 5.dp.toPx()
-    drawRect(CockpitTone.Cyan.copy(alpha = 0.25f + 0.35f * level.coerceIn(0f, 1f)), Offset(x - halo / 2f, 0f), Size(halo, size.height))
+    val halo = 6.dp.toPx()
+    drawRect(CockpitTone.Cyan.copy(alpha = 0.22f + 0.3f * level), Offset(x - halo / 2f, 0f), Size(halo, size.height))
+    drawRect(Color.White.copy(alpha = 0.18f + 0.25f * level), Offset(x - 2.dp.toPx(), 0f), Size(4.dp.toPx(), size.height))
     drawRect(Color.White, Offset(x - 1.dp.toPx(), 0f), Size(2.dp.toPx(), size.height))
 }
 
