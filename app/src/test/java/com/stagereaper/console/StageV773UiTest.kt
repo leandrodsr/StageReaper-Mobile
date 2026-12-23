@@ -56,4 +56,23 @@ class StageV773UiTest {
         assertNull("em pé o título tem prioridade", MiniPlayerSpec.timesLabel(false, 83f, 250f))
         assertEquals("01:23 / 04:10", MiniPlayerSpec.timesLabel(true, 83f, 250f))
     }
+
+    @Test
+    fun setlistIsCompactAndTheSpotifyBlockLostTheHideButton() {
+        assertEquals("SETLIST • BANDA X (39)", SetlistCompact.title("Banda X", 39))
+        assertEquals("Buscar nas 39 músicas...", SetlistCompact.searchHint(39))
+        assertEquals("Queen • 170 BPM", SetlistCompact.subtitle("Queen", "170 BPM"))
+        assertEquals("170 BPM", SetlistCompact.subtitle(" ", "170 BPM"))
+        assertTrue(SetlistCompact.HEADER_DP == 34 && SetlistCompact.ACTION_DP == 34 && SetlistCompact.SEARCH_DP == 42)
+        assertTrue(SetlistCompact.CARD_MIN_DP in 64..70 && SetlistCompact.CARD_MAX_DP in 64..70)
+        // S25 em pé: ~666 dp úteis (780 − cabeçalho − barra) → 4 a 6 músicas inteiras (antes cabia 1)
+        val cards = SetlistCompact.visibleCards(666)
+        assertTrue("$cards cards", cards in 4..7)
+        assertTrue(SetlistCompact.visibleCards(520) >= 4)
+        // bloco único do Spotify: recolhido em ~42 dp, aberto com só Link e Abrir no Spotify
+        assertEquals(listOf("Link", "Abrir no Spotify"), SetlistReference.ACTIONS)
+        assertFalse(SetlistReference.ACTIONS.contains("Ocultar"))
+        assertEquals("Ref.", SetlistReference.SHORT_TITLE)
+        assertEquals(32, SetlistReference.PILL_DP)
+    }
 }

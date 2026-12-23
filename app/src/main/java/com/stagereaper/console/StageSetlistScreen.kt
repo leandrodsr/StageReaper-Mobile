@@ -127,68 +127,10 @@ internal fun SetlistTab(
 
     val hasSongList = filteredSongs.isNotEmpty()
 
+    // V7.7.3: cabeçalho de 1 linha + busca de 42 dp + bloco único do Spotify, num helper fora deste lambda (dex-guard)
     val setlistHeader = @Composable {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "SETLIST • ${band.name.uppercase()} (${band.songs.size})",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Toque na música para selecionar — Palco, Letra, Mapa e VS seguem",
-                    color = TextSecondary,
-                    fontSize = 11.sp
-                )
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
-                    OutlinedButton(
-                        onClick = { onSyncPlaylistNow(band.spotifyPlaylistUrl) },
-                        border = BorderStroke(1.dp, AccentGreen),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = AccentGreen, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("Playlist", color = AccentGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = onOpenOnlineSearch,
-                    border = BorderStroke(1.dp, AccentCyan),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Online", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-
-                Button(
-                    onClick = onNewSong,
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Música", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            }
-
-            // V7.7: referência do Spotify (saiu do Palco > VS) + filtro, num helper fora deste lambda (dex-guard)
-            SetlistReferenceAndFilter(band, activeSongId, searchQuery, { searchQuery = it }, onSavePlaylistUrl)
-        }
+        SetlistHeaderBlock(band, activeSongId, searchQuery, { searchQuery = it }, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong,
+            onSavePlaylistUrl)
     }
 
     val setlistEmptyState = @Composable {
@@ -235,7 +177,7 @@ internal fun SetlistTab(
     }
 
     val songCard = @Composable { song: SetlistSong ->
-        SetlistSongCard(
+        SetlistCompactSongCard(
             song = song,
             band = band,
             activeSongId = activeSongId,
@@ -288,132 +230,14 @@ internal fun SetlistTab(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(vertical = SetlistCompact.LIST_PAD_DP.dp),
+                verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)
             ) {
                 item { setlistHeader() }
                 if (!hasSongList) {
                     item { setlistEmptyState() }
                 } else {
                     items(filteredSongs, key = { it.id }) { song -> songCard(song) }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SetlistSongCard(
-    song: SetlistSong,
-    band: BandProfile,
-    activeSongId: String?,
-    recordingsList: List<File>,
-    onSelectSong: (SetlistSong) -> Unit,
-    onQuickLoadVs: (SetlistSong) -> Unit,
-    onQuickOpenSpotify: (SetlistSong) -> Unit,
-    onEditSong: (SetlistSong) -> Unit
-) {
-    val isSelected = song.id == activeSongId
-    val linkedVs = band.vsLibrary.firstOrNull { it.id == song.vsTrackId }
-    val linkedRec = song.linkedRecordingFileName?.let { fn ->
-        recordingsList.firstOrNull { it.name == fn && it.exists() }
-    }
-    val hasPlayableAudio = linkedVs != null || linkedRec != null
-    val hasSpotify = song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()
-
-    val context = LocalContext.current
-    Surface(
-        onClick = { SetlistReference.onTap(context, song, onSelectSong) },
-        shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) CardElevated else CardDark,
-        border = BorderStroke(1.5.dp, if (isSelected) AccentGreen else BorderSubtle)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = song.title.ifBlank { "Sem título" },
-                        color = if (isSelected) AccentGreen else TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    // Exibição condicional: BPM/compasso só se manuais ou vindos do .beatmap do VS
-                    // vinculado; tom só se digitado. Sem dado → "-- BPM" e nada de 4/4 ou "Em".
-                    val meta = listOfNotNull(
-                        song.artist.takeIf { it.isNotBlank() },
-                        song.displayBpmLabel(linkedVs),
-                        song.displayTimeSignature(linkedVs),
-                        song.displayMusicalKey()
-                    ).joinToString(" • ")
-                    Text(text = meta, color = TextSecondary, fontSize = 12.sp)
-                }
-
-                Surface(
-                    onClick = { onEditSong(song) },
-                    shape = CircleShape,
-                    color = CardElevated,
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Icon(
-                        Icons.Default.Edit,
-                        contentDescription = "Editar",
-                        tint = AccentCyan,
-                        modifier = Modifier
-                            .padding(7.dp)
-                            .size(16.dp)
-                    )
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (linkedVs != null) {
-                    SetlistTagChip(
-                        text = "▶ VS: ${linkedVs.title}",
-                        color = AccentCyan,
-                        onClick = { onQuickLoadVs(song) }
-                    )
-                } else if (linkedRec != null) {
-                    SetlistTagChip(
-                        text = "▶ Gravação Vinculada",
-                        color = AccentCyan,
-                        onClick = { onQuickLoadVs(song) }
-                    )
-                }
-                if (hasSpotify) {
-                    SetlistTagChip(
-                        text = "Spotify",
-                        color = AccentGreen,
-                        onClick = { onQuickOpenSpotify(song) }
-                    )
-                }
-                if (song.syncedLines.isNotEmpty() && hasPlayableAudio) {
-                    SetlistTagChip(
-                        text = "Karaokê",
-                        color = AccentAmber,
-                        onClick = { onSelectSong(song) }
-                    )
-                } else if (song.lyricsAndChords.isNotBlank()) {
-                    SetlistTagChip(
-                        text = "Letra",
-                        color = TextSecondary,
-                        onClick = { onSelectSong(song) }
-                    )
                 }
             }
         }
@@ -1318,43 +1142,3 @@ internal fun BandsManagerDialog(
     }
 }
 
-/** V7.7 — barra recolhida da referência do Spotify e, com músicas, o filtro do setlist. */
-@Composable
-private fun SetlistReferenceAndFilter(
-    band: BandProfile, activeSongId: String?, query: String, onQuery: (String) -> Unit, onSavePlaylistUrl: (String) -> Unit
-) {
-    SetlistTapModeSelector()
-    val active = band.songs.firstOrNull { it.id == activeSongId }
-    SetlistReferenceBar(band.spotifyPlaylistUrl, active?.id, active?.title, active?.spotifyUrl.orEmpty(), onSavePlaylistUrl)
-    if (band.songs.isEmpty()) return
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQuery,
-        placeholder = {
-            Text(
-                "Filtrar músicas já salvas neste setlist...",
-                color = TextSecondary.copy(alpha = 0.7f),
-                fontSize = 12.sp
-            )
-        },
-        leadingIcon = {
-            Icon(Icons.Default.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
-        },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { onQuery("") }) {
-                    Icon(Icons.Default.Clear, contentDescription = "Limpar", tint = TextSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-        } else null,
-        singleLine = true,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = AccentCyan,
-            unfocusedBorderColor = BorderSubtle,
-            focusedTextColor = TextPrimary,
-            unfocusedTextColor = TextPrimary
-        ),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    )
-}

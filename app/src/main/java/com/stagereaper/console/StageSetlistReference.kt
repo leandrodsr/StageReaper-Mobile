@@ -49,6 +49,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 /** V7.7 — textos e regras da barra "Playlist do Setlist • Ouvir referência" (testados na JVM). */
 internal object SetlistReference {
     const val TITLE = "Playlist do Setlist • Ouvir referência"
+    /** V7.7.3: rótulo curto da linha recolhida (o seletor divide a mesma linha). */
+    const val SHORT_TITLE = "Ref."
+    const val PILL_DP = 32
+    /** V7.7.3: só 2 ações com o bloco aberto (o ▴ já recolhe — "Ocultar" saiu). */
+    val ACTIONS = listOf("Link", "Abrir no Spotify")
     const val HINT_EMPTY = "Toque em Link e cole a playlist (ou álbum) do Spotify deste setlist."
     const val HINT_TRACK = "Aqui vai a playlist ou o álbum do setlist — o link de cada música fica no lápis da música."
 
@@ -113,28 +118,23 @@ internal object SetlistReference {
     }
 }
 
-/** V7.7.2: seletor compacto `Só sel. | Prévia | App` (pílula de 32 dp na paleta do Cockpit). */
+/** V7.7.3: pílula `Só sel. | Prévia | App` (32 dp) dentro da linha recolhida do bloco do Spotify. */
 @Composable
-internal fun SetlistTapModeSelector() {
+internal fun SetlistTapModePill() {
     val context = LocalContext.current
     remember { SetlistReference.load(context) }
     val current by SetlistReference.mode
     val shape = RoundedCornerShape(50)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        SpotifyGlyph(16)
-        Spacer(Modifier.width(8.dp))
-        Text("Ao tocar", color = CockpitTone.Icon, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        Row(Modifier.height(32.dp).clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape)) {
-            for (m in SetlistReference.TapMode.entries) {
-                val on = m == current
-                Box(
-                    Modifier.height(32.dp).clip(shape).background(if (on) CockpitTone.Border else Color.Transparent)
-                        .stagePress { SetlistReference.setMode(context, m) }.padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(m.label, color = if (on) CockpitTone.Mint else CockpitTone.Icon, fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-                }
+    Row(Modifier.height(SetlistReference.PILL_DP.dp).clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape)) {
+        for (m in SetlistReference.TapMode.entries) {
+            val on = m == current
+            Box(
+                Modifier.height(SetlistReference.PILL_DP.dp).clip(shape).background(if (on) CockpitTone.Border else Color.Transparent)
+                    .stagePress { SetlistReference.setMode(context, m) }.padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(m.label, color = if (on) CockpitTone.Mint else CockpitTone.Icon, fontSize = 12.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -164,7 +164,7 @@ internal fun SpotifyGlyph(sizeDp: Int) {
  */
 @Composable
 internal fun SetlistReferenceBar(
-    playlistUrl: String, songId: String?, songTitle: String?, songUrl: String, onSaveUrl: (String) -> Unit
+    playlistUrl: String, songId: String?, songUrl: String, onSaveUrl: (String) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val url = SetlistReference.referenceUrl(songUrl, playlistUrl)
@@ -177,37 +177,38 @@ internal fun SetlistReferenceBar(
         Modifier.fillMaxWidth().clip(shape).background(CockpitTone.Card).border(1.dp, CockpitTone.Border, shape),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ReferenceHeader(open, songTitle.takeIf { songUrl.isNotBlank() }) { open = !open }
-        if (open) ReferenceBody(playlistUrl, url, embed, onSaveUrl) { open = false }
+        ReferenceHeader(open) { open = !open }
+        if (open) ReferenceBody(playlistUrl, url, embed, onSaveUrl)
     }
 }
 
-/** Linha recolhida: ícone verde sutil + "Playlist do Setlist • Ouvir referência" + chevron. */
+/** V7.7.3 — linha recolhida (~42 dp): [logo] Ref. + seletor Só sel. | Prévia | App + ▾ (um card só). */
 @Composable
-private fun ReferenceHeader(open: Boolean, playing: String?, onToggle: () -> Unit) {
+private fun ReferenceHeader(open: Boolean, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).stagePress(onClick = onToggle).padding(horizontal = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 42.dp).stagePress(haptic = false, onClick = onToggle).padding(start = 10.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SpotifyGlyph(18)
-        Spacer(Modifier.width(10.dp))
-        Text(playing?.let { "Referência • $it" } ?: SetlistReference.TITLE, color = CockpitTone.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Text(SetlistReference.SHORT_TITLE, color = CockpitTone.Text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            modifier = Modifier.weight(1f))
+        SetlistTapModePill()
+        Spacer(Modifier.width(8.dp))
         Text(if (open) "▴" else "▾", color = CockpitTone.Icon, fontSize = 14.sp)
     }
 }
 
-/** Parte aberta: prévia + ações; Link abre a edição (helper próprio: métodos curtos no DEX). */
+/** Parte aberta: prévia + só Link e Abrir no Spotify (helper próprio: métodos curtos no DEX). */
 @Composable
-private fun ReferenceBody(playlistUrl: String, url: String, embed: String?, onSaveUrl: (String) -> Unit, onHide: () -> Unit) {
+private fun ReferenceBody(playlistUrl: String, url: String, embed: String?, onSaveUrl: (String) -> Unit) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (embed != null) SpotifyEmbedPlayer(embed) else Text(SetlistReference.HINT_EMPTY, color = CockpitTone.Icon, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReferenceAction(if (playlistUrl.isBlank()) "+ Link" else "Link", CockpitTone.Text) { editing = !editing }
-            ReferenceAction("Ocultar", CockpitTone.Text) { editing = false; onHide() }
-            if (url.isNotBlank()) ReferenceAction("Abrir Completo", CockpitTone.Mint) { openSpotifyInApp(context, url) }
+            ReferenceAction(if (playlistUrl.isBlank()) "+ Link" else SetlistReference.ACTIONS[0], CockpitTone.Text) { editing = !editing }
+            if (url.isNotBlank()) ReferenceAction(SetlistReference.ACTIONS[1], CockpitTone.Mint) { openSpotifyInApp(context, url) }
         }
         if (editing) ReferenceEditor(playlistUrl, onSaveUrl) { editing = false }
     }
