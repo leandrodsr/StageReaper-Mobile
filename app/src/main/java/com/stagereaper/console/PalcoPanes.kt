@@ -75,10 +75,20 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean, modifier: Modifier) {
+internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean, modifier: Modifier, onOpenCockpit: () -> Unit = {}) {
     // V7.5 (auditoria): LazyColumn — só as faixas visíveis compõem (antes todas, com o parse do mapa de cada uma)
     val sorted = remember(v.library, s.song?.id, s.song?.title, s.song?.vsTrackId) { sortedVsLibrary(v.library, s.song) }
     var renaming by remember { mutableStateOf<String?>(null) }
+    var confirmSwap by remember { mutableStateOf<VsTrackItem?>(null) }
+    // V7.7.2: tocar no corpo do card escolhe o VS e abre o Cockpit; com OUTRO VS tocando, pede confirmação antes
+    val pick: (VsTrackItem) -> Unit = { t ->
+        when (VsPick.decide(v.playing, v.track?.id, t.id)) {
+            VsPick.Action.OPEN -> onOpenCockpit()
+            VsPick.Action.SWAP -> { va.onSelect(t); onOpenCockpit() }
+            VsPick.Action.CONFIRM -> confirmSwap = t
+        }
+    }
+    confirmSwap?.let { t -> VsSwapDialog(t.title, { confirmSwap = null }) { confirmSwap = null; va.onSelect(t); onOpenCockpit() } }
     LazyColumn(
         modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -91,7 +101,7 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
         }
         items(sorted, key = { it.id }) { track ->
             VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, s.song), renaming == track.id, if (wide) 1 else 2, va,
-                linkedSongs = VsLibraryActions.linkedSongs(s.band, track.id),
+                linkedSongs = VsLibraryActions.linkedSongs(s.band, track.id), onPick = pick,
                 onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
         }
     }
@@ -149,7 +159,7 @@ internal fun suggestionPct(track: VsTrackItem, song: SetlistSong?): Int {
 @Composable
 private fun VsLibraryRow(
     track: VsTrackItem, current: Boolean, suggestion: Int, renaming: Boolean, lines: Int, va: PalcoVsActions,
-    linkedSongs: List<String>, onRenameToggle: () -> Unit, onRenamed: () -> Unit
+    linkedSongs: List<String>, onPick: (VsTrackItem) -> Unit, onRenameToggle: () -> Unit, onRenamed: () -> Unit
 ) {
     Column(
         Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(if (current) AccentGreen.copy(alpha = 0.14f) else BgDark)
@@ -157,7 +167,7 @@ private fun VsLibraryRow(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { va.onSelect(track) })
+            VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { onPick(track) })
             VsRowActions(track, linkedSongs, onRenameToggle) { va.onDelete(track) }
         }
         if (renaming) VsRenameRow(track) { name -> va.onRename(track.id, name); onRenamed() }
@@ -207,6 +217,28 @@ private fun VsRowActions(track: VsTrackItem, linkedSongs: List<String>, onRename
         }
     }
     if (confirm) VsDeleteDialog(track.title, linkedSongs, { confirm = false }) { confirm = false; onDelete() }
+}
+
+/** V7.7.2 — tocar num VS da biblioteca: abre o Cockpit; trocar a faixa que está TOCANDO pede confirmação (esbarrão no show). */
+internal object VsPick {
+    enum class Action { OPEN, SWAP, CONFIRM }
+
+    fun decide(playing: Boolean, currentId: String?, targetId: String): Action = when {
+        currentId == targetId -> Action.OPEN
+        playing && currentId != null -> Action.CONFIRM
+        else -> Action.SWAP
+    }
+}
+
+@Composable
+private fun VsSwapDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = CardDark,
+        title = { Text("Trocar o VS que está tocando?", color = TextPrimary) },
+        text = { Text("O VS atual para e \"$title\" entra no Cockpit.", color = TextSecondary) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Trocar", color = AccentAmber) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = AccentCyan) } }
+    )
 }
 
 /** V7.7.1: textos e regras da exclusão de VS (testados na JVM). */

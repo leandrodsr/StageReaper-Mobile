@@ -35,10 +35,21 @@ internal object PalcoTabsState {
     /** O Cockpit tem os disparos; as outras 4 levam a mini-barra de transporte no rodapé. */
     fun showsMiniTransport(tab: PalcoSubTab): Boolean = tab != PalcoSubTab.COCKPIT
 
-    fun navItems(selected: PalcoSubTab, review: BeatMapReviewUiState?, onSelect: (PalcoSubTab) -> Unit): List<SubNavItem> =
+    fun navItems(selected: PalcoSubTab, review: BeatMapReviewUiState?, scanning: Boolean = false, onSelect: (PalcoSubTab) -> Unit): List<SubNavItem> =
         PalcoSubTab.entries.map { t ->
-            SubNavItem(t.id, t.label, t.icon, t == selected, badge(t, review)) { onSelect(t) }
+            SubNavItem(t.id, label(t, scanning), t.icon, t == selected, badge(t, review)) { onSelect(t) }
         }
+
+    /** V7.7.2: enquanto o mapa escaneia, a sub-aba avisa de qualquer outra aba ("Mapa ⟳"). */
+    fun label(t: PalcoSubTab, scanning: Boolean): String = if (t == PalcoSubTab.MAP && scanning) "${t.label} ⟳" else t.label
+}
+
+/** V7.7.2 — qual sub-aba do Palco está na tela (a faixa global do recálculo não cobre o próprio Mapa). */
+internal object PalcoNav {
+    @Volatile var mapVisible = false
+
+    /** Faixa do "Recalcular grade": nenhuma enquanto o Mapa (com a barra de %) está na tela. */
+    fun recalcBanner(text: String): String? = if (mapVisible) null else text
 }
 
 /** Corpo rolável de uma sub-aba (Loops, Mapa, VS): só proteção — o conteúdo usa a largura inteira. */

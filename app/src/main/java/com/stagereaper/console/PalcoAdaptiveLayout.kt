@@ -139,14 +139,19 @@ private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     StageKeepScreen(ui.m.playing || ui.v.playing, ScreenOwners.PALCO)
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     val tab = PalcoTabsState.fromIndex(selected)
-    val items = PalcoTabsState.navItems(tab, ui.v.review) { selected = it.ordinal }
+    val items = PalcoTabsState.navItems(tab, ui.v.review, StageGridUnifier.busy.value) { selected = it.ordinal }
+    // V7.7.2: a faixa global "Recalculando a grade…" não aparece por cima do próprio Mapa (lá a barra de % já mostra)
+    DisposableEffect(tab) {
+        PalcoNav.mapVisible = tab == PalcoSubTab.MAP
+        onDispose { PalcoNav.mapVisible = false }
+    }
     val taps = remember { TapHolder() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = PalcoSpace.navMode(maxWidth.value) == PalcoNavMode.BAR_BOTTOM_DENSE
         val compact = maxHeight < 640.dp
         Column(Modifier.fillMaxSize()) {
             if (!wide) StageSubNavBar(items)
-            PalcoTabContent(tab, ui, act, taps, wide, compact, Modifier.weight(1f).fillMaxWidth())
+            PalcoTabContent(tab, ui, act, taps, wide, compact, Modifier.weight(1f).fillMaxWidth()) { selected = PalcoSubTab.COCKPIT.ordinal }
             if (wide) StageSubNavBar(items, dense = true)
         }
     }
@@ -155,25 +160,26 @@ private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
 /** Conteúdo da sub-aba em tela cheia; Letra/Loops/Mapa/VS levam a mini-barra de transporte no rodapé. */
 @Composable
 private fun PalcoTabContent(
-    tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, taps: TapHolder, wide: Boolean, compact: Boolean, modifier: Modifier
+    tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, taps: TapHolder, wide: Boolean, compact: Boolean, modifier: Modifier,
+    onOpenCockpit: () -> Unit
 ) {
     if (!PalcoTabsState.showsMiniTransport(tab)) {
         if (wide) CockpitLandscape(ui, act, taps, modifier) else CockpitPortrait(ui, act, taps, compact, modifier)
         return
     }
     Column(modifier) {
-        PaneFor(tab, ui, act, wide, Modifier.weight(1f).fillMaxWidth())
+        PaneFor(tab, ui, act, wide, Modifier.weight(1f).fillMaxWidth(), onOpenCockpit)
         StageMiniPlayer(ui, act, wide)
     }
 }
 
 @Composable
-private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier) {
+private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier, onOpenCockpit: () -> Unit) {
     when (tab) {
         PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, modifier)
         PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va, wide) }
         PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va, ui.m.bpm) }
-        PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier)
+        PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier, onOpenCockpit)
         PalcoSubTab.COCKPIT -> Unit
     }
 }

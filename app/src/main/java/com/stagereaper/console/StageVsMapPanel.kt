@@ -58,11 +58,12 @@ internal fun StageVsMapPanel(
             },
             if (review?.isManualActive == true) AccentGreen else AccentCyan
         )
+        // V7.7.2: a barra de % fica logo abaixo do cabeçalho, com o painel recolhido ou aberto
+        if (busy) MapScanProgress()
         if (review == null || map == null) {
-            if (busy) MapScanProgress()
             Text("O VS e o Click já podem ser usados; a revisão aparece aqui quando a análise terminar.", color = TextSecondary, fontSize = 11.sp)
         } else if (!adjusting) {
-            MapCleanSummary(review, map, vsPosSec, vsDurSec, ringBpm) { adjusting = true }
+            MapCleanSummary(review, map, vsPosSec, vsDurSec, ringBpm, busy) { adjusting = true }
             StageTempoResolve.notice.value?.let { MapNote(it, TextSecondary) }
         } else {
             // v7.6.1: ajuste fino pelo caminho do Tempo 1 (desliza a grade inteira, BPM mantido)
@@ -77,7 +78,8 @@ internal fun StageVsMapPanel(
 /** Tela principal limpa: "170 BPM • 4/4 • Sincronizado" e o botão Ajustar grade (alertas e candidatos recolhidos). */
 @Composable
 private fun MapCleanSummary(
-    review: BeatMapReviewUiState, map: BeatMapPayload, vsPosSec: Float, vsDurSec: Float, ringBpm: Float?, onAdjust: () -> Unit
+    review: BeatMapReviewUiState, map: BeatMapPayload, vsPosSec: Float, vsDurSec: Float, ringBpm: Float?, busy: Boolean,
+    onAdjust: () -> Unit
 ) {
     val synced = review.isManualActive || (!review.lowConfidence && review.safetyWarning == null)
     val steady = review.unified && map.lockMode == NativeAudioBridge.MAP_MODE_LOCKED_GRID
@@ -88,8 +90,8 @@ private fun MapCleanSummary(
                 Text(String.format(Locale.US, "%s • %s • %s",
                     MeterStrip.tempoLine(if (steady) String.format(Locale.US, "%.3f", StageMapEdits.pulseBpm(map))
                     else StageMapEditText.trimBpm(StageMapEditText.roundBpm2(StageMapEdits.pulseBpm(map))), ringBpm),
-                    review.meterLabel, if (review.isManualActive) "Revisado" else if (synced) "Sincronizado" else "Confira a grade"),
-                    color = if (synced) AccentGreen else AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = TabularNums)
+                    review.meterLabel, MapScan.statusWord(busy, review.isManualActive, synced)),
+                    color = if (busy) TextSecondary else if (synced) AccentGreen else AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = TabularNums)
                 Text("${formatSecWithMs(vsPosSec)} / ${formatSecWithMs(vsDurSec)} • Tempo 1 em ${formatSecWithMs(map.downbeatSec)}",
                     color = TextSecondary, fontSize = 10.sp, style = TabularNums)
             }
@@ -110,7 +112,6 @@ private fun MapFullPanel(
     var details by remember(review.filePath) { mutableStateOf(false) }
     TactileButton("▲ Recolher (tela limpa)", onClick = onClose, accent = AccentCyan, fontSize = 11)
     if (review.filePath.isNotBlank()) MapRecalcRow(review, busy, onResetToAuto)
-    if (busy) MapScanProgress()
     StageBeatgridEditor(review, map, onMapEdit, onNudgeMs)
     MapManualControls(review, map, onMapEdit)
     TactileButton(if (details) "▾ Detalhes técnicos (aderência, confiança, candidatos)" else "▸ Detalhes técnicos (aderência, confiança, candidatos)",
@@ -235,14 +236,10 @@ internal fun MapScanProgress() {
     }
     val pct = MapScan.percent(stage.index, (now - stage.startedAt) / 1000f, stage.expectedSec)
     androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Escaneando mapa… $pct%", color = CockpitTone.Cyan, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                style = TabularNums)
-            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-            Text(MapScan.label(stage.index), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+        // V7.7.2: % numa linha, etapa na linha de baixo (inteira, sem reticências)
+        Text("Escaneando mapa… $pct%", color = CockpitTone.Cyan, fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            style = TabularNums, maxLines = 1)
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(MapScan.BAR_DP.dp)) {
             val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2f)
             drawRoundRect(CockpitTone.Future, cornerRadius = r)
             val w = size.width * pct / 100f
@@ -251,5 +248,6 @@ internal fun MapScanProgress() {
                 size = androidx.compose.ui.geometry.Size(w, size.height), cornerRadius = r
             )
         }
+        Text(MapScan.label(stage.index), color = TextSecondary, fontSize = 11.sp)
     }
 }

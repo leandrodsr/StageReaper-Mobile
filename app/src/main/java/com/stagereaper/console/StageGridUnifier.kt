@@ -295,6 +295,18 @@ object RejectRescue {
 object MapScan {
     class Stage(val index: Int, val startedAt: Long, val expectedSec: Float)
 
+    /** V7.7.2: altura da barra de % (logo abaixo de "MAPA DO VS", recolhido ou aberto). */
+    const val BAR_DP = 7
+    const val UPDATING = "Grade anterior · atualizando…"
+
+    /** Palavra de estado do resumo: enquanto escaneia, nada de "Sincronizado" verde — a grade mostrada é a anterior. */
+    fun statusWord(busy: Boolean, manual: Boolean, synced: Boolean): String = when {
+        busy -> UPDATING
+        manual -> "Revisado"
+        synced -> "Sincronizado"
+        else -> "Confira a grade"
+    }
+
     /** Faixa de % de cada etapa: 0 preparo, 1 ADTOF, 2 Beat This!, 3 encaixe. */
     private val FROM = intArrayOf(0, 5, 45, 90)
     private val TO = intArrayOf(5, 45, 90, 99)

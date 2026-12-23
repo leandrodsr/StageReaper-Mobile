@@ -1310,7 +1310,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(autoMap.bpm)
             updateSongTempoInWorkspace(activeSong?.id, autoMap.bpm)
         }
-        statusToastBanner = if (recalc) "Recalculando a grade (análise nova + Beat This! + ADTOF)…"
+        statusToastBanner = if (recalc) PalcoNav.recalcBanner("Recalculando a grade (análise nova + Beat This! + ADTOF)…")
             else "Revisão manual descartada: usando a detecção automática original."
     }
 
