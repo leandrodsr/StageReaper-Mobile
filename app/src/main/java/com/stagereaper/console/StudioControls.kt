@@ -176,31 +176,46 @@ internal fun StudioCategoryButton(
             .stagePress(onClick = onClick)
             .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        if (oneLine) {
-            // V7.7.2 (paisagem): "[ícone] Tempo & Loop      • 100%  ⌄" numa linha só
-            Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
-            Spacer(Modifier.width(4.dp))
-            Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            StageLed(accent, on = lit, size = 6)
-            Spacer(Modifier.width(4.dp))
-            Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1)
-        } else Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.width(4.dp))
-                Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, softWrap = false, lineHeight = StudioHeaderSpec.LINE_SP.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StageLed(accent, on = lit, size = 6)
-                Spacer(Modifier.width(4.dp))
-                Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, lineHeight = StudioHeaderSpec.LINE_SP.sp)
-            }
-        }
+        val tint = if (lit || open) accent else TextPrimary
+        val summary = StudioCategories.summary(category, state)
+        // V7.7.2: conteúdo em helpers (o botão passou de 120 registradores no dex-guard)
+        if (oneLine) CategoryOneLine(category, tint, accent, lit, summary, Modifier.weight(1f))
+        else CategoryTwoLines(category, tint, accent, lit, summary, Modifier.weight(1f))
         if (showArrow) Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (open) "Fechar ${category.title}" else "Abrir ${category.title}",
             tint = if (open) accent else TextSecondary, modifier = Modifier.size(18.dp).rotate(angle))
+    }
+}
+
+/** V7.7.2 (paisagem): "[ícone] Tempo & Loop      • 100%" numa linha só. */
+@Composable
+private fun CategoryOneLine(category: StudioCategory, tint: Color, accent: Color, lit: Boolean, summary: String, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(category.icon, color = if (tint == TextPrimary) TextSecondary else tint, fontSize = 12.sp)
+        Spacer(Modifier.width(4.dp))
+        Text(category.title, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        StageLed(accent, on = lit, size = 6)
+        Spacer(Modifier.width(4.dp))
+        Text(summary, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+/** Título em cima, LED + resumo embaixo (linhas justas de [StudioHeaderSpec.LINE_SP]). */
+@Composable
+private fun CategoryTwoLines(category: StudioCategory, tint: Color, accent: Color, lit: Boolean, summary: String, modifier: Modifier) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(category.icon, color = if (tint == TextPrimary) TextSecondary else tint, fontSize = 12.sp)
+            Spacer(Modifier.width(4.dp))
+            Text(category.title, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, softWrap = false, lineHeight = StudioHeaderSpec.LINE_SP.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StageLed(accent, on = lit, size = 6)
+            Spacer(Modifier.width(4.dp))
+            Text(summary, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, lineHeight = StudioHeaderSpec.LINE_SP.sp)
+        }
     }
 }
 
