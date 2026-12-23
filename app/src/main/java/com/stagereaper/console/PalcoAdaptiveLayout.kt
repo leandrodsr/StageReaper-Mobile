@@ -83,7 +83,7 @@ internal object PalcoSpace {
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
-            PORTRAIT_RING_MAX_DP + 66f + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+            PORTRAIT_RING_MAX_DP + 46f + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
     /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f
@@ -96,8 +96,14 @@ internal object PalcoSpace {
     const val TRIO_LANDSCAPE_DP = 50f
     const val TRIO_PORTRAIT_DP = 52f
 
-    /** Anel em pé: teto um pouco menor para os faders caberem sem rolar. */
-    const val PORTRAIT_RING_MAX_DP = 200f
+    /** Anel em pé: teto um pouco menor para os faders caberem sem rolar (V7.7.3: 190 — a linha do título ganhou o |◄). */
+    const val PORTRAIT_RING_MAX_DP = 190f
+
+    /**
+     * V7.7.3 — |◄ do Cockpit: círculo de 30 dp na linha do título (deitado cabe na linha de 32 dp; em pé a linha passa
+     * de ~20 para 30 dp). O Compose estende o toque até 48 dp ao redor; TAP | PARAR | PAUSAR não mudam.
+     */
+    const val RESTART_COCKPIT_DP = 30
 
     /** Altura da pílula "Ajustes ▾" (cabe na linha do título sem crescer o card). */
     const val AJUSTES_PILL_DP = 28f
@@ -233,7 +239,7 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
         // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
         Column(Modifier.weight(1f - PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
             CompactCard(Modifier.fillMaxWidth()) {
-                TransportHeader(ui)
+                TransportHeader(ui, act)
                 ProgressLine(ui, act)
                 TransportTrio(ui, act, taps, PalcoSpace.TRIO_LANDSCAPE_DP)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
@@ -277,7 +283,7 @@ private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, 
 
 /** Deitado: título da música · c. X/Y · Ajustes ▾ numa linha só. */
 @Composable
-private fun TransportHeader(ui: PalcoUiState) {
+private fun TransportHeader(ui: PalcoUiState, act: PalcoActions) {
     val v = ui.v
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
@@ -287,6 +293,8 @@ private fun TransportHeader(ui: PalcoUiState) {
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (bars != null) Text("c. ${bars.first}/${bars.second}", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, softWrap = false, style = TabularNums)
+        // V7.7.3: |◄ cabe na linha de 32 dp do cabeçalho (o toque se estende ao alvo mínimo de 48 dp)
+        PalcoRestartButton(v, ui.m, act.va, PalcoSpace.RESTART_COCKPIT_DP)
     }
 }
 

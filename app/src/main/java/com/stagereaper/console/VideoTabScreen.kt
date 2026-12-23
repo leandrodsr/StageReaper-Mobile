@@ -3160,6 +3160,8 @@ private fun EmbeddedStageMiniPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // V7.7.3: |◄ do contrato único (tocando segue do início; pausado só posiciona)
+                    VideoRestart(mediaPlayer, isPrepared, 34) { currentPosMs = 0 }
                     PlayerCircleButton(
                         icon = Icons.Default.Replay10,
                         contentDescription = "-10s",

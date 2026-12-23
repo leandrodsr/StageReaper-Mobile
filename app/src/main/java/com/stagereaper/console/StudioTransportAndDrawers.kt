@@ -117,6 +117,9 @@ private fun StudioPortraitControls(m: StudioSongModel, env: StudioEnv, vsPosSec:
 @Composable
 internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv, sizeDp: Int = StageUi.MAIN_ACTION_MIN_DP) {
     val canPlay = env.hasStageAudio || m.silentActive
+    // V7.7.3: |◄ logo à esquerda do Play — o cursor do alphaTab segue o motor, então volta ao c. 1 junto
+    RestartButton(canPlay) { TransportRestart.restartStudio(canPlay, env.isVsPlaying) }
+    Spacer(Modifier.width(6.dp))
     StudioPlayButton(env.isVsPlaying, canPlay, sizeDp) { m.playPause(env) }
 }
 

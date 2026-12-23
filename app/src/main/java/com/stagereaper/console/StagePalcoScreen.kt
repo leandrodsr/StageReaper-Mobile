@@ -906,7 +906,9 @@ internal fun GravarTab(
                                 fontSize = 11.sp
                             )
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // V7.7.3: |◄ do contrato único (tocando segue do início; pausado só posiciona)
+                                RecordingRestart(player, isThisFile) { playerPosMs = 0 }
                                 OutlinedButton(
                                     onClick = {
                                         if (isThisFile) {

@@ -166,6 +166,9 @@ class RecordingTimelinePlayer {
         }
     }
 
+    /** V7.7.3 (|◄): volta a 0:00 mantendo tocando/pausado; sem take carregado, não faz nada. */
+    fun restartFromStart(): Boolean = TransportRestart.restartMedia(mediaPlayer, getDurationMs() > 0)
+
     fun skipByMs(deltaMs: Int) {
         seekToMs(getCurrentMs() + deltaMs)
     }

@@ -178,6 +178,8 @@ internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (v.countInRemaining > 0) Text("Contagem: ${v.countInRemaining}", color = AccentAmber, fontSize = 12.sp,
                 fontWeight = FontWeight.Bold, style = TabularNums)
+            // V7.7.3: |◄ no canto direito da linha do título (TAP | PARAR | PAUSAR mantêm o tamanho)
+            PalcoRestartButton(v, m, va, PalcoSpace.RESTART_COCKPIT_DP, Modifier.padding(start = 6.dp))
         }
         WaveformSeekBar(v, va, m, grid, Modifier.fillMaxWidth().height(WaveSeekSpec.COCKPIT_PORTRAIT_DP.dp))
         ProgressTimes(v, bars)

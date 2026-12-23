@@ -84,6 +84,8 @@ private fun StudioCifraOnly(m: StudioSongModel, env: StudioEnv, vsPosSec: Float,
         Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val hasAudio = env.hasStageAudio
+                RestartButton(hasAudio) { TransportRestart.restartStudio(hasAudio, env.isVsPlaying) }
+                Spacer(Modifier.width(6.dp))
                 StudioPlayButton(env.isVsPlaying, hasAudio) {
                     if (hasAudio) env.onToggleVsPlay() else m.onStatusMessage("Vincule um VS a esta música no Setlist.")
                 }
