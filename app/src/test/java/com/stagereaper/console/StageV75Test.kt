@@ -611,12 +611,12 @@ class StageV75Test {
 
     @Test
     fun miniPlayerIsCompactAndPrefersTheVsTitle() {
-        assertTrue(MiniPlayerSpec.heightDp(false) in 60..68)
-        assertTrue(MiniPlayerSpec.heightDp(true) in 48..52)
+        // V7.7.3: balão redesenhado (título + subtítulo + barra fina; botões redondos) — mais baixo que 70 dp
+        assertTrue(MiniPlayerSpec.heightDp(false) in 58..68)
+        assertTrue(MiniPlayerSpec.heightDp(true) in 52..58)
         assertEquals("04 - Soul Society", MiniPlayerSpec.title("04 - Soul Society", "soul society"))
         assertEquals("soul society", MiniPlayerSpec.title(null, "soul society"))
         assertEquals("Sem VS", MiniPlayerSpec.title(" ", null))
-        assertTrue("recuo da micro-onda ≥ raio útil dos cantos", WaveSeekSpec.MICRO_INSET_DP >= MiniPlayerSpec.CORNER_DP - 4)
     }
 
     @Test

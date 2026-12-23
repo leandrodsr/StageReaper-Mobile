@@ -314,32 +314,10 @@ internal fun MeterRuler(m: MetronomeUi, modifier: Modifier) {
     }
 }
 
-/**
- * Micro-onda de 4 dp do Mini Player: só mostra (não arrasta — ninguém pula a música lendo a letra). Com VS: traço contínuo
- * do progresso; sem VS: os tempos do compasso.
- */
-@Composable
-internal fun MicroWave(v: PalcoVsUi, m: MetronomeUi, modifier: Modifier) {
-    if (!v.hasAudio || v.durSec <= 0f) {
-        MeterRuler(m, modifier)
-        return
-    }
-    val frac = (v.posSec / v.durSec).coerceIn(0f, 1f)
-    val accent = AccentCyan
-    val idle = TextSecondary
-    Canvas(modifier) {
-        val r = CornerRadius(size.height / 2f)
-        drawRoundRect(idle.copy(alpha = 0.25f), size = size, cornerRadius = r)
-        drawRoundRect(accent, size = Size(size.width * frac, size.height), cornerRadius = r)
-    }
-}
-
 /** Altura padrão da barra em onda no Cockpit. */
 internal object WaveSeekSpec {
     /** Deitado: 28 dp (o card de transporte não tem folga — teste de margem de 16 dp). */
     const val COCKPIT_DP = 28
     /** V7.7: em pé a onda ganha altura visual de 44 dp (sobra no Cockpit em pé: 474 de 476 dp). */
     const val COCKPIT_PORTRAIT_DP = 44
-    const val MICRO_DP = 4
-    const val MICRO_INSET_DP = 18
 }
