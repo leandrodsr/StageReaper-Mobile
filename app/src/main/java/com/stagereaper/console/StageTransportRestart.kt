@@ -34,8 +34,13 @@ internal object TransportRestart {
     /** O que um toque em |◄ faz em cada estado. */
     data class Plan(val seekVs: Boolean, val restartClick: Boolean)
 
-    fun plan(hasVs: Boolean, vsPlaying: Boolean, clickPlaying: Boolean): Plan =
-        Plan(seekVs = hasVs, restartClick = clickPlaying && !(hasVs && vsPlaying))
+    fun plan(hasVs: Boolean, vsPlaying: Boolean, clickPlaying: Boolean, countingIn: Boolean = false): Plan =
+        // durante a contagem o seek do motor zera o pré-roll (AudioEngine::seekVs) e o VS entraria sem terminar a contagem
+        if (countingIn) Plan(seekVs = false, restartClick = false)
+        else Plan(seekVs = hasVs, restartClick = clickPlaying && !(hasVs && vsPlaying))
+
+    /** O botão fica apagado durante a contagem e sem nada para voltar. */
+    fun enabled(hasVs: Boolean, clickPlaying: Boolean, countingIn: Boolean): Boolean = !countingIn && (hasVs || clickPlaying)
 
     /**
      * Executa o [plan]: [seekVs] recebe 0 s (o mesmo caminho do arrasto da onda, que atualiza a tela e o motor) e
@@ -43,9 +48,9 @@ internal object TransportRestart {
      */
     fun restartFromStart(
         hasVs: Boolean, vsPlaying: Boolean, clickPlaying: Boolean,
-        seekVs: (Float) -> Unit, restartClick: () -> Unit = ::restartClickNative
+        seekVs: (Float) -> Unit, restartClick: () -> Unit = ::restartClickNative, countingIn: Boolean = false
     ): Plan {
-        val p = plan(hasVs, vsPlaying, clickPlaying)
+        val p = plan(hasVs, vsPlaying, clickPlaying, countingIn)
         if (p.seekVs) runCatching { seekVs(0f) }
         if (p.restartClick) runCatching { restartClick() }
         return p
@@ -59,9 +64,9 @@ internal object TransportRestart {
     }
 
     /** Estúdio: o cursor do alphaTab segue a posição do motor a cada quadro, então o seek do VS já o leva ao c. 1. */
-    fun restartStudio(hasVs: Boolean, vsPlaying: Boolean) {
+    fun restartStudio(hasVs: Boolean, vsPlaying: Boolean, countingIn: Boolean = false) {
         restartFromStart(hasVs, vsPlaying, runCatching { NativeAudioBridge.isMetronomePlaying() }.getOrDefault(false),
-            seekVs = { if (NativeAudioBridge.isLoaded) NativeAudioBridge.seekVs(it) })
+            seekVs = { if (NativeAudioBridge.isLoaded) NativeAudioBridge.seekVs(it) }, countingIn = countingIn)
     }
 
     /** Players de arquivo (Gravar / Vídeo): seek a 0 mantém tocando quem tocava e parado quem estava parado. */
@@ -96,8 +101,9 @@ internal fun RestartButton(enabled: Boolean, sizeDp: Int = TransportRestart.TOUC
 /** Palco (Cockpit e mini player): VS + Click pelo contrato, com o seek que atualiza a tela. */
 @Composable
 internal fun PalcoRestartButton(v: PalcoVsUi, m: MetronomeUi, va: PalcoVsActions, sizeDp: Int, modifier: Modifier = Modifier) {
-    RestartButton(v.hasAudio || m.playing, sizeDp, modifier) {
-        TransportRestart.restartFromStart(v.hasAudio, v.playing, m.playing, va.onSeek)
+    val counting = v.countInRemaining > 0
+    RestartButton(TransportRestart.enabled(v.hasAudio, m.playing, counting), sizeDp, modifier) {
+        TransportRestart.restartFromStart(v.hasAudio, v.playing, m.playing, va.onSeek, countingIn = counting)
     }
 }
 

@@ -30,6 +30,12 @@ class StageV773UiTest {
         assertEquals(listOf("click"), calls)
         assertFalse("MediaPlayer nulo ou não preparado: nada", TransportRestart.restartMedia(null, prepared = true))
         assertTrue(TransportRestart.TOUCH_DP in 40..44)
+        // correção extra: durante a contagem o |◄ não mexe em nada (o seek do motor cancelaria a contagem) e fica apagado
+        assertEquals(TransportRestart.Plan(seekVs = false, restartClick = false),
+            TransportRestart.plan(true, vsPlaying = true, clickPlaying = true, countingIn = true))
+        assertFalse(TransportRestart.enabled(hasVs = true, clickPlaying = true, countingIn = true))
+        assertTrue(TransportRestart.enabled(hasVs = false, clickPlaying = true, countingIn = false))
+        assertFalse(TransportRestart.enabled(hasVs = false, clickPlaying = false, countingIn = false))
     }
 
     @Test

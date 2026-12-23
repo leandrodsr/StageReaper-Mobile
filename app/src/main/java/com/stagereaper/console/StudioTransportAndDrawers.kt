@@ -118,7 +118,8 @@ private fun StudioPortraitControls(m: StudioSongModel, env: StudioEnv, vsPosSec:
 internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv, sizeDp: Int = StageUi.MAIN_ACTION_MIN_DP) {
     val canPlay = env.hasStageAudio || m.silentActive
     // V7.7.3: |◄ logo à esquerda do Play — o cursor do alphaTab segue o motor, então volta ao c. 1 junto
-    RestartButton(canPlay) { TransportRestart.restartStudio(canPlay, env.isVsPlaying) }
+    val counting = m.countInLeft > 0
+    RestartButton(TransportRestart.enabled(canPlay, false, counting)) { TransportRestart.restartStudio(canPlay, env.isVsPlaying, counting) }
     Spacer(Modifier.width(6.dp))
     StudioPlayButton(env.isVsPlaying, canPlay, sizeDp) { m.playPause(env) }
 }
