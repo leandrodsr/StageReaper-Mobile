@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -155,7 +156,8 @@ internal fun StudioCategoryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showArrow: Boolean = true,
-    heightDp: Int = 52
+    heightDp: Int = 52,
+    oneLine: Boolean = false
 ) {
     val active = StudioCategories.active(category, state)
     val warn = category == StudioCategory.SYNC && state.syncWarning
@@ -166,25 +168,35 @@ internal fun StudioCategoryButton(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(heightDp.dp)
+            // V7.7.2: altura MÍNIMA (nunca fixa abaixo das linhas de texto — cortava "100%", "original", "ajustada")
+            .heightIn(min = heightDp.dp)
             .clip(stageShape(12.dp))
             .background(if (lit) accent.copy(alpha = 0.16f) else BgDark)
             .border(if (open) 2.dp else 1.dp, if (open || lit) accent else BorderSubtle, stageShape(12.dp))
             .stagePress(onClick = onClick)
-            .padding(start = 8.dp, end = 2.dp)
+            .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Column(Modifier.weight(1f)) {
+        if (oneLine) {
+            // V7.7.2 (paisagem): "[ícone] Tempo & Loop      • 100%  ⌄" numa linha só
+            Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
+            Spacer(Modifier.width(4.dp))
+            Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            StageLed(accent, on = lit, size = 6)
+            Spacer(Modifier.width(4.dp))
+            Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+        } else Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
                 Spacer(Modifier.width(4.dp))
                 Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, softWrap = false)
+                    maxLines = 1, softWrap = false, lineHeight = StudioHeaderSpec.LINE_SP.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StageLed(accent, on = lit, size = 6)
                 Spacer(Modifier.width(4.dp))
                 Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                    overflow = TextOverflow.Ellipsis, lineHeight = StudioHeaderSpec.LINE_SP.sp)
             }
         }
         if (showArrow) Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (open) "Fechar ${category.title}" else "Abrir ${category.title}",
@@ -204,12 +216,14 @@ internal fun StudioCategoryBar(
     if (grid) {
         // V7.7 (paisagem): grade compacta — Tempo & Loop na largura toda, Tom | Sincronia lado a lado, 40 dp cada
         // (antes 3 × 52 dp em pilha: Sincronia encostava na borda de baixo em telas de 360 dp)
-        val h = StudioHeaderSpec.SIDE_CATEGORY_DP
+        // V7.7.2: Tempo & Loop numa linha (34 dp) e Tom | Sincronia com as 2 linhas inteiras (mín. 46 dp)
         Column(verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
-            cats.firstOrNull()?.let { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth(), heightDp = h) }
-            Row(horizontalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp), modifier = Modifier.fillMaxWidth()) {
+            cats.firstOrNull()?.let { c ->
+                StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth(), heightDp = StudioHeaderSpec.SIDE_ROW1_DP, oneLine = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 cats.drop(1).forEach { c ->
-                    StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.weight(1f), showArrow = false, heightDp = h)
+                    StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.weight(1f), showArrow = false, heightDp = StudioHeaderSpec.SIDE_ROW2_DP)
                 }
             }
         }
@@ -248,12 +262,12 @@ internal fun StudioDrawer(open: StudioCategory?, modifier: Modifier = Modifier, 
 
 /** Play/Pause ≥ 56 dp com trava contra toque duplo, vibração e escala ao tocar. */
 @Composable
-internal fun StudioPlayButton(isPlaying: Boolean, canPlay: Boolean, onPlayPause: () -> Unit) {
+internal fun StudioPlayButton(isPlaying: Boolean, canPlay: Boolean, sizeDp: Int = StageUi.MAIN_ACTION_MIN_DP, onPlayPause: () -> Unit) {
     var lastTap by remember { mutableLongStateOf(0L) }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(StageUi.MAIN_ACTION_MIN_DP.dp)
+            .size(sizeDp.dp)
             .clip(stageShape(14.dp))
             .background(if (canPlay) AccentCyan else AccentCyan.copy(alpha = 0.3f))
             .border(if (isPlaying) 2.dp else 0.dp, if (isPlaying) Color.White else Color.Transparent, stageShape(14.dp))
@@ -291,7 +305,7 @@ internal fun StudioClock(posSec: Float, durSec: Float, barLabel: String?, speedP
 /** Chave única A/B: [A · Stem | B · Synth]; tocar o lado aceso desliga (sem botão órfão "A/B desl."). */
 @Composable
 internal fun StudioAbSwitch(side: StudyTools.AbSide, onSide: (StudyTools.AbSide) -> Unit, modifier: Modifier = Modifier,
-                            compact: Boolean = false) {
+                            compact: Boolean = false, heightDp: Int = 40) {
     val sel = when (side) {
         StudyTools.AbSide.STEM -> 0
         StudyTools.AbSide.SYNTH -> 1
@@ -299,7 +313,7 @@ internal fun StudioAbSwitch(side: StudyTools.AbSide, onSide: (StudyTools.AbSide)
     }
     StageSegmented(
         options = if (compact) listOf("A", "B") else listOf("A · Stem", "B · Synth"), selected = sel, accent = LedAmber,
-        height = 40.dp, fontSize = if (compact) 13 else 11,
+        height = heightDp.dp, fontSize = if (compact) 13 else 11,
         modifier = modifier,
         onSelect = { i ->
             val target = if (i == 0) StudyTools.AbSide.STEM else StudyTools.AbSide.SYNTH
@@ -380,17 +394,31 @@ internal object StudioHeaderSpec {
     const val TITLE_STRIP_DP = 32
     /** Respiro acima da partitura (anotações "③ = F ⑥ = C" não encostam na borda). */
     const val SCORE_TOP_PAD_DP = 8
-    /** Paisagem: espaço entre os blocos da coluna da direita (antes 8) e a folga limpa embaixo. */
-    const val SIDE_GAP_DP = 6
+    /** Paisagem: espaço entre os blocos da coluna da direita e as margens de cima/baixo. */
+    const val SIDE_GAP_DP = 4
+    const val SIDE_TOP_PAD_DP = 4
     const val SIDE_BOTTOM_PAD_DP = 10
-    /** Paisagem: altura dos botões de categoria na grade compacta. */
-    const val SIDE_CATEGORY_DP = 40
+    /** V7.7.2 (S25: Tom/Sincronia cortados em 40 dp fixos) — Tempo & Loop em 1 linha; Tom | Sincronia com 2 linhas. */
+    const val SIDE_ROW1_DP = 34
+    const val SIDE_ROW2_DP = 46
+    /** Altura de linha dos textos dos botões de categoria (2 linhas + 4 + 4 dp de respiro cabem nos 46 dp). */
+    const val LINE_SP = 15
+    const val CATEGORY_PAD_V_DP = 4
+    /** Paisagem: blocos de cima mais baixos (pílula, A/B, Play, SYNTH|VS|MISTO). */
+    const val SIDE_PILL_DP = 40
+    const val SIDE_AB_DP = 36
+    const val SIDE_PLAY_DP = 48
+    const val SIDE_MODE_DP = 40
 
     /**
-     * Altura da coluna da direita em paisagem (sem gaveta aberta nem faixa de trabalho): pílula 44 · A/B 40 · Play 56 ·
-     * SYNTH|VS|MISTO 44 · categorias (40 + 40) · espaços e margens. Usada no teste de encaixe em 360 dp.
+     * Altura da coluna da direita em paisagem (sem gaveta aberta nem faixa de trabalho): pílula · A/B · Play · SYNTH|VS|MISTO ·
+     * Tempo & Loop (1 linha) · Tom | Sincronia (2 linhas) · espaços e margens. Teste: ≤ 305 dp.
      */
-    fun sidePanelDp(): Int = 6 + 44 + 40 + StageUi.MAIN_ACTION_MIN_DP + 44 + 2 * SIDE_CATEGORY_DP + 5 * SIDE_GAP_DP + SIDE_BOTTOM_PAD_DP
+    fun sidePanelDp(): Int = SIDE_TOP_PAD_DP + SIDE_PILL_DP + SIDE_AB_DP + SIDE_PLAY_DP + SIDE_MODE_DP +
+        SIDE_ROW1_DP + SIDE_ROW2_DP + 5 * SIDE_GAP_DP + SIDE_BOTTOM_PAD_DP
+
+    /** Menor altura que as 2 linhas de texto do botão de categoria precisam (nenhum card pode ser menor). */
+    fun twoLineMinDp(fontScale: Float = 1f): Int = Math.ceil(2 * LINE_SP * fontScale + 2.0 * CATEGORY_PAD_V_DP).toInt()
 
     /** "Título — Artista" (artista da música do Setlist; senão o da partitura). */
     fun title(song: String, songArtist: String, scoreArtist: String): String {

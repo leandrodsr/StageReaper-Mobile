@@ -21,7 +21,12 @@ class StageV77UiTest {
         val available = 360 - 24
         val used = StudioHeaderSpec.sidePanelDp()
         assertTrue("$used dp de $available", available - used >= 8)
-        assertTrue(StudioHeaderSpec.SIDE_CATEGORY_DP in 36..40)
+        // V7.7.2 (S25: Tom | Sincronia cortados): coluna ≤ 305 dp com Tempo & Loop em 1 linha e Tom/Sincronia em 2 linhas
+        assertTrue("$used dp", used <= 305)
+        // nenhum card menor que as próprias linhas de texto, nem com a fonte do sistema em 1,15×
+        assertTrue(StudioHeaderSpec.twoLineMinDp(1.15f) <= StudioHeaderSpec.SIDE_ROW2_DP)
+        assertTrue(Math.ceil(StudioHeaderSpec.LINE_SP * 1.15 + 2 * StudioHeaderSpec.CATEGORY_PAD_V_DP).toInt() <= StudioHeaderSpec.SIDE_ROW1_DP)
+        assertTrue("toque seguro", StudioHeaderSpec.SIDE_ROW1_DP >= 34 && StudioHeaderSpec.SIDE_AB_DP >= 36 && StudioHeaderSpec.SIDE_PLAY_DP >= 48)
     }
 
     @Test

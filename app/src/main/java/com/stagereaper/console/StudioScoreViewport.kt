@@ -194,7 +194,9 @@ internal fun StudioTopRowHost(m: StudioSongModel, env: StudioEnv, score: Score) 
 
 /** Pílula da pista exibida + estado dos stems (abre a Central de Faixas & Mixer). */
 @Composable
-internal fun StudioPillHost(m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int, chevron: Boolean = false) {
+internal fun StudioPillHost(
+    m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier, maxWidthDp: Int, chevron: Boolean = false, minHeightDp: Int = 44
+) {
     val displayed = m.displayedTrack
     val icon = remember(score, displayed) {
         runCatching { trackOf(score, displayed)?.let { instrumentOf(it).icon } }.getOrNull() ?: "🎼"
@@ -210,7 +212,8 @@ internal fun StudioPillHost(m: StudioSongModel, env: StudioEnv, score: Score, mo
     val stemsText = StudioCentralRules.pillStems(ready?.names?.size, generating)
     StudioAudioPill(
         icon = icon, trackName = m.trackLabel(score), stemsText = stemsText, ledColor = led,
-        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp, chevron = chevron
+        onClick = { m.openCategory = null; m.showTrackSheet = true }, modifier = modifier, maxWidthDp = maxWidthDp, chevron = chevron,
+        minHeightDp = minHeightDp
     )
 }
 
