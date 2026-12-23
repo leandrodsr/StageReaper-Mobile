@@ -62,28 +62,15 @@ class StageV771FixTest {
         assertTrue(WaveSeek.pulseScale(0, 1f) >= 1.45f)
     }
 
-    // V7.7.2: degradê VU do medidor IN espelhado e ancorado na altura total da onda
+    // V7.7.3: a onda volta ao azul/ciano (o degradê VU da v7.7.2 saiu)
     @Test
-    fun waveGradientMirrorsTheInputMeterZonesOverTheWholeCanvas() {
-        val low = androidx.compose.ui.graphics.Color(0xFF1DB954)
-        val mid = androidx.compose.ui.graphics.Color(0xFFFFB300)
-        val high = androidx.compose.ui.graphics.Color(0xFFFF453A)
-        for (h in listOf(44f, 28f)) {
-            val stops = WaveSeek.vuStops(h, low, mid, high)
-            val ys = stops.map { it.first }
-            assertTrue("$h dp: paradas crescentes de 0 a 1 $ys", ys.zipWithNext().all { (a, b) -> a <= b } && ys.first() == 0f && ys.last() == 1f)
-            assertEquals(high, stops.first().second); assertEquals(high, stops.last().second)
-            // espelhado: o mesmo de cima e de baixo
-            for (k in stops.indices) assertEquals(stops[k].first, 1f - stops[stops.size - 1 - k].first, 1e-5f)
-            // barra baixa (até 60% da maior) fica só no verde do centro
-            val maxBar = minOf(WaveSeek.MAX_BAR_DP, h - 2f)
-            val lowTop = 0.5f - 0.6f * maxBar / h / 2f
-            val amberStart = stops.first { it.second == low }.first
-            assertTrue("$h: barra baixa só verde ($lowTop ≥ $amberStart)", lowTop >= amberStart)
-            // a maior barra alcança o vermelho das pontas
-            val fullTop = 0.5f - maxBar / h / 2f
-            assertTrue("$h: pico no vermelho", fullTop <= stops[1].first)
-        }
-        assertEquals(0.25f, WaveSeek.FUTURE_ALPHA, 0f)
+    fun waveColorsAreBackToCyanOnSlate() {
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0C7F99), WaveSeek.tone(0, 10, played = true))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF00E5FF), WaveSeek.tone(10, 10, played = true))
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF263740), WaveSeek.tone(20, 10, played = false))
+        assertEquals("agulha no início: tudo ciano cheio", androidx.compose.ui.graphics.Color(0xFF00E5FF), WaveSeek.tone(0, 0, played = true))
+        // degradê contínuo (sem zebra): o azul cresce barra a barra até a agulha
+        val blues = (0..10).map { WaveSeek.tone(it, 10, played = true).blue }
+        assertTrue(blues.zipWithNext().all { (a, b) -> b >= a })
     }
 }
