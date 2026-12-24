@@ -2514,7 +2514,14 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     }
 
     if (audioStream->getDirection() == oboe::Direction::Output) {
+        // V7.7.4: só mede (2 leituras de relógio monotônico + atômicos relaxed); nada de log/lock/alocação aqui
+        const auto cbStart = std::chrono::steady_clock::now();
         renderOutputFrames(static_cast<float*>(audioData), numFrames);
+        const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - cbStart).count();
+        mCbSumUs.fetch_add(us, std::memory_order_relaxed);
+        mCbCount.fetch_add(1, std::memory_order_relaxed);
+        int64_t prevMax = mCbMaxUs.load(std::memory_order_relaxed);
+        while (us > prevMax && !mCbMaxUs.compare_exchange_weak(prevMax, us, std::memory_order_relaxed)) {}
     } else {
         processInputFrames(
             static_cast<const int16_t*>(audioData),
@@ -2522,6 +2529,35 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
             std::max(1, static_cast<int>(audioStream->getChannelCount())));
     }
     return oboe::DataCallbackResult::Continue;
+}
+
+bool AudioEngine::getOutputStreamStats(int32_t* out, int n) {
+    if (!out || n < 10) return false;
+    for (int i = 0; i < n; ++i) out[i] = -1;
+    std::unique_lock<std::mutex> streamLock(mStreamLock, std::try_to_lock);
+    if (!streamLock.owns_lock() || !mOutputStream) { out[9] = 0; return false; }
+    auto xr = mOutputStream->getXRunCount();
+    out[0] = xr ? xr.value() : -1;
+    out[1] = mOutputStream->getFramesPerBurst();
+    out[2] = mOutputStream->getBufferSizeInFrames();
+    out[3] = mOutputStream->getBufferCapacityInFrames();
+    out[4] = static_cast<int32_t>(mOutputStream->getSharingMode());
+    out[5] = static_cast<int32_t>(mOutputStream->getPerformanceMode());
+    out[6] = mOutputStream->getSampleRate();
+    out[7] = static_cast<int32_t>(mOutputStream->getAudioApi());
+    out[8] = mOutputStream->getDeviceId();
+    out[9] = 1;
+    return true;
+}
+
+void AudioEngine::takeCallbackTiming(float* out3) {
+    if (!out3) return;
+    const int64_t count = mCbCount.exchange(0, std::memory_order_relaxed);
+    const int64_t sum = mCbSumUs.exchange(0, std::memory_order_relaxed);
+    const int64_t mx = mCbMaxUs.exchange(0, std::memory_order_relaxed);
+    out3[0] = count > 0 ? static_cast<float>(sum) / static_cast<float>(count) : 0.0f;
+    out3[1] = static_cast<float>(mx);
+    out3[2] = static_cast<float>(count);
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* audioStream, oboe::Result error) {

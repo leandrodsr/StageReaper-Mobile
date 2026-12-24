@@ -782,6 +782,29 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeGetOutputSampleRate(
     return static_cast<jint>(getEngine().getOutputSampleRate());
 }
 
+// V7.7.4: telemetria do metrônomo (lida pelo Kotlin a cada ~2 s; nunca dentro do callback)
+JNIEXPORT jintArray JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetOutputStreamStats(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    jint values[10];
+    getEngine().getOutputStreamStats(reinterpret_cast<int32_t*>(values), 10);
+    jintArray arr = env->NewIntArray(10);
+    if (arr) env->SetIntArrayRegion(arr, 0, 10, values);
+    return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeTakeCallbackTiming(
+        JNIEnv* env,
+        jobject /*thiz*/) {
+    jfloat values[3] = {0.0f, 0.0f, 0.0f};
+    getEngine().takeCallbackTiming(values);
+    jfloatArray arr = env->NewFloatArray(3);
+    if (arr) env->SetFloatArrayRegion(arr, 0, 3, values);
+    return arr;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeGetInputSampleRate(
         JNIEnv* /*env*/,

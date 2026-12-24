@@ -7,8 +7,9 @@
 #include <mutex>
 namespace oboe {
 enum class Direction { Output, Input };
-enum class PerformanceMode { None, PowerSaving, LowLatency };
-enum class SharingMode { Exclusive, Shared };
+enum class PerformanceMode { None = 10, PowerSaving = 11, LowLatency = 12 };
+enum class SharingMode { Exclusive = 0, Shared = 1 };
+enum class AudioApi { Unspecified = 0, OpenSLES = 1, AAudio = 2 };
 enum class AudioFormat { Unspecified, I16, Float };
 enum ChannelCount : int32_t { Unspecified = 0, Mono = 1, Stereo = 2 };
 enum class Usage { Media };
@@ -56,6 +57,14 @@ public:
         return ResultWithValue<FrameTimestamp>(Result::ErrorUnimplemented);
     }
     ResultWithValue<double> calculateLatencyMillis() { return latencyMs; }
+    // V7.7.4 (telemetria)
+    ResultWithValue<int32_t> getXRunCount() { return xruns; }
+    int32_t getBufferCapacityInFrames() const { return bufferSize * 4; }
+    SharingMode getSharingMode() const { return SharingMode::Shared; }
+    PerformanceMode getPerformanceMode() const { return PerformanceMode::LowLatency; }
+    AudioApi getAudioApi() const { return AudioApi::AAudio; }
+    int32_t getDeviceId() const { return 2; }
+    int32_t xruns = 0;
 };
 // Gancho do teste: ultimo stream aberto de cada direcao
 inline std::shared_ptr<AudioStream>& lastOpened(Direction d) {

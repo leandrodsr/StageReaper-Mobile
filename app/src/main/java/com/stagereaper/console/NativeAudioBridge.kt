@@ -182,6 +182,20 @@ object NativeAudioBridge {
     fun setMetronomePlaying(playing: Boolean) {
         if (!isLoaded) return
         runCatching { nativeSetMetronomePlaying(playing) }
+        // V7.7.4: telemetria leve (logcat "MetronomePerf" a cada 2 s enquanto o Click toca; nada no callback)
+        if (playing) MetronomePerf.ensureRunning()
+    }
+
+    /** V7.7.4: estatísticas do stream de saída (10 campos, ver AudioEngine::getOutputStreamStats) ou null. */
+    fun getOutputStreamStats(): IntArray? {
+        if (!isLoaded) return null
+        return runCatching { nativeGetOutputStreamStats() }.getOrNull()?.takeIf { it.size >= 10 }
+    }
+
+    /** V7.7.4: [média µs, máximo µs, nº de callbacks] desde a última leitura (zera a janela). */
+    fun takeCallbackTiming(): FloatArray? {
+        if (!isLoaded) return null
+        return runCatching { nativeTakeCallbackTiming() }.getOrNull()?.takeIf { it.size >= 3 }
     }
 
     fun setBpm(bpm: Float) {
@@ -1004,6 +1018,8 @@ object NativeAudioBridge {
     private external fun nativeGetRecordingDroppedSamples(): Long
     private external fun nativeIsRecordingDrivenByInput(): Boolean
     private external fun nativeGetAudioClockInfo(): FloatArray
+    private external fun nativeGetOutputStreamStats(): IntArray
+    private external fun nativeTakeCallbackTiming(): FloatArray
     private external fun nativeSetRecordingLatencyTrimMs(trimMs: Float)
     private external fun nativeSetRecordingMode(mode: Int)
     private external fun nativeGetRecordingMode(): Int
