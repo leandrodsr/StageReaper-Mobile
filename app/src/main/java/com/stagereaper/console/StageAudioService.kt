@@ -30,7 +30,15 @@ data class StageTransportSnapshot(
     /** Velocidade real do VS (Etapa 3): a tela de bloqueio extrapola a posição com ela. */
     val playbackSpeed: Float = 1.0f,
     /** Count-In em andamento: seek externo é ignorado para não desalinhar a entrada do VS. */
-    val isCountingIn: Boolean = false
+    val isCountingIn: Boolean = false,
+    /** V7.7.4: campos crus para a MediaSession limpa (StageMediaSessionHelper). */
+    val songTitle: String? = null,
+    val bandName: String? = null,
+    val bpm: Float = 0f,
+    val hasVs: Boolean = false,
+    val vsPlaying: Boolean = false,
+    val clickPlaying: Boolean = false,
+    val nextSongId: String? = null
 )
 
 class StageAudioService : Service() {
@@ -48,6 +56,7 @@ class StageAudioService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        MetronomePerf.attach(this)
         createNotificationChannel()
 
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -56,6 +65,7 @@ class StageAudioService : Service() {
             acquire(6 * 60 * 60 * 1000L)
         }
 
+        StageMediaSessionHelper.reset()
         mediaSession = MediaSessionCompat(this, "StageReaperSession").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 // Play/Pause do fone, relógio ou tela de bloqueio são IDEMPOTENTES: um "Play" nunca pausa
@@ -83,10 +93,24 @@ class StageAudioService : Service() {
                 }
 
                 override fun onSeekTo(pos: Long) {
-                    val snap = currentSnapshot
                     // Seek externo no meio da gravação ou do Count-In desalinharia VS, Click e o arquivo gravado.
-                    if (snap.isRecording || snap.isCountingIn) return
-                    onSystemSeekTo?.invoke(pos.coerceAtLeast(0L))
+                    StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.SEEK, currentSnapshot, pos)
+                }
+
+                // V7.7.4: |◄ = restartFromStart (mesma regra da v7.7.3; nada no pré-roll), ►| = próxima música parada
+                override fun onSkipToPrevious() =
+                    StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.PREV, currentSnapshot)
+
+                override fun onSkipToNext() =
+                    StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.NEXT, currentSnapshot)
+
+                override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
+                    when (action) {
+                        StageMediaSessionHelper.ACTION_TOGGLE_CLICK ->
+                            StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.TOGGLE_CLICK, currentSnapshot)
+                        StageMediaSessionHelper.ACTION_STOP_ALL ->
+                            StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.STOP, currentSnapshot)
+                    }
                 }
             })
             isActive = true
@@ -103,6 +127,8 @@ class StageAudioService : Service() {
             ACTION_STOP_RECORDING -> {
                 onSystemStopRecording?.invoke()
             }
+            ACTION_PREV -> StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.PREV, currentSnapshot)
+            ACTION_NEXT -> StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.NEXT, currentSnapshot)
             ACTION_EXIT_APP -> {
                 onSystemExitApp?.invoke()
                 stopSelf()
@@ -149,55 +175,8 @@ class StageAudioService : Service() {
 
     private fun updateMediaSession(snap: StageTransportSnapshot) {
         val session = mediaSession ?: return
-        val art = cachedArt
-
-        val displayTitle = if (snap.isRecording) {
-            "● REC NO AR (${StageStudioExtensions.formatDuration(snap.recordingElapsedSec.toFloat())})"
-        } else {
-            snap.title
-        }
-
-        val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, snap.subtitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "StageReaper Console")
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, snap.durationMs.coerceAtLeast(0L))
-
-        if (art != null) {
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
-        }
-        session.setMetadata(metadataBuilder.build())
-
-        val stateCode = when {
-            snap.isRecording || snap.isPlaying -> PlaybackStateCompat.STATE_PLAYING
-            else -> PlaybackStateCompat.STATE_PAUSED
-        }
-
-        val baseActions = PlaybackStateCompat.ACTION_PLAY or
-                PlaybackStateCompat.ACTION_PAUSE or
-                PlaybackStateCompat.ACTION_PLAY_PAUSE or
-                PlaybackStateCompat.ACTION_STOP
-        // Sem barra de seek na tela de bloqueio enquanto grava ou conta o Count-In.
-        val actions = if (snap.isRecording || snap.isCountingIn || snap.durationMs <= 0L) {
-            baseActions
-        } else {
-            baseActions or PlaybackStateCompat.ACTION_SEEK_TO
-        }
-        val speed = if (stateCode == PlaybackStateCompat.STATE_PLAYING && !snap.isRecording) {
-            snap.playbackSpeed.takeIf { it.isFinite() && it > 0f } ?: 1.0f
-        } else if (stateCode == PlaybackStateCompat.STATE_PLAYING) {
-            1.0f
-        } else {
-            0f
-        }
-
-        val playbackState = PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(stateCode, snap.positionMs.coerceAtLeast(0L), speed)
-            .build()
-
-        session.setPlaybackState(playbackState)
+        // V7.7.4: metadados limpos + botões pelo PlaybackState, publicados só quando mudam (StageMediaSessionHelper)
+        StageMediaSessionHelper.publish(session, snap, cachedArt)
     }
 
     override fun onDestroy() {
@@ -273,22 +252,28 @@ class StageAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val titleText = if (snap.isRecording) {
-            "● REC NO AR • ${StageStudioExtensions.formatDuration(snap.recordingElapsedSec.toFloat())}"
-        } else {
-            snap.title
-        }
+        val prevPending = PendingIntent.getService(
+            this, 14, Intent(this, StageAudioService::class.java).apply { action = ACTION_PREV },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val nextPending = PendingIntent.getService(
+            this, 15, Intent(this, StageAudioService::class.java).apply { action = ACTION_NEXT },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
+        // V7.7.4: título só com a música, "170 BPM • Pronto" no texto e ícone pequeno monocromático (o colorido sumia)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(titleText)
-            .setContentText(snap.subtitle)
+            .setContentTitle(StageMediaSessionHelper.title(snap))
+            .setContentText(StageMediaSessionHelper.artist(snap))
             .setSubText("StageReaper")
-            .setSmallIcon(R.drawable.ic_stagereaper)
+            .setSmallIcon(R.drawable.ic_stat_stagereaper)
             .setContentIntent(openPending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
+        // Android ≤ 12 usa estas ações; no 13+ / One UI o card vem do PlaybackState (|◄ ▶ ►| + Click / Parar)
+        builder.addAction(R.drawable.ic_media_prev, "Início", prevPending)
         if (snap.isRecording) {
             builder.addAction(
                 android.R.drawable.ic_media_pause,
@@ -304,6 +289,7 @@ class StageAudioService : Service() {
             val playLabel = if (snap.isPlaying) "Pausar" else "Tocar"
             builder.addAction(playIcon, playLabel, playPausePending)
         }
+        builder.addAction(R.drawable.ic_media_next, "Próxima", nextPending)
 
         builder.addAction(
             android.R.drawable.ic_menu_close_clear_cancel,
@@ -315,7 +301,7 @@ class StageAudioService : Service() {
             builder.setStyle(
                 MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1)
+                    .setShowActionsInCompactView(0, 1, 2)
             )
         }
 
@@ -329,6 +315,8 @@ class StageAudioService : Service() {
         const val ACTION_TOGGLE_PLAY = "com.stagereaper.console.ACTION_TOGGLE_PLAY"
         const val ACTION_STOP_RECORDING = "com.stagereaper.console.ACTION_STOP_RECORDING"
         const val ACTION_EXIT_APP = "com.stagereaper.console.ACTION_EXIT_APP"
+        const val ACTION_PREV = "com.stagereaper.console.ACTION_PREV"
+        const val ACTION_NEXT = "com.stagereaper.console.ACTION_NEXT"
 
         @Volatile
         private var instance: StageAudioService? = null
@@ -341,6 +329,9 @@ class StageAudioService : Service() {
         var onSystemStopRecording: (() -> Unit)? = null
         var onSystemSeekTo: ((Long) -> Unit)? = null
         var onSystemExitApp: (() -> Unit)? = null
+        /** V7.7.4: parar VS + Click (sem mexer na gravação) e escolher uma música (►| carrega parada). */
+        var onSystemStopAll: (() -> Unit)? = null
+        var onSystemSelectSong: ((String) -> Unit)? = null
 
         fun updateSnapshot(context: Context, snapshot: StageTransportSnapshot) {
             currentSnapshot = snapshot

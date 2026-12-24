@@ -1900,7 +1900,19 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         StageAudioService.onSystemExitApp = {
             mainHandler.post { latestExitApp() }
         }
+        // V7.7.4: botões da tela de bloqueio — Parar (VS + Click) e ►| (próxima música, carregada parada)
+        StageAudioService.onSystemStopAll = {
+            mainHandler.post { latestStopClickAndVs() }
+        }
+        StageAudioService.onSystemSelectSong = { id ->
+            mainHandler.post {
+                stageVsOverride = null
+                updateWorkspace(workspace.copy(activeSongId = id))
+            }
+        }
         onDispose {
+            StageAudioService.onSystemStopAll = null
+            StageAudioService.onSystemSelectSong = null
             StageAudioService.onSystemPlayPause = null
             StageAudioService.onSystemStopRecording = null
             StageAudioService.onSystemSeekTo = null
@@ -1972,7 +1984,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     positionMs = (vsPosSec * 1000f).toLong(),
                     durationMs = (vsDurSec * 1000f).toLong(),
                     playbackSpeed = if (isVsPlaying) vsRate else 1.0f,
-                    isCountingIn = countInRemaining > 0
+                    isCountingIn = countInRemaining > 0,
+                    songTitle = activeSong?.title,
+                    bandName = activeBand?.name,
+                    bpm = bpm,
+                    hasVs = hasStageAudio,
+                    vsPlaying = isVsPlaying,
+                    clickPlaying = isMetronomePlaying,
+                    nextSongId = StageMediaSessionHelper.nextSongId(activeBand?.songs?.map { it.id }.orEmpty(), activeSong?.id)
                 )
             )
         } else {
