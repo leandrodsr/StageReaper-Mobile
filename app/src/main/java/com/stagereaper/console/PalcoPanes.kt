@@ -10,6 +10,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.AlertDialog
@@ -67,14 +71,24 @@ internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
 }
 
 // =====================================================================================================================
-// 4. VS & Spotify
+// 4. VS (V7.7: só as faixas do show; a referência do Spotify fica no Setlist)
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean, modifier: Modifier) {
+internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide: Boolean, modifier: Modifier, onOpenCockpit: () -> Unit = {}) {
     // V7.5 (auditoria): LazyColumn — só as faixas visíveis compõem (antes todas, com o parse do mapa de cada uma)
     val sorted = remember(v.library, s.song?.id, s.song?.title, s.song?.vsTrackId) { sortedVsLibrary(v.library, s.song) }
     var renaming by remember { mutableStateOf<String?>(null) }
+    var confirmSwap by remember { mutableStateOf<VsTrackItem?>(null) }
+    // V7.7.2: tocar no corpo do card escolhe o VS e abre o Cockpit; com OUTRO VS tocando, pede confirmação antes
+    val pick: (VsTrackItem) -> Unit = { t ->
+        when (VsPick.decide(v.playing, v.track?.id, t.id)) {
+            VsPick.Action.OPEN -> onOpenCockpit()
+            VsPick.Action.SWAP -> { va.onSelect(t); onOpenCockpit() }
+            VsPick.Action.CONFIRM -> confirmSwap = t
+        }
+    }
+    confirmSwap?.let { t -> VsSwapDialog(t.title, { confirmSwap = null }) { confirmSwap = null; va.onSelect(t); onOpenCockpit() } }
     LazyColumn(
         modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -87,24 +101,10 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
         }
         items(sorted, key = { it.id }) { track ->
             VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, s.song), renaming == track.id, if (wide) 1 else 2, va,
+                linkedSongs = VsLibraryActions.linkedSongs(s.band, track.id), onPick = pick,
                 onRenameToggle = { renaming = if (renaming == track.id) null else track.id }, onRenamed = { renaming = null })
         }
-        item(key = "vs-spotify") {
-            SpotifyReferenceCard(
-                spotifyUrl = spotifyUrlOf(s), sourceLabel = spotifySourceOf(s), playerExpanded = s.spotifyExpanded,
-                onTogglePlayerExpanded = s.onToggleSpotify, onSaveSpotifyUrl = s.onSaveSpotify
-            )
-        }
     }
-}
-
-internal fun spotifyUrlOf(s: PalcoSongUi): String =
-    s.song?.spotifyUrl?.takeIf { it.isNotBlank() } ?: s.band?.spotifyPlaylistUrl?.takeIf { it.isNotBlank() } ?: ""
-
-internal fun spotifySourceOf(s: PalcoSongUi): String = when {
-    !s.song?.spotifyUrl.isNullOrBlank() -> "Música: ${s.song?.title}"
-    !s.band?.spotifyPlaylistUrl.isNullOrBlank() -> "Playlist da Banda: ${s.band?.name}"
-    else -> "Cole um link de música ou playlist do Spotify"
 }
 
 /** Rótulo do botão de saída/velocidade do VS: "L+R • 1.0x". */
@@ -159,7 +159,7 @@ internal fun suggestionPct(track: VsTrackItem, song: SetlistSong?): Int {
 @Composable
 private fun VsLibraryRow(
     track: VsTrackItem, current: Boolean, suggestion: Int, renaming: Boolean, lines: Int, va: PalcoVsActions,
-    onRenameToggle: () -> Unit, onRenamed: () -> Unit
+    linkedSongs: List<String>, onPick: (VsTrackItem) -> Unit, onRenameToggle: () -> Unit, onRenamed: () -> Unit
 ) {
     Column(
         Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(if (current) AccentGreen.copy(alpha = 0.14f) else BgDark)
@@ -167,8 +167,8 @@ private fun VsLibraryRow(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { va.onSelect(track) })
-            VsRowMenu(track, onRenameToggle) { va.onDelete(track) }
+            VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { onPick(track) })
+            VsRowActions(track, linkedSongs, onRenameToggle) { va.onDelete(track) }
         }
         if (renaming) VsRenameRow(track) { name -> va.onRename(track.id, name); onRenamed() }
     }
@@ -200,29 +200,70 @@ private fun VsRenameRow(track: VsTrackItem, onSave: (String) -> Unit) {
     }
 }
 
-/** Um único ⋮ por VS (Material 3): Renomear e Remover… (com confirmação). O título ganha a largura toda. */
+/**
+ * V7.7.1 — lápis (editar: renomear a faixa) e lixeira (remover, SEMPRE com confirmação) à direita de cada VS, 44 dp de
+ * alvo, ícones em #9BB0B8 (a lixeira em vermelho discreto). Antes era um ⋮ com os dois itens escondidos.
+ */
 @Composable
-private fun VsRowMenu(track: VsTrackItem, onRename: () -> Unit, onDelete: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
+private fun VsRowActions(track: VsTrackItem, linkedSongs: List<String>, onRename: () -> Unit, onDelete: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    Box {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress { open = true }) {
-            Text("⋮", color = TextSecondary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Row {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress(onClick = onRename)) {
+            Icon(Icons.Outlined.Edit, contentDescription = "Editar ${track.title}", tint = CockpitTone.Icon, modifier = Modifier.size(20.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
-            DropdownMenuItem(text = { Text("Renomear", color = TextPrimary) }, onClick = { open = false; onRename() })
-            DropdownMenuItem(text = { Text("Remover…", color = AccentRed) }, onClick = { open = false; confirm = true })
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress { confirm = true }) {
+            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remover ${track.title}", tint = VsLibraryActions.TRASH,
+                modifier = Modifier.size(20.dp))
         }
     }
-    if (confirm) VsDeleteDialog(track.title, { confirm = false }) { confirm = false; onDelete() }
+    if (confirm) VsDeleteDialog(track.title, linkedSongs, { confirm = false }) { confirm = false; onDelete() }
+}
+
+/** V7.7.2 — tocar num VS da biblioteca: abre o Cockpit; trocar a faixa que está TOCANDO pede confirmação (esbarrão no show). */
+internal object VsPick {
+    enum class Action { OPEN, SWAP, CONFIRM }
+
+    fun decide(playing: Boolean, currentId: String?, targetId: String): Action = when {
+        currentId == targetId -> Action.OPEN
+        playing && currentId != null -> Action.CONFIRM
+        else -> Action.SWAP
+    }
 }
 
 @Composable
-private fun VsDeleteDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+private fun VsSwapDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = CardDark,
+        title = { Text("Trocar o VS que está tocando?", color = TextPrimary) },
+        text = { Text("O VS atual para e \"$title\" entra no Cockpit.", color = TextSecondary) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("Trocar", color = AccentAmber) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = AccentCyan) } }
+    )
+}
+
+/** V7.7.1: textos e regras da exclusão de VS (testados na JVM). */
+internal object VsLibraryActions {
+    val TRASH = androidx.compose.ui.graphics.Color(0xFFE57373)
+
+    /** Títulos das músicas do setlist ligadas (vínculo manual) a este VS. */
+    fun linkedSongs(band: BandProfile?, trackId: String): List<String> =
+        band?.songs.orEmpty().filter { it.vsTrackId == trackId }.map { it.title.ifBlank { "(sem nome)" } }
+
+    fun deleteMessage(title: String, linked: List<String>): String =
+        "\"$title\" sai da biblioteca." + when (linked.size) {
+            0 -> ""
+            1 -> " Atenção: está vinculado a \"${linked[0]}\" no setlist — a música fica sem VS."
+            else -> " Atenção: está vinculado a ${linked.size} músicas do setlist (${linked.take(3).joinToString(", ")}" +
+                (if (linked.size > 3) ", …" else "") + ") — elas ficam sem VS."
+        }
+}
+
+@Composable
+private fun VsDeleteDialog(title: String, linked: List<String>, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = CardDark,
         title = { Text("Remover VS?", color = TextPrimary) },
-        text = { Text("\"$title\" sai da biblioteca.", color = TextSecondary) },
+        text = { Text(VsLibraryActions.deleteMessage(title, linked), color = if (linked.isEmpty()) TextSecondary else AccentAmber) },
         confirmButton = { TextButton(onClick = onConfirm) { Text("Remover", color = AccentRed) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = AccentCyan) } }
     )
@@ -234,9 +275,7 @@ internal const val VS_NO_MAP = "Sem mapa"
 internal fun vsMapLine(bpm: Double?, bars: Int, meters: List<String>): String {
     if (bpm == null || bpm <= 0.0 || bars <= 0) return VS_NO_MAP
     val m = meters.distinct().ifEmpty { listOf("4/4") }.joinToString(" + ")
-    val r = StageMapEditText.roundBpm2(bpm)
-    val b = if (abs(r - Math.rint(r)) < 1e-9) r.toLong().toString() else String.format(Locale.US, "%.2f", r).trimEnd('0')
-    return "$b BPM • $bars c. • $m"
+    return "${formatBpmDisplay(StageMapEditText.roundBpm2(bpm))} BPM • $bars c. • $m"
 }
 
 /** Só o JSON do mapa já guardado no VS (manual > salvo > automático): nunca decodifica nem analisa o áudio. */

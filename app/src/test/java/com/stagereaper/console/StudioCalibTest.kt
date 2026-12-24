@@ -360,16 +360,22 @@ class StudioCalibTest {
     @Test
     fun guitarNotesClaimedByASpecialistTrackLeaveOnlyWhenTheSpecialistDelivered() {
         val claimed = (0 until 45).associate { TxRaw.movedKey(64, 0.2 * it + 0.05) to Part.VOCALS.ordinal }
-        fun run(voiceNotes: List<TxNote>): Map<Part, Int> {
+        fun run(voiceNotes: List<TxNote>, left: Int = 45): Map<Part, Int> {
             val mu = TxRaw.Mu(guitarChunks(), false, emptySet(), false, emptyList(), emptyList(), claimed)
             val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
                 listOf(TxRaw.Slot(Part.GUITAR, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voiceNotes)), mu, null, null, null)
             val res = TxCalibPipeline.run(r, TxCalibSettings.RAW)
-            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || res.notes.any { "levada para ${Part.VOCALS.label} (outro motor) 45" in it })
+            assertTrue(res.notes.toString(), voiceNotes.isEmpty() || left == 0 || res.notes.any { "levada para ${Part.VOCALS.label} (outro motor) $left" in it })
+            if (voiceNotes.isNotEmpty() && left < 45) assertTrue(res.notes.toString(), res.notes.any { it.startsWith("Voz: ${45 - left} nota(s)") && "Guitarra ${45 - left}" in it })
             return res.parts.groupBy { it.first }.mapValues { (_, v) -> v.sumOf { it.second.size } }
         }
-        // RMVPE entregou a voz: as 45 notas que o stem vocal "reclamou" saem da guitarra (sem duplicar a melodia)
-        assertEquals(45, run(listOf(n(1.0, 1.5, 64)))[Part.GUITAR])
+        // RMVPE entregou a voz NA MESMA ALTURA durante as notas: as 45 que o stem vocal "reclamou" saem da guitarra
+        assertEquals(45, run(listOf(n(0.0, 9.5, 64)))[Part.GUITAR])
+        assertEquals("±1 semitom vale", 45, run(listOf(n(0.0, 9.5, 65)))[Part.GUITAR])
+        // V7.6: só as que têm par saem (voz em 1,0–1,5 s cobre 3 das 45); as outras 42 voltam para a guitarra
+        assertEquals(87, run(listOf(n(1.0, 1.5, 64)), left = 3)[Part.GUITAR])
+        assertEquals("altura diferente: nenhuma sai", 90, run(listOf(n(0.0, 9.5, 67)), left = 0)[Part.GUITAR])
+        assertEquals("oitava não conta (estrito)", 90, run(listOf(n(0.0, 9.5, 76)), left = 0)[Part.GUITAR])
         // especialista sem saída: a guitarra fica com tudo (nada se perde)
         assertEquals(90, run(emptyList())[Part.GUITAR])
         // portão do teclado: piano a −76 dBFS nunca corta guitarra
@@ -397,5 +403,89 @@ class StudioCalibTest {
         assertEquals(0.5, TxGapStitch.beatAt(g)!!(10.0), 1e-6)
         assertTrue(TxGapStitch.isReattack(0.150, 0.026, 60.0 / 170))
         assertFalse(TxGapStitch.isReattack(0.250, 0.070, 60.0 / 140))
+    }
+
+    // V7.6: sextina/fusa e 6/8 (grade por colcheia OU por semínima pontuada) a 100/140/170 BPM, sem envoltória
+    @Test
+    fun gapStitchKeepsSextupletsThirtySecondsAndCompoundMeterReattacks() {
+        val flat = FloatArray(40000) { 0.5f }
+        // grade reta: passo de [step] semínimas por batida da grade (1 = 4/4 e 3/4; 0,5 = 6/8 por colcheia; 1,5 = 6/8 pontuada)
+        fun grid(bpm: Double, step: Double, num: Int, den: Int): TxGrid {
+            val beat = 60.0 / bpm * step
+            val n = 400
+            return TxGrid(DoubleArray(n) { it * beat * 48000.0 }, DoubleArray(n) { it * step }, num * 4.0 / den, bpm, num, den, false)
+        }
+        for (bpm in listOf(100.0, 140.0, 170.0)) {
+            val q = 60.0 / bpm
+            for ((meter, g) in listOf("4/4" to grid(bpm, 1.0, 4, 4), "3/4" to grid(bpm, 1.0, 3, 4),
+                    "6/8 colcheia" to grid(bpm, 0.5, 6, 8), "6/8 pontuada" to grid(bpm, 1.5, 6, 8))) {
+                val beatAt = TxGapStitch.beatAt(g)!!
+                assertEquals("$meter $bpm: semínima", q, beatAt(10.0), 1e-9)
+                for ((fig, frac) in listOf("fusa" to 0.125, "sextina" to 1.0 / 6.0, "semicolcheia" to 0.25, "colcheia" to 0.5)) {
+                    for (r in listOf(0.6, 0.75, 0.9)) {
+                        val ioi = frac * q
+                        val d = r * ioi
+                        val notes = listOf(n(10.0, 10.0 + d, 40), n(10.0 + ioi, 10.0 + ioi + d, 40))
+                        assertEquals("$meter $bpm BPM $fig ${(r * 100).toInt()}%: re-ataque não emenda", 2,
+                            TxGapStitch.apply(notes, flat, 0.01, beatAt).size)
+                    }
+                }
+                if (bpm == 140.0) {
+                    // os 2 casos que DEVEM emendar continuam emendando com qualquer jeito de contar o compasso
+                    assertEquals("$meter nota longa partida", 1, TxGapStitch.apply(listOf(n(10.0, 10.25, 40), n(10.32, 10.57, 40)), flat, 0.01, beatAt).size)
+                    assertEquals("$meter baixo legato", 1, TxGapStitch.apply(listOf(n(10.0, 10.2, 40), n(10.26, 10.46, 40)), flat, 0.01, beatAt).size)
+                }
+            }
+        }
+    }
+
+    // V7.6: Baixo→Voz passa pela mesma trava do par no RMVPE (com e sem par) + janelas exatas
+    @Test
+    fun bassNotesClaimedByTheVoiceLeaveOnlyWithAMatchingRmvpeNote() {
+        val bassProg = 1135 + 33
+        val a = ArrayList<Int>().apply { add(tie) }
+        for (i in 0 until 20) {
+            val t = 0.4 * i
+            a.addAll(listOf(shift(t), bassProg, on, pitch(52), shift(t + 0.3), bassProg, off, pitch(52)))
+        }
+        val claimed = (0 until 20).associate { TxRaw.movedKey(52, 0.4 * it) to Part.VOCALS.ordinal }
+        fun bass(voice: List<TxNote>): Int {
+            val mu = TxRaw.Mu(listOf(TxRaw.Chunk(0.0, -1.0, a.toIntArray())), false, emptySet(), false, emptyList(), emptyList(), claimed)
+            val r = TxRaw("k", "e", "t", "a", TxGrid.straightJson(120.0, 4, 4, 48000.0), null, null,
+                listOf(TxRaw.Slot(Part.BASS, true, emptyList()), TxRaw.Slot(Part.VOCALS, false, voice)), mu, null, null, null)
+            return TxCalibPipeline.run(r, TxCalibSettings.RAW).parts.filter { it.first == Part.BASS }.sumOf { it.second.size }
+        }
+        assertEquals("com par: as 20 saem do baixo", 0, bass(listOf(n(0.0, 9.0, 52))))
+        assertEquals("sem par (voz em outra altura): ficam no baixo", 20, bass(listOf(n(0.0, 9.0, 60))))
+        // janelas: cobertura ≥ 50% com a nota de voz alargada ±50 ms
+        val v = listOf(n(1.0, 1.2, 60))
+        assertTrue(VoicePair.has(v, 1.0, 1.4, 61))                 // 0,25 de 0,4 s com a folga = 62%
+        assertFalse(VoicePair.has(v, 1.0, 1.4, 62))                // 2 semitons
+        assertFalse(VoicePair.has(v, 1.2, 1.6, 60))                // só 0,05 s de 0,4 s
+        assertTrue(VoicePair.has(v, 1.21, 1.27, 60))               // nota curta logo depois: 40 de 60 ms dentro da folga de 50 ms
+        assertFalse(VoicePair.has(emptyList(), 1.0, 1.4, 60))
+    }
+
+    // V7.6 (S25 A Vila 16 = Guitarra 10 + Baixo 6; WTLAD 13 = 5 + 8): costura contada por pista, como o Relabel a contou
+    @Test
+    fun stitchedHalvesAreCountedPerTrackSoTheEntryLineAddsUp() {
+        fun k(program: Int, pitch: Int) = program.toLong() * 256 + pitch
+        val relabel = mapOf(TxRaw.movedKey(52, 3.0) to Part.BASS.ordinal, TxRaw.movedKey(60, 4.0) to Part.VOCALS.ordinal)
+        val mu = TxRaw.Mu(emptyList(), false, emptySet(), false, emptyList(), emptyList(), relabel)
+        val at = listOf(k(29, 64) to 1.0, k(33, 40) to 2.0, k(29, 52) to 3.0, k(29, 60) to 4.0)
+        // Guitarra→Baixo trocada pelo stem conta no Baixo; →Voz (fora do MuScriptor) fica na origem
+        assertEquals(mapOf(Part.GUITAR to 2, Part.BASS to 2), TxCalibPipeline.stitchedByPart(at, mu, setOf(Part.GUITAR, Part.BASS)))
+        val line = TxCalibPipeline.dropsLine(listOf("Guitarra" to 4214, "Baixo" to 1635), mapOf("Guitarra emendada na costura" to 10, "Baixo emendada na costura" to 6))
+        assertTrue(line, line.contains("Guitarra emendada na costura 10") && line.contains("Baixo emendada na costura 6"))
+    }
+
+    // V7.6: aviso do piano vazio só no texto do relatório
+    @Test
+    fun emptyPianoStemSaysWhereTheKeyboardWent() {
+        val minus76 = Math.pow(10.0, -76.0 / 20)
+        val keys = KeysGate.silentLine(Part.KEYS, minus76)
+        assertTrue(keys, keys.contains("-76 dBFS") && keys.endsWith(KeysGate.EMPTY_PIANO_HINT))
+        assertFalse(KeysGate.silentLine(Part.GUITAR, minus76).contains("Outros"))
+        assertTrue(KeysGate.offLine(minus76).contains("teclado provavelmente em Outros"))
     }
 }

@@ -557,7 +557,7 @@ object StudioTranscriber {
                 silent = silent - voice
                 report.add("Voz: stem vazio (música instrumental) — melodia principal lida do stem Outros.")
             }
-            for (t in silent) report.add("${t.part.label}: stem quase vazio (${String.format(Locale.US, "%.0f", 20 * kotlin.math.log10(max(1e-6, rms[t.path] ?: 0.0)))} dBFS) — ignorado.")
+            for (t in silent) report.add(KeysGate.silentLine(t.part, rms[t.path] ?: 0.0))
             tracks.removeAll(silent.toSet())
             chordPaths = chordPaths.filter { (rms[it] ?: rmsOf(it)) >= 0.12 * loudest }
         }
@@ -691,7 +691,7 @@ object StudioTranscriber {
             val bass = parts.firstOrNull { it.first == Part.BASS }?.second.orEmpty().map { Triple(it.start, it.end, it.key) }
             val cb = CifraHarmony.stabilize(roots, quals, CifraHarmony.bassPcPerBeat(vsBeat, bass), maxOf(1, grid.num / 2))
             val flips = { l: List<String?> -> l.zipWithNext().count { (a, b) -> a != b } }
-            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
+            if (log) report.add("Cifra (${plan.engine(Part.CHORDS)?.label}, pré-filtros): ${cb.filterNotNull().distinct().size} acordes distintos; trocas ${flips(raw)} → ${flips(cb)} " +
                 "(meio-compasso + baixo${if (bass.isEmpty()) " ausente" else ""}).")
             val barQ = grid.barQuarters
             val bars = (0 until nb).filter { val q = grid.quarterPos[it] / barQ; kotlin.math.abs(q - Math.round(q)) < 1e-3 }.map { vsBeat[it] }
@@ -1909,5 +1909,16 @@ internal object KeysGate {
 
     fun offLine(pianoRms: Double): String =
         "Teclado (piano): stem vazio (${String.format(Locale.US, "%.0f", dbfs(pianoRms))} dBFS) — portão \"onde o teclado domina\" " +
-            "desligado; o stem Outros sozinho não corta a guitarra."
+            "desligado; o stem Outros sozinho não corta a guitarra. $EMPTY_PIANO_HINT"
+
+    /**
+     * V7.6: o htdemucs_6s só põe PIANO no stem de piano — synth lead, órgão e teclado com efeito vão para Outros (WTLAD:
+     * piano −72 dBFS e nenhum segundo acima de −52 dBFS na bancada, com o solo de teclado em Outros/Guitarra).
+     */
+    const val EMPTY_PIANO_HINT = "Stem de piano vazio — teclado provavelmente em Outros."
+
+    /** Linha do "stem quase vazio" (fora do run: o texto do piano ganha a dica de onde o teclado foi parar). */
+    fun silentLine(part: StudioTranscriber.Part, rms: Double): String =
+        "${part.label}: stem quase vazio (${String.format(Locale.US, "%.0f", dbfs(rms))} dBFS) — ignorado." +
+            if (part == StudioTranscriber.Part.KEYS) " $EMPTY_PIANO_HINT" else ""
 }

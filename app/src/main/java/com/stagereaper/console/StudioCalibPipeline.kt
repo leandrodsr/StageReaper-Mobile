@@ -3,6 +3,7 @@ package com.stagereaper.console
 import com.stagereaper.console.StudioTranscriber.Part
 import com.stagereaper.console.StudioTranscriber.TxNote
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * v7.4 — linha de montagem determinística do pós-processamento (puro, sem Android: testado na JVM).
@@ -23,14 +24,32 @@ object TxCalibPipeline {
     /** Pistas na ordem final; [labels] = nome/programa por pista (null = o padrão da [Part]). */
     class Result(val parts: List<Pair<Part, List<TxNote>>>, val labels: List<Pair<String, Int>?>, val notes: List<String>)
 
-    fun decodeMu(mu: TxRaw.Mu, stitch: Boolean): Pair<List<MuNote>, Int> {
+    fun decodeMu(mu: TxRaw.Mu, stitch: Boolean): Pair<List<MuNote>, Int> = tracker(mu, stitch).let { t -> t.notes.sortedBy { it.start } to t.stitched }
+
+    private fun tracker(mu: TxRaw.Mu, stitch: Boolean): MuTracker {
         val t = MuTracker(stitch = stitch)
         for (c in mu.chunks) {
             t.boundary(c.seek, c.nextOrNull)
             for (k in c.tokens) t.feed(k)
         }
         t.finish()
-        return t.notes.sortedBy { it.start } to t.stitched
+        return t
+    }
+
+    /**
+     * V7.6: pista de cada metade absorvida pela costura — a mesma que a nota teria no Relabel (troca do stem HD para
+     * uma pista do MuScriptor; senão o programa). Fecha a conta da Entrada: Relabel − descartadas − costura.
+     */
+    fun stitchedByPart(at: List<Pair<Long, Double>>, mu: TxRaw.Mu, muDone: Set<Part>): Map<Part, Int> {
+        val out = LinkedHashMap<Part, Int>()
+        for ((k, t) in at) {
+            val program = (k / 256).toInt()
+            val pitch = (k % 256).toInt()
+            val label = StudioMuScriptor.partOf(program, mu.hasVoice) ?: continue
+            val to = mu.relabel[TxRaw.movedKey(pitch, t)]?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone } ?: label
+            out.merge(to, 1) { a, b -> a + b }
+        }
+        return out
     }
 
     fun run(raw: TxRaw, s: TxCalibSettings): Result {
@@ -95,9 +114,12 @@ object TxCalibPipeline {
 
     /** Notas do MuScriptor já como pistas: por [Part] (v7.3) ou por programa GM (a), com o re-scan de solo aplicado. */
     private fun muTracks(raw: TxRaw, mu: TxRaw.Mu, s: TxCalibSettings, log: MutableList<String>): List<Track> {
-        val (notes, stitched) = decodeMu(mu, s.stitch)
-        if (s.stitch) log.add("Costura de 5 s: $stitched emenda(s) no decodificador.")
+        val tr = tracker(mu, s.stitch)
+        val notes = tr.notes.sortedBy { it.start }
         val muDone = raw.slots.filter { it.mu }.map { it.part }.toSet()
+        val seams = if (s.stitch) stitchedByPart(tr.stitchedAt, mu, muDone) else emptyMap()
+        if (s.stitch) log.add("Costura de 5 s: ${tr.stitched} emenda(s) no decodificador" +
+            (if (seams.isEmpty()) "." else " (" + seams.entries.joinToString { "${it.key.label} ${it.value}" } + ")."))
         val others = raw.slots.filter { !it.mu }.map { it.part }.toSet()
         val byPart = LinkedHashMap<Part, MutableList<TxNote>>()
         val byProg = LinkedHashMap<Int, MutableList<TxNote>>()
@@ -109,6 +131,10 @@ object TxCalibPipeline {
         // Guitarra −5, Baixo −9 sem filtro que os explicasse)
         val drops = LinkedHashMap<String, Int>()
         fun drop(p: Part, why: String) { drops.merge("${p.label} $why", 1) { a, b -> a + b } }
+        // V7.6: notas que o stem mandaria para a Voz, mas sem par no RMVPE/PESTO — voltam para a pista de origem
+        val voicePairs = raw.slots.filter { !it.mu && it.part == Part.VOCALS }.flatMap { it.notes }.sortedBy { it.start }
+        val returned = LinkedHashMap<String, Int>()
+        for ((p, k) in seams) drops["${p.label} emendada na costura"] = k
         for (n in notes) {
             var part = StudioMuScriptor.partOf(n.program, mu.hasVoice) ?: continue
             var prog = n.program
@@ -116,8 +142,12 @@ object TxCalibPipeline {
             // duplicada: A Vila 20/12, Guitarra→Baixo 703 e Guitarra→Voz 545 com Baixo/Voz fora do MuScriptor)
             val claim = if (n.isDrum) null else mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.let { Part.entries.getOrNull(it) }
             if (claim != null && claim !in muDone && claim in specialists && claim != part) {
-                drop(part, "levada para ${claim.label} (outro motor)")
-                continue
+                // V7.6 (S25 A Vila: 545 saíram da Guitarra para um RMVPE com 351): → Voz só sai com nota equivalente
+                if (claim != Part.VOCALS || VoicePair.has(voicePairs, n.start - MU_LATENCY_SEC, n.end - MU_LATENCY_SEC, n.pitch)) {
+                    drop(part, "levada para ${claim.label} (outro motor)")
+                    continue
+                }
+                returned.merge(part.label, 1) { a, b -> a + b }
             }
             // V7.5 (S25): a mesma troca de pista que o rótulo pelo stem HD fez na transcrição (antes só o relatório a via)
             mu.relabel[TxRaw.movedKey(n.pitch, n.start)]?.takeIf { !n.isDrum }?.let { Part.entries.getOrNull(it) }?.takeIf { it in muDone }?.let { to ->
@@ -152,6 +182,7 @@ object TxCalibPipeline {
             for ((p, k) in small) drops.merge("${p.label} programa pequeno sem pista da família", k) { a, b -> a + b }
             gm.map { Track(it.part, it.name to it.program, it.notes, ownKeys = it.program in OWN_KEYS && it.program in ownProgs) }
         }
+        if (returned.isNotEmpty()) log.add(VoicePair.line(returned))
         log.add(dropsLine(list.groupBy { it.part }.map { (p, ts) -> p.label to ts.sumOf { it.notes.size } }, drops))
         if (mu.soloFresh.isEmpty() && mu.soloSec.isEmpty()) return list
         // re-scan de solo (v7.1): só na maior pista de guitarra
@@ -191,4 +222,37 @@ object TxCalibPipeline {
     private fun name(t: Track) = t.label?.first ?: t.part.label
 
     private fun count(log: MutableList<String>, what: String, n: Int) { if (n > 0) log.add("$what: $n nota(s) removida(s).") }
+}
+
+/**
+ * V7.6 — trava do "→ Voz": a nota que o stem HD mandaria para a Voz (Guitarra→Voz, Baixo→Voz) só sai da pista de
+ * origem se o especialista de voz (RMVPE/PESTO) tiver uma nota equivalente: altura a ±[SEMITONES] (estrito, sem dobrar
+ * oitava) cobrindo ≥ [COVER] da nota, com a nota do especialista alargada ±[WIN_SEC]. Sem par, ela volta para a origem.
+ * Bancada (WTLAD 60–90 s): das 53 trocas Guitarra→Voz, só 17 tinham par no RMVPE.
+ */
+object VoicePair {
+    const val SEMITONES = 1
+    const val COVER = 0.5
+    const val WIN_SEC = 0.05
+
+    /** [voice] ordenadas pelo início. */
+    fun has(voice: List<TxNote>, start: Double, end: Double, pitch: Int): Boolean {
+        val len = (end - start).coerceAtLeast(1e-3)
+        var a = 0
+        var b = voice.size
+        // 1ª nota que pode alcançar [start]: as notas de voz são monofônicas, então o início ordena também o fim
+        while (a < b) { val m = (a + b) ushr 1; if (voice[m].start < start - 10.0) a = m + 1 else b = m }
+        for (i in a until voice.size) {
+            val v = voice[i]
+            if (v.start - WIN_SEC >= end) break
+            if (kotlin.math.abs(v.key - pitch) > SEMITONES) continue
+            val ov = min(v.end + WIN_SEC, end) - max(v.start - WIN_SEC, start)
+            if (ov >= COVER * len) return true
+        }
+        return false
+    }
+
+    fun line(returned: Map<String, Int>): String =
+        "Voz: ${returned.values.sum()} nota(s) que o stem mandaria para a Voz voltaram para a pista de origem (sem par no " +
+            "especialista a ±$SEMITONES semitom): " + returned.entries.joinToString { "${it.key} ${it.value}" } + "."
 }

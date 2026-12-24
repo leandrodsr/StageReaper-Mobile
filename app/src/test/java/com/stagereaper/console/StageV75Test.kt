@@ -587,15 +587,16 @@ class StageV75Test {
 
     @Test
     fun waveformUsesFewerBarsOnNarrowScreensAndRealPeaks() {
-        assertEquals("S25 em pé (~340 dp): ~68 barras", 68, WaveSeek.barCount(340f))
-        assertEquals(80, WaveSeek.barCount(900f))
+        assertEquals("V7.7: S25 em pé (~340 dp): 52 barras finas", 52, WaveSeek.barCount(340f))
+        assertEquals(60, WaveSeek.barCount(900f))
         assertEquals(24, WaveSeek.barCount(60f))
         val w = WaveBands(1.0, byteArrayOf(0, -1, 0, 0), byteArrayOf(0, 0, 0, 127), byteArrayOf(0, 0, 0, 0))
         val p = WaveSeek.peaks(w, 4f, 4)
         assertEquals(0f, p[0], 0f)
-        assertEquals(1f, p[1], 1e-6f)
-        assertEquals(127f / 255f, p[3], 1e-6f)
-        assertEquals("silêncio continua visível", 0.12f, WaveSeek.barHeight(0f), 1e-6f)
+        // V7.7.1: média das 3 bandas (o máximo saturava todas as fatias em 1,0)
+        assertEquals(1f / 3f, p[1], 1e-6f)
+        assertEquals(127f / (3f * 255f), p[3], 1e-6f)
+        assertEquals("silêncio continua visível (4 dp)", WaveSeek.MIN_BAR_DP, WaveSeek.barDp(0f, 44f), 1e-6f)
         assertEquals("02:36 • c. 107", WaveSeek.previewLabel(156f, 107))
         assertEquals("00:05", WaveSeek.previewLabel(5f, null))
         assertEquals(0.25f, WaveSeek.fraction(50f, 200f), 1e-6f)
@@ -610,12 +611,12 @@ class StageV75Test {
 
     @Test
     fun miniPlayerIsCompactAndPrefersTheVsTitle() {
-        assertTrue(MiniPlayerSpec.heightDp(false) in 60..68)
-        assertTrue(MiniPlayerSpec.heightDp(true) in 48..52)
+        // V7.7.3: balão redesenhado (título + subtítulo + barra fina; botões redondos) — mais baixo que 70 dp
+        assertTrue(MiniPlayerSpec.heightDp(false) in 58..68)
+        assertTrue(MiniPlayerSpec.heightDp(true) in 52..58)
         assertEquals("04 - Soul Society", MiniPlayerSpec.title("04 - Soul Society", "soul society"))
         assertEquals("soul society", MiniPlayerSpec.title(null, "soul society"))
         assertEquals("Sem VS", MiniPlayerSpec.title(" ", null))
-        assertTrue("recuo da micro-onda ≥ raio útil dos cantos", WaveSeekSpec.MICRO_INSET_DP >= MiniPlayerSpec.CORNER_DP - 4)
     }
 
     @Test
@@ -645,11 +646,11 @@ class StageV75Test {
     fun wavePulseAttacksFastFallsSlowAndStaysInTheWindow() {
         assertEquals(0.55f, WaveSeek.follow(0f, 1f), 1e-6f)
         assertEquals("queda suave", 0.9f, WaveSeek.follow(1f, 0f), 1e-6f)
-        val bands = floatArrayOf(1f, 0.5f, 0.25f)
-        assertEquals("graves no playhead", 1f, WaveSeek.pulseGain(0, bands), 1e-6f)
-        assertTrue(WaveSeek.pulseGain(1, bands) < 0.5f)
-        assertEquals(0f, WaveSeek.pulseGain(WaveSeek.PULSE_WINDOW + 1, bands), 0f)
-        assertEquals("parado: zero", 0f, WaveSeek.pulseGain(0, FloatArray(3)), 0f)
+        // V7.7.1: 9 barras (±4) pulsam, até 1,5×; parado (energia 0) = escala 1
+        assertEquals(1.5f, WaveSeek.pulseScale(0, 1f), 1e-6f)
+        assertTrue(WaveSeek.pulseScale(4, 1f) in 1.0001f..1.2f)
+        assertEquals(1f, WaveSeek.pulseScale(WaveSeek.NEAR + 1, 1f), 0f)
+        assertEquals("parado: zero", 1f, WaveSeek.pulseScale(0, 0f), 0f)
     }
 
     @Test
@@ -844,10 +845,12 @@ class StageV75Test {
 
     @Test
     fun miniBarAndRingShareTheBpmText() {
-        assertEquals("135.01 BPM", miniTransportLabel(135.01f, null, null))
+        assertEquals("135.05 BPM", miniTransportLabel(135.05f, null, null))
+        assertEquals("V7.7", "135 BPM", miniTransportLabel(135.01f, null, null))
         assertEquals("float32 de 169.995 não trunca para 169.99", "170", ringBpmText(169.995f))
         assertEquals("164.95", ringBpmText(164.95f))
-        assertEquals("135.01", ringBpmText(135.01f))
+        assertEquals("V7.7: ±0,02 mostra o inteiro", "135", ringBpmText(135.01f))
+        assertEquals("135.03", ringBpmText(135.03f))
     }
 
     // ---------- Rodada S25 (Lote 2) ----------

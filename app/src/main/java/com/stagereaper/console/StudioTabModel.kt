@@ -227,11 +227,16 @@ internal class StudioSongModel(
         if (loadedMeta != null) {
             val bytes = withContext(Dispatchers.IO) { ScoreStorage.readSource(context, loadedMeta) }
             scoreBytes = bytes
-            score = if (bytes != null) {
-                withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(bytes) } }
+            // V7.7.3: voltar ao Estúdio com a mesma partitura não reparseia o arquivo (ScoreCache: 1 partitura, chave = arquivo)
+            val cacheKey = withContext(Dispatchers.IO) { ScoreStorage.sourceFile(context, loadedMeta)?.let { ScoreCache.keyOf(it) } }
+            val cached = ScoreCache.get(cacheKey)
+            score = when {
+                cached != null -> cached.also { AlphaTabPerf.mark(AlphaTabPerf.PARSED, "cache") }
+                bytes != null -> withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(bytes) } }
                     .onFailure { loadError = "Não foi possível abrir a partitura salva: ${it.message ?: "erro"}" }
-                    .getOrNull()
-            } else null
+                    .getOrNull()?.also { ScoreCache.put(cacheKey, it); AlphaTabPerf.mark(AlphaTabPerf.PARSED, "${bytes.size / 1024} KB") }
+                else -> null
+            }
         } else {
             score = null
             scoreBytes = null

@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -250,8 +251,12 @@ fun StudioTab(
     // passou de 272 registradores (VerifyError no S25) para um despachante curto; o CI mede com o dexdump.
     val session = remember { StudioSession(context) }
     LaunchedEffect(Unit) {
+        // V7.7.3: marcos de tempo da carga (logcat "AlphaTabPerf"); o SoundFont roda em paralelo, fora da UI thread
+        AlphaTabPerf.start()
+        ScoreCache.register(context)
         session.synthReady = withContext(Dispatchers.IO) { StudioNativeBridge.ensureReady(context) }
         session.soundFontName = StudioNativeBridge.soundFontName
+        AlphaTabPerf.mark(AlphaTabPerf.SOUNDFONT, "${session.soundFontName} ok=${session.synthReady}")
     }
 
     if (activeSong == null || songId == null) {
@@ -306,11 +311,14 @@ internal fun AlphaTabScoreView(
     val rescue = remember { ScoreRescue(ScoreBlankWatch()) }
     rescue.onRemount = { remount++ }
     rescue.onNotice = { blankNotice = true }
+    var rendered by remember { mutableStateOf(false) }
+    rescue.onRendered = { rendered = true }
     Box(modifier) {
         key(remount) {
             AlphaTabScoreViewBody(Modifier.fillMaxSize(), score, trackIndex, landscape, staveMode, scale, vsDurSec, isVsPlaying,
                 syncRevision, playbackSpeed, visualOffsetMs, editing, onBeatTapped, rescue)
         }
+        if (!rendered) ScoreLoadingHint(Modifier.align(Alignment.TopCenter))
         if (blankNotice) ScoreBlankNotice(Modifier.align(Alignment.Center)) {
             blankNotice = false
             rescue.watch.userRetry()
@@ -323,6 +331,19 @@ internal fun AlphaTabScoreView(
 internal class ScoreRescue(val watch: ScoreBlankWatch) {
     var onRemount: () -> Unit = {}
     var onNotice: () -> Unit = {}
+    /** V7.7.3: 1ª renderização pronta (tira o "Carregando partitura…"). */
+    var onRendered: () -> Unit = {}
+}
+
+/** V7.7.3: aviso discreto enquanto o alphaTab desenha a 1ª vez (no lugar da tela vazia). */
+@Composable
+internal fun ScoreLoadingHint(modifier: Modifier) {
+    androidx.compose.foundation.layout.Column(modifier.padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(AlphaTabPerf.LOADING_TEXT, color = TextSecondary, fontSize = 12.sp)
+        androidx.compose.material3.LinearProgressIndicator(
+            Modifier.padding(top = 6.dp).width(120.dp).height(2.dp), color = AccentCyan, trackColor = CockpitTone.Future
+        )
+    }
 }
 
 /** V7.5 (S25): a partitura não desenhou nem recriando a view — aviso visível no lugar da tela preta muda. */
@@ -424,10 +445,12 @@ private fun AlphaTabScoreViewBody(
                 view.selectionFillColor = android.graphics.Color.argb(70, 255, 193, 7)
                 frame.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 frame.addView(frame.freezeView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-                view.api.playerReady.on { playerReadyCount++ }
+                AlphaTabPerf.mark(AlphaTabPerf.CREATE_VIEW, "AlphaTabView nativa")
+                view.api.playerReady.on { playerReadyCount++; AlphaTabPerf.mark(AlphaTabPerf.READY) }
                 view.api.renderFinished.on { _ -> frame.post { frame.unfreeze() } }
                 view.api.renderStarted.on { _ -> guard.onRenderStarted(view, frame) }
                 view.api.postRenderFinished.on {
+                    frame.post { AlphaTabPerf.mark(AlphaTabPerf.RENDERED); rescue.onRendered() }
                     guard.onPostRenderFinished(view, frame) {
                         readyGen++
                         watch.onRendered()?.let { gen -> trackSwitchRescue(view, frame, watch, gen, bgColor) { rescue.onRemount() } }

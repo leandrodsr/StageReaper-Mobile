@@ -194,6 +194,13 @@ public:
     float getInputLatencyMs() const { return mInLatencyMs.load(std::memory_order_relaxed); }
     float getRecordingRoundTripMs() const { return mRoundTripMs.load(std::memory_order_relaxed); }
     bool isStreamClockSyncValid() const { return mInToOutValid.load(std::memory_order_relaxed); }
+
+    // V7.7.4 — telemetria do metrônomo (só leitura, fora do callback). out[10]: xruns, framesPerBurst,
+    // bufferSizeInFrames, bufferCapacityInFrames, sharingMode, performanceMode, sampleRate, audioApi, deviceId, ok.
+    // try_lock no mStreamLock: abrir/fechar stream nunca espera por aqui (devolve false nesse instante).
+    bool getOutputStreamStats(int32_t* out, int n);
+    // out[3]: tempo médio e máximo do callback de saída (µs) e quantos callbacks na janela; zera a janela.
+    void takeCallbackTiming(float* out3);
     // Ajuste fino manual da latencia de interface USB (ms, +-250). Positivo = a entrada chega mais tarde
     // do que o Android informa (o VS/Click da gravacao e pareado com quadros mais antigos).
     void setRecordingLatencyTrimMs(float trimMs);
@@ -458,6 +465,10 @@ private:
 
     // Etapa 4 — contadores de quadros (mesma base de framesWritten/framesRead do Oboe) e relogios
     std::atomic<int64_t> mOutFrameCounter{0};
+    // V7.7.4: tempo do callback de saída (atômicos relaxed, sem lock nem alocação no callback)
+    std::atomic<int64_t> mCbSumUs{0};
+    std::atomic<int64_t> mCbMaxUs{0};
+    std::atomic<int64_t> mCbCount{0};
     std::atomic<int64_t> mInFrameCounter{0};
     std::atomic<int64_t> mRecDroppedSamples{0};    // v7.3: amostras que nao couberam no anel (so contagem)
     std::atomic<int64_t> mRecStartFrame{-1};       // quadro (saida ou entrada) da amostra 0 da gravacao

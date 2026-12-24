@@ -72,6 +72,8 @@ class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = 
     /** Notas costuradas (relatório/bancada). */
     var stitched = 0
         private set
+    /** V7.6: (programa × 256 + altura, ataque da metade absorvida) de cada emenda — a costura contada por pista. */
+    val stitchedAt = ArrayList<Pair<Long, Double>>()
 
     private fun key(p: Int, k: Int): Long = p.toLong() * 256 + k
     private fun end(k: Long, time: Double) {
@@ -131,11 +133,11 @@ class MuTracker(private val frameRate: Int = 100, private val stitch: Boolean = 
     private fun stitchPitch(k: Long, v: Int, t: Double): Boolean {
         if (t - seek > STITCH_SEC) return false
         if (v > 0) {
-            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; return true }
-            held.remove(k)?.let { open[k] = it[0]; stitched++; return true }
+            if (open.containsKey(k) && tieSet.remove(k)) { stitched++; stitchedAt.add(k to t); return true }
+            held.remove(k)?.let { open[k] = it[0]; stitched++; stitchedAt.add(k to t); return true }
             recentEnd.remove(k)?.let { idx ->
                 val n = notes[idx]
-                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; return true }
+                if (n.pitch >= 0) { notes[idx] = MuNote(n.program, -1, n.start, n.end); open[k] = n.start; stitched++; stitchedAt.add(k to t); return true }
             }
             return false
         }
@@ -873,6 +875,8 @@ class StudioMuScriptor(
         timing.reset()
         // blocos decodificados por configuração ("8 threads + spin" → n) e trocas de faixa térmica
         val perConfig = LinkedHashMap<String, Int>()
+        // V7.6: tempo (ms) gasto em cada configuração de threads — o custo real de cada degrau térmico
+        val perConfigMs = LinkedHashMap<String, Long>()
         var changes = 0
         val sampler = thermalContext?.let { c -> runCatching { ThermalHeadroomSampler(c) }.getOrNull() }
         val governor = ThermalLadder.Governor(thermalMode, ladder.size,
@@ -916,6 +920,7 @@ class StudioMuScriptor(
                 onChunk?.invoke(i * 5.0, if (i + 1 < n) (i + 1) * 5.0 else -1.0, c.tokens)
                 val key = "$threads${if (spin) "+spin" else ""}"
                 perConfig[key] = (perConfig[key] ?: 0) + 1
+                perConfigMs[key] = (perConfigMs[key] ?: 0L) + (SystemClock.elapsedRealtime() - tm)
                 // só blocos rodados na faixa FULL com a candidata da vez entram na calibração
                 if (rung == 0 && !calibrator.done && threads == calibrator.current) {
                     calibrator.record(c.timedTokens, c.timedMillis)
@@ -928,10 +933,9 @@ class StudioMuScriptor(
         } finally {
             sampler?.close()
             kv.releaseAll()
-            if (perConfig.isNotEmpty()) runNotes.add("MuScriptor: blocos por threads — " +
-                perConfig.entries.joinToString(", ") { (k, v) -> "${k.replace("+spin", " com spin")}: $v" } +
-                " · trocas de degrau térmico: $changes.")
+            if (perConfig.isNotEmpty()) runNotes.add(ThermalLadder.configLine(perConfig, perConfigMs, changes))
             runNotes.add("MuScriptor: " + governor.summary())
+            runNotes.add(ThermalLadder.thresholdsLine(sampler?.moderate, sampler?.severe, thermalMode))
             runNotes.add("MuScriptor: " + timing.line(weightsNativeBytes))
             if (!calibrator.done && calibrator.measured.isNotEmpty()) runNotes.add("MuScriptor: calibração incompleta — " +
                 calibrator.measured.entries.joinToString(", ") { (k, v) -> String.format(java.util.Locale.US, "%d → %.0f ms/token", k, v) } + ".")

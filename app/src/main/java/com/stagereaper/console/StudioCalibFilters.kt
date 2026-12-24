@@ -119,12 +119,13 @@ object TxGapStitch {
      */
     const val GAP_FRAC = 0.25
     /**
-     * V7.5 (S25 G4): com a grade, re-ataque = o intervalo entre ataques cai (±[SUBDIV_TOL]) em 1/4, 1/3, 1/2 ou 1 batida
+     * V7.5 (S25 G4): com a grade, re-ataque = o intervalo entre ataques cai (±[SUBDIV_TOL]) em 1/8, 1/6, 1/4, 1/3, 1/2 ou 1 semínima (V7.6)
      * e a nota dura até [RIFF_NOTE_FRAC] da batida — aí nunca emenda. Nos gabaritos dos uploads (sem envoltória, pior
      * caso), dos pares reais com lacuna < 85 ms: Kiss guitarra 1382 → o F5 emendaria 1373, esta regra 40; Kiss baixo
      * 926 → 926 × 20. A nota longa partida (250+250/70 ms) e o baixo legato (200+200/60 ms) voltam a ser emendados.
      */
-    val SUBDIVISIONS = doubleArrayOf(0.25, 1.0 / 3.0, 0.5, 1.0)
+    // V7.6: + 1/6 (sextina) e 1/8 (fusa) — antes eram emendadas em 4/4 e 3/4 a 100, 140 e 170 BPM (simulação sintética)
+    val SUBDIVISIONS = doubleArrayOf(0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 1.0)
     const val SUBDIV_TOL = 0.12
     const val RIFF_NOTE_FRAC = 0.55
 
@@ -134,17 +135,27 @@ object TxGapStitch {
         return durA <= RIFF_NOTE_FRAC * beatSec && SUBDIVISIONS.any { kotlin.math.abs(ioi - beatSec * it) <= SUBDIV_TOL * beatSec * it }
     }
 
-    /** Duração local da batida (s) na grade (quadros a 48 kHz); antes do 1º / depois do último usa a batida da ponta. */
+    /**
+     * Duração local da SEMÍNIMA (s) na grade (quadros a 48 kHz); antes do 1º / depois do último usa a da ponta.
+     *
+     * V7.6 (6/8 e compostos): a batida da grade vira semínima pela posição musical da própria grade
+     * ([TxGrid.quarterPos]) — grade por colcheia: semínima = 2 × colcheia; por semínima pontuada: pulso ÷ 1,5; em 4/4 e
+     * 3/4 (passo de 1 semínima) nada muda. Assim [isReattack] mede tudo contra a mesma referência, qualquer que seja o
+     * jeito do `.beatmap` contar o 6/8 (antes, com grade por colcheia, colcheias de 75% emendavam a 170 BPM; por semínima
+     * pontuada, semicolcheias emendavam em qualquer BPM).
+     */
     fun beatAt(grid: TxGrid): ((Double) -> Double)? {
         val f = grid.frames
         if (f.size < 2) return if (grid.bpm > 0.0) ({ _: Double -> 60.0 / grid.bpm }) else null
         val sec = DoubleArray(f.size) { f[it] / 48000.0 }
+        val q = grid.quarterPos.takeIf { it.size == f.size }
         return { t ->
             var a = 0
             var b = sec.size - 1
             while (a < b) { val m = (a + b + 1) ushr 1; if (sec[m] <= t) a = m else b = m - 1 }
             val i = a.coerceAtMost(sec.size - 2)
-            sec[i + 1] - sec[i]
+            val dq = if (q != null) q[i + 1] - q[i] else 1.0
+            (sec[i + 1] - sec[i]) / (if (dq > 1e-6) dq else 1.0)
         }
     }
 

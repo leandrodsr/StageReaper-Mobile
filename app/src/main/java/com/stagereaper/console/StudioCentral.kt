@@ -70,6 +70,17 @@ internal class CentralTrack(val index: Int, val icon: String, val name: String, 
 /** Regras puras da Central (testadas na JVM). */
 internal object StudioCentralRules {
     /** Texto da pílula do cabeçalho: faixa exibida + estado dos stems. */
+    /**
+     * V7.7.3 — o ▼ da pílula aparece sempre que há o que escolher (mais de uma faixa na partitura ou stems prontos).
+     * Antes ele dependia só de quem chamava: a coluna da direita em paisagem chamava sem o ▼ (padrão false), por isso
+     * sumia deitado — com ou sem stems.
+     */
+    fun pillChevron(trackCount: Int, stemCount: Int?): Boolean = trackCount > 1 || (stemCount ?: 0) > 0
+
+    /** Retrato: pílula de 42 dp numa linha (nome inteiro); paisagem: 44 dp com o nome em cima e o selo embaixo. */
+    const val PILL_PORTRAIT_DP = 42
+    const val AB_ROW_DP = 30
+
     fun pillStems(stemCount: Int?, generating: Boolean): String = when {
         generating -> "separando…"
         stemCount != null && stemCount > 0 -> "$stemCount stems"
@@ -112,26 +123,55 @@ internal class FaderThrottle(private val intervalMs: Long = 40L) {
     }
 }
 
-/** Pílula do cabeçalho: ícone + faixa exibida em cima, LED + estado dos stems embaixo. */
+/**
+ * V7.7.3 — pílula do instrumento no visual enxuto do "Click R" do Cockpit (fundo #141F24, borda 1 dp #263840).
+ * [oneLine] (retrato, largura total, 42 dp): [ícone] nome inteiro + selo "6 stems"/"sem stems" + ▼. Senão (coluna da
+ * direita deitado, 44 dp): nome em cima, LED + selo embaixo, ▼ à direita — o nome não divide a linha com o selo.
+ */
 @Composable
 internal fun StudioAudioPill(icon: String, trackName: String, stemsText: String, ledColor: Color, onClick: () -> Unit,
-                             modifier: Modifier = Modifier, maxWidthDp: Int = STUDIO_PILL_MAX_DP) {
+                             modifier: Modifier = Modifier, maxWidthDp: Int = STUDIO_PILL_MAX_DP, chevron: Boolean = false,
+                             minHeightDp: Int = 44, oneLine: Boolean = false) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.heightIn(min = 44.dp).widthIn(max = maxWidthDp.dp).clip(stageShape(22.dp))
-            .background(AccentCyan.copy(alpha = 0.14f)).border(1.dp, AccentCyan.copy(alpha = 0.55f), stageShape(22.dp))
-            .stagePress(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp)
+        modifier = modifier.heightIn(min = minHeightDp.dp).widthIn(max = safeWidthDp(maxWidthDp).dp).clip(stageShape(12.dp))
+            .background(CockpitTone.Card).border(1.dp, CockpitTone.Border, stageShape(12.dp))
+            .stagePress(onClick = onClick).padding(start = 10.dp, end = 8.dp, top = 3.dp, bottom = 3.dp)
     ) {
         Text(icon, fontSize = 16.sp)
-        Spacer(Modifier.width(6.dp))
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(trackName, color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StageLed(ledColor, size = 7)
-                Spacer(Modifier.width(4.dp))
-                Text(stemsText, color = TextSecondary, fontSize = 10.sp, maxLines = 1)
-            }
-        }
+        Spacer(Modifier.width(8.dp))
+        if (oneLine) PillOneLine(trackName, stemsText, ledColor, Modifier.weight(1f))
+        else PillTwoLines(trackName, stemsText, ledColor, Modifier.weight(1f))
+        if (chevron) Text("▼", color = CockpitTone.Icon, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+    }
+}
+
+@Composable
+private fun PillOneLine(trackName: String, stemsText: String, ledColor: Color, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(trackName, color = CockpitTone.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(8.dp))
+        PillBadge(stemsText, ledColor)
+    }
+}
+
+@Composable
+private fun PillTwoLines(trackName: String, stemsText: String, ledColor: Color, modifier: Modifier) {
+    Column(modifier) {
+        Text(trackName, color = CockpitTone.Text, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+        PillBadge(stemsText, ledColor)
+    }
+}
+
+/** Selo discreto: LED + "6 stems" / "sem stems" / "separando…". */
+@Composable
+private fun PillBadge(stemsText: String, ledColor: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        StageLed(ledColor, size = 6)
+        Spacer(Modifier.width(4.dp))
+        Text(stemsText, color = CockpitTone.Icon, fontSize = 10.sp, maxLines = 1, softWrap = false, lineHeight = 13.sp)
     }
 }
 
@@ -466,6 +506,17 @@ internal fun stemIcon(name: String): String = when (name) {
 
 /** Ponto de entrada usado por testes de layout (largura mínima da pílula + toque). */
 internal const val STUDIO_PILL_MAX_DP = 168
+
+/** V7.7.1: pílula larga do retrato (ocupa a linha; o limite real é a largura da tela). */
+internal const val STUDIO_PILL_WIDE_DP = 1200
+
+/**
+ * V7.7.1 (crash S25 "Can't represent a size of 1610612736 in Constraints"): a V7.7 passava Int.MAX_VALUE / 4 dp como
+ * largura máxima — × densidade 3 = 1 610 612 733 px, acima do limite das Constraints. Toda largura/altura em dp vinda de
+ * conta passa por aqui: finita e ≤ [MAX_LAYOUT_DP] (× densidade 4 = 16 000 px, muito abaixo de 262 143 px).
+ */
+internal const val MAX_LAYOUT_DP = 4000
+internal fun safeWidthDp(dp: Int): Int = dp.coerceIn(0, MAX_LAYOUT_DP)
 
 /** v7.3: botão de console "Timbres (.sf2)" — ícone de teclado, LED ciano, nome do banco ativo. */
 @Composable

@@ -83,7 +83,7 @@ internal object PalcoSpace {
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
-            PORTRAIT_RING_MAX_DP + 66f + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+            PORTRAIT_RING_MAX_DP + 46f + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
     /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f
@@ -96,8 +96,14 @@ internal object PalcoSpace {
     const val TRIO_LANDSCAPE_DP = 50f
     const val TRIO_PORTRAIT_DP = 52f
 
-    /** Anel em pé: teto um pouco menor para os faders caberem sem rolar. */
-    const val PORTRAIT_RING_MAX_DP = 200f
+    /** Anel em pé: teto um pouco menor para os faders caberem sem rolar (V7.7.3: 190 — a linha do título ganhou o |◄). */
+    const val PORTRAIT_RING_MAX_DP = 190f
+
+    /**
+     * V7.7.3 — |◄ do Cockpit: círculo de 30 dp na linha do título (deitado cabe na linha de 32 dp; em pé a linha passa
+     * de ~20 para 30 dp). O Compose estende o toque até 48 dp ao redor; TAP | PARAR | PAUSAR não mudam.
+     */
+    const val RESTART_COCKPIT_DP = 30
 
     /** Altura da pílula "Ajustes ▾" (cabe na linha do título sem crescer o card). */
     const val AJUSTES_PILL_DP = 28f
@@ -108,7 +114,14 @@ internal object PalcoSpace {
      */
     const val HEADER_ROW_DP = 32f
     const val HEADER_GAP_DP = 10f
-    const val HEADER_ICON_GAP_DP = 8f
+    /**
+     * V7.6 (S25): deitado, 4 dp entre o botão de Ajustes e o anel (10 dp apertavam o círculo para ~154 dp; com 4 dp
+     * ~160 dp — [landscapeRingBoxDp]). Em pé segue [HEADER_GAP_DP].
+     */
+    const val HEADER_GAP_LANDSCAPE_DP = 4f
+
+    /** Altura do anel no card esquerdo deitado, dada a altura útil da coluna [availableDp]. */
+    fun landscapeRingBoxDp(availableDp: Float): Float = availableDp - 2 * CARD_PAD_V_DP - HEADER_ROW_DP - HEADER_GAP_LANDSCAPE_DP
 
     /** V7.5 (S25): vão entre Vol. Click e Vol. VS (antes 10 dp: a bolinha em 100% quase tocava a trilha do VS). */
     const val FADER_GUTTER_DP = 24f
@@ -132,14 +145,19 @@ private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
     StageKeepScreen(ui.m.playing || ui.v.playing, ScreenOwners.PALCO)
     var selected by rememberSaveable { mutableIntStateOf(PalcoTabsState.DEFAULT.ordinal) }
     val tab = PalcoTabsState.fromIndex(selected)
-    val items = PalcoTabsState.navItems(tab, ui.v.review) { selected = it.ordinal }
+    val items = PalcoTabsState.navItems(tab, ui.v.review, StageGridUnifier.busy.value) { selected = it.ordinal }
+    // V7.7.2: a faixa global "Recalculando a grade…" não aparece por cima do próprio Mapa (lá a barra de % já mostra)
+    DisposableEffect(tab) {
+        PalcoNav.mapVisible = tab == PalcoSubTab.MAP
+        onDispose { PalcoNav.mapVisible = false }
+    }
     val taps = remember { TapHolder() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = PalcoSpace.navMode(maxWidth.value) == PalcoNavMode.BAR_BOTTOM_DENSE
         val compact = maxHeight < 640.dp
         Column(Modifier.fillMaxSize()) {
             if (!wide) StageSubNavBar(items)
-            PalcoTabContent(tab, ui, act, taps, wide, compact, Modifier.weight(1f).fillMaxWidth())
+            PalcoTabContent(tab, ui, act, taps, wide, compact, Modifier.weight(1f).fillMaxWidth()) { selected = PalcoSubTab.COCKPIT.ordinal }
             if (wide) StageSubNavBar(items, dense = true)
         }
     }
@@ -148,25 +166,26 @@ private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
 /** Conteúdo da sub-aba em tela cheia; Letra/Loops/Mapa/VS levam a mini-barra de transporte no rodapé. */
 @Composable
 private fun PalcoTabContent(
-    tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, taps: TapHolder, wide: Boolean, compact: Boolean, modifier: Modifier
+    tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, taps: TapHolder, wide: Boolean, compact: Boolean, modifier: Modifier,
+    onOpenCockpit: () -> Unit
 ) {
     if (!PalcoTabsState.showsMiniTransport(tab)) {
         if (wide) CockpitLandscape(ui, act, taps, modifier) else CockpitPortrait(ui, act, taps, compact, modifier)
         return
     }
     Column(modifier) {
-        PaneFor(tab, ui, act, wide, Modifier.weight(1f).fillMaxWidth())
+        PaneFor(tab, ui, act, wide, Modifier.weight(1f).fillMaxWidth(), onOpenCockpit)
         StageMiniPlayer(ui, act, wide)
     }
 }
 
 @Composable
-private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier) {
+private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier, onOpenCockpit: () -> Unit) {
     when (tab) {
         PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, modifier)
         PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va, wide) }
         PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va, ui.m.bpm) }
-        PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier)
+        PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier, onOpenCockpit)
         PalcoSubTab.COCKPIT -> Unit
     }
 }
@@ -183,7 +202,7 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
-            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
             RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
             CockpitProgress(ui.v, act.va, ui.m)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
@@ -212,7 +231,7 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
     Row(modifier.padding(PalcoSpace.LANDSCAPE_OUTER_PAD_DP.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         // V7.5 (S25): mesmo card (margens 6 dp) do transporte para os dois cabeçalhos ficarem na mesma altura
         CompactCard(Modifier.weight(PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight()) {
-            AjustesHeader(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
+            AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_LANDSCAPE_DP.dp))
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 RingAndSteps(ui, act, taps, true, PalcoLayout.RING_MAX_DP.toFloat())
             }
@@ -220,7 +239,7 @@ private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolde
         // folga dos faders (print do S25): margens 6 dp, 4 dp entre linhas e disparos de 50 dp
         Column(Modifier.weight(1f - PalcoSpace.RING_CARD_WEIGHT).fillMaxHeight().verticalScroll(rememberScrollState())) {
             CompactCard(Modifier.fillMaxWidth()) {
-                TransportHeader(ui)
+                TransportHeader(ui, act)
                 ProgressLine(ui, act)
                 TransportTrio(ui, act, taps, PalcoSpace.TRIO_LANDSCAPE_DP)
                 CockpitFaders(ui.m, act.ma, ui.v, act.va)
@@ -264,7 +283,7 @@ private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, 
 
 /** Deitado: título da música · c. X/Y · Ajustes ▾ numa linha só. */
 @Composable
-private fun TransportHeader(ui: PalcoUiState) {
+private fun TransportHeader(ui: PalcoUiState, act: PalcoActions) {
     val v = ui.v
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
     val bars = barProgress(grid, v.posSec)
@@ -274,6 +293,8 @@ private fun TransportHeader(ui: PalcoUiState) {
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (bars != null) Text("c. ${bars.first}/${bars.second}", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
             maxLines = 1, softWrap = false, style = TabularNums)
+        // V7.7.3: |◄ cabe na linha de 32 dp do cabeçalho (o toque se estende ao alvo mínimo de 48 dp)
+        PalcoRestartButton(v, ui.m, act.va, PalcoSpace.RESTART_COCKPIT_DP)
     }
 }
 

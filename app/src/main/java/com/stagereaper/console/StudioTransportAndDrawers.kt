@@ -44,11 +44,14 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
         .fillMaxHeight()
         .background(CardDark)
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 10.dp, vertical = 8.dp)
+        .padding(start = 10.dp, end = 10.dp, top = StudioHeaderSpec.SIDE_TOP_PAD_DP.dp, bottom = StudioHeaderSpec.SIDE_BOTTOM_PAD_DP.dp)
     Row(Modifier.fillMaxSize()) {
-        StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxHeight())
-        Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            StudioTopRowHost(m, env, score)
+        // V7.7: o título vai para o topo da coluna da partitura; a coluna da direita começa direto na pílula
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            StudioTitleStripHost(m, env, score)
+            StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxWidth())
+        }
+        Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
             StudioJobBanner()
             if (editing) {
                 StudioEditPanelHost(m, env, score, Modifier)
@@ -61,14 +64,15 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
 
 @Composable
 private fun StudioSideControls(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, score: Score, meta: StudioScoreMeta) {
-    StudioPillHost(m, env, score, Modifier.fillMaxWidth(), env.studioLayout.panelDp)
-    if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.fillMaxWidth())
+    // V7.7.2: blocos de cima mais baixos para Tom | Sincronia caberem inteiros (soma ≤ 305 dp, [StudioHeaderSpec.sidePanelDp])
+    StudioPillHost(m, env, score, Modifier.fillMaxWidth(), env.studioLayout.panelDp, minHeightDp = StudioHeaderSpec.SIDE_PILL_DP)
+    if (m.abAvailable) StudioAbSwitch(m.abSide, { m.abSide = it }, Modifier.fillMaxWidth(), heightDp = StudioHeaderSpec.SIDE_AB_DP)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        StudioPlayHost(m, env)
+        StudioPlayHost(m, env, StudioHeaderSpec.SIDE_PLAY_DP)
         Spacer(Modifier.width(10.dp))
         StudioClockHost(m, env, vsPosSec, Modifier.weight(1f))
     }
-    StudioModeSwitch(m, env, meta, Modifier.fillMaxWidth())
+    StudioModeSwitch(m, env, meta, Modifier.fillMaxWidth(), StudioHeaderSpec.SIDE_MODE_DP)
     StudioCategoryHost(m, env, score, meta, grid = true)
 }
 
@@ -111,9 +115,13 @@ private fun StudioPortraitControls(m: StudioSongModel, env: StudioEnv, vsPosSec:
 }
 
 @Composable
-internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv) {
+internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv, sizeDp: Int = StageUi.MAIN_ACTION_MIN_DP) {
     val canPlay = env.hasStageAudio || m.silentActive
-    StudioPlayButton(env.isVsPlaying, canPlay) { m.playPause(env) }
+    // V7.7.3: |◄ logo à esquerda do Play — o cursor do alphaTab segue o motor, então volta ao c. 1 junto
+    val counting = m.countInLeft > 0
+    RestartButton(TransportRestart.enabled(canPlay, false, counting)) { TransportRestart.restartStudio(canPlay, env.isVsPlaying, counting) }
+    Spacer(Modifier.width(6.dp))
+    StudioPlayButton(env.isVsPlaying, canPlay, sizeDp) { m.playPause(env) }
 }
 
 /** V7.5 (S25 F2): mapa do VS (compassos numerados como no Palco) para o rodapé. */
@@ -133,13 +141,13 @@ internal fun StudioClockHost(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
 }
 
 @Composable
-internal fun StudioModeSwitch(m: StudioSongModel, env: StudioEnv, meta: StudioScoreMeta, modifier: Modifier) {
+internal fun StudioModeSwitch(m: StudioSongModel, env: StudioEnv, meta: StudioScoreMeta, modifier: Modifier, heightDp: Int = 44) {
     val modes = StudioAudioMode.entries
     StageSegmented(
         options = modes.map { it.label },
         selected = modes.indexOf(meta.audioMode),
         onSelect = { m.onAudioMode(modes[it], env) },
-        modifier = modifier, fontSize = 11
+        modifier = modifier, fontSize = 11, height = heightDp.dp
     )
 }
 

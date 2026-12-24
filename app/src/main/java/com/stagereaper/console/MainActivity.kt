@@ -1041,7 +1041,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     val installerMessage by StageApkInstaller.status.collectAsState()
     LaunchedEffect(installerMessage) { installerMessage?.let { statusToastBanner = it } }
 
-    var spotifyPlayerExpanded by remember { mutableStateOf(false) }
 
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
     var inputEnabled by remember { mutableStateOf(false) }
@@ -1311,7 +1310,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(autoMap.bpm)
             updateSongTempoInWorkspace(activeSong?.id, autoMap.bpm)
         }
-        statusToastBanner = if (recalc) "Recalculando a grade (análise nova + Beat This! + ADTOF)…"
+        statusToastBanner = if (recalc) PalcoNav.recalcBanner("Recalculando a grade (análise nova + Beat This! + ADTOF)…")
             else "Revisão manual descartada: usando a detecção automática original."
     }
 
@@ -1901,7 +1900,19 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         StageAudioService.onSystemExitApp = {
             mainHandler.post { latestExitApp() }
         }
+        // V7.7.4: botões da tela de bloqueio — Parar (VS + Click) e ►| (próxima música, carregada parada)
+        StageAudioService.onSystemStopAll = {
+            mainHandler.post { latestStopClickAndVs() }
+        }
+        StageAudioService.onSystemSelectSong = { id ->
+            mainHandler.post {
+                stageVsOverride = null
+                updateWorkspace(workspace.copy(activeSongId = id))
+            }
+        }
         onDispose {
+            StageAudioService.onSystemStopAll = null
+            StageAudioService.onSystemSelectSong = null
             StageAudioService.onSystemPlayPause = null
             StageAudioService.onSystemStopRecording = null
             StageAudioService.onSystemSeekTo = null
@@ -1973,7 +1984,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     positionMs = (vsPosSec * 1000f).toLong(),
                     durationMs = (vsDurSec * 1000f).toLong(),
                     playbackSpeed = if (isVsPlaying) vsRate else 1.0f,
-                    isCountingIn = countInRemaining > 0
+                    isCountingIn = countInRemaining > 0,
+                    songTitle = activeSong?.title,
+                    bandName = activeBand?.name,
+                    bpm = bpm,
+                    hasVs = hasStageAudio,
+                    vsPlaying = isVsPlaying,
+                    clickPlaying = isMetronomePlaying,
+                    nextSongId = StageMediaSessionHelper.nextSongId(activeBand?.songs?.map { it.id }.orEmpty(), activeSong?.id)
                 )
             )
         } else {
@@ -2662,8 +2680,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             loopEnabled = loopEnabled,
                             loopStartSec = loopStartSec,
                             loopEndSec = loopEndSec,
-                            spotifyPlayerExpanded = spotifyPlayerExpanded,
-                            onToggleSpotifyPlayerExpanded = { spotifyPlayerExpanded = !spotifyPlayerExpanded },
                             onToggleAutoSyncBpm = {
                                 val next = !autoSyncBpmEnabled
                                 if (NativeAudioBridge.isLoaded) {
@@ -2883,31 +2899,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     statusToastBanner = "VS removido do armazenamento"
                                 }
                             } },
-                            onSaveSpotifyUrl = { newUrl ->
-                                if (activeBand != null) {
-                                    val clean = newUrl.trim()
-                                    if (isSpotifyCollectionUrl(clean) || activeSong == null) {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na banda!"
-                                        if (isSpotifyCollectionUrl(clean)) {
-                                            syncSpotifyPlaylistToBand(activeBand.id, clean)
-                                        }
-                                    } else {
-                                        val updatedBands = workspace.bands.map { b ->
-                                            if (b.id == activeBand.id) {
-                                                b.copy(songs = b.songs.map { s ->
-                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
-                                                })
-                                            } else b
-                                        }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na música!"
-                                    }
-                                }
-                            },
                             onGoToSetlist = { currentTab = 2 },
                             clickSubdivision = clickSubdivision,
                             autoSyncBandMode = autoSyncBandMode,
@@ -3033,9 +3024,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             recordingsList = recordingsList,
                             onSelectSong = { song ->
                                 // Escolher a música no Setlist volta o Palco para o VS vinculado a ela (se houver).
+                                // V7.7.1: seleção universal sem sair do Setlist (a referência do Spotify carrega aqui)
                                 stageVsOverride = null
                                 updateWorkspace(workspace.copy(activeSongId = song.id))
-                                currentTab = 0
                             },
                             onQuickLoadVs = { song ->
                                 stageVsOverride = null
@@ -3065,6 +3056,31 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     timeSignature = "",
                                     musicalKey = ""
                                 )
+                            },
+                            onSavePlaylistUrl = { newUrl ->
+                                if (activeBand != null) {
+                                    val clean = newUrl.trim()
+                                    if (isSpotifyCollectionUrl(clean) || activeSong == null) {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na banda!"
+                                        if (isSpotifyCollectionUrl(clean)) {
+                                            syncSpotifyPlaylistToBand(activeBand.id, clean)
+                                        }
+                                    } else {
+                                        val updatedBands = workspace.bands.map { b ->
+                                            if (b.id == activeBand.id) {
+                                                b.copy(songs = b.songs.map { s ->
+                                                    if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
+                                                })
+                                            } else b
+                                        }
+                                        updateWorkspace(workspace.copy(bands = updatedBands))
+                                        statusToastBanner = "Link do Spotify salvo na música!"
+                                    }
+                                }
                             },
                             onOpenOnlineSearch = { showOnlineSongDialog = true },
                             onEditSong = { song ->

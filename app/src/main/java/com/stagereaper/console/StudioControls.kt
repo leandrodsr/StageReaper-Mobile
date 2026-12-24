@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -154,7 +155,9 @@ internal fun StudioCategoryButton(
     open: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showArrow: Boolean = true
+    showArrow: Boolean = true,
+    heightDp: Int = 52,
+    oneLine: Boolean = false
 ) {
     val active = StudioCategories.active(category, state)
     val warn = category == StudioCategory.SYNC && state.syncWarning
@@ -165,29 +168,54 @@ internal fun StudioCategoryButton(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
-            .height(52.dp)
+            // V7.7.2: altura MÍNIMA (nunca fixa abaixo das linhas de texto — cortava "100%", "original", "ajustada")
+            .heightIn(min = heightDp.dp)
             .clip(stageShape(12.dp))
             .background(if (lit) accent.copy(alpha = 0.16f) else BgDark)
             .border(if (open) 2.dp else 1.dp, if (open || lit) accent else BorderSubtle, stageShape(12.dp))
             .stagePress(onClick = onClick)
-            .padding(start = 8.dp, end = 2.dp)
+            .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp)
     ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(category.icon, color = if (lit || open) accent else TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.width(4.dp))
-                Text(category.title, color = if (lit || open) accent else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, softWrap = false)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StageLed(accent, on = lit, size = 6)
-                Spacer(Modifier.width(4.dp))
-                Text(StudioCategories.summary(category, state), color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-        }
+        val tint = if (lit || open) accent else TextPrimary
+        val summary = StudioCategories.summary(category, state)
+        // V7.7.2: conteúdo em helpers (o botão passou de 120 registradores no dex-guard)
+        if (oneLine) CategoryOneLine(category, tint, accent, lit, summary, Modifier.weight(1f))
+        else CategoryTwoLines(category, tint, accent, lit, summary, Modifier.weight(1f))
         if (showArrow) Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (open) "Fechar ${category.title}" else "Abrir ${category.title}",
             tint = if (open) accent else TextSecondary, modifier = Modifier.size(18.dp).rotate(angle))
+    }
+}
+
+/** V7.7.2 (paisagem): "[ícone] Tempo & Loop      • 100%" numa linha só. */
+@Composable
+private fun CategoryOneLine(category: StudioCategory, tint: Color, accent: Color, lit: Boolean, summary: String, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(category.icon, color = if (tint == TextPrimary) TextSecondary else tint, fontSize = 12.sp)
+        Spacer(Modifier.width(4.dp))
+        Text(category.title, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        StageLed(accent, on = lit, size = 6)
+        Spacer(Modifier.width(4.dp))
+        Text(summary, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+/** Título em cima, LED + resumo embaixo (linhas justas de [StudioHeaderSpec.LINE_SP]). */
+@Composable
+private fun CategoryTwoLines(category: StudioCategory, tint: Color, accent: Color, lit: Boolean, summary: String, modifier: Modifier) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(category.icon, color = if (tint == TextPrimary) TextSecondary else tint, fontSize = 12.sp)
+            Spacer(Modifier.width(4.dp))
+            Text(category.title, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, softWrap = false, lineHeight = StudioHeaderSpec.LINE_SP.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            StageLed(accent, on = lit, size = 6)
+            Spacer(Modifier.width(4.dp))
+            Text(summary, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, lineHeight = StudioHeaderSpec.LINE_SP.sp)
+        }
     }
 }
 
@@ -201,8 +229,18 @@ internal fun StudioCategoryBar(
 ) {
     val cats = StudioCategory.entries
     if (grid) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            cats.forEach { c -> StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth()) }
+        // V7.7 (paisagem): grade compacta — Tempo & Loop na largura toda, Tom | Sincronia lado a lado, 40 dp cada
+        // (antes 3 × 52 dp em pilha: Sincronia encostava na borda de baixo em telas de 360 dp)
+        // V7.7.2: Tempo & Loop numa linha (34 dp) e Tom | Sincronia com as 2 linhas inteiras (mín. 46 dp)
+        Column(verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
+            cats.firstOrNull()?.let { c ->
+                StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.fillMaxWidth(), heightDp = StudioHeaderSpec.SIDE_ROW1_DP, oneLine = true)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                cats.drop(1).forEach { c ->
+                    StudioCategoryButton(c, state, open == c, { onToggle(c) }, Modifier.weight(1f), showArrow = false, heightDp = StudioHeaderSpec.SIDE_ROW2_DP)
+                }
+            }
         }
     } else {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -239,12 +277,12 @@ internal fun StudioDrawer(open: StudioCategory?, modifier: Modifier = Modifier, 
 
 /** Play/Pause ≥ 56 dp com trava contra toque duplo, vibração e escala ao tocar. */
 @Composable
-internal fun StudioPlayButton(isPlaying: Boolean, canPlay: Boolean, onPlayPause: () -> Unit) {
+internal fun StudioPlayButton(isPlaying: Boolean, canPlay: Boolean, sizeDp: Int = StageUi.MAIN_ACTION_MIN_DP, onPlayPause: () -> Unit) {
     var lastTap by remember { mutableLongStateOf(0L) }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(StageUi.MAIN_ACTION_MIN_DP.dp)
+            .size(sizeDp.dp)
             .clip(stageShape(14.dp))
             .background(if (canPlay) AccentCyan else AccentCyan.copy(alpha = 0.3f))
             .border(if (isPlaying) 2.dp else 0.dp, if (isPlaying) Color.White else Color.Transparent, stageShape(14.dp))
@@ -282,7 +320,7 @@ internal fun StudioClock(posSec: Float, durSec: Float, barLabel: String?, speedP
 /** Chave única A/B: [A · Stem | B · Synth]; tocar o lado aceso desliga (sem botão órfão "A/B desl."). */
 @Composable
 internal fun StudioAbSwitch(side: StudyTools.AbSide, onSide: (StudyTools.AbSide) -> Unit, modifier: Modifier = Modifier,
-                            compact: Boolean = false) {
+                            compact: Boolean = false, heightDp: Int = 40) {
     val sel = when (side) {
         StudyTools.AbSide.STEM -> 0
         StudyTools.AbSide.SYNTH -> 1
@@ -290,7 +328,7 @@ internal fun StudioAbSwitch(side: StudyTools.AbSide, onSide: (StudyTools.AbSide)
     }
     StageSegmented(
         options = if (compact) listOf("A", "B") else listOf("A · Stem", "B · Synth"), selected = sel, accent = LedAmber,
-        height = 40.dp, fontSize = if (compact) 13 else 11,
+        height = heightDp.dp, fontSize = if (compact) 13 else 11,
         modifier = modifier,
         onSelect = { i ->
             val target = if (i == 0) StudyTools.AbSide.STEM else StudyTools.AbSide.SYNTH
@@ -334,42 +372,72 @@ internal fun StudioChipFlow(content: @Composable () -> Unit) {
 }
 
 /**
- * v7.3 — linha do topo do Estúdio: título, chave A/B (quando há stems), a Pílula de Faixa & Áudio (abre a Central de
- * Faixas & Mixer, no lugar do lápis) e o menu ⋮ (onde ficou "Editar partitura"). Editando, um "Concluir" aparece.
+ * V7.7 — faixa fina do título no topo da partitura (retrato e paisagem): título completo (14 sp SemiBold, uma linha) e o
+ * menu ⋮ fixo à direita; editando, o "✓ Concluir" fica nessa mesma faixa. Os controles (A/B + pílula) vão na linha de
+ * baixo (retrato) ou na coluna da direita (paisagem), sem disputar largura com o título.
  */
 @Composable
-internal fun StudioTopRow(
-    songTitle: String,
-    subtitle: String,
-    showAb: Boolean,
-    ab: @Composable () -> Unit,
-    pill: (@Composable () -> Unit)?,
+internal fun StudioTitleStrip(
+    title: String,
     editing: Boolean,
     onDoneEditing: () -> Unit,
-    onOpenMenu: () -> Unit
+    onOpenMenu: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
+        modifier = modifier.fillMaxWidth().height(StudioHeaderSpec.TITLE_STRIP_DP.dp).padding(start = 12.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(songTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                overflow = TextOverflow.Ellipsis)
-        }
+        Text(title, color = CockpitTone.Text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (editing) {
             Text("✓ Concluir", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.clip(stageShape(10.dp)).background(LedAmber).stagePress(onClick = onDoneEditing)
-                    .padding(horizontal = 12.dp, vertical = 10.dp))
-        } else {
-            if (showAb) ab()
-            pill?.invoke()
+                    .padding(horizontal = 10.dp, vertical = 5.dp))
         }
         Icon(
             Icons.Default.MoreVert, contentDescription = "Importar, buscar, transcrever, editar e exportar", tint = TextSecondary,
-            modifier = Modifier.size(44.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(11.dp)
+            modifier = Modifier.size(StudioHeaderSpec.TITLE_STRIP_DP.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(6.dp)
         )
+    }
+}
+
+/** V7.7 — medidas do cabeçalho do Estúdio. */
+internal object StudioHeaderSpec {
+    /** Faixa do título + ⋮. */
+    const val TITLE_STRIP_DP = 32
+    /** Respiro acima da partitura (anotações "③ = F ⑥ = C" não encostam na borda). */
+    const val SCORE_TOP_PAD_DP = 8
+    /** Paisagem: espaço entre os blocos da coluna da direita e as margens de cima/baixo. */
+    const val SIDE_GAP_DP = 4
+    const val SIDE_TOP_PAD_DP = 4
+    const val SIDE_BOTTOM_PAD_DP = 10
+    /** V7.7.2 (S25: Tom/Sincronia cortados em 40 dp fixos) — Tempo & Loop em 1 linha; Tom | Sincronia com 2 linhas. */
+    const val SIDE_ROW1_DP = 34
+    const val SIDE_ROW2_DP = 46
+    /** Altura de linha dos textos dos botões de categoria (2 linhas + 4 + 4 dp de respiro cabem nos 46 dp). */
+    const val LINE_SP = 15
+    const val CATEGORY_PAD_V_DP = 4
+    /** Paisagem: blocos de cima mais baixos (pílula, A/B, Play, SYNTH|VS|MISTO). */
+    const val SIDE_PILL_DP = 44
+    const val SIDE_AB_DP = 30
+    const val SIDE_PLAY_DP = 48
+    const val SIDE_MODE_DP = 40
+
+    /**
+     * Altura da coluna da direita em paisagem (sem gaveta aberta nem faixa de trabalho): pílula · A/B · Play · SYNTH|VS|MISTO ·
+     * Tempo & Loop (1 linha) · Tom | Sincronia (2 linhas) · espaços e margens. Teste: ≤ 305 dp.
+     */
+    fun sidePanelDp(): Int = SIDE_TOP_PAD_DP + SIDE_PILL_DP + SIDE_AB_DP + SIDE_PLAY_DP + SIDE_MODE_DP +
+        SIDE_ROW1_DP + SIDE_ROW2_DP + 5 * SIDE_GAP_DP + SIDE_BOTTOM_PAD_DP
+
+    /** Menor altura que as 2 linhas de texto do botão de categoria precisam (nenhum card pode ser menor). */
+    fun twoLineMinDp(fontScale: Float = 1f): Int = Math.ceil(2 * LINE_SP * fontScale + 2.0 * CATEGORY_PAD_V_DP).toInt()
+
+    /** "Título — Artista" (artista da música do Setlist; senão o da partitura). */
+    fun title(song: String, songArtist: String, scoreArtist: String): String {
+        val artist = songArtist.ifBlank { scoreArtist }.trim()
+        return if (artist.isEmpty() || song.isBlank()) song.ifBlank { artist } else "$song — $artist"
     }
 }
