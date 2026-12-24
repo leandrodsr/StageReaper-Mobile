@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -646,62 +647,23 @@ private fun TunerGaugeCard(
         label = "tuner_lock_glow"
     )
 
-    ConsoleCard {
-        // Cabeçalho compacto (o aviso de entrada desligada divide a mesma linha)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "AFINADOR",
-                color = AccentCyan,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 12.sp,
-                letterSpacing = 2.sp
-            )
-            if (!inputEnabled) {
-                SubmenuPill(
-                    text = "Ligar Entrada",
-                    active = true,
-                    activeColor = AccentAmber,
-                    onClick = onEnableInput
-                )
-            } else {
-                Text(
-                    text = "±50 cents • A4 = 440 Hz",
-                    color = TextSecondary,
-                    fontSize = 10.sp,
-                    maxLines = 1
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(4.dp))
-
+    // V7.7.4 (S25): cartão com respiro no topo, arco mais baixo e tudo dentro do orçamento (TunerSpec) — sem cortes
+    TunerCard {
+        TunerHeader(inputEnabled, onEnableInput)
+        Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
         if (isLandscape) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TunerGaugeDial(
-                    cents = cents,
-                    lockGlow = lockGlow,
-                    needleColor = stateColor,
-                    modifier = Modifier
-                        .weight(1.45f)
-                        .aspectRatio(1.85f)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TunerNoteReadout(readout, pitchHz, stateColor, lockGlow, stacked = true)
-                    TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
-                }
-            }
+            // deitado: arco um pouco menor e "-- | --- cents | --- Hz" numa linha só (nada corta embaixo)
+            TunerGaugeDial(
+                cents = cents,
+                lockGlow = lockGlow,
+                needleColor = stateColor,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .height(TunerSpec.DIAL_LANDSCAPE_DP.dp)
+                    .aspectRatio(TunerSpec.DIAL_LANDSCAPE_ASPECT)
+            )
+            Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
+            TunerReadoutLine(readout, pitchHz, stateColor)
         } else {
             TunerGaugeDial(
                 cents = cents,
@@ -711,13 +673,67 @@ private fun TunerGaugeCard(
                     .align(Alignment.CenterHorizontally)
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .aspectRatio(1.85f)
+                    .aspectRatio(TunerSpec.DIAL_PORTRAIT_ASPECT)
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             TunerNoteReadout(readout, pitchHz, stateColor, lockGlow, stacked = false)
-            Spacer(modifier = Modifier.height(4.dp))
-            TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
         }
+        Spacer(modifier = Modifier.height(2.dp))
+        TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
+    }
+}
+
+/** V7.7.4: cartão do afinador (padding 12 + 2 dp de respiro no topo: AFINADOR / Ligar Entrada não encostam na borda). */
+@Composable
+private fun TunerCard(content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = stageShape(14.dp),
+        color = CardDark,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(
+                start = TunerSpec.CARD_PAD_DP.dp, end = TunerSpec.CARD_PAD_DP.dp,
+                top = (TunerSpec.CARD_PAD_DP + TunerSpec.TOP_EXTRA_DP).dp, bottom = TunerSpec.CARD_PAD_DP.dp
+            ),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun TunerHeader(inputEnabled: Boolean, onEnableInput: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = TunerSpec.HEADER_DP.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = "AFINADOR", color = AccentCyan, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, letterSpacing = 2.sp)
+        if (!inputEnabled) {
+            SubmenuPill(text = "Ligar Entrada", active = true, activeColor = AccentAmber, onClick = onEnableInput)
+        } else {
+            Text(text = "±50 cents • A4 = 440 Hz", color = TextSecondary, fontSize = 10.sp, maxLines = 1)
+        }
+    }
+}
+
+/** V7.7.4 (deitado): nota | cents | Hz numa linha compacta. */
+@Composable
+private fun TunerReadoutLine(readout: PitchReadout?, pitchHz: Float, stateColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth().height(TunerSpec.READOUT_LANDSCAPE_DP.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(readout?.let { "${it.noteName}${it.octave}" } ?: "--", color = stateColor, fontSize = 24.sp, lineHeight = 26.sp,
+            fontWeight = FontWeight.ExtraBold, maxLines = 1)
+        Text("|", color = BorderSubtle, fontSize = 16.sp)
+        Text(TunerSpec.centsText(readout?.cents), color = stateColor, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text("|", color = BorderSubtle, fontSize = 16.sp)
+        Text(TunerSpec.hzText(readout != null, pitchHz), color = TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+            maxLines = 1)
     }
 }
 
@@ -743,8 +759,8 @@ private fun TunerNoteReadout(
                 Text(
                     text = readout?.noteName ?: "--",
                     color = stateColor,
-                    fontSize = 46.sp,
-                    lineHeight = 48.sp,
+                    fontSize = 38.sp,
+                    lineHeight = 40.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1
                 )
@@ -763,7 +779,7 @@ private fun TunerNoteReadout(
     val numbersBlock: @Composable () -> Unit = {
         Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
             Text(
-                text = if (cents != null) String.format(Locale.US, "%+.1f cents", cents) else "--- cents",
+                text = TunerSpec.centsText(cents),
                 color = stateColor,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -771,7 +787,7 @@ private fun TunerNoteReadout(
                 maxLines = 1
             )
             Text(
-                text = if (readout != null) String.format(Locale.US, "%.1f Hz", pitchHz) else "--- Hz",
+                text = TunerSpec.hzText(readout != null, pitchHz),
                 color = TextSecondary,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
@@ -813,7 +829,7 @@ private fun TunerStatusSlot(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
+            .height(TunerSpec.STATUS_DP.dp),
         contentAlignment = Alignment.Center
     ) {
         if (lockGlow > 0.01f) {
@@ -837,7 +853,7 @@ private fun TunerStatusSlot(
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                         letterSpacing = 2.sp,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -853,10 +869,12 @@ private fun TunerStatusSlot(
             Text(
                 text = instruction,
                 color = if (cents == null) TextSecondary else stateColor,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer { alpha = 1f - lockGlow }
@@ -1132,64 +1150,11 @@ private fun TunerTargetsCard(
     onSelectTarget: (TunerPreset) -> Unit,
     onChangeDrumHz: (Float) -> Unit
 ) {
-    ConsoleCard {
-        // Seletor segmentado: o destaque desliza com física de mola entre os modos
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(CardElevated)
-        ) {
-            val segmentWidth = maxWidth / 2
-            val indicatorX by animateDpAsState(
-                targetValue = segmentWidth * tunerMode,
-                animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
-                label = "tuner_mode_indicator"
-            )
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorX)
-                    .width(segmentWidth)
-                    .fillMaxHeight()
-                    .padding(3.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AccentCyan)
-            )
-            Row(modifier = Modifier.fillMaxSize()) {
-                listOf("Cromático / Cordas", "Bateria (Hz)").forEachIndexed { idx, label ->
-                    val selected = tunerMode == idx
-                    val textColor by animateColorAsState(
-                        targetValue = if (selected) Color.Black else TextPrimary,
-                        animationSpec = tween(200),
-                        label = "tuner_mode_text"
-                    )
-                    val interaction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .pressScale(interaction, 0.96f)
-                            .clickable(interactionSource = interaction, indication = null) {
-                                if (!selected) onSelectMode(idx)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = textColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Troca Cordas ↔ Bateria: desliza na direção do modo escolhido, com mola
+    // V7.7.4 (S25): toggle sempre visível no topo, grade simétrica (weight 1f, sem buracos) e o Ouvir Tom Alvo inteiro
+    val wide = StageLayout.mixerTwoColumns(LocalStageWindow.current)
+    TunerCard {
+        TunerModeToggle(tunerMode, wide, onSelectMode)
+        Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
         AnimatedContent(
             targetState = tunerMode,
             transitionSpec = {
@@ -1202,71 +1167,106 @@ private fun TunerTargetsCard(
             },
             label = "tuner_targets"
         ) { mode ->
-            val targets = if (mode == 0) {
-                StageStudioExtensions.GUITAR_TARGETS
-            } else {
-                StageStudioExtensions.DRUM_TARGETS
+            TunerTargetGrid(mode, wide, selectedTarget, onSelectTarget)
+        }
+        Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
+        TunerToneRow(tunerMode, wide, selectedTarget, customDrumHz, onChangeDrumHz)
+        if (tuningNotes.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(text = "Minhas notas de afinação: $tuningNotes", color = TextSecondary, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Seletor segmentado (36 dp): o destaque desliza com física de mola entre os modos. */
+@Composable
+private fun TunerModeToggle(tunerMode: Int, wide: Boolean, onSelectMode: (Int) -> Unit) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(TunerSpec.toggleDp(wide).dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CardElevated)
+    ) {
+        val segmentWidth = maxWidth / 2
+        val indicatorX by animateDpAsState(
+            targetValue = segmentWidth * tunerMode,
+            animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
+            label = "tuner_mode_indicator"
+        )
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorX)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .padding(3.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(AccentCyan)
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            TunerSpec.MODES.forEachIndexed { idx, label ->
+                TunerModeSegment(label, tunerMode == idx, Modifier.weight(1f)) { onSelectMode(idx) }
             }
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                targets.forEach { preset ->
-                    TunerTargetChip(
-                        preset = preset,
-                        selected = selectedTarget.label == preset.label,
-                        onClick = { onSelectTarget(preset) }
-                    )
+        }
+    }
+}
+
+@Composable
+private fun TunerModeSegment(label: String, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.Black else TextPrimary,
+        animationSpec = tween(200),
+        label = "tuner_mode_text"
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .pressScale(interaction, 0.96f)
+            .clickable(interactionSource = interaction, indication = null) { if (!selected) onSelect() },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = label, color = textColor, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+    }
+}
+
+/** Grade simétrica: Cromático | Drop D, depois 3 × 2 cordas (ou 3 × 2 peças da bateria) — todas com weight(1f). */
+@Composable
+private fun TunerTargetGrid(mode: Int, wide: Boolean, selectedTarget: TunerPreset, onSelectTarget: (TunerPreset) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(TunerSpec.GAP_DP.dp)) {
+        TunerSpec.rows(mode).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(TunerSpec.GAP_DP.dp)) {
+                row.forEach { preset ->
+                    TunerTargetChip(preset, selectedTarget.label == preset.label, Modifier.weight(1f).height(TunerSpec.rowDp(wide).dp)) {
+                        onSelectTarget(preset)
+                    }
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        val toneFreq = if (tunerMode == 0) selectedTarget.freqHz else customDrumHz
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+@Composable
+private fun TunerToneRow(tunerMode: Int, wide: Boolean, selectedTarget: TunerPreset, customDrumHz: Float, onChangeDrumHz: (Float) -> Unit) {
+    val toneFreq = if (tunerMode == 0) selectedTarget.freqHz else customDrumHz
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (tunerMode == 1) SmallSquareButton("-1") { onChangeDrumHz(customDrumHz - 1f) }
+        Button(
+            onClick = { if (NativeAudioBridge.isLoaded) NativeAudioBridge.playReferenceTone(toneFreq, 1.8f) },
+            colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.weight(1f).height(TunerSpec.toneDp(wide).dp)
         ) {
-            if (tunerMode == 1) {
-                SmallSquareButton("-1") { onChangeDrumHz(customDrumHz - 1f) }
-            }
-            Button(
-                onClick = {
-                    if (NativeAudioBridge.isLoaded) {
-                        NativeAudioBridge.playReferenceTone(toneFreq, 1.8f)
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp)
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = String.format(Locale.US, "Ouvir Tom Alvo (%.1f Hz)", toneFreq),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
-            if (tunerMode == 1) {
-                SmallSquareButton("+1") { onChangeDrumHz(customDrumHz + 1f) }
-            }
+            Icon(Icons.Default.PlayArrow, contentDescription = null)
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = TunerSpec.toneLabel(toneFreq), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-
-        if (tuningNotes.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Minhas notas de afinação: $tuningNotes",
-                color = TextSecondary,
-                fontSize = 12.sp
-            )
-        }
+        if (tunerMode == 1) SmallSquareButton("+1") { onChangeDrumHz(customDrumHz + 1f) }
     }
 }
 
@@ -1275,11 +1275,12 @@ private fun TunerTargetsCard(
 private fun TunerTargetChip(
     preset: TunerPreset,
     selected: Boolean,
+    modifier: Modifier,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.06f else 1f,
+        targetValue = if (selected) 1.03f else 1f,
         animationSpec = spring(dampingRatio = 0.45f, stiffness = 520f),
         label = "tuner_chip_scale"
     )
@@ -1299,7 +1300,7 @@ private fun TunerTargetChip(
         color = bg,
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,
-        modifier = Modifier
+        modifier = modifier
             .pressScale(interaction, 0.93f)
             .graphicsLayer {
                 scaleX = scale
@@ -1307,21 +1308,26 @@ private fun TunerTargetChip(
             }
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = preset.label,
                 color = if (selected) AccentGreen else TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
-                maxLines = 1
+                lineHeight = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = preset.noteLabel,
                 color = TextSecondary,
                 fontSize = 10.sp,
-                maxLines = 1
+                lineHeight = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
