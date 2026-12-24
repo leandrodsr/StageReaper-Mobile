@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.5 (app v7.5 — dezembro/2026: Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos calibrados). Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.7 (app V7.7 — 24/12/2026: onda azul/ciano, botão `|◄` voltar ao início, mini player novo, Setlist compacto com Spotify `Só sel. | Prévia | App`, Afinador sem cortes em pé e deitado, controles na tela de bloqueio). O manual embutido no app (`StageManualScreen.kt`) será alinhado a este texto na v7.8. Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -118,7 +118,7 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 - **Cockpit deitado:** 2 zonas largas.
   - Esquerda (~44%): o anel com os passos.
   - Direita (~56%): música + progresso, **TAP · CLICK · TOCAR VS**, os dois faders e **Ajustes** (rola só se faltar espaço).
-- **Letra, Loops, Mapa e VS:** usam a largura inteira. No rodapé, uma **mini-barra de transporte** (~46 dp) mostra `170 BPM • c. X/Y` e os botões **CLICK** (verde; vermelho **PARAR**) e **VS** (ciano; vermelho **PAUSAR**), para você nunca perder o metrônomo nem a base.
+- **Letra, Loops, Mapa e VS:** usam a largura inteira. No rodapé fica o **mini player** (V7.7): nome da música em destaque, `170 BPM • c. 55/155` logo abaixo e uma barra fina de progresso (toque ou arraste para saltar; deitado mostra também `mm:ss / mm:ss`). À direita, três botões redondos: **`|◄`** (voltar ao início), **CLICK** (anel verde quando ligado) e **▶ / ❚❚** ciano do VS.
 - Com o mapa pedindo revisão, **Mapa** fica âmbar com `!` (nunca abre sozinha).
 
 ### Anel de BPM
@@ -129,6 +129,17 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 - **Âmbar (pré-virada):** com o VS tocando, o anel fica âmbar no compasso anterior a uma troca de fórmula (ex.: `4/4 → 7/8`) ou de seção (simples ↔ composto) do mapa.
 - O centro mostra o BPM grande e `4/4 • c. 49/155`. Toque para digitar o BPM exato.
 - As cores seguem a skin escolhida em **🎨**.
+
+### Botão `|◄` — voltar ao início (V7.7)
+O mesmo botão, com a mesma regra, aparece no Cockpit (canto direito da linha do título do VS), no mini player, no Estúdio (à esquerda do Play), em Gravar e em Vídeo:
+- **Tocando:** VS, Click e compasso voltam para `0:00` / `c. 1` e **continuam tocando**.
+- **Parado ou pausado:** só a agulha vai para `0:00` / `c. 1`; nenhum som dispara sozinho.
+- **Só o Click tocando:** o Click recomeça do tempo 1.
+- **Durante a contagem (Count-In):** o botão fica apagado e não faz nada, para não cancelar a entrada do VS.
+- No Estúdio o cursor da partitura volta junto para o compasso 1.
+
+### Onda do Cockpit (V7.7)
+A barra do VS é uma onda de barras finas em **azul/ciano**: o trecho já tocado vai do azul escuro ao ciano, o que falta fica em ardósia, e a agulha é branca com halo ciano. Tocando, as barras em volta da agulha pulsam com o som; parado, nada se mexe (sem gasto de bateria).
 
 ### Cockpit: botões e gaveta
 - **BPM:** `÷2`, `−1`, `+1`, `×2` (mínimo de 48 dp, sem cortar o dígito). Ajuste manual desliga o Auto-Sync e trava o BPM.
@@ -158,7 +169,8 @@ O painel **MAPA DO VS** (detalhes abaixo): resumo, **Ajustar grade** com a onda 
 - **Biblioteca de VS:** o VS vinculado à música vem primeiro e títulos parecidos ganham o selo **Sugestão %**. Toque para tocar no Palco (VS de palco temporário — não altera o Setlist). **Nome** renomeia; **✕** exclui. Vincular: Setlist → Editar → Vincular VS.
 - **+ Importar:** importa MP3 ou WAV. A análise do mapa começa na hora.
 - **`L+R • 1.0x ▾`:** saída do VS (`L`, `R`, `L+R`, `Mudo`) e velocidade de estudo (`0.85x`, `0.90x`, `0.95x`, `1.0x`; o click acompanha).
-- **Spotify Referência:** cole um link de música, álbum ou playlist (**+ Link**) para ouvir a versão original. **Prévia** toca dentro do app; **Abrir Completo** abre o Spotify.
+- **Tocar no card de um VS** escolhe esse VS e abre o **Cockpit**. Se outro VS estiver tocando, o app pede confirmação antes de trocar. O **lápis** edita/renomeia e a **lixeira** exclui (sempre com confirmação e avisando as músicas do Setlist vinculadas).
+- A referência do Spotify saiu daqui e fica na aba **Setlist** (V7.7).
 
 ### Mapa do VS (Linha do Tempo) e ajuste fino de sincronia
 Na sub-aba **Mapa & Grade**, o painel **MAPA DO VS** revisa a detecção:
@@ -210,6 +222,19 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 3. Cole a **Letra / Cifra / Deixas** e, se quiser, o link do Spotify.
 4. Toque em **Salvar**.
 
+### Tela do Setlist (V7.7)
+- **Cabeçalho numa linha:** `SETLIST • BANDA (N)` e, à direita, **↻** (sincronizar a playlist), **Online** e **+**.
+- **Busca:** campo "Buscar nas N músicas..." logo abaixo.
+- **Bloco do Spotify:** vem **aberto** com a prévia, os botões **Link** e **Abrir no Spotify** e o seletor do toque. Recolhe e abre pela seta **▴ / ▾** (não existe mais o botão Ocultar). Ele é o primeiro item da lista e rola junto com as músicas.
+- **Cards de música:** título, `Artista • BPM` e, à direita, os atalhos **▶ VS** (se houver VS vinculado), **Spotify**, **Letra** e o **lápis**.
+- **Tocar numa música** sempre a seleciona para o app inteiro (Palco, Letra, Mapa; o VS só pelo vínculo manual) e você continua no Setlist.
+
+### O que o toque faz: `Só sel. | Prévia | App`
+- **Só sel.** (padrão, bom para o show): só seleciona; nada toca nem abre.
+- **Prévia:** seleciona e carrega no mini player do Spotify a **faixa** da música (link de faixa: `open.spotify.com/track/…` ou `spotify:track:…`). Sem link de faixa, só seleciona.
+- **App:** seleciona e abre o app do Spotify **só se a música tiver link de faixa** (nunca a playlist inteira).
+- O campo **Link** do bloco continua aceitando só **playlist ou álbum** do setlist.
+
 ### Importação limpa de repertório
 - **Playlist:** importa as faixas de uma playlist/álbum do Spotify da banda. Entram só os nomes — **sem BPM, compasso ou tom inventados** (aparece `-- BPM`).
 - **Online:** busca a música no catálogo online e adiciona com letra (**+ Letra**) ou letra sincronizada (**+ Karaokê**).
@@ -229,6 +254,11 @@ O editor aceita texto livre com marcações como `[Intro]`, `[Refrão]` e acorde
 ---
 
 ## 7. Aba Afinador
+
+### Em pé e deitado (V7.7)
+- **Em pé:** o mostrador em cima e os controles embaixo, cabendo inteiros no S25 sem rolar, com o **Ouvir Tom Alvo** à vista.
+- **Deitado:** mostrador à esquerda com a leitura numa linha só (`nota | cents | Hz`) e só os números `-50 / -25 / 0 / +25 / +50` no arco; controles à direita.
+- **Controles:** no topo, o seletor **Cromático / Cordas | Bateria (Hz)** (em tela apertada aparece `Crom./Cordas`); depois **Cromático | Drop D** lado a lado e as cordas em duas fileiras iguais (`6ª E2 · 5ª A2 · 4ª D3` / `3ª G3 · 2ª B3 · 1ª E4`). Na Bateria, as peças ficam em duas fileiras de três.
 
 ### Leitura do manômetro
 - Mostrador de **−50 a +50 cents** (A4 = 440 Hz). Faixa verde = ±5 cents; âmbar = ±5 a 15; vermelho = acima de 15.
@@ -503,6 +533,20 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.1**). *
 - **Token opcional (repositório privado):** em **Configurar Token do GitHub**, cole um token pessoal só de leitura (permissão *Contents: Read-only* neste repositório) e toque em **Salvar Token**. Com ele, a verificação e o download do APK funcionam direto no app. O token fica só neste aparelho e não entra nos backups; **Remover** apaga.
 
 ---
+
+## 11.1 Tela de bloqueio e relógio (V7.7)
+Com o app tocando, o card de mídia da tela de bloqueio (e do relógio conectado) mostra o **nome da música**, `170 BPM • Pronto` (ou `Tocando`, `Click`, `Contagem`) e a barra da música. Botões:
+- **`|◄`:** volta ao início (mesma regra do botão do app; nada durante a contagem).
+- **▶ / ❚❚:** toca ou pausa.
+- **`►|`:** carrega a **próxima música** do setlist, **parada** (na ordem da banda, não a ordem filtrada da tela; na última música o botão some).
+- **Click:** liga ou desliga só o Click. Diferente do botão do app, ele **não** passa pelo **Link Click** (Sync Link): não inicia nem para o VS.
+- **Parar:** para o VS e o Click e volta o VS ao início.
+- Durante uma gravação, esses botões não mexem no transporte (para parar a gravação, use **Parar e Salvar**).
+
+## 11.2 Diagnóstico para o suporte (V7.7)
+Se o Click engasgar ou a partitura demorar, os logs ajudam a achar a causa (precisa de um computador com `adb`):
+- **Click:** com o Click tocando por ~1 minuto (de preferência no alto-falante e depois no fone Bluetooth), rode `adb logcat -s MetronomePerf`. Cada linha, a cada 2 s, mostra xruns, tamanho do buffer, rota de saída e o tempo do processamento de áudio.
+- **Partitura:** entre no Estúdio duas vezes e rode `adb logcat -s AlphaTabPerf` (marcos `createWebView`, `alphaTabReady`, `soundFontLoaded`, `renderFinished` em ms).
 
 ## 12. Checklist Pré-Show
 
