@@ -1059,6 +1059,13 @@ internal fun SubmenuPill(
 internal val TWO_PANE_MIN_WIDTH = 560.dp
 
 /**
+ * V7.7.4b — true dentro das duas colunas do [AdaptivePaneLayout]. O Afinador decidia "deitado" por
+ * StageLayout.mixerTwoColumns (largura estimada ≥ 600 dp), mas o painel abre com a largura REAL ≥ 560 dp: no S25 deitado
+ * as duas colunas abriam e o cartão do arco seguia no layout de pé (nota sozinha + cents sobre Hz).
+ */
+internal val LocalPaneTwoColumns = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
  * Retrato: uma coluna rolável com [single] (ou [left] + [right]).
  * Paisagem (orientação deitada ou janela larga): 2 painéis lado a lado, cada um com rolagem própria,
  * para nenhum controle ficar cortado na altura curta do celular deitado.
@@ -1076,9 +1083,9 @@ internal fun AdaptivePaneLayout(
     val stageWindow = LocalStageWindow.current
     val isLandscapeConfig = landscapeHint ?: stageWindow.landscape
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH &&
-            (isLandscapeConfig || maxWidth > maxHeight || stageWindow.width == StageSizeClass.EXPANDED)
-        if (twoPane) {
+        val twoPane = StageLayout.adaptiveTwoPane(maxWidth.value, maxHeight.value, isLandscapeConfig,
+            stageWindow.width == StageSizeClass.EXPANDED)
+        if (twoPane) androidx.compose.runtime.CompositionLocalProvider(LocalPaneTwoColumns provides true) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()

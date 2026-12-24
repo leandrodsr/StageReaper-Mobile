@@ -78,4 +78,72 @@ internal object TunerSpec {
 
     /** Paisagem: a coluna mais alta (cada uma tem o próprio padding de painel). */
     fun landscapeDp(): Int = 2 * PANE_PAD_DP + maxOf(gaugeCardDp(true, 0f), targetsCardDp(0, true), targetsCardDp(1, true))
+
+    // ---------------- V7.7.4b: paisagem real do S25 ----------------
+
+    /** Arco compacto + linha única "nota | cents | Hz" sempre que o painel abriu em duas colunas. */
+    fun compactGauge(paneTwoColumns: Boolean): Boolean = paneTwoColumns
+
+    /** Toggle: "Cromático / Cordas" só se couber com folga; senão "Crom./Cordas" e, no limite, "Cordas". */
+    const val MODE_FONT_SP = 12
+    const val MODE_PAD_DP = 8
+    /** Largura estimada de um rótulo bold (≈ 0,62 em por caractere) + padding dos dois lados + 3 dp da pílula. */
+    fun labelWidthDp(text: String, fontSp: Int = MODE_FONT_SP): Float = text.length * 0.62f * fontSp + 2 * MODE_PAD_DP + 6f
+
+    fun modeLabel(idx: Int, segmentWidthDp: Float): String {
+        if (idx != 0) return MODES[idx]
+        return listOf(MODES[0], "Crom./Cordas", "Cordas").firstOrNull { labelWidthDp(it) <= segmentWidthDp } ?: "Cordas"
+    }
+
+    /** Geometria do arco (dp), igual ao desenho: trilha 13 dp para dentro, traços a partir de 19,5 dp do aro. */
+    const val TICK_INSET_DP = 19.5f
+    fun majorTickDp(compact: Boolean): Float = if (compact) 10f else 13f
+
+    data class ArcLabel(val cents: Int, val text: String, val x: Float, val y: Float, val w: Float, val h: Float, val fontDp: Float)
+
+    fun arcLabelCents(compact: Boolean): List<Int> = if (compact) listOf(-50, -25, 0, 25, 50) else (-50..50 step 10).toList()
+
+    /**
+     * Rótulos do arco em dp relativos ao pivô (x direita, y para baixo; caixa centrada em x,y). O recuo radial soma a
+     * meia-largura × |cos| + a meia-altura × |sin| da caixa: as pontas (-50/+50, quase horizontais) não raspam nos traços.
+     */
+    fun labelLayout(radiusDp: Float, compact: Boolean): List<ArcLabel> {
+        if (compact) return build(radiusDp, arcLabelCents(true), (radiusDp * 0.12f).coerceIn(8f, 10f), majorTickDp(true))
+        // de pé: números a cada 10 só se nenhum encostar no vizinho; senão os 5 espaçados (mesma fonte)
+        val full = build(radiusDp, arcLabelCents(false), 11f, majorTickDp(false))
+        return if (noCollision(full)) full else build(radiusDp, arcLabelCents(true), 11f, majorTickDp(false))
+    }
+
+    fun noCollision(ls: List<ArcLabel>): Boolean = ls.indices.none { i -> (i + 1 until ls.size).any { j -> overlaps(ls[i], ls[j]) } }
+
+    private fun build(radiusDp: Float, cents: List<Int>, font: Float, majorTick: Float): List<ArcLabel> {
+        val tickInner = radiusDp - TICK_INSET_DP - majorTick
+        return cents.map { c ->
+            val text = if (c > 0) "+$c" else "$c"
+            val w = text.length * 0.62f * font
+            val h = font
+            val rad = Math.toRadians((270f + c / 50f * 75f).toDouble())
+            val dx = Math.cos(rad).toFloat()
+            val dy = Math.sin(rad).toFloat()
+            val r = tickInner - (w / 2f * kotlin.math.abs(dx) + h / 2f * kotlin.math.abs(dy)) - 2f
+            ArcLabel(c, text, dx * r, dy * r, w, h, font)
+        }
+    }
+
+    /** Duas caixas se sobrepõem? */
+    fun overlaps(a: ArcLabel, b: ArcLabel): Boolean =
+        kotlin.math.abs(a.x - b.x) < (a.w + b.w) / 2f && kotlin.math.abs(a.y - b.y) < (a.h + b.h) / 2f
+
+    /** A caixa inteira fica dentro do círculo onde começam os traços maiores (não encosta neles). */
+    fun clearOfTicks(l: ArcLabel, radiusDp: Float, compact: Boolean): Boolean {
+        val limit = radiusDp - TICK_INSET_DP - majorTickDp(compact)
+        return listOf(-1f, 1f).all { sx -> listOf(-1f, 1f).all { sy ->
+            val px = l.x + sx * l.w / 2f
+            val py = l.y + sy * l.h / 2f
+            Math.hypot(px.toDouble(), py.toDouble()) <= limit + 0.01
+        } }
+    }
+
+    /** ♭ / ♯ e "CENTS": só com o arco grande (no compacto, ou raio < 100 dp, ficam de fora). */
+    fun showFlatSharp(radiusDp: Float, compact: Boolean): Boolean = !compact && radiusDp >= 100f
 }

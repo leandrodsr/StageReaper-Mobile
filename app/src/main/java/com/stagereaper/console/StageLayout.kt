@@ -75,6 +75,11 @@ object StageLayout {
 
     fun mixerTwoColumns(w: StageWindow): Boolean = contentWidth(w) >= TWO_PANE_MIN_DP
 
+    /** V7.7.4b: a regra única do AdaptivePaneLayout (largura real do painel ≥ 560 dp e deitado/largo/expandido). */
+    const val ADAPTIVE_TWO_PANE_MIN_DP = 560f
+    fun adaptiveTwoPane(maxWidthDp: Float, maxHeightDp: Float, landscape: Boolean, expanded: Boolean): Boolean =
+        maxWidthDp >= ADAPTIVE_TWO_PANE_MIN_DP && (landscape || maxWidthDp > maxHeightDp || expanded)
+
     class Studio(val sidePanel: Boolean, val panelDp: Int, val panelEditDp: Int, val stackedPractice: Boolean)
 
     /** Estúdio: painel lateral deitado ou em tela larga (tablet/dobrável aberto em pé também). */

@@ -627,8 +627,9 @@ private fun TunerGaugeCard(
     inputEnabled: Boolean,
     onEnableInput: () -> Unit
 ) {
-    // v7.2.3: duas colunas pela largura útil (celular deitado, dobrável e tablet), não só por estar deitado
-    val isLandscape = StageLayout.mixerTwoColumns(LocalStageWindow.current)
+    // V7.7.4b: compacto quando o painel REALMENTE abriu em duas colunas (antes: largura estimada ≥ 600 dp, que no S25
+    // deitado dava falso e deixava nota | cents | Hz empilhados)
+    val isLandscape = TunerSpec.compactGauge(LocalPaneTwoColumns.current)
     val cents = readout?.cents
     val stateColorTarget = when {
         cents == null -> TextSecondary
@@ -657,6 +658,7 @@ private fun TunerGaugeCard(
                 cents = cents,
                 lockGlow = lockGlow,
                 needleColor = stateColor,
+                compact = true,
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .height(TunerSpec.DIAL_LANDSCAPE_DP.dp)
@@ -938,7 +940,8 @@ private fun TunerGaugeDial(
     cents: Float?,
     lockGlow: Float,
     needleColor: Color,
-    modifier: Modifier
+    modifier: Modifier,
+    compact: Boolean = false
 ) {
     val active = cents != null
     val needleCents by animateFloatAsState(
@@ -1047,17 +1050,25 @@ private fun TunerGaugeDial(
             drawCircle(color = trail.copy(alpha = intensity), radius = 3.5.dp.toPx(), center = tipPoint)
         }
 
-        // 4. Graduação: traço a cada 2 cents, médio a cada 5, maior + número a cada 10
+        // 4. Graduação: traço a cada 2 cents, médio a cada 5, maior a cada 10. V7.7.4b: os números vêm de
+        // TunerSpec.labelLayout — no compacto só -50/-25/0/+25/+50, com fonte e recuo radial pelo raio real (sem colisão)
         val tickOuter = trackRadius - trackWidth / 2f - 3.dp.toPx()
-        labelPaint.textSize = 11.sp.toPx()
+        val labels = TunerSpec.labelLayout(radius / density, compact)
+        labelPaint.textSize = labels.firstOrNull()?.fontDp?.dp?.toPx() ?: 11.sp.toPx()
+        for (lb in labels) {
+            labelPaint.color = (if (lb.cents == 0) TunerEmerald else TextSecondary).toArgb()
+            drawContext.canvas.nativeCanvas.drawText(
+                lb.text, cx + lb.x.dp.toPx(), cy + (lb.y + lb.h * 0.35f).dp.toPx(), labelPaint
+            )
+        }
         for (c in -50..50) {
             val major = c % 10 == 0
             val mid = c % 5 == 0
             if (!major && !mid && c % 2 != 0) continue
             val len = when {
-                major -> 13.dp.toPx()
-                mid -> 8.dp.toPx()
-                else -> 4.dp.toPx()
+                major -> TunerSpec.majorTickDp(compact).dp.toPx()
+                mid -> (if (compact) 6 else 8).dp.toPx()
+                else -> (if (compact) 3 else 4).dp.toPx()
             }
             val inCenter = abs(c) <= 5
             val tickColor = when {
@@ -1076,20 +1087,10 @@ private fun TunerGaugeDial(
                 strokeWidth = if (major) 2.dp.toPx() else 1.dp.toPx(),
                 cap = StrokeCap.Round
             )
-            if (major) {
-                val labelR = tickOuter - len - 11.dp.toPx()
-                labelPaint.color = (if (c == 0) TunerEmerald else TextSecondary).toArgb()
-                val text = if (c > 0) "+$c" else "$c"
-                drawContext.canvas.nativeCanvas.drawText(
-                    text,
-                    cx + dirX * labelR,
-                    cy + dirY * labelR + labelPaint.textSize / 3f,
-                    labelPaint
-                )
-            }
         }
 
-        // 5. Indicadores ♭ / ♯ e legenda "cents"
+        // 5. Indicadores ♭ / ♯ e legenda "cents" (V7.7.4b: só com folga limpa no raio real)
+        if (TunerSpec.showFlatSharp(radius / density, compact)) {
         labelPaint.textSize = 18.sp.toPx()
         val flatLit = active && needleCents < -5f
         val sharpLit = active && needleCents > 5f
@@ -1100,6 +1101,7 @@ private fun TunerGaugeDial(
         labelPaint.textSize = 9.sp.toPx()
         labelPaint.color = TextSecondary.copy(alpha = 0.7f).toArgb()
         drawContext.canvas.nativeCanvas.drawText("CENTS", cx, cy - radius * 0.36f, labelPaint)
+        }
 
         // 6. Ponteiro cônico com contrapeso curto e sombra
         val needleRad = Math.toRadians(tunerAngleDeg(needleCents).toDouble())
@@ -1151,7 +1153,7 @@ private fun TunerTargetsCard(
     onChangeDrumHz: (Float) -> Unit
 ) {
     // V7.7.4 (S25): toggle sempre visível no topo, grade simétrica (weight 1f, sem buracos) e o Ouvir Tom Alvo inteiro
-    val wide = StageLayout.mixerTwoColumns(LocalStageWindow.current)
+    val wide = TunerSpec.compactGauge(LocalPaneTwoColumns.current)
     TunerCard {
         TunerModeToggle(tunerMode, wide, onSelectMode)
         Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
@@ -1204,8 +1206,8 @@ private fun TunerModeToggle(tunerMode: Int, wide: Boolean, onSelectMode: (Int) -
                 .background(AccentCyan)
         )
         Row(modifier = Modifier.fillMaxSize()) {
-            TunerSpec.MODES.forEachIndexed { idx, label ->
-                TunerModeSegment(label, tunerMode == idx, Modifier.weight(1f)) { onSelectMode(idx) }
+            TunerSpec.MODES.indices.forEach { idx ->
+                TunerModeSegment(TunerSpec.modeLabel(idx, segmentWidth.value), tunerMode == idx, Modifier.weight(1f)) { onSelectMode(idx) }
             }
         }
     }
@@ -1226,7 +1228,8 @@ private fun TunerModeSegment(label: String, selected: Boolean, modifier: Modifie
             .clickable(interactionSource = interaction, indication = null) { if (!selected) onSelect() },
         contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = textColor, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+        Text(text = label, color = textColor, fontWeight = FontWeight.Bold, fontSize = TunerSpec.MODE_FONT_SP.sp, maxLines = 1,
+            softWrap = false, modifier = Modifier.padding(horizontal = TunerSpec.MODE_PAD_DP.dp))
     }
 }
 
