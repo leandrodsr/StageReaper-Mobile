@@ -1,8 +1,66 @@
 # CRONOGRAMA V7.0 — MÓDULO ESTÚDIO OFFLINE (STAGEREAPER)
 
-> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1, v7.2 e v7.3 publicadas; **V7.4 publicada (rodada v7.6.8 do Estúdio, validada no S25)**. **V7.5 em andamento: Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados.**  
+> **Versão do app:** **v7.0 — marco final** (07/12/2026; Etapa 7.5 concluída). v7.1, v7.2 e v7.3 publicadas; **V7.4 publicada (rodada v7.6.8 do Estúdio, validada no S25)**. V7.5 concluída (Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados; `main` em `8054799`). **V7.7 concluída em 24/12/2026** (polimento de UI, `|◄` unificado, MediaSession e telemetria — validada no Galaxy S25; merge `5724cd1`). Próxima: **v7.8**.  
 > **Status Atual:** Base v6.1 estável na branch `main` (Motor C++ Oboe 48 kHz / 32-bit float, `.beatmap` v5, Setlist com vínculo manual, Mixer L/R, Afinador, Gravação WAV, Vídeo limpo e Manual Offline).  
 > **Objetivo da v7.0:** Transformar o StageReaper em um ecossistema completo de palco + estudo offline no Galaxy S25 (`arm64-v8a` — todos os aparelhos-alvo são 64-bit), adicionando uma **7ª aba isolada (`Estúdio`)** com partituras, tablaturas, cifras, letras sincronizadas editáveis, sintetizador estilo Guitar Pro (`.sf2`), importação offline de arquivos da web e conversor local de MP3/WAV para MIDI.
+
+---
+
+## V7.7 — CONCLUÍDA (24/12/2026)
+
+- Série v7.7 → v7.7.4b na branch `claude/v7.7-ui-polish` @ `fc03ceb`; merge na `main` em `5724cd1` (árvore idêntica).
+- Build validado no **Galaxy S25**: CI Run `51641763970`, APK `17790179953`. 406 testes JVM + 14 nativos verdes.
+- Tags: `V7.5` (em `8054799`, commit alcançável) e `V7.7` (em `5724cd1`) **ainda não publicadas** — o push de tags e
+  a criação de Release são bloqueados nas sessões do Claude. Publicação manual em `docs/RELEASE_V77.md`.
+- Notas completas: `docs/RELEASE_V77.md`. Auditoria técnica de fechamento: `docs/AUDIT_V77.md`.
+
+### Pendências herdadas (não bloqueiam a V7.7)
+- [ ] *A Vila* no perfil **Personalizado** — **pendente não-bloqueante**: teste físico adiado por calor ambiente
+  (~38 °C). Validar em dia mais fresco e **obrigatoriamente antes do teste A/B do `onnxruntime` na v7.8**.
+  **Não está validado.**
+- [ ] Coletar os logs `MetronomePerf` (Click no alto-falante e no Bluetooth `WZ-BT5.0`) e `AlphaTabPerf` (entrar no
+  Estúdio duas vezes).
+- [ ] Conferência rápida do Afinador deitado (`StageMixerToolsScreen.kt:631`, corrigido na v7.7.4b).
+- [ ] Rolagem do Setlist com o Spotify em **Prévia** (card aberto por padrão rolando junto da lista).
+- [ ] **Click** da tela de bloqueio: liga só o Click no motor (sem Sync Link) — comparar com o botão do app.
+- [ ] `►|` da tela de bloqueio segue `band.songs` (ordem da banda), não a ordem filtrada/buscada.
+- [ ] alphaTab 1.9: exige `compileSdk 36` / `androidx.core 1.17` (hoje contornado em `app/build.gradle.kts:172`).
+- [ ] Cifra por Chroma; trocas de acorde **83 vs 82**; aviso duplicado do stem de piano; faixa **8–16 kHz** de
+  *Abandoned*.
+- [ ] Alinhar o manual embutido (`StageManualScreen.kt`) ao `MANUAL_STAGEREAPER.md` da V7.7.
+
+### v7.8 — estabilidade, áudio e dependências
+- [ ] Loop de status de 40 ms (`MainActivity.kt:2101`): `repeatOnLifecycle(STARTED)`, ~4 Hz parado e um
+  `StageTransportPoller`, **garantindo** que a MediaSession continue recebendo play/pausa/seek/fim de faixa reais
+  com a tela bloqueada.
+- [ ] Fatiamento do dex-guard, do menor para o maior risco: `VideoTabScreen`, `StageReaperApp`, dívida do
+  Setlist/Gravar; `run$2` só junto com mudança de motor. Limpeza de código morto (`CapsuleSpec.MINI_FIRE_MIN_DP`,
+  imports sem uso).
+- [ ] `AudioEngine.cpp:550` (buffer fixo de 2 bursts): `LatencyTuner` com teto de 4 bursts, travado em 2 com
+  monitoração IN → OUT no alto-falante/USB, + aviso de saída Bluetooth. Separar `ensureRuntime()` /
+  `ensureSoundFont()` em `StudioNativeBridge.kt:28-48` (SoundFonts grandes em segundo plano).
+- [ ] **`onnxruntime-android`:** versão numa propriedade do Gradle + teste A/B **`1.22.0` vs `1.32.0`** (release
+  estável fixa; nunca *nightly* `1.33.dev…`) em *A Vila* e *Abandoned* — tokens, F1, tempo, grade (ms), ops
+  `com.microsoft` e tamanho do APK. Revisar threads do XNNPACK em `StudioOnnx.kt` (`intra_op_num_threads = 1` no ORT,
+  *spinning* desligado, threads no XNNPACK). **NNAPI** (obsoleto no Android 15) e **QNN**
+  (`onnxruntime-android-qnn`) ficam **fora** desta rodada.
+- [ ] **Páginas de 16 KB + `targetSdk`:** `max-page-size=16384` no `app/src/main/cpp/CMakeLists.txt` e a
+  `libonnxruntime4j_jni.so` alinhada (versão pós-`1.22.0`) — exigência do Play em 01/02/2027. Validar com
+  `zipalign -c -P 16 -v 4` + `readelf`. Revisar warnings de API obsoleta (`-Werror`, `TRIM_MEMORY_RUNNING_*`) ao subir
+  o `targetSdk`.
+- [ ] "Modo show" (trava de toque nos botões destrutivos, tela acesa só no Palco), divisores sutis e animações só de
+  GPU, e testes de orçamento de altura em 3 telas (S25, tablet, dobrável).
+
+### v7.8.5 — Editor de Partituras (MVP)
+- [ ] `StudioScoreEditor*` sobre `StudioEditor.edit`: grade por compasso com cursor (nota, altura, figura, pausa),
+  copiar/colar compasso ou riff, trocar cifra, nova pista, Undo/Redo, **"Original da IA" imutável + "Restaurar"**.
+  Fora: arrasto livre, ligaduras, tuplets complexos, multivoz.
+
+### v7.9 — integrações
+- [ ] **Behringer XR12:** `StageOscClient` em thread própria (UDP, filas sem lock), `/xremote` a cada 9 s, começar
+  só lendo meter e mute.
+- [ ] **Amazfit:** validar a MediaSession no relógio; avaliar um app Zepp OS separado (BPM/compasso no pulso).
+- [ ] Exportar o Setlist em PDF/texto de palco.
 
 ---
 
