@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.stagereaper.console.StageMediaSessionHelper.Cmd as C
+import com.stagereaper.console.StageMediaSessionHelper.Effect as E
 
 /** V7.7.4 — Spotify aberto no Setlist, Afinador sem cortes, MediaSession e telemetria do metrônomo. */
 class StageV774Test {
@@ -78,8 +80,6 @@ class StageV774Test {
     @Test
     fun mediaButtonsMapToTheStageRules() {
         val H = StageMediaSessionHelper
-        val E = StageMediaSessionHelper.Effect
-        val C = StageMediaSessionHelper.Cmd
         assertEquals(E.RESTART, H.resolve(C.PREV, ready))
         assertEquals("pré-roll: |◄ não mexe", E.NOOP, H.resolve(C.PREV, ready, countingIn = true))
         assertEquals("nada carregado", E.NOOP, H.resolve(C.PREV, StageTransportSnapshot()))
