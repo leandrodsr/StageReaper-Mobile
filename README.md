@@ -2,12 +2,35 @@
 
 App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o Galaxy S25 e afins (`arm64-v8a`).
 
+## Estado atual (V7.7)
+- **Arquitetura:** Kotlin/Jetpack Compose na UI; motor nativo C++ (Oboe, 48 kHz float) para VS, Click, entrada,
+  gravação e sintetizador do Estúdio (TinySoundFont); ONNX Runtime `1.22.0` (CPU/XNNPACK, NNAPI opcional) para
+  separação de stems e transcrição; alphaTab `1.8.4` (view nativa, sem WebView) para partitura/TAB. Só `arm64-v8a`.
+- **Abas:** Palco (Cockpit · Letra · Loops · Mapa · VS + mini player), Mixer, Setlist, Afinador, Gravar, Vídeo,
+  Estúdio, mais Perfil/Manual no cabeçalho.
+- **`|◄` voltar ao início** (`StageTransportRestart.kt`, `TransportRestart.restartFromStart`): uma regra só em todos
+  os players — tocando, volta a 0:00 / c. 1 e continua; parado, só posiciona; nada durante a contagem (pré-roll).
+- **Setlist + Spotify:** bloco de referência aberto por padrão com o seletor **`Só sel. | Prévia | App`**
+  (Só sel. = só seleciona; Prévia = mini player na faixa da música; App = Spotify externo só com link de faixa).
+  O vínculo Setlist ↔ VS continua **manual**.
+- **Tela de bloqueio / relógio:** `StageMediaSessionHelper.kt` publica título limpo, `170 BPM • Pronto`, duração
+  real e os botões `|◄` · `▶/❚❚` · `►|` (próxima música, carregada parada) · **Click** · **Parar**.
+- **Diagnóstico no logcat:** `MetronomePerf` (a cada 2 s com o Click tocando: xruns, burst, buffer, modos, rota de
+  saída e tempo do callback) e `AlphaTabPerf` (marcos da carga da partitura).
+- **Dex-guard** (`tools/ci/dex_guard.py` + `tools/ci/dex_baseline.txt`): todo método ≤ 120 registradores /
+  3500 instruções, salvo a dívida congelada (27 métodos que não podem crescer). Os tetos de trabalho, mais rígidos
+  que o baseline, estão no `CLAUDE.md`.
+- **Testes e CI:** 406 testes JVM + 14 nativos; o workflow `build.yml` compila, roda os testes e o dex-guard e
+  publica o artefato `StageReaper-S25-APK`. Release pelo `release.yml` (tag `V<versionName>`).
+- **Regras do projeto:** `CLAUDE.md`. Última auditoria e notas: `docs/AUDIT_V77.md`, `docs/RELEASE_V77.md`.
+
 ## Versões
 - A versão fica em um só lugar: `stagereaper.versionName` em `gradle.properties`. O Gradle gera `versionName`,
   `versionCode` (maior×100 + menor) e `BuildConfig.VERSION_NAME`, que o Perfil ("Versão Instalada") e o botão
   "Verificar" usam.
 - **X.0** (ex.: v7.0, v8.0) só para marcos finais testados e aprovados. Rodadas de correção e calibragem usam
-  .1, .2, .3… (atual: **v7.5** — Palco reorganizado; v7.4 publicou a rodada v7.6.8 do Estúdio; último marco: v7.0). As rodadas internas
+  .1, .2, .3… (atual: **V7.7** — fechada em 24/12/2026, validada no Galaxy S25; V7.5 = Palco reorganizado; v7.4 publicou a
+  rodada v7.6.8 do Estúdio; último marco: v7.0). As rodadas internas
   (v7.6.x) não viram tag: a tag do Release segue sempre `V<versionName>` para o "Verificar" do app bater com o APK.
 - Publicação: workflow **Publicar versão do app (Release)** (`release.yml`) gera a tag `V<versão>` com o APK
   do mesmo build. Versões X.0 exigem `marco_final`; Release já existente só é substituído com `sobrescrever`.
@@ -167,6 +190,22 @@ Detalhes, números e descartes em `CRONOGRAMA_V7_ESTUDIO.md` ("FASE v7.1" → "E
 - **Partitura (alphaTab) blindada:** trava de ciclo de vida (`StudioScoreGate.kt`) contra a corrida do cursor que
   fechava o app ao abrir a partitura pós-transcrição (NPE em `internalCursorUpdateBeat`): sem posição/Play com
   renderização em voo, cursor animado só depois da fila drenada, pausa + trava antes do destroy.
+
+## V7.7 — polimento de UI, `|◄` unificado, MediaSession e telemetria (concluída em 24/12/2026)
+Branch `claude/v7.7-ui-polish` @ `fc03ceb`, merge na `main` em `5724cd1`. CI Run `51641763970`, APK `17790179953`,
+**validado no Galaxy S25**. Notas completas em `docs/RELEASE_V77.md`.
+- **Cockpit:** onda azul/ciano (barras finas, média das 3 bandas, pulso de ~30 fps só tocando), `|◄` na linha do
+  título, botão de Ajustes discreto, BPM sem o ruído de ±0,02.
+- **Mini player do Palco:** título + `170 BPM • c. 55/155`, barra fina tocável, botões redondos `|◄` · CLICK · Play.
+- **Setlist:** compacto (cabeçalho de 1 linha, busca de 42 dp, cards de 64–70 dp), Spotify aberto por padrão sem
+  Ocultar, prévia que só recarrega quando muda e só com permissão de mídia protegida (`4086cb5`).
+- **Afinador:** grade simétrica em pé e deitado; o modo compacto segue a decisão real das duas colunas
+  (`LocalPaneTwoColumns` + `StageLayout.adaptiveTwoPane`); arco deitado só com -50/-25/0/+25/+50.
+- **Estúdio:** barra do instrumento com o nome inteiro, A · Stem | B · Synth só com stems, coluna deitada de 276 dp,
+  "Carregando partitura..." e cache de 1 partitura.
+- **Tela de bloqueio:** `StageMediaSessionHelper` (ver "Estado atual").
+- **Pendente não-bloqueante:** *A Vila* em Personalizado — teste físico adiado por calor ambiente (~38 °C); validar
+  antes do A/B do `onnxruntime` na v7.8. Logs `MetronomePerf`/`AlphaTabPerf` do S25 ainda não coletados.
 
 ## V7.5 — Palco em Cockpit + sub-abas, cadastro universal, medidor de pico e pratos do ADTOF calibrados (branch `claude/v7.5-palco-layout-adtof`)
 Só Kotlin / Jetpack Compose: `AudioEngine.cpp`, as regras da grade unificada do Palco e os motores do Estúdio
