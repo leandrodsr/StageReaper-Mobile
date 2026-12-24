@@ -51,6 +51,11 @@ internal object SetlistReference {
     const val TITLE = "Playlist do Setlist • Ouvir referência"
     /** V7.7.3: rótulo curto da linha recolhida (o seletor divide a mesma linha). */
     const val SHORT_TITLE = "Ref."
+    /** V7.7.4: o card do Spotify abre expandido (preferência do usuário no S25); recolher continua pelo ▴/▾. */
+    const val OPEN_BY_DEFAULT = true
+    val expanded = mutableStateOf(OPEN_BY_DEFAULT)
+    /** O card é o 1º item da MESMA rolagem da lista (LazyColumn): rola junto e nunca prende só 1 música na tela. */
+    const val SCROLLS_WITH_LIST = true
     const val PILL_DP = 32
     /** V7.7.3: só 2 ações com o bloco aberto (o ▴ já recolhe — "Ocultar" saiu). */
     val ACTIONS = listOf("Link", "Abrir no Spotify")
@@ -168,15 +173,16 @@ internal fun SpotifyGlyph(sizeDp: Int) {
 }
 
 /**
- * V7.7 — referência do Spotify no Setlist (saiu do Palco > VS): recolhida por padrão numa barra fina escura; ao tocar
- * abre a prévia já existente e as ações Link / Ocultar / Abrir Completo na paleta escura. Só a playlist/álbum do setlist
+ * V7.7.4 — referência do Spotify no Setlist: aberta por padrão (prévia + Link / Abrir no Spotify), recolhe pelo ▴/▾ —
+ * sem botão Ocultar. É o item de topo da lista, então rola junto com as músicas. Só a playlist/álbum do setlist
  * (o vínculo Setlist ↔ VS continua manual e os botões Spotify / Letra / lápis de cada música não mudam).
  */
 @Composable
 internal fun SetlistReferenceBar(
     playlistUrl: String, songId: String?, songUrl: String, onSaveUrl: (String) -> Unit
 ) {
-    var open by remember { mutableStateOf(false) }
+    // V7.7.4: aberto por padrão (o ▴/▾ recolhe); o estado vive no objeto e sobrevive à troca de aba
+    var open by SetlistReference.expanded
     val url = SetlistReference.referenceUrl(songUrl, playlistUrl)
     val embed = remember(url) { StageStudioExtensions.toSpotifyEmbedUrl(url) }
     // V7.7.2: só no modo Prévia o toque numa música com faixa abre e carrega o mini player (Só sel./App não mexem aqui)
