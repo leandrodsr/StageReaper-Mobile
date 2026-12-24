@@ -1,0 +1,71 @@
+# CLAUDE.md — regras permanentes do StageReaper-Mobile
+
+App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe + ONNX Runtime + alphaTab), alvo Galaxy S25
+(`arm64-v8a`). Leia isto antes de qualquer plano ou edição.
+
+## 1. Fonte da verdade
+- O **GitHub** (`leandrodsr/StageReaper-Mobile`) é a única fonte da verdade: código, docs, Releases e assets.
+  Memória de conversa ou resumo nunca vale mais que o repositório.
+
+## 2. Regra Zero (antes de propor plano ou editar)
+Ler, nesta ordem:
+1. `README.md`
+2. `CRONOGRAMA_V7_ESTUDIO.md` (raiz — grafia exata)
+3. `MANUAL_STAGEREAPER.md` (raiz)
+4. O último relatório em `docs/` (hoje `docs/AUDIT_V77.md` e `docs/RELEASE_V77.md`)
+
+## 3. Invioláveis de produto
+- **Vínculo manual Setlist ↔ VS**: nada de auto-link. O VS de uma música só muda quando o usuário vincula.
+- **Não mexer** em C++ (`app/src/main/cpp/*`), modelos/algoritmos de IA e transcrição (ADTOF, Beat This!,
+  MuScriptor, Demucs, PESTO, RMVPE, `SmartBeatFlywheel`, `VsStretcher`…), versão do `onnxruntime-android` ou do
+  `alphaTab` **sem aval explícito** na rodada.
+- Nenhum áudio protegido por direitos no repositório.
+
+## 4. Dex-guard (tetos de TRABALHO — nunca subir)
+Estes tetos são **mais rígidos** que `tools/ci/dex_baseline.txt` e valem mesmo quando o CI aceitaria mais:
+
+| Método | Teto de trabalho | Baseline do CI |
+|---|---|---|
+| `StudioTranscribePanelKt$StudioTranscribeDialog$3$1` | **129/7948 (intocado)** | 130/7954 |
+| `MainActivityKt.StageReaperApp` | 241/15173 | 241/15185 |
+| `StagePalcoScreenKt.PalcoTab` | 157/3131 | 157/4670 |
+| `VideoTabScreenKt.VideoTabScreen` | 171/9713 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 86/12586 |
+| Dívida conhecida | 27/27 | 27/27 |
+
+- Método fora da dívida: ≤ 120 registradores / 3500 instruções.
+- Estourou? **Extraia helpers** (funções/composables curtos, slots `@Composable`). Nunca aumente teto ou baseline.
+
+## 5. Revisão ativa
+- **No escopo da rodada** (arquivos tocados, UI/layout, null-safety, lifecycle, warnings Kotlin com `-Werror`,
+  regressões de teste): corrigir na hora, **em commit próprio + teste JVM de regressão**.
+- **Fora do escopo** (C++/motor, IA/transcrição, `StudioTranscribeDialog$3$1`, vínculo Setlist ↔ VS, mudança
+  arquitetural arriscada): **só reportar** com `arquivo:linha`, risco e sugestão.
+
+## 6. Honestidade
+- Nunca dizer que algo foi testado no S25 sem o usuário ter testado. Testes do Claude = JVM, nativos e CI.
+- Pendência adiada **nunca** vira "OK" (ex.: *A Vila* em Personalizado está **pendente**, adiada por calor).
+- Nunca simular upload, tag ou Release; se a permissão faltar, dizer exatamente o que faltou.
+
+## 7. Git, tags e Releases
+- Sem merge, tag ou Release sem confirmação explícita do usuário na rodada. Nunca force-push; nunca reescrever
+  commit já enviado (usar commit de correção).
+- Tags: `V` maiúsculo + `X.Y` (`V7.0`…`V7.7`), igual a `stagereaper.versionName` em `gradle.properties`.
+  Assets: `models-vN` / `soundfonts-vN`.
+- Commits com trailers `Co-Authored-By` e `Claude-Session`.
+
+## 8. Testes e CI
+- Nativos (host): `for t in app/src/test/cpp/*_test.cpp; do g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp -isystem app/src/main/cpp/third_party "$t" -o /tmp/t && /tmp/t; done`
+- Motor (host, `tools/beatmap-lab`): `engine_sim.cpp`; estresse com ASan e TSan (`tsan.supp`).
+- JVM e dex-guard só no CI: dispatch de `.github/workflows/build.yml` na branch; o artefato é `StageReaper-S25-APK`.
+
+## 9. Relatório obrigatório ao final de toda entrega (7 tópicos)
+1. **Resumo & Branch**
+2. **Commits** (1 linha por commit, hash curto)
+3. **Bugs extras** — (a) corrigidos (`arquivo:linha`, causa, commit, teste) e (b) fora do escopo / só reportados
+4. **Dex-guard** — agora / teto dos métodos vigiados, confirmando que nenhum teto subiu
+5. **Testes & Build** — totais JVM e nativos (citando os novos), Run ID e APK ID
+6. **Checklist no S25** — passos curtos para o usuário validar
+7. **Pendências & riscos**
+
+Responder em português, curto e objetivo.
