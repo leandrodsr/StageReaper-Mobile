@@ -2333,141 +2333,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { showBandsDialog = true }
-                                    .padding(end = 8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(CardElevated)
-                                        .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (bandLogoBitmap != null) {
-                                        Image(
-                                            bitmap = bandLogoBitmap,
-                                            contentDescription = "Logo da banda",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        val bandTag = (activeBand?.name ?: "SR")
-                                            .trim()
-                                            .split(" ")
-                                            .filter { it.isNotBlank() }
-                                            .take(2)
-                                            .joinToString("") { it.take(1).uppercase() }
-                                            .ifBlank { "SR" }
-                                        Text(
-                                            text = bandTag,
-                                            color = AccentGreen,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.KeyboardArrowDown,
-                                            contentDescription = null,
-                                            tint = AccentGreen,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = workspace.profile.name.trim().ifBlank { "Minhas Bandas" },
-                                        color = TextSecondary,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val initials = workspace.profile.name.trim()
-                                    .split(" ")
-                                    .filter { it.isNotBlank() }
-                                    .take(2)
-                                    .joinToString("") { it.take(1).uppercase() }
-
-                                SkinPaletteButton(onClick = { showSkinDialog = true })
-
-                                Surface(
-                                    onClick = { showProfileDialog = true },
-                                    shape = CircleShape,
-                                    color = CardElevated,
-                                    border = BorderStroke(1.5.dp, AccentCyan)
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(34.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (avatarBitmap != null) {
-                                            Image(
-                                                bitmap = avatarBitmap,
-                                                contentDescription = "Perfil",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else if (initials.isBlank()) {
-                                            // v7.3: sem nome no perfil o botão mostrava "+" (parecia "adicionar");
-                                            // agora é o ícone de pessoa, como "Perfil" no cabeçalho deitado
-                                            Icon(
-                                                imageVector = Icons.Default.Person,
-                                                contentDescription = "Perfil",
-                                                tint = AccentCyan,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        } else {
-                                            Text(
-                                                text = initials,
-                                                color = AccentCyan,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Surface(
-                                    onClick = onExitApp,
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = AccentRed.copy(alpha = 0.15f),
-                                    border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
-                                ) {
-                                    Text(
-                                        text = "Sair",
-                                        color = AccentRed,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                    )
-                                }
-                            }
+                            PortraitBandButton(activeBand?.name, bandLogoBitmap, workspace.profile.name, Modifier.weight(1f)) { showBandsDialog = true }
+                            PortraitProfileActions(workspace.profile.name, avatarBitmap, { showSkinDialog = true }, { showProfileDialog = true }, onExitApp)
                         }
 
                         GlobalMonitoringBar(
@@ -3714,6 +3581,161 @@ private fun StageSplashOverlay(onSkip: () -> Unit) {
                 text = "Toque para entrar direto",
                 color = TextSecondary.copy(alpha = 0.75f),
                 fontSize = 11.sp
+            )
+        }
+    }
+}
+
+/** Cabeçalho em pé: logo, nome da banda e perfil (toque abre as bandas). Fora do topBar pelo dex-guard. */
+@Composable
+private fun PortraitBandButton(
+    bandName: String?,
+    bandLogoBitmap: ImageBitmap?,
+    profileName: String,
+    modifier: Modifier,
+    onOpenBands: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onOpenBands() }
+            .padding(end = 8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(CardElevated)
+                .border(1.5.dp, AccentGreen, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bandLogoBitmap != null) {
+                Image(
+                    bitmap = bandLogoBitmap,
+                    contentDescription = "Logo da banda",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                val bandTag = (bandName ?: "SR")
+                    .trim()
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.take(1).uppercase() }
+                    .ifBlank { "SR" }
+                Text(
+                    text = bandTag,
+                    color = AccentGreen,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = bandName?.ifBlank { "Criar Banda" } ?: "Criar Banda",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = AccentGreen,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = profileName.trim().ifBlank { "Minhas Bandas" },
+                color = TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Cabeçalho em pé: skins, perfil e Sair. */
+@Composable
+private fun PortraitProfileActions(
+    profileName: String,
+    avatarBitmap: ImageBitmap?,
+    onOpenSkins: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onExitApp: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val initials = profileName.trim()
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.take(1).uppercase() }
+
+        SkinPaletteButton(onClick = onOpenSkins)
+
+        Surface(
+            onClick = onOpenProfile,
+            shape = CircleShape,
+            color = CardElevated,
+            border = BorderStroke(1.5.dp, AccentCyan)
+        ) {
+            Box(
+                modifier = Modifier.size(34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (avatarBitmap != null) {
+                    Image(
+                        bitmap = avatarBitmap,
+                        contentDescription = "Perfil",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (initials.isBlank()) {
+                    // v7.3: sem nome no perfil o botão mostrava "+" (parecia "adicionar");
+                    // agora é o ícone de pessoa, como "Perfil" no cabeçalho deitado
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "Perfil",
+                        tint = AccentCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        color = AccentCyan,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        Surface(
+            onClick = onExitApp,
+            shape = RoundedCornerShape(8.dp),
+            color = AccentRed.copy(alpha = 0.15f),
+            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.5f))
+        ) {
+            Text(
+                text = "Sair",
+                color = AccentRed,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
             )
         }
     }
