@@ -50,7 +50,8 @@ Estes tetos são **mais rígidos** que `tools/ci/dex_baseline.txt` e valem mesmo
 ## 7. Git, tags e Releases
 - Sem merge, tag ou Release sem confirmação explícita do usuário na rodada. Nunca force-push; nunca reescrever
   commit já enviado (usar commit de correção).
-- Tags: `V` maiúsculo + `X.Y` (`V7.0`…`V7.7`), igual a `stagereaper.versionName` em `gradle.properties`.
+- Tags: `V` maiúsculo + `X.Y`, igual a `stagereaper.versionName` em `gradle.properties`. Existem `V7.0`…`V7.4` e `V7.7`.
+  `V7.5` (`8054799`) foi concluída sem Release própria e não terá tag retroativa; `V7.6` nunca foi versão pública.
   Assets: `models-vN` / `soundfonts-vN`.
 - Commits com trailers `Co-Authored-By` e `Claude-Session`.
 
