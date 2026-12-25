@@ -115,6 +115,28 @@ class StageV78TransportTest {
         assertTrue(rig.published.single().vsPlaying)
     }
 
+    /** Antes o salto só chegava ao card na próxima virada de 15 s: |◄ aos 0:12 deixava a barra correndo em 0:12+. */
+    @Test
+    fun seekInsideTheSame15sBlockCorrectsTheLockScreenPosition() {
+        val rig = Rig()
+        rig.step()
+        rig.play()
+        rig.visible(false)
+        rig.run(12_000)
+        val n = rig.published.size
+        rig.engine = rig.engine!!.copy(vsPosSec = 0f)
+        rig.run(300)
+        assertEquals(n + 1, rig.published.size)
+        assertTrue(rig.published.last().positionMs < 500L)
+        rig.run(10_000)
+        assertEquals("depois do salto volta a extrapolar sem republicar", n + 1, rig.published.size)
+        // em 0,75x a posição anda mais devagar, e isso não é salto
+        val slow = StageTransportSnapshot(isPlaying = true, vsPlaying = true, playbackSpeed = 0.75f)
+        assertFalse(StageTransportRules.jumped(slow, 10_000L, slow.copy(positionMs = 7_500L)))
+        assertTrue(StageTransportRules.jumped(slow, 10_000L, slow.copy(positionMs = 0L)))
+        assertFalse("parado quem manda é a chave de 0,25 s", StageTransportRules.jumped(slow.copy(vsPlaying = false), 10_000L, slow))
+    }
+
     @Test
     fun aSystemButtonWakesASleepingLoop() {
         val rig = Rig()

@@ -71,6 +71,8 @@ internal object StageTransportRules {
     /** Tocando, o sistema extrapola a posição; ela é ressincronizada a cada 15 s. Parado, a cada 0,25 s de seek. */
     const val PLAYING_RESYNC_MS = 15_000L
     const val PAUSED_STEP_MS = 250L
+    /** Desvio entre a posição real e a que o sistema extrapola que já conta como salto (seek, |◄, loop A–B). */
+    const val JUMP_MS = 1500L
 
     fun isActive(f: TransportFrame, i: StageTransportInfo): Boolean =
         f.vsPlaying || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording ||
@@ -136,6 +138,16 @@ internal object StageTransportRules {
         )
     }
 
+    /**
+     * Tocando, a tela de bloqueio extrapola a posição a partir da última publicação. true = o VS saltou e ela está
+     * mostrando o lugar errado.
+     */
+    fun jumped(last: StageTransportSnapshot, elapsedMs: Long, now: StageTransportSnapshot): Boolean {
+        if (!last.vsPlaying || !now.vsPlaying) return false
+        val expected = last.positionMs + (elapsedMs * StageMediaSessionHelper.speed(last)).toLong()
+        return kotlin.math.abs(now.positionMs - expected) > JUMP_MS
+    }
+
     /** O que conta como mudança de verdade: tudo, menos a posição correndo e a fração do BPM (a tela mostra o inteiro). */
     fun publishKey(s: StageTransportSnapshot): StageTransportSnapshot = s.copy(
         positionMs = s.positionMs / (if (s.vsPlaying || s.clickPlaying) PLAYING_RESYNC_MS else PAUSED_STEP_MS),
@@ -159,6 +171,8 @@ internal class StageTransportLoop(
     private var frame = TransportFrame()
     private var settleUntilMs = Long.MIN_VALUE
     private var published: StageTransportSnapshot? = null
+    private var last: StageTransportSnapshot? = null
+    private var lastAtMs = 0L
     private var isDown = false
     private var nextSongs: List<SetlistSong>? = null
     private var nextFor: String? = null
@@ -187,8 +201,10 @@ internal class StageTransportLoop(
     private fun publishIfChanged(s: StageTransportSnapshot) {
         isDown = false
         val key = StageTransportRules.publishKey(s)
-        if (key == published) return
+        if (key == published && last?.let { StageTransportRules.jumped(it, nowMs() - lastAtMs, s) } != true) return
         published = key
+        last = s
+        lastAtMs = nowMs()
         publish(s)
     }
 
