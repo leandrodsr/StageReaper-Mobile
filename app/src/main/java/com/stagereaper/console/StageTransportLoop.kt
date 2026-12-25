@@ -1,0 +1,204 @@
+package com.stagereaper.console
+
+/**
+ * v7.8a-1 — regras do transporte fora do Compose (puro, testado na JVM; o relógio e o motor são injetados).
+ *
+ * O [StageTransportLoop] lê o motor, repassa a leitura para a tela (se houver) e publica a MediaSession/notificação
+ * direto no serviço. Quem agenda os passos na thread principal é o [StageTransportPoller].
+ */
+
+/** Uma leitura do motor. */
+internal data class TransportFrame(
+    val outputActive: Boolean = false,
+    val inputActive: Boolean = false,
+    val inputLevelDb: Float = -96f,
+    val compGrDb: Float = 0f,
+    val pitchHz: Float = 0f,
+    val beat: Int = 0,
+    val countInRemaining: Int = 0,
+    val clickPlaying: Boolean = false,
+    val vsPlaying: Boolean = false,
+    val vsPosSec: Float = 0f,
+    val vsDurSec: Float = 0f,
+    val autoSync: Boolean = false,
+    val detectedBpm: Float = 0f,
+    val detectedBeatCounter: Int = 0,
+    /** BPM do motor, lido só com o Auto-Sync ligado (senão 0). */
+    val liveBpm: Float = 0f
+) {
+    /** BPM do Auto-Sync quando ele manda no andamento; null = vale o BPM escolhido na tela. */
+    val autoSyncBpm: Float? get() = liveBpm.takeIf { autoSync && it in 30f..300f }
+}
+
+/** O que só a tela sabe (música, banda, gravação). Lido na hora de publicar, nunca copiado por recomposição. */
+internal data class StageTransportInfo(
+    val songId: String? = null,
+    /** null = nenhuma música ativa. */
+    val songTitle: String? = null,
+    val bandName: String? = null,
+    val songs: List<SetlistSong> = emptyList(),
+    val hasStageAudio: Boolean = false,
+    val stageAudioTitle: String? = null,
+    val bpm: Float = 120f,
+    val timeSigNum: Int = 4,
+    val timeSigDen: Int = 4,
+    val vsRate: Float = 1f,
+    val inputEnabled: Boolean = false,
+    /** Play já pedido, esperando o mapa do VS. */
+    val startPending: Boolean = false,
+    val isRecording: Boolean = false,
+    val recElapsedSec: Int = 0,
+    val recInput: Boolean = true,
+    val recVs: Boolean = true,
+    val recClick: Boolean = false,
+    val recStereo: Boolean = true,
+    val recPlaybackTitle: String? = null,
+    val recPlaybackPlaying: Boolean = false
+) {
+    /** A tela foi embora: o que dependia dela acabou; o que o motor toca continua sendo publicado. */
+    fun detached(): StageTransportInfo = copy(startPending = false, isRecording = false, recPlaybackPlaying = false)
+}
+
+internal object StageTransportRules {
+    /** Tela visível com algo acontecendo: 25 Hz (o mesmo passo do laço antigo). */
+    const val ACTIVE_VISIBLE_MS = 40L
+    /** Tela visível e tudo parado: 4 Hz. */
+    const val IDLE_VISIBLE_MS = 250L
+    /** Tela apagada ou app em segundo plano, tocando: ~3,3 Hz. */
+    const val ACTIVE_BACKGROUND_MS = 300L
+    /** Depois de um comando (Play, seek, troca de música) o laço continua acordado por este tempo. */
+    const val SETTLE_MS = 1000L
+    /** Tocando, o sistema extrapola a posição; ela é ressincronizada a cada 15 s. Parado, a cada 0,25 s de seek. */
+    const val PLAYING_RESYNC_MS = 15_000L
+    const val PAUSED_STEP_MS = 250L
+
+    fun isActive(f: TransportFrame, i: StageTransportInfo): Boolean =
+        f.vsPlaying || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording ||
+            i.recPlaybackPlaying || (f.autoSync && f.inputActive)
+
+    /**
+     * Intervalo até a próxima leitura; null = 0 Hz (dorme até o próximo [StageTransportPoller.kick]).
+     * Com a entrada ligada e a tela visível o passo é o rápido: medidor de nível e Afinador leem daqui.
+     */
+    fun intervalMs(visible: Boolean, active: Boolean, inputActive: Boolean, settling: Boolean): Long? = when {
+        visible && (active || inputActive || settling) -> ACTIVE_VISIBLE_MS
+        visible -> IDLE_VISIBLE_MS
+        active || settling -> ACTIVE_BACKGROUND_MS
+        else -> null
+    }
+
+    /** O serviço (e o card de mídia) fica de pé com algo tocando, gravando ou com áudio carregado no Palco. */
+    fun keepAlive(f: TransportFrame, i: StageTransportInfo): Boolean =
+        f.clickPlaying || f.vsPlaying || i.isRecording || i.recPlaybackPlaying || i.hasStageAudio
+
+    fun title(i: StageTransportInfo, bpm: Float): String = when {
+        i.recPlaybackPlaying && !i.recPlaybackTitle.isNullOrBlank() -> "Ouvindo: ${i.recPlaybackTitle}"
+        i.hasStageAudio -> i.songTitle?.takeIf { it.isNotBlank() } ?: i.stageAudioTitle ?: "Áudio no Palco"
+        i.songTitle != null -> i.songTitle
+        else -> "Metrônomo ${bpm.toInt()} BPM (${i.timeSigNum}/${i.timeSigDen})"
+    }
+
+    fun subtitle(f: TransportFrame, i: StageTransportInfo, bpm: Float): String {
+        val band = i.bandName ?: "StageReaper"
+        return when {
+            i.isRecording -> {
+                val sources = listOfNotNull("Entrada".takeIf { i.recInput }, "VS".takeIf { i.recVs }, "Click".takeIf { i.recClick })
+                "Gravando: ${sources.joinToString(" + ")} • ${if (i.recStereo) "Estéreo" else "Mono"}"
+            }
+            f.vsPlaying && f.clickPlaying -> "VS + Click (${bpm.toInt()} BPM) • $band"
+            f.vsPlaying -> "Tocando • $band"
+            f.clickPlaying -> "Click ${bpm.toInt()} BPM (${i.timeSigNum}/${i.timeSigDen}) • $band"
+            i.hasStageAudio -> "Pronto (Pausado) • $band"
+            else -> i.bandName ?: "StageReaper Console"
+        }
+    }
+
+    fun snapshot(f: TransportFrame, i: StageTransportInfo, nextSongId: String?): StageTransportSnapshot {
+        val bpm = f.autoSyncBpm ?: i.bpm
+        return StageTransportSnapshot(
+            title = title(i, bpm),
+            subtitle = subtitle(f, i, bpm),
+            isPlaying = f.vsPlaying || f.clickPlaying || i.recPlaybackPlaying,
+            isRecording = i.isRecording,
+            recordingElapsedSec = i.recElapsedSec,
+            inputActive = i.inputEnabled,
+            positionMs = (f.vsPosSec * 1000f).toLong(),
+            durationMs = (f.vsDurSec * 1000f).toLong(),
+            playbackSpeed = if (f.vsPlaying) i.vsRate else 1f,
+            isCountingIn = f.countInRemaining > 0,
+            songTitle = i.songTitle,
+            bandName = i.bandName,
+            bpm = bpm,
+            hasVs = i.hasStageAudio,
+            vsPlaying = f.vsPlaying,
+            clickPlaying = f.clickPlaying,
+            nextSongId = nextSongId
+        )
+    }
+
+    /** O que conta como mudança de verdade: tudo, menos a posição correndo e a fração do BPM (a tela mostra o inteiro). */
+    fun publishKey(s: StageTransportSnapshot): StageTransportSnapshot = s.copy(
+        positionMs = s.positionMs / (if (s.vsPlaying || s.clickPlaying) PLAYING_RESYNC_MS else PAUSED_STEP_MS),
+        bpm = if (s.bpm.isFinite()) Math.round(s.bpm).toFloat() else 0f
+    )
+}
+
+/** Um passo por vez, sem thread própria: [step] devolve o intervalo até o próximo (null = dormir). */
+internal class StageTransportLoop(
+    /** null = motor nativo não carregado. */
+    private val readEngine: () -> TransportFrame?,
+    private val syncSource: (autoSync: Boolean, vsPlaying: Boolean) -> Unit,
+    private val publish: (StageTransportSnapshot) -> Unit,
+    private val shutdown: () -> Unit,
+    private val nowMs: () -> Long
+) {
+    var visible: Boolean = true
+    var info: () -> StageTransportInfo = { StageTransportInfo() }
+    var onFrame: (TransportFrame) -> Unit = {}
+
+    private var frame = TransportFrame()
+    private var settleUntilMs = Long.MIN_VALUE
+    private var published: StageTransportSnapshot? = null
+    private var isDown = false
+    private var nextSongs: List<SetlistSong>? = null
+    private var nextFor: String? = null
+    private var nextId: String? = null
+
+    /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
+    fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
+
+    fun step(): Long? {
+        readEngine()?.let {
+            frame = it
+            // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
+            syncSource(it.autoSync, it.vsPlaying)
+            onFrame(it)
+        }
+        val i = info()
+        if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(frame, i, nextSongId(i)))
+        else if (!isDown) {
+            isDown = true
+            published = null
+            shutdown()
+        }
+        return StageTransportRules.intervalMs(visible, StageTransportRules.isActive(frame, i), frame.inputActive, nowMs() < settleUntilMs)
+    }
+
+    private fun publishIfChanged(s: StageTransportSnapshot) {
+        isDown = false
+        val key = StageTransportRules.publishKey(s)
+        if (key == published) return
+        published = key
+        publish(s)
+    }
+
+    /** A lista só é percorrida de novo quando o setlist ou a música muda. */
+    private fun nextSongId(i: StageTransportInfo): String? {
+        if (i.songs !== nextSongs || i.songId != nextFor) {
+            nextSongs = i.songs
+            nextFor = i.songId
+            nextId = StageMediaSessionHelper.nextSongId(i.songs.map { it.id }, i.songId)
+        }
+        return nextId
+    }
+}

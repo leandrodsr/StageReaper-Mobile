@@ -148,6 +148,17 @@ private fun prevWiredLabelEquals(prevLabel: String, nextLabel: String): Boolean 
 }
 
 class MainActivity : ComponentActivity() {
+    // v7.8a-1: cadência do poller (25 Hz visível, devagar com a tela apagada, 0 Hz sem nada ativo)
+    override fun onStart() {
+        super.onStart()
+        StageTransportPoller.setVisible(true)
+    }
+
+    override fun onStop() {
+        StageTransportPoller.setVisible(false)
+        super.onStop()
+    }
+
     // V7.5 (auditoria C10): os lambdas globais do StageRegistry seguravam a Activity encerrada
     override fun onDestroy() {
         if (isFinishing) StageRegistry.clearCallbacks()
@@ -188,6 +199,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun performCompleteShutdown() {
+        StageTransportPoller.stop()
         runCatching {
             if (NativeAudioBridge.isLoaded) {
                 if (NativeAudioBridge.isRecording()) {
@@ -1045,8 +1057,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
     var inputEnabled by remember { mutableStateOf(false) }
     var outputEnabled by remember { mutableStateOf(true) }
-    var isOutStreamActive by remember { mutableStateOf(false) }
-    var isInStreamActive by remember { mutableStateOf(false) }
+    val tp = remember { StageTransportUi() }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -1055,7 +1066,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             inputEnabled = true
             if (NativeAudioBridge.isLoaded) {
                 NativeAudioBridge.setInputEnabled(true)
-                isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
             }
             statusToastBanner = "Entrada de áudio ativada!"
         } else {
@@ -1075,12 +1086,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
         inputEnabled = true
         NativeAudioBridge.setInputEnabled(true)
-        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+        tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
         return true
     }
 
     var syncLinkEnabled by remember { mutableStateOf(activeBand?.syncLinkEnabled ?: true) }
-    var isMetronomePlaying by remember { mutableStateOf(false) }
     // Estado do MOTOR (clique): precisa de um valor. Metadado vazio da música cai no padrão da banda,
     // mas esse padrão nunca é gravado de volta no Setlist.
     var bpm by remember { mutableFloatStateOf(StageGridCache.initialBpm(activeSong, activeBand, activeVsTrack)) }
@@ -1090,23 +1100,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     var clickSubdivision by remember { mutableIntStateOf(NativeAudioBridge.SUBDIV_QUARTER) }
     var autoSyncBandMode by remember { mutableIntStateOf(0) }
     var accentFirstBeat by remember { mutableStateOf(activeBand?.accentFirstBeat ?: false) }
-    var currentBeat by remember { mutableIntStateOf(0) }
     var clickVolume by remember { mutableFloatStateOf(activeBand?.clickVolume ?: 0.85f) }
     var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
 
-    var isVsPlaying by remember { mutableStateOf(false) }
-    LaunchedEffect(isVsPlaying) { playingForScreen = isVsPlaying }
+    LaunchedEffect(tp.isVsPlaying) { playingForScreen = tp.isVsPlaying }
     var isVsStartPending by remember { mutableStateOf(false) }
-    var vsPosSec by remember { mutableFloatStateOf(0f) }
-    var vsDurSec by remember { mutableFloatStateOf(0f) }
     var vsVolume by remember { mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f) }
     var vsRouting by remember { mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR) }
     var vsRate by remember { mutableFloatStateOf(1.0f) }
-    var autoSyncBpmEnabled by remember { mutableStateOf(false) }
-    var detectedBpm by remember { mutableFloatStateOf(0f) }
-    var detectedBeatCounter by remember { mutableIntStateOf(0) }
     var countInEnabled by remember { mutableStateOf(activeBand?.countInEnabled ?: false) }
-    var countInRemaining by remember { mutableIntStateOf(0) }
     var countInJob by remember { mutableStateOf<Job?>(null) }
     var loopEnabled by remember { mutableStateOf(false) }
     var loopStartSec by remember { mutableFloatStateOf(0f) }
@@ -1240,8 +1242,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     /** Revisão do mapa = tempo manual: desliga o Auto-Sync (mesma regra de -1 / +1 / TAP). */
     fun lockTempoAfterMapReview(mapBpm: Float, forceBpm: Boolean): Boolean {
-        val wasAutoSync = autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()
-        autoSyncBpmEnabled = false
+        val wasAutoSync = tp.autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()
+        tp.autoSyncBpmEnabled = false
         if (NativeAudioBridge.isLoaded) NativeAudioBridge.setAutoSyncBpmEnabled(false)
         if ((forceBpm || wasAutoSync) && mapBpm in 30f..300f) {
             bpm = mapBpm
@@ -1385,9 +1387,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         )
     }
 
-    var inputLevelDb by remember { mutableFloatStateOf(-96f) }
-    var compGrDb by remember { mutableFloatStateOf(0f) }
-    var detectedPitchHz by remember { mutableFloatStateOf(0f) }
 
     var isRecording by remember { mutableStateOf(false) }
     var usbLostWhileRecording by remember { mutableStateOf(false) } // v7.1.9 (A1)
@@ -1404,15 +1403,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     fun stopClickAndVsOnly() {
         countInJob?.cancel()
-        countInRemaining = 0
+        tp.countInRemaining = 0
         runCatching {
             if (NativeAudioBridge.isLoaded) {
                 NativeAudioBridge.setVsPlaying(false)
                 NativeAudioBridge.setMetronomePlaying(false)
             }
         }
-        isVsPlaying = false
-        isMetronomePlaying = false
+        tp.isVsPlaying = false
+        tp.isMetronomePlaying = false
     }
 
     fun syncSpotifyPlaylistToBand(bandId: String, playlistUrl: String) {
@@ -1496,8 +1495,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             StageRecPrefs.applyToEngine(context) // v7.1: Áudio Puro/Mixado da gravação
             NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
             NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
-            isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-            isInStreamActive = NativeAudioBridge.isInputStreamActive()
+            tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+            tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
             ok
         } else {
             false
@@ -1568,15 +1567,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         statusToastBanner = "ATENÇÃO: interface USB desconectada durante o vídeo — o áudio agora vem do microfone do aparelho."
                     if (usbDisconnected || wiredDisconnected) {
                         countInJob?.cancel()
-                        countInRemaining = 0
+                        tp.countInRemaining = 0
                         runCatching {
                             if (NativeAudioBridge.isLoaded) {
                                 NativeAudioBridge.setVsPlaying(false)
                                 NativeAudioBridge.setMetronomePlaying(false)
                             }
                         }
-                        isVsPlaying = false
-                        isMetronomePlaying = false
+                        tp.isVsPlaying = false
+                        tp.isMetronomePlaying = false
                         statusToastBanner = if (usbDisconnected) {
                             "USB desconectado — VS e Click pausados por segurança"
                         } else {
@@ -1598,8 +1597,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             }
                             ok.onSuccess { (outOn, inOn) ->
-                                isOutStreamActive = outOn
-                                isInStreamActive = inOn
+                                tp.isOutStreamActive = outOn
+                                tp.isInStreamActive = inOn
                             }.onFailure {
                                 statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
                             }
@@ -1658,14 +1657,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         if (!hasStageAudio) {
             NativeAudioBridge.setBpm(bpm)
             NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
-            if (forceClickWithVs && !isMetronomePlaying) {
+            if (forceClickWithVs && !tp.isMetronomePlaying) {
                 if (countInEnabled) {
                     NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
-                    countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+                    tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
                 } else {
                     NativeAudioBridge.setMetronomePlaying(true)
                 }
-                isMetronomePlaying = true
+                tp.isMetronomePlaying = true
             }
             return
         }
@@ -1742,15 +1741,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         startVsAfter = true,
                         keepClickAfter = keepClickRunning
                     )
-                    countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
-                    isMetronomePlaying = true
+                    tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+                    tp.isMetronomePlaying = true
                 } else {
                     if (keepClickRunning) {
                         NativeAudioBridge.setMetronomePlaying(true)
-                        isMetronomePlaying = true
+                        tp.isMetronomePlaying = true
                     }
                     NativeAudioBridge.setVsPlaying(true)
-                    isVsPlaying = true
+                    tp.isVsPlaying = true
                 }
             } finally {
                 isVsStartPending = false
@@ -1760,7 +1759,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     fun startClickAndVsForRecording(wantVs: Boolean = true, wantClick: Boolean = true) {
         if (!NativeAudioBridge.isLoaded) return
-        if (isVsPlaying || isMetronomePlaying) return
+        if (tp.isVsPlaying || tp.isMetronomePlaying) return
         if (wantVs && hasStageAudio) {
             // Repassa exatamente a escolha de Click da gravação (marcado/desmarcado).
             startVsWithOptionalCountIn(forceClickWithVs = wantClick, clickOverride = wantClick)
@@ -1769,11 +1768,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
             if (countInEnabled) {
                 NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
-                countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
+                tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
             } else {
                 NativeAudioBridge.setMetronomePlaying(true)
             }
-            isMetronomePlaying = true
+            tp.isMetronomePlaying = true
         }
     }
 
@@ -1787,23 +1786,23 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             NativeAudioBridge.setMetronomePlaying(false)
             return
         }
-        val next = !isMetronomePlaying
+        val next = !tp.isMetronomePlaying
         countInJob?.cancel()
-        countInRemaining = 0
+        tp.countInRemaining = 0
         if (next) {
             if (syncLinkEnabled && hasStageAudio) {
                 startVsWithOptionalCountIn()
             } else {
                 NativeAudioBridge.setBpm(bpm)
                 NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
-                isMetronomePlaying = true
+                tp.isMetronomePlaying = true
                 NativeAudioBridge.setMetronomePlaying(true)
             }
         } else {
-            isMetronomePlaying = false
+            tp.isMetronomePlaying = false
             NativeAudioBridge.setMetronomePlaying(false)
-            if (syncLinkEnabled && isVsPlaying) {
-                isVsPlaying = false
+            if (syncLinkEnabled && tp.isVsPlaying) {
+                tp.isVsPlaying = false
                 NativeAudioBridge.setVsPlaying(false)
             }
         }
@@ -1820,12 +1819,12 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             return
         }
         countInJob?.cancel()
-        countInRemaining = 0
-        if (isVsPlaying) {
-            isVsPlaying = false
+        tp.countInRemaining = 0
+        if (tp.isVsPlaying) {
+            tp.isVsPlaying = false
             NativeAudioBridge.setVsPlaying(false)
-            if (syncLinkEnabled && isMetronomePlaying) {
-                isMetronomePlaying = false
+            if (syncLinkEnabled && tp.isMetronomePlaying) {
+                tp.isMetronomePlaying = false
                 NativeAudioBridge.setMetronomePlaying(false)
             }
         } else if (hasStageAudio) {
@@ -1836,15 +1835,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     fun stopAndSaveRecordingNow(savedMessage: String = "Gravação salva! VS e Click parados.") {
         if (!isRecording) return
         countInJob?.cancel()
-        countInRemaining = 0
+        tp.countInRemaining = 0
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.stopRecording()
             NativeAudioBridge.setVsPlaying(false)
             NativeAudioBridge.setMetronomePlaying(false)
         }
         isRecording = false
-        isVsPlaying = false
-        isMetronomePlaying = false
+        tp.isVsPlaying = false
+        tp.isMetronomePlaying = false
         scope.launch {
             recordingJob?.join()
             recordingsList = StageStudioExtensions.listRecordings(context)
@@ -1873,10 +1872,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
     val latestSystemSeekTo by rememberUpdatedState { posMs: Long ->
         // Etapa 3: seek vindo do sistema nunca interfere na gravação nem no Count-In / arranque pendente.
-        val transportBusy = isRecording || countInRemaining > 0 || isVsStartPending
+        val transportBusy = isRecording || tp.countInRemaining > 0 || isVsStartPending
         if (hasStageAudio && NativeAudioBridge.isLoaded && !transportBusy) {
-            val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, vsDurSec))
-            vsPosSec = targetSec
+            val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, tp.vsDurSec))
+            tp.vsPosSec = targetSec
             NativeAudioBridge.seekVs(targetSec)
         }
     }
@@ -1920,88 +1919,38 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
     }
 
-    LaunchedEffect(
-        isMetronomePlaying,
-        isVsPlaying,
-        isRecording,
-        recElapsedSec,
-        inputEnabled,
-        activeSong?.id,
-        hasStageAudio,
-        activeStageAudioTitle,
-        bpm,
-        timeSigNum,
-        timeSigDen,
-        activeRecPlaybackTitle,
-        isRecPlaybackPlaying,
-        vsRate,
-        countInRemaining > 0,
-        // Posição: ressincroniza a cada 15 s tocando (o sistema extrapola) e a cada 0,25 s parado (seek).
-        if (isVsPlaying || isMetronomePlaying) (vsPosSec / 15f).toInt() else (vsPosSec * 4f).toInt()
-    ) {
-        val keepNotificationAlive = isMetronomePlaying || isVsPlaying || isRecording || isRecPlaybackPlaying || hasStageAudio
-        if (keepNotificationAlive) {
-            val title = when {
-                isRecPlaybackPlaying && !activeRecPlaybackTitle.isNullOrBlank() ->
-                    "Ouvindo: $activeRecPlaybackTitle"
-                hasStageAudio ->
-                    activeSong?.title?.takeIf { it.isNotBlank() } ?: activeStageAudioTitle ?: "Áudio no Palco"
-                activeSong != null ->
-                    activeSong.title
-                else ->
-                    "Metrônomo ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen)"
-            }
-            val subtitle = when {
-                isRecording -> {
-                    val fontes = buildList {
-                        if (recIncludeInput) add("Entrada")
-                        if (recIncludeVs) add("VS")
-                        if (recIncludeClick) add("Click")
-                    }.joinToString(" + ")
-                    "Gravando: $fontes • ${if (recStereo) "Estéreo" else "Mono"}"
-                }
-                isVsPlaying && isMetronomePlaying ->
-                    "VS + Click (${bpm.toInt()} BPM) • ${activeBand?.name ?: "StageReaper"}"
-                isVsPlaying ->
-                    "Tocando • ${activeBand?.name ?: "StageReaper"}"
-                isMetronomePlaying ->
-                    "Click ${bpm.toInt()} BPM ($timeSigNum/$timeSigDen) • ${activeBand?.name ?: "StageReaper"}"
-                hasStageAudio ->
-                    "Pronto (Pausado) • ${activeBand?.name ?: "StageReaper"}"
-                else ->
-                    activeBand?.name ?: "StageReaper Console"
-            }
-
-            StageAudioService.updateSnapshot(
-                context,
-                StageTransportSnapshot(
-                    title = title,
-                    subtitle = subtitle,
-                    isPlaying = isVsPlaying || isMetronomePlaying || isRecPlaybackPlaying,
-                    isRecording = isRecording,
-                    recordingElapsedSec = recElapsedSec,
-                    inputActive = inputEnabled,
-                    positionMs = (vsPosSec * 1000f).toLong(),
-                    durationMs = (vsDurSec * 1000f).toLong(),
-                    playbackSpeed = if (isVsPlaying) vsRate else 1.0f,
-                    isCountingIn = countInRemaining > 0,
-                    songTitle = activeSong?.title,
-                    bandName = activeBand?.name,
-                    bpm = bpm,
-                    hasVs = hasStageAudio,
-                    vsPlaying = isVsPlaying,
-                    clickPlaying = isMetronomePlaying,
-                    nextSongId = StageMediaSessionHelper.nextSongId(activeBand?.songs?.map { it.id }.orEmpty(), activeSong?.id)
-                )
-            )
-        } else {
-            StageAudioService.shutdownService(context)
-        }
+    val latestTransportInfo by rememberUpdatedState {
+        StageTransportInfo(
+            songId = activeSong?.id,
+            songTitle = activeSong?.title,
+            bandName = activeBand?.name,
+            songs = activeBand?.songs.orEmpty(),
+            hasStageAudio = hasStageAudio,
+            stageAudioTitle = activeStageAudioTitle,
+            bpm = bpm,
+            timeSigNum = timeSigNum,
+            timeSigDen = timeSigDen,
+            vsRate = vsRate,
+            inputEnabled = inputEnabled,
+            startPending = isVsStartPending,
+            isRecording = isRecording,
+            recElapsedSec = recElapsedSec,
+            recInput = recIncludeInput,
+            recVs = recIncludeVs,
+            recClick = recIncludeClick,
+            recStereo = recStereo,
+            recPlaybackTitle = activeRecPlaybackTitle,
+            recPlaybackPlaying = isRecPlaybackPlaying
+        )
+    }
+    // v7.8a-1: comando na tela → o poller lê e publica já, sem esperar o próximo passo
+    LaunchedEffect(activeSong?.id, hasStageAudio, tp.isVsPlaying, tp.isMetronomePlaying, isVsStartPending, isRecording, isRecPlaybackPlaying) {
+        StageTransportPoller.kick()
     }
 
     LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName, activeVsTrack?.id) {
         countInJob?.cancel()
-        countInRemaining = 0
+        tp.countInRemaining = 0
 
         // VS do Palco (override) ou o vinculado manualmente à música; o override nunca é salvo na música.
         val storedVsTrack = activeVsTrack
@@ -2091,43 +2040,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             if (loaded) NativeAudioBridge.seekVs(0f)
         }
 
-        isVsPlaying = false
-        vsPosSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsPositionSec() else 0f
-        vsDurSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsDurationSec() else 0f
+        tp.isVsPlaying = false
+        tp.vsPosSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsPositionSec() else 0f
+        tp.vsDurSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsDurationSec() else 0f
         loopEnabled = false
-        loopStartSec = vsPosSec
-        loopEndSec = if (vsDurSec > vsPosSec + 1f) vsDurSec else (vsPosSec + 15f)
+        loopStartSec = tp.vsPosSec
+        loopEndSec = if (tp.vsDurSec > tp.vsPosSec + 1f) tp.vsDurSec else (tp.vsPosSec + 15f)
+        StageTransportPoller.kick() // duração e BPM da música nova na tela de bloqueio, mesmo com a tela apagada
     }
 
+    // v7.8a-1: leitura do motor e MediaSession fora do Compose (StageTransportPoller)
     LaunchedEffect(Unit) {
-        while (true) {
-            if (NativeAudioBridge.isLoaded) {
-                isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                isInStreamActive = NativeAudioBridge.isInputStreamActive()
-                inputLevelDb = NativeAudioBridge.getInputLevelDb()
-                compGrDb = NativeAudioBridge.getCompressorGrDb()
-                detectedPitchHz = NativeAudioBridge.getDetectedPitchHz()
-                currentBeat = NativeAudioBridge.getCurrentBeat()
-                countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
-                isMetronomePlaying = NativeAudioBridge.isMetronomePlaying()
-                isVsPlaying = NativeAudioBridge.isVsPlaying()
-                vsPosSec = NativeAudioBridge.getVsPositionSec()
-                vsDurSec = NativeAudioBridge.getVsDurationSec()
-                val nativeAutoSync = NativeAudioBridge.isAutoSyncBpmEnabled()
-                autoSyncBpmEnabled = nativeAutoSync
-                // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
-                AutoSyncSourceGuard.tick(nativeAutoSync, NativeAudioBridge.isVsPlaying())
-                detectedBpm = NativeAudioBridge.getDetectedBpm()
-                detectedBeatCounter = NativeAudioBridge.getDetectedBeatCounter()
-                if (nativeAutoSync) {
-                    val liveBpm = NativeAudioBridge.getBpm()
-                    if (liveBpm in 30f..300f) {
-                        bpm = liveBpm
-                    }
-                }
-            }
-            delay(40L)
-        }
+        StageTransportPoller.bind(context, tp, { latestTransportInfo() }) { bpm = it }
     }
 
     // v7.1.9 (A4): uma importação de VS por vez — o motor tem UMA análise de .beatmap; duas importações juntas
@@ -2331,16 +2255,16 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             bandTag = (activeBand?.name ?: "SR").trim().split(" ").filter { it.isNotBlank() }.take(2)
                                 .joinToString("") { it.take(1).uppercase() }.ifBlank { "SR" },
                             inputEnabled = inputEnabled,
-                            isInStreamActive = isInStreamActive,
+                            isInStreamActive = tp.isInStreamActive,
                             outputEnabled = outputEnabled,
-                            isOutStreamActive = isOutStreamActive,
+                            isOutStreamActive = tp.isOutStreamActive,
                             onOpenBands = { showBandsDialog = true },
                             onToggleInput = {
                                 if (inputEnabled) {
                                     inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
-                                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                        tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                                     }
                                 } else {
                                     requestEnableInputSafe()
@@ -2351,7 +2275,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
-                                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                                    tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                                 }
                             },
                             onOpenProfile = { showProfileDialog = true },
@@ -2369,9 +2293,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             keepScreenOn = effectiveKeepScreenOn,
                             inputEnabled = inputEnabled,
                             outputEnabled = outputEnabled,
-                            isInStreamActive = isInStreamActive,
-                            isOutStreamActive = isOutStreamActive,
-                            inputLevelDb = inputLevelDb,
+                            isInStreamActive = tp.isInStreamActive,
+                            isOutStreamActive = tp.isOutStreamActive,
+                            inputLevelDb = tp.inputLevelDb,
                             onOpenBands = { showBandsDialog = true },
                             onOpenProfile = { showProfileDialog = true },
                             onOpenSkins = { showSkinDialog = true },
@@ -2385,7 +2309,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
-                                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                        tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                                     }
                                 } else {
                                     requestEnableInputSafe()
@@ -2396,7 +2320,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
-                                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                                    tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                                 }
                             },
                             onExitApp = onExitApp
@@ -2551,9 +2475,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             keepScreenOn = effectiveKeepScreenOn,
                             inputEnabled = inputEnabled,
                             outputEnabled = outputEnabled,
-                            isInStreamActive = isInStreamActive,
-                            isOutStreamActive = isOutStreamActive,
-                            inputLevelDb = inputLevelDb,
+                            isInStreamActive = tp.isInStreamActive,
+                            isOutStreamActive = tp.isOutStreamActive,
+                            inputLevelDb = tp.inputLevelDb,
                             onToggleKeepScreenOn = {
                                 keepScreenOn = !keepScreenOn
                                 statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
@@ -2563,7 +2487,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
-                                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                                        tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                                     }
                                 } else {
                                     requestEnableInputSafe()
@@ -2574,7 +2498,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
-                                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                                    tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                                 }
                             },
                             onOpenHardware = { showHardwareDialog = true }
@@ -2658,37 +2582,37 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             hasStageAudio = hasStageAudio,
                             vsLibrary = activeBand?.vsLibrary ?: emptyList(),
                             syncLinkEnabled = syncLinkEnabled,
-                            autoSyncBpmEnabled = autoSyncBpmEnabled,
-                            detectedBpm = detectedBpm,
-                            detectedBeatCounter = detectedBeatCounter,
-                            isMetronomePlaying = isMetronomePlaying,
+                            autoSyncBpmEnabled = tp.autoSyncBpmEnabled,
+                            detectedBpm = tp.detectedBpm,
+                            detectedBeatCounter = tp.detectedBeatCounter,
+                            isMetronomePlaying = tp.isMetronomePlaying,
                             bpm = bpm,
                             timeSigNum = timeSigNum,
                             timeSigDen = timeSigDen,
                             accentFirstBeat = accentFirstBeat,
-                            currentBeat = currentBeat,
+                            currentBeat = tp.currentBeat,
                             clickVolume = clickVolume,
                             clickRouting = clickRouting,
-                            isVsPlaying = isVsPlaying,
-                            vsPosSec = vsPosSec,
-                            vsDurSec = vsDurSec,
+                            isVsPlaying = tp.isVsPlaying,
+                            vsPosSec = tp.vsPosSec,
+                            vsDurSec = tp.vsDurSec,
                             vsVolume = vsVolume,
                             vsRouting = vsRouting,
                             vsRate = vsRate,
                             countInEnabled = countInEnabled,
-                            countInRemaining = countInRemaining,
+                            countInRemaining = tp.countInRemaining,
                             loopEnabled = loopEnabled,
                             loopStartSec = loopStartSec,
                             loopEndSec = loopEndSec,
                             onToggleAutoSyncBpm = {
-                                val next = !autoSyncBpmEnabled
+                                val next = !tp.autoSyncBpmEnabled
                                 if (NativeAudioBridge.isLoaded) {
                                     if (next) {
                                         NativeAudioBridge.resetBeatDetector()
                                     }
                                     NativeAudioBridge.setAutoSyncBpmEnabled(next)
                                 }
-                                autoSyncBpmEnabled = next
+                                tp.autoSyncBpmEnabled = next
                                 statusToastBanner = AutoSyncSourcePolicy.toggleMessage(
                                     next, NativeAudioBridge.isVsPlaying(), NativeAudioBridge.isInputStreamActive()
                                 )
@@ -2715,8 +2639,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             onManualTempoLock = {
                                 // 1º toque do TAP: trava o BPM atual e desliga o Auto-Sync na hora,
                                 // mesmo antes de existir intervalo suficiente para calcular um novo BPM.
-                                if (autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()) {
-                                    autoSyncBpmEnabled = false
+                                if (tp.autoSyncBpmEnabled || NativeAudioBridge.isAutoSyncBpmEnabled()) {
+                                    tp.autoSyncBpmEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setAutoSyncBpmEnabled(false)
                                         NativeAudioBridge.setManualBpm(bpm.coerceIn(30f, 300f))
@@ -2727,10 +2651,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             onChangeBpm = { newBpm ->
                                 // -1, +1, TAP (e demais ajustes manuais) travam o BPM: o Auto-Sync
                                 // é desligado imediatamente, antes de aplicar o novo tempo no motor.
-                                val decision = ManualTempoRule.decide(newBpm, autoSyncBpmEnabled)
+                                val decision = ManualTempoRule.decide(newBpm, tp.autoSyncBpmEnabled)
                                 val clamped = decision.bpm
                                 val wasAutoSync = decision.announce
-                                autoSyncBpmEnabled = decision.autoSync
+                                tp.autoSyncBpmEnabled = decision.autoSync
                                 bpm = clamped
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setAutoSyncBpmEnabled(decision.autoSync)
@@ -2796,7 +2720,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             },
                             onToggleVsPlay = { handleToggleVsPlay() },
                             onSeekVs = { sec ->
-                                vsPosSec = sec
+                                tp.vsPosSec = sec
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.seekVs(sec)
                                 }
@@ -2811,8 +2735,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             },
                             onToggleLoop = {
                                 if (!loopEnabled) {
-                                    loopStartSec = vsPosSec
-                                    loopEndSec = (vsPosSec + 16f).coerceAtMost(maxOf(vsPosSec + 2f, vsDurSec))
+                                    loopStartSec = tp.vsPosSec
+                                    loopEndSec = (tp.vsPosSec + 16f).coerceAtMost(maxOf(tp.vsPosSec + 2f, tp.vsDurSec))
                                     loopEnabled = true
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
@@ -2881,9 +2805,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     if (stageVsOverride?.second == track.id) stageVsOverride = null
                                     if (activeVsTrack?.id == track.id && NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.unloadVsTrack()
-                                        isVsPlaying = false
-                                        vsPosSec = 0f
-                                        vsDurSec = 0f
+                                        tp.isVsPlaying = false
+                                        tp.vsPosSec = 0f
+                                        tp.vsDurSec = 0f
                                     }
                                     val updatedBands = workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
@@ -2924,7 +2848,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
                         1 -> MixerTab(
                             hwStatus = hwStatus,
-                            compGrDb = compGrDb,
+                            compGrDb = tp.compGrDb,
                             masterVolume = masterVolume,
                             vsVolume = vsVolume,
                             vsRouting = vsRouting,
@@ -3091,7 +3015,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         )
 
                         3 -> AfinadorTab(
-                            detectedPitchHz = detectedPitchHz,
+                            detectedPitchHz = tp.detectedPitchHz,
                             inputEnabled = inputEnabled,
                             tuningNotes = workspace.profile.tuningNotes,
                             onEnableInput = {
@@ -3102,8 +3026,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         4 -> GravarTab(
                             hwStatus = hwStatus,
                             inputEnabled = inputEnabled,
-                            isInStreamActive = isInStreamActive,
-                            inputLevelDb = inputLevelDb,
+                            isInStreamActive = tp.isInStreamActive,
+                            inputLevelDb = tp.inputLevelDb,
                             isRecording = isRecording,
                             recElapsedSec = recElapsedSec,
                             recIncludeInput = recIncludeInput,
@@ -3293,9 +3217,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             activeSong = activeSong,
                             activeVsTrack = activeVsTrack,
                             hasStageAudio = hasStageAudio,
-                            isVsPlaying = isVsPlaying,
-                            vsPosSec = vsPosSec,
-                            vsDurSec = vsDurSec,
+                            isVsPlaying = tp.isVsPlaying,
+                            vsPosSec = tp.vsPosSec,
+                            vsDurSec = tp.vsDurSec,
                             onToggleVsPlay = { handleToggleVsPlay() },
                             onGoToSetlist = { currentTab = 2 },
                             onStatusMessage = { statusToastBanner = it },
@@ -3597,8 +3521,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             hwStatus = hwStatus,
             inputEnabled = inputEnabled,
             outputEnabled = outputEnabled,
-            isInStreamActive = isInStreamActive,
-            isOutStreamActive = isOutStreamActive,
+            isInStreamActive = tp.isInStreamActive,
+            isOutStreamActive = tp.isOutStreamActive,
             clickRouting = clickRouting,
             vsRouting = vsRouting,
             onToggleInput = {
@@ -3606,7 +3530,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     inputEnabled = false
                     if (NativeAudioBridge.isLoaded) {
                         NativeAudioBridge.setInputEnabled(false)
-                        isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                        tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                     }
                 } else {
                     requestEnableInputSafe()
@@ -3617,15 +3541,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 outputEnabled = next
                 if (NativeAudioBridge.isLoaded) {
                     NativeAudioBridge.setOutputEnabled(next)
-                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                    tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                 }
             },
             onRescan = {
                 hwStatus = StageStudioExtensions.inspectHardware(context)
                 if (NativeAudioBridge.isLoaded) {
                     NativeAudioBridge.restartOnDeviceChange()
-                    isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
-                    isInStreamActive = NativeAudioBridge.isInputStreamActive()
+                    tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
+                    tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                 }
             },
             onDismiss = { showHardwareDialog = false }
