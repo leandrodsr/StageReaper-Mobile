@@ -5,6 +5,10 @@
 > **Build validado:** CI Run `51641763970` · artefato `StageReaper-S25-APK` **`17790179953`** · `versionName` 7.7.
 > **Release no GitHub:** *pendente* — a sessão do Claude não tem permissão para criar tag/Release
 > (veja "Publicação" no fim). Estas notas são o texto a colar no Release `V7.7`.
+>
+> **Correção (25/12/2026):** a [Release V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7) **foi
+> publicada em 24/12/2026** pelo `release.yml` (Run `51653137963`), com a tag `V7.7` em `2e117a2`, e não em `5724cd1`. O
+> `2e117a2` só acrescenta documentação ao merge. O texto acima e a seção "Publicação" ficam como registro do momento.
 
 ---
 
@@ -105,6 +109,9 @@ Nenhum teto foi aumentado na série. Todo método fora da dívida: ≤ 120 regis
 
 ## Limitações conhecidas
 
+> **Nota (25/12/2026):** o destino de cada item abaixo está decidido no `CRONOGRAMA_V7_ESTUDIO.md`. O A/B do `onnxruntime`
+> passou a ser `1.22.0` vs `1.23.2`. O Afinador deitado foi conferido pelo usuário no S25.
+
 - *A Vila* no perfil **Personalizado**: **pendente não-bloqueante** — teste físico adiado por calor ambiente
   (~38 °C). Validar em dia mais fresco e **obrigatoriamente antes do teste A/B do `onnxruntime` na v7.8**.
 - O botão **Click** da tela de bloqueio liga/desliga só o Click no motor (não passa pelo Sync Link como o botão
@@ -114,6 +121,10 @@ Nenhum teto foi aumentado na série. Todo método fora da dívida: ≤ 120 regis
 - O loop de status de 40 ms (`MainActivity.kt:2101`) segue ativo em segundo plano (correção prevista na v7.8).
 
 ## Publicação
+
+> **Correção (25/12/2026): nada disto está mais pendente.** Tag e Release `V7.7` publicadas em 24/12/2026 (veja o topo).
+> **Não rode os comandos abaixo:** a tag `V7.7` já existe em `2e117a2`, e a `V7.5` não terá tag retroativa. Ela fica
+> registrada como "concluída, sem Release própria". O restante é o texto original.
 
 - Merge na `main`: **feito** (`5724cd1`).
 - Tags `V7.5` (em `8054799`) e `V7.7` (em `5724cd1`): **não publicadas** — `git push` de tags devolveu HTTP 403 e a
