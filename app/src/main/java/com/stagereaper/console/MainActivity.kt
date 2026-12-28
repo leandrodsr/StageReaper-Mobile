@@ -1774,35 +1774,32 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
     }
 
-    fun handleToggleMetronome() {
+    /** Regras em [ClickToggle]; [fromLockScreen] = botão CLICK da tela de bloqueio, que nunca para o VS na música. */
+    fun handleToggleMetronome(fromLockScreen: Boolean = false) {
         if (!NativeAudioBridge.isLoaded) return
-        if (isVsStartPending) {
-            countInJob?.cancel()
+        val action = ClickToggle.plan(fromLockScreen, isVsStartPending, tp.isMetronomePlaying, tp.isVsPlaying, syncLinkEnabled, hasStageAudio)
+        countInJob?.cancel()
+        if (action == ClickToggle.Action.CANCEL_START) {
             countInJob = null
             isVsStartPending = false
             NativeAudioBridge.setVsPlaying(false)
             NativeAudioBridge.setMetronomePlaying(false)
             return
         }
-        val next = !tp.isMetronomePlaying
-        countInJob?.cancel()
         tp.countInRemaining = 0
-        if (next) {
-            if (syncLinkEnabled && hasStageAudio) {
-                startVsWithOptionalCountIn()
-            } else {
-                NativeAudioBridge.setBpm(bpm)
-                NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
-                tp.isMetronomePlaying = true
-                NativeAudioBridge.setMetronomePlaying(true)
-            }
-        } else {
-            tp.isMetronomePlaying = false
-            NativeAudioBridge.setMetronomePlaying(false)
-            if (syncLinkEnabled && tp.isVsPlaying) {
-                tp.isVsPlaying = false
-                NativeAudioBridge.setVsPlaying(false)
-            }
+        if (action == ClickToggle.Action.START_WITH_VS) {
+            startVsWithOptionalCountIn()
+            return
+        }
+        if (action == ClickToggle.Action.CLICK_ON) {
+            NativeAudioBridge.setBpm(bpm)
+            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+        }
+        tp.isMetronomePlaying = action.clickOn
+        NativeAudioBridge.setMetronomePlaying(action.clickOn)
+        if (action == ClickToggle.Action.CLICK_AND_VS_OFF) {
+            tp.isVsPlaying = false
+            NativeAudioBridge.setVsPlaying(false)
         }
     }
 
@@ -1858,8 +1855,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
     }
 
-    val latestSystemPlayPause by rememberUpdatedState {
-        if (hasStageAudio) {
+    val latestSystemPlayPause by rememberUpdatedState { clickOnly: Boolean ->
+        if (clickOnly) {
+            handleToggleMetronome(fromLockScreen = true)
+        } else if (hasStageAudio) {
             handleToggleVsPlay()
         } else {
             handleToggleMetronome()
@@ -1886,7 +1885,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     DisposableEffect(Unit) {
         val mainHandler = Handler(Looper.getMainLooper())
         StageAudioService.onSystemPlayPause = {
-            mainHandler.post { latestSystemPlayPause() }
+            mainHandler.post { latestSystemPlayPause(false) }
         }
         StageAudioService.onSystemStopRecording = {
             mainHandler.post { latestSystemStopRec() }
@@ -1901,6 +1900,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         StageAudioService.onSystemStopAll = {
             mainHandler.post { latestStopClickAndVs() }
         }
+        StageAudioService.onSystemToggleClick = {
+            mainHandler.post { latestSystemPlayPause(true) }
+        }
         StageAudioService.onSystemSelectSong = { id ->
             mainHandler.post {
                 stageVsOverride = null
@@ -1910,6 +1912,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         onDispose {
             StageAudioService.onSystemStopAll = null
             StageAudioService.onSystemSelectSong = null
+            StageAudioService.onSystemToggleClick = null
             StageAudioService.onSystemPlayPause = null
             StageAudioService.onSystemStopRecording = null
             StageAudioService.onSystemSeekTo = null
@@ -1923,6 +1926,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             songTitle = activeSong?.title,
             bandName = activeBand?.name,
             songs = activeBand?.songs.orEmpty(),
+            searchQuery = SetlistSearch.query,
             hasStageAudio = hasStageAudio,
             stageAudioTitle = activeStageAudioTitle,
             bpm = bpm,

@@ -105,17 +105,8 @@ internal fun SetlistTab(
     if (band == null) return
     var searchQuery by remember { mutableStateOf("") }
 
-    val filteredSongs = remember(band.songs, searchQuery) {
-        if (searchQuery.isBlank()) {
-            band.songs
-        } else {
-            val q = searchQuery.trim().lowercase(Locale.getDefault())
-            band.songs.filter {
-                it.title.lowercase(Locale.getDefault()).contains(q) ||
-                    it.artist.lowercase(Locale.getDefault()).contains(q)
-            }
-        }
-    }
+    SetlistSearchEffect(searchQuery)
+    val filteredSongs = remember(band.songs, searchQuery) { SetlistSearch.filter(band.songs, searchQuery) }
 
     val hasSongList = filteredSongs.isNotEmpty()
 

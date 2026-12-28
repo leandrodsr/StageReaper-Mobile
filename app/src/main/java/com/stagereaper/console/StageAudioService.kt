@@ -335,6 +335,8 @@ class StageAudioService : Service() {
         var onSystemExitApp: (() -> Unit)? = null
         /** V7.7.4: parar VS + Click (sem mexer na gravação) e escolher uma música (►| carrega parada). */
         var onSystemStopAll: (() -> Unit)? = null
+        /** v7.8a-2: CLICK da tela de bloqueio, pela mesma regra do botão da tela (ClickToggle). */
+        var onSystemToggleClick: (() -> Unit)? = null
         var onSystemSelectSong: ((String) -> Unit)? = null
 
         fun updateSnapshot(context: Context, snapshot: StageTransportSnapshot) {

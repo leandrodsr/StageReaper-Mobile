@@ -37,6 +37,8 @@ internal data class StageTransportInfo(
     val songTitle: String? = null,
     val bandName: String? = null,
     val songs: List<SetlistSong> = emptyList(),
+    /** Busca ativa no Setlist (vazia = nenhuma): o ►| segue a lista filtrada só enquanto ela existir. */
+    val searchQuery: String = "",
     val hasStageAudio: Boolean = false,
     val stageAudioTitle: String? = null,
     val bpm: Float = 120f,
@@ -180,6 +182,7 @@ internal class StageTransportLoop(
 
     /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
     fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
+    private var nextQuery = ""
 
     fun step(): Long? {
         readEngine()?.let {
@@ -208,12 +211,13 @@ internal class StageTransportLoop(
         publish(s)
     }
 
-    /** A lista só é percorrida de novo quando o setlist ou a música muda. */
+    /** A lista só é percorrida de novo quando o setlist, a música ou a busca muda. */
     private fun nextSongId(i: StageTransportInfo): String? {
-        if (i.songs !== nextSongs || i.songId != nextFor) {
+        if (i.songs !== nextSongs || i.songId != nextFor || i.searchQuery != nextQuery) {
             nextSongs = i.songs
             nextFor = i.songId
-            nextId = StageMediaSessionHelper.nextSongId(i.songs.map { it.id }, i.songId)
+            nextQuery = i.searchQuery
+            nextId = StageMediaSessionHelper.nextSongId(SetlistSearch.filter(i.songs, i.searchQuery).map { it.id }, i.songId)
         }
         return nextId
     }

@@ -58,7 +58,7 @@ internal object StageMediaSessionHelper {
         else -> Effect.NOOP
     }
 
-    /** Próxima música do setlist (ordem da banda); sem ativa = a 1ª; na última, nenhuma (não dá a volta). */
+    /** Próxima música da lista (a da banda ou, com busca ativa, a filtrada: [SetlistSearch]); sem ativa = a 1ª; na última, nenhuma (não dá a volta). */
     fun nextSongId(songIds: List<String>, activeId: String?): String? {
         if (songIds.isEmpty()) return null
         val i = songIds.indexOf(activeId)
@@ -147,9 +147,11 @@ internal object StageMediaSessionHelper {
                 StageAudioService.onSystemStopAll?.invoke()
                 snap.nextSongId?.let { StageAudioService.onSystemSelectSong?.invoke(it) }
             }
-            Effect.TOGGLE_CLICK -> if (NativeAudioBridge.isLoaded) {
-                // a tela lê o estado do motor pelo StageTransportPoller, então o botão Click segue junto
-                NativeAudioBridge.setMetronomePlaying(!NativeAudioBridge.isMetronomePlaying())
+            Effect.TOGGLE_CLICK -> {
+                // v7.8a-2: a regra é a do botão da tela (ClickToggle); sem a tela viva, só o Click no motor
+                val toggle = StageAudioService.onSystemToggleClick
+                if (toggle != null) toggle()
+                else if (NativeAudioBridge.isLoaded) NativeAudioBridge.setMetronomePlaying(!NativeAudioBridge.isMetronomePlaying())
             }
             Effect.STOP_AND_ZERO -> {
                 StageAudioService.onSystemStopAll?.invoke()
