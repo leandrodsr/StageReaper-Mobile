@@ -13,75 +13,91 @@ object StudioNativeBridge {
     private const val DEFAULT_SF2_ASSET = "soundfonts/sonivox.sf2"
     private const val CUSTOM_SF2_DIR = "studio_soundfont"
     private const val CUSTOM_SF2_FILE = "custom.sf2"
+    private const val CUSTOM_SF2_LABEL = "Personalizada (.sf2)"
     private const val MAX_SF2_BYTES = 256L * 1024L * 1024L
 
     @Volatile
     private var initialized = false
-    @Volatile
-    var soundFontName: String = ""
-        private set
 
     private val ready: Boolean get() = NativeAudioBridge.isLoaded
 
-    /** Inicializa o runtime e carrega a SoundFont (custom do usuário ou SONiVOX). Rodar fora da UI thread. */
-    @Synchronized
-    fun ensureReady(context: Context): Boolean {
+    private val runtimeLock = Any()
+    private val soundFonts = SoundFontSession()
+    val soundFontName: String get() = soundFonts.name
+
+    /** v7.8b-1: só o runtime (rápido, trava própria) — não espera a leitura de uma SoundFont grande. Fora da UI thread. */
+    fun ensureRuntime(): Boolean {
         if (!ready) return false
-        if (!initialized) {
-            runCatching { nativeStudioInit() }.onFailure { return false }
-            initialized = true
+        if (initialized) return true
+        return synchronized(runtimeLock) {
+            if (!initialized) initialized = runCatching { nativeStudioInit() }.isSuccess
+            initialized
         }
-        if (runCatching { nativeStudioHasSoundFont() }.getOrDefault(false)) return true
-        StudioSoundFontStore.selected(context)?.let { pack ->
-            if (StudioSoundFontStore.isInstalled(context, pack) && loadSoundFontFile(StudioSoundFontStore.file(context, pack).absolutePath)) {
-                soundFontName = pack.label
-                return true
-            }
-        }
-        val custom = customSoundFontFile(context)
-        // V6.8: .sf2 do usuário lido pelo C++ direto do arquivo (antes: readBytes() inteiro no heap Java, até 256 MB)
-        if (custom.isFile && loadSoundFontFile(custom.absolutePath)) {
-            soundFontName = "Personalizada (.sf2)"
-            return true
-        }
-        return loadDefaultSoundFont(context)
     }
 
-    @Synchronized
+    /**
+     * v7.8b-1: garante uma SoundFont carregada: pacote escolhido, .sf2 do usuário ou, se nenhum abrir, a SONiVOX só
+     * nesta sessão. O fallback não apaga nem troca a escolha salva: a próxima abertura tenta de novo.
+     */
+    fun ensureSoundFont(context: Context): Boolean = soundFonts.ensure(engine(context)) { savedSoundFonts(context) }
+
+    /** Runtime + SoundFont. Rodar fora da UI thread. */
+    fun ensureReady(context: Context): Boolean = ensureRuntime() && ensureSoundFont(context)
+
+    /** Escolhas salvas, na ordem de preferência. V6.8: .sf2 lido pelo C++ direto do arquivo (nada passa pelo heap Java). */
+    private fun savedSoundFonts(context: Context): List<SoundFontSession.Saved> = buildList {
+        StudioSoundFontStore.selected(context)?.let { pack ->
+            add(SoundFontSession.Saved(pack.label, StudioSoundFontStore.file(context, pack)) { StudioSoundFontStore.isInstalled(context, pack) })
+        }
+        add(SoundFontSession.Saved(CUSTOM_SF2_LABEL, customSoundFontFile(context)))
+    }
+
+    private fun engine(context: Context) = object : SoundFontSession.Engine {
+        override fun hasSoundFont() = runCatching { nativeStudioHasSoundFont() }.getOrDefault(false)
+        override fun loadFile(file: File) = loadSoundFontFile(file.absolutePath)
+        override fun loadDefault() =
+            loadSoundFontBytes(runCatching { context.assets.open(DEFAULT_SF2_ASSET).use { it.readBytes() } }.getOrNull())
+    }
+
+    /** Botão "timbres padrão": escolha explícita do usuário, a única que descarta o .sf2 dele e o pacote selecionado. */
     fun loadDefaultSoundFont(context: Context): Boolean {
-        if (!ready) return false
-        val bytes = runCatching { context.assets.open(DEFAULT_SF2_ASSET).use { it.readBytes() } }.getOrNull()
-        val ok = loadSoundFontBytes(bytes)
-        if (ok) {
-            soundFontName = "SONiVOX GM"
+        if (!ensureRuntime()) return false
+        return soundFonts.restoreDefault(engine(context)) {
             customSoundFontFile(context).delete()
             StudioSoundFontStore.select(context, null)
         }
-        return ok
+    }
+
+    /** v7.8b-1: o pacote em uso foi apagado: volta para o .sf2 do usuário, se houver, ou para a SONiVOX. Nada mais é apagado. */
+    fun reloadAfterPackRemoved(context: Context): String {
+        if (ensureRuntime()) soundFonts.reload(engine(context)) {
+            StudioSoundFontStore.select(context, null)
+            savedSoundFonts(context)
+        }
+        return soundFontName
     }
 
     /** v7.4: ativa um pacote .sf2 baixado (FluidR3 / GeneralUser GS) — lido direto do arquivo pelo C++. */
-    @Synchronized
     fun useSoundFontPack(context: Context, pack: StudioSoundFontStore.Pack): Result<String> = runCatching {
-        check(ready) { "Motor de áudio indisponível" }
-        if (!initialized) {
-            nativeStudioInit()
-            initialized = true
+        check(ensureRuntime()) { "Motor de áudio indisponível" }
+        soundFonts.userChange {
+            check(StudioSoundFontStore.isInstalled(context, pack)) { "Baixe o pacote antes de usar." }
+            check(loadSoundFontFile(StudioSoundFontStore.file(context, pack).absolutePath)) { "O sintetizador não conseguiu ler esta SoundFont" }
+            StudioSoundFontStore.select(context, pack)
+            pack.label
         }
-        check(StudioSoundFontStore.isInstalled(context, pack)) { "Baixe o pacote antes de usar." }
-        check(loadSoundFontFile(StudioSoundFontStore.file(context, pack).absolutePath)) { "O sintetizador não conseguiu ler esta SoundFont" }
-        StudioSoundFontStore.select(context, pack)
-        soundFontName = pack.label
-        soundFontName
     }
 
     private fun loadSoundFontFile(path: String): Boolean =
         runCatching { nativeStudioLoadSoundFontFile(path) }.getOrDefault(false)
 
     /** Importa um .sf2 do usuário (validado pelo cabeçalho RIFF/sfbk e pelo próprio TinySoundFont). */
-    @Synchronized
     fun importSoundFont(context: Context, uri: Uri): Result<String> = runCatching {
-        check(ready) { "Motor de áudio indisponível" }
+        check(ensureRuntime()) { "Motor de áudio indisponível" }
+        soundFonts.userChange { copyAndLoadCustom(context, uri) }
+    }
+
+    private fun copyAndLoadCustom(context: Context, uri: Uri): String {
         // V6.8: copiado em blocos de 64 KB para um arquivo e lido pelo C++ pelo caminho — nada do .sf2 passa pelo heap Java
         val file = customSoundFontFile(context)
         file.parentFile?.mkdirs()
@@ -113,8 +129,7 @@ object StudioNativeBridge {
             part.delete()
         }
         StudioSoundFontStore.select(context, null)
-        soundFontName = "Personalizada (.sf2)"
-        soundFontName
+        return CUSTOM_SF2_LABEL
     }
 
     fun setEvents(events: StudioMidi.Events?) {
