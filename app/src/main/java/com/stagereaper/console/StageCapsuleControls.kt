@@ -46,9 +46,6 @@ internal object CapsuleSpec {
     const val KNOB_DP = 22f
     const val TOUCH_DP = 44f
 
-    /** Largura mínima dos disparos do Mini Player (não pulam de tamanho entre CLICK ↔ ■ PARAR). */
-    const val MINI_FIRE_MIN_DP = 88f
-
     /** Rótulos: desligado mostra a ação; ligado mostra como parar. */
     fun clickLabel(playing: Boolean): String = if (playing) "■ PARAR" else "CLICK"
     fun vsLabel(playing: Boolean, short: Boolean): String = when {
