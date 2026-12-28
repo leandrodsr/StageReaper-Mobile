@@ -142,7 +142,22 @@ val fetchBasicPitchModel = tasks.register("fetchBasicPitchModel") {
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         if (target.isFile && sha256(target.readBytes()) == basicPitchSha256) return@doLast
         val url = "https://raw.githubusercontent.com/spotify/basic-pitch/$basicPitchCommit/basic_pitch/saved_models/icassp_2022/nmp.onnx"
-        val bytes = URI(url).toURL().openStream().use { it.readBytes() }
+        // v7.8a-2: o GitHub às vezes devolve HTTP 503; tenta 3 vezes (espera 2 s e 4 s) antes de derrubar o build
+        val attempts = 3
+        var bytes = ByteArray(0)
+        for (attempt in 1..attempts) {
+            try {
+                bytes = URI(url).toURL().openConnection().apply {
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                }.getInputStream().use { it.readBytes() }
+                break
+            } catch (e: java.io.IOException) {
+                if (attempt == attempts) throw e
+                logger.warn("Basic Pitch: tentativa $attempt de $attempts falhou (${e.message}); tentando de novo")
+                Thread.sleep(2_000L * attempt)
+            }
+        }
         check(sha256(bytes) == basicPitchSha256) { "Basic Pitch: SHA-256 não confere ($url)" }
         target.parentFile.mkdirs()
         target.writeBytes(bytes)
