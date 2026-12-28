@@ -44,7 +44,7 @@ O StageReaper Console é uma central de palco para o músico que toca com **VS**
 1. Abra o app e toque em **OUT** no cabeçalho até aparecer `OUT:ON`.
 2. Importe um VS na aba **Palco** (**+ Importar**).
 3. Toque em **TOCAR VS**. Com **Link Click: ON**, o click entra junto no Tempo 1.
-4. Para ouvir no fone, use um fone com fio ou um adaptador USB-C → P2. Bluetooth tem atraso alto e não é recomendado para tocar com click.
+4. Para ouvir no fone, use um fone com fio ou um adaptador USB-C → P2. Bluetooth tem atraso alto e não é recomendado para tocar com click. Com a saída em Bluetooth, o Palco mostra o aviso **Saída Bluetooth: atraso alto**; toque nele para dispensar até a próxima conexão.
 
 ### Interface USB plug-and-play
 1. Ligue a interface na porta USB-C do celular (cabo OTG ou USB-C direto).
@@ -391,6 +391,7 @@ No menu **Estúdio** da tela:
 - **Transcrever áudio (VS, stems ou IA offline):** gera partitura, TAB e cifra a partir do VS vinculado (veja abaixo).
 - **Exportar Guitar Pro (.gp)** e **Exportar MIDI (.mid):** salvam a partitura atual (com as suas edições).
 - **Remover partitura:** apaga só o projeto do Estúdio desta música.
+- **Restaurar original da IA:** desfaz as suas edições e volta à partitura que a transcrição entregou (aparece só em partituras transcritas e pede confirmação). O original guardado nunca é alterado.
 
 A partitura é desenhada pelo **alphaTab** (MPL-2.0). Os botões **Ritmo, Braço, Acorde, Letra e Bateria** trocam a vista; toque numa faixa para exibi-la (Solo tem prioridade sobre Mute).
 
@@ -419,10 +420,11 @@ Ficam na barra de prática do Estúdio (o Palco não muda):
 - **Editar partitura:** toque numa nota e use as setas de batida, Ponto, Tercina, Pausa, Apagar, Desfazer/Refazer; **Concluir edição** grava.
 - **Letra:** distribui sílabas (`can- tar`) a partir da nota tocada, ou usa a letra do Setlist.
 - **Cifra:** a transcrição gera uma cifra sincronizada (troca de acordes por meio-compasso, com o baixo); **Seguir: ON** rola junto com o VS. Toque num acorde para trocá-lo (ex.: `Dsus4`).
+- **Tom e Capo da cifra:** **Tom** sobe ou desce os acordes e **Capo** mostra as formas para tocar com o capotraste naquela casa. A linha **Original × Tom · Capo** fica sempre à vista, e o ajuste é salvo na música e entra no **Backup .ZIP**. Não muda o áudio nem a partitura.
 
 ### Sintetizador e SoundFonts (.sf2)
 - O sintetizador nativo usa **SONiVOX** embutido ou os pacotes baixáveis (ex.: **Estúdio Completo HD — FluidR3 GM**), sugeridos pelo perfil de hardware.
-- **.sf2:** importa uma SoundFont sua. O arquivo é lido direto pelo motor C++ (sem passar pela memória Java), até 256 MB, e entra no **Backup .ZIP**.
+- **.sf2:** importa uma SoundFont sua. O arquivo é lido direto pelo motor C++ (sem passar pela memória Java), até 256 MB, e entra no **Backup .ZIP**. Se um dia ela não abrir, o Estúdio usa a SONiVOX só naquela sessão (**SONiVOX GM (temporária)**) e mantém a sua guardada.
 
 ### Perfis de hardware
 No Perfil (cartão de desempenho, com **Automático (Recomendado)** para o aparelho) ou no chip **Perfil:** da tela de transcrição, que alterna entre os três:

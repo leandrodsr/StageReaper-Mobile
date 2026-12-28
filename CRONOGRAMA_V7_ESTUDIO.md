@@ -2,7 +2,7 @@
 
 > **Versão atual:** **V7.7**, publicada em 24/12/2026 e validada no Galaxy S25.
 > **Próxima:** v7.8, em andamento. A v7.8a-1 já está na `main`; o resto do pacote sem C++ está em PRs empilhados.
-> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 a v7.8a-4 em PR).
+> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 a v7.8a-4, v7.8b-1 e v7.8.5-1 em PR).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -104,7 +104,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   `:1923`). Cadência por estado: 25 Hz tocando e visível, ~4 Hz parado, 2–4 Hz em segundo plano tocando, zero sem nada
   ativo. `repeatOnLifecycle(STARTED)` sozinho **não serve**: congelaria a tela de bloqueio. Preservar o
   `AutoSyncSourceGuard`, a contagem e o fim da faixa com a tela apagada.
-- [ ] **7.8a-2 (em PR):**
+- [x] **7.8a-2 (pronta no PR #23, falta validar no S25):**
   - Click da tela de bloqueio pela regra do botão do app, sem parar o VS durante a música (decisão 1);
   - `►|` da tela de bloqueio pelo filtro do Setlist, só com busca ativa (decisão 2);
   - leitor do manual embutido alinhado ao `MANUAL_STAGEREAPER.md`;
@@ -112,18 +112,21 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   - wakelock renovado tocando ou gravando e solto parado (antes: 6 h fixas);
   - `StageTransportPoller` parado antes de o atualizador encerrar o serviço;
   - 3 tentativas no download do Basic Pitch durante o build.
-- [ ] **7.8a-3 (em PR), fatiamento do dex-guard:** `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
+- [x] **7.8a-3 (pronta no PR #24, falta validar no S25), fatiamento do dex-guard:** `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
   objetos únicos (`VideoTabState`, `StageAppUi`, `StageBandUi`); `SongEditorDialog`, `BandsManagerDialog`, `GravarTab` e o
   visor da cabine em helpers. Sem mudança visual nem de comportamento, `dex_baseline.txt` intacto.
   `StudioTranscriber$run$2` só junto com mudança de motor.
-- [ ] **7.8a-4 (em PR), ícones locais:** `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
+- [x] **7.8a-4 (pronta no PR #25, falta validar no S25), ícones locais:** `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
   `material-icons-core` e 34 viraram vetores em `StageIcons.kt`, com os mesmos traços e nomes. No APK V7.7 a biblioteca pesava
   ~11,4 mil das ~30,2 mil classes. Ícone novo: usar o core ou acrescentar em `StageIcons.kt`.
 
 ### Passo 2 — 7.8b-1 (sem C++)
-- [ ] Aviso "Saída Bluetooth: atraso alto" no Palco (a rota já é detectada em `MetronomePerf.kt:59-70`).
-- [ ] Separar `ensureRuntime()` e `ensureSoundFont()` (`StudioNativeBridge.kt:28-48`). Cuidado: carregar a fonte padrão
-  (`:51-61`) **apaga a SoundFont personalizada**; o fallback não pode persistir.
+Pronto em PR (branch `claude/v7.8b1-851-quick-wins`), falta validar no S25:
+- [x] Aviso "Saída Bluetooth: atraso alto" no Palco, pela rota do stream de saída (`PalcoBluetoothNotice.kt`). Sem laço de
+  leitura: consulta só quando um aparelho entra ou sai e quando o som começa ou para. Um toque dispensa.
+- [x] `ensureRuntime()` e `ensureSoundFont()` separados, com trava própria e contador de geração
+  (`StudioSoundFontSession.kt`). O fallback para a SONiVOX vale só para a sessão: não apaga a SoundFont personalizada nem
+  troca a escolha salva. Apagar um pacote em uso também deixou de levar junto o `.sf2` importado.
 
 ### Passo 3 — 7.8c (visual de palco)
 - [ ] Modo show (trava nos botões destrutivos), animações só de GPU e testes de orçamento de altura nas telas que faltam.
@@ -144,8 +147,12 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   fixar o card inteiro.
 
 ### Passo 5 — 7.8.5-1 (Estúdio)
-- [ ] Botão **Restaurar** o Original da IA (o `source.gp` já guarda o original).
-- [ ] Capo, tom salvo (`Original × Transposição`) e fim do aviso duplicado do stem de piano.
+Pronto em PR (branch `claude/v7.8b1-851-quick-wins`), falta validar no S25:
+- [x] **Restaurar original da IA** no menu ⋯ do Estúdio, com confirmação. Lê o `source.gp` e grava em `score.gp`; o original
+  não é tocado e o Desfazer traz as edições de volta.
+- [x] Capo e tom da cifra salvos por música em `studio/<id>/cifra_tom.json` (arquivo opcional, entra no backup), com a linha
+  `Original × Tom · Capo`. A transposição do áudio (`−6…+6`) continua só da sessão.
+- [x] Dica "Stem de piano vazio…" uma vez por relatório.
 
 ### Passo 6 — 7.8b-2 (**aval para C++**, um PR por item)
 - [ ] `LatencyTuner` em `AudioEngine.cpp:550`: teto de 4 bursts, travado em 2 com monitoração. A latência estimada
