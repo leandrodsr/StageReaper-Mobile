@@ -54,13 +54,18 @@ internal object MetronomePerf {
     /** Saída ativa pelo id do stream (AAudio devolve o dispositivo real); sem id, o Bluetooth ligado ou o alto-falante. */
     private fun route(deviceId: Int): String {
         val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "?"
-        val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
-        val dev = outs.firstOrNull { it.id == deviceId }
-            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
-            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            ?: return "?"
+        val dev = outputDevice(am, deviceId) ?: return "?"
         return routeLabel(dev.type, dev.productName?.toString())
     }
+
+    fun outputDevice(am: AudioManager, deviceId: Int): AudioDeviceInfo? {
+        val outs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrNull().orEmpty()
+        return outs.firstOrNull { it.id == deviceId }
+            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            ?: outs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+    }
+
+    fun isBluetooth(type: Int): Boolean = routeLabel(type, null).startsWith("Bluetooth")
 
     fun routeLabel(type: Int, name: String?): String {
         val kind = when (type) {
