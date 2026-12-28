@@ -101,6 +101,15 @@ class AudioQuiescer(private val control: Control) {
     }
 }
 
+/** Ordem de parada antes de o Android substituir o app (pura, testada na JVM). */
+internal object InstallSequence {
+    fun quiesce(pausePoller: () -> Unit, stopAudio: () -> Unit, shutdownService: () -> Unit) {
+        pausePoller()
+        stopAudio()
+        runCatching { shutdownService() }
+    }
+}
+
 /**
  * v7.1 (Frente 2) — instalação por `PackageInstaller.Session` (o `ACTION_INSTALL_PACKAGE` é obsoleto desde a API 29).
  * Antes do commit: confere o APK ([ApkCheck]), recusa durante gravação/transcrição e fecha o motor Oboe com segurança.
@@ -168,14 +177,17 @@ object StageApkInstaller {
     })
 
     /** Para VS/Click e fecha os streams Oboe antes de o sistema substituir o app (sem estalo, sem stream preso). */
-    private fun quiesceAudio(context: Context) {
-        quiescer.quiesce()
-        runCatching { StageAudioService.shutdownService(context) }
-    }
+    private fun quiesceAudio(context: Context) = InstallSequence.quiesce(
+        // v7.8a-2: primeiro o poller; com áudio tocando ou VS carregado ele religaria o serviço logo depois do shutdown
+        pausePoller = StageTransportPoller::pause,
+        stopAudio = { quiescer.quiesce() },
+        shutdownService = { StageAudioService.shutdownService(context) }
+    )
 
     /** A5: a instalação não aconteceu — devolve saída E entrada como estavam antes de tocar em Atualizar. */
     internal fun resumeAudio() {
         quiescer.resume()
+        StageTransportPoller.resume()
     }
 
     /**

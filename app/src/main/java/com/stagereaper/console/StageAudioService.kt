@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
 import androidx.media.app.NotificationCompat.MediaStyle
@@ -42,6 +43,10 @@ data class StageTransportSnapshot(
 class StageAudioService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private val wakeKeeper = StageWakeKeeper(
+        acquire = { ms -> runCatching { wakeLock?.acquire(ms) } },
+        release = { runCatching { wakeLock?.takeIf { it.isHeld }?.release() } }
+    )
     private var mediaSession: MediaSessionCompat? = null
     private val cachedArt by lazy {
         try {
@@ -60,7 +65,6 @@ class StageAudioService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "StageReaper::StageWakeLock")?.apply {
             setReferenceCounted(false)
-            acquire(6 * 60 * 60 * 1000L)
         }
 
         StageMediaSessionHelper.reset()
@@ -198,12 +202,7 @@ class StageAudioService : Service() {
             mediaSession = null
         } catch (_: Exception) {
         }
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (_: Exception) {
-        }
+        wakeKeeper.update(active = false, nowMs = SystemClock.elapsedRealtime())
         super.onDestroy()
     }
 
@@ -335,9 +334,9 @@ class StageAudioService : Service() {
         var onSystemExitApp: (() -> Unit)? = null
         /** V7.7.4: parar VS + Click (sem mexer na gravação) e escolher uma música (►| carrega parada). */
         var onSystemStopAll: (() -> Unit)? = null
+        var onSystemSelectSong: ((String) -> Unit)? = null
         /** v7.8a-2: CLICK da tela de bloqueio, pela mesma regra do botão da tela (ClickToggle). */
         var onSystemToggleClick: (() -> Unit)? = null
-        var onSystemSelectSong: ((String) -> Unit)? = null
 
         fun updateSnapshot(context: Context, snapshot: StageTransportSnapshot) {
             currentSnapshot = snapshot
@@ -356,6 +355,11 @@ class StageAudioService : Service() {
                 } catch (_: Exception) {
                 }
             }
+        }
+
+        /** v7.8a-2: a cada passo do transporte (sempre na thread principal), com ou sem algo tocando/gravando. */
+        fun keepAwake(active: Boolean) {
+            instance?.wakeKeeper?.update(active, SystemClock.elapsedRealtime())
         }
 
         fun shutdownService(context: Context) {
