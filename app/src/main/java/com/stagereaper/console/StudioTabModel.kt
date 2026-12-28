@@ -36,6 +36,7 @@ internal class StudioSession(context: Context) {
     var soundFontName by mutableStateOf("")
     var showTrackSheet by mutableStateOf(false)
     var showDeleteConfirm by mutableStateOf(false)
+    var showRestoreConfirm by mutableStateOf(false)
     var showMenu by mutableStateOf(false)
     var showStems by mutableStateOf(false)
     var showBrowser by mutableStateOf(false)
@@ -90,6 +91,7 @@ internal class StudioSongModel(
     var soundFontName by session::soundFontName
     var showTrackSheet by session::showTrackSheet
     var showDeleteConfirm by session::showDeleteConfirm
+    var showRestoreConfirm by session::showRestoreConfirm
     var showMenu by session::showMenu
     var showStems by session::showStems
     var showBrowser by session::showBrowser
@@ -114,6 +116,9 @@ internal class StudioSongModel(
     var cifra by mutableStateOf<List<String>?>(null)
     /** v6.4: linha do tempo da cifra transcrita (modo Cifra Club: acorde atual + rolagem pelo playhead) */
     var cifraSync by mutableStateOf<CifraSync?>(null)
+    /** v7.8.5-1: transposição e capo da cifra, salvos na pasta da música */
+    var cifraTone by mutableStateOf(CifraTone())
+        private set
     var showCifra by mutableStateOf(false)
     var loading by mutableStateOf(true)
     var loadError by mutableStateOf<String?>(null)
@@ -223,6 +228,7 @@ internal class StudioSongModel(
         val loadedMeta = withContext(Dispatchers.IO) { ScoreStorage.loadMeta(context, songId) }
         cifra = withContext(Dispatchers.IO) { ScoreStorage.loadCifra(context, songId) }
         cifraSync = withContext(Dispatchers.IO) { ScoreStorage.loadCifraSync(context, songId) }
+        cifraTone = withContext(Dispatchers.IO) { ScoreStorage.loadCifraTone(context, songId) }
         meta = loadedMeta
         if (loadedMeta != null) {
             val bytes = withContext(Dispatchers.IO) { ScoreStorage.readSource(context, loadedMeta) }
@@ -264,6 +270,7 @@ internal class StudioSongModel(
                 is ScoreStorage.ImportKind.CifraImported -> {
                     cifra = kind.lines
                     cifraSync = null
+                    cifraTone = CifraTone()
                     showCifra = true
                     onStatusMessage("Cifra salva no Estúdio (${kind.lines.size} linhas).")
                 }
@@ -348,8 +355,57 @@ internal class StudioSongModel(
             withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
             cifra = null
             cifraSync = null
+            cifraTone = CifraTone()
             showCifra = false
         }
+    }
+
+    fun updateCifraTone(tone: CifraTone) {
+        if (tone == cifraTone) return
+        cifraTone = tone
+        // escopo do processo e sempre o valor mais novo: toques seguidos ou sair da aba não perdem nem invertem a gravação
+        TranscriptionJobs.launchIo { synchronized(toneLock) { ScoreStorage.saveCifraTone(context, songId, cifraTone) } }
+    }
+
+    private val toneLock = Any()
+
+    /** v7.8.5-1: volta a partitura ao que a IA entregou. O Desfazer traz as edições de volta nesta sessão. */
+    fun restoreAiOriginal() {
+        showRestoreConfirm = false
+        val m = meta ?: return
+        if (editBusy) return
+        editBusy = true
+        scope.launch {
+            val original = withContext(Dispatchers.IO) { ScoreStorage.readAiOriginal(context, m) }
+            val current = scoreBytes
+            if (original == null || current == null) {
+                onStatusMessage("O original da IA não está mais guardado nesta música.")
+            } else if (original.contentEquals(current)) {
+                onStatusMessage("A partitura já está igual ao original da IA.")
+            } else {
+                withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(original) } }.onSuccess { s ->
+                    val saved = withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m.forAiOriginal(s.tracks.length.toInt()), original) }
+                    if (saved == null) {
+                        onStatusMessage("Não foi possível gravar a partitura restaurada.")
+                    } else {
+                        pushUndo(current)
+                        scoreBytes = original
+                        score = s
+                        meta = saved
+                        selection = null
+                        quickTabRef = null
+                        onStatusMessage("Original da IA restaurado. Desfazer (↶) traz as edições de volta.")
+                    }
+                }.onFailure { onStatusMessage("Não foi possível abrir o original da IA: ${it.message ?: "erro"}") }
+            }
+            editBusy = false
+        }
+    }
+
+    private fun pushUndo(bytes: ByteArray) {
+        undoStack.add(bytes)
+        while (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
+        redoStack.clear()
     }
 
     fun deleteScore() {
@@ -594,9 +650,7 @@ internal class StudioSongModel(
                 }
             }
             result.onSuccess { (gp, newScore, newRef) ->
-                undoStack.add(bytes)
-                while (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
-                redoStack.clear()
+                pushUndo(bytes)
                 scoreBytes = gp
                 score = newScore
                 if (newRef != null) selection = newRef
@@ -797,9 +851,7 @@ internal class StudioSongModel(
                 if (idx == null) {
                     onStatusMessage("Não foi possível mudar as pistas.")
                 } else {
-                    undoStack.add(bytes)
-                    while (undoStack.size > UNDO_LIMIT) undoStack.removeAt(0)
-                    redoStack.clear()
+                    pushUndo(bytes)
                     scoreBytes = gp
                     score = newScore
                     val saved = withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, gp) } ?: m

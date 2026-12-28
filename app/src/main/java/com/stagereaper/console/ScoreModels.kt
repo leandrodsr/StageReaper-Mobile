@@ -47,6 +47,16 @@ data class StudioScoreMeta(
     /** V7.5 (S25 G5): "Zerar deslocamentos" = deslocamento de nascença + ajuste fino zerado. */
     fun withOffsetsReset(): StudioScoreMeta = copy(barOffset = originalBarOffset ?: 0, fineOffsetMs = 0)
 
+    /**
+     * v7.8.5-1: volta ao original da IA, com [trackCount] pistas. Solo ou mudo numa pista que não existe mais calaria o
+     * resto; sincronia, volumes e as pistas manuais (para o Desfazer) ficam.
+     */
+    fun forAiOriginal(trackCount: Int): StudioScoreMeta = copy(
+        displayedTrackIndex = displayedTrackIndex.takeIf { it < trackCount } ?: 0,
+        mutedTracks = mutedTracks.filterTo(LinkedHashSet()) { it < trackCount },
+        soloTracks = soloTracks.filterTo(LinkedHashSet()) { it < trackCount }
+    )
+
     /** A faixa soa? (Solo tem prioridade sobre Mute, como no Songsterr/Guitar Pro.) */
     fun isTrackAudible(index: Int): Boolean =
         if (soloTracks.isNotEmpty()) index in soloTracks else index !in mutedTracks
