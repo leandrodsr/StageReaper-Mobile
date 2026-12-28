@@ -81,6 +81,8 @@ jobs:
           echo '```' >> $GITHUB_STEP_SUMMARY
           unzip -l $APK | grep -E "lib/|\.dex$" | sort -k1 -n -r | head -40
           du -h $APK
+          # v7.8a-4: classes DEX (class_defs_size do cabeçalho), para comparar o corte entre builds
+          python3 -c "import struct,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); d=[z.read(n) for n in z.namelist() if n.endswith('.dex')]; print('DEX:', len(d), 'arquivos,', sum(map(len, d)), 'bytes,', sum(struct.unpack_from('<I', b, 0x60)[0] for b in d), 'classes')" $APK | tee -a $GITHUB_STEP_SUMMARY
           # Só arm64-v8a: qualquer outra ABI no APK é erro
           if unzip -l $APK | grep -E "lib/(armeabi-v7a|x86|x86_64)/" ; then echo "ABI inesperada no APK"; exit 1; fi
           unzip -l $APK | grep "lib/arm64-v8a/libstagereaper_audio.so"
