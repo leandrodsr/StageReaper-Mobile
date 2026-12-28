@@ -148,7 +148,7 @@ internal object StageMediaSessionHelper {
                 snap.nextSongId?.let { StageAudioService.onSystemSelectSong?.invoke(it) }
             }
             Effect.TOGGLE_CLICK -> if (NativeAudioBridge.isLoaded) {
-                // a tela lê o estado do motor a cada quadro do loop de status, então o botão Click segue junto
+                // a tela lê o estado do motor pelo StageTransportPoller, então o botão Click segue junto
                 NativeAudioBridge.setMetronomePlaying(!NativeAudioBridge.isMetronomePlaying())
             }
             Effect.STOP_AND_ZERO -> {
@@ -157,5 +157,6 @@ internal object StageMediaSessionHelper {
             }
             Effect.SEEK -> StageAudioService.onSystemSeekTo?.invoke(seekMs.coerceIn(0L, durationMs(snap)))
         }
+        StageTransportPoller.kick() // v7.8a-1: parado com a tela apagada o poller dorme; o botão o acorda
     }
 }

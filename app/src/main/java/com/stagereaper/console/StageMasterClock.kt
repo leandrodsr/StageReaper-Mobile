@@ -26,7 +26,7 @@ object AutoSyncSourcePolicy {
     }
 }
 
-/** Aplica a política no motor só quando muda (setAutoSyncSource zera o detector). Chamado no laço de 40 ms da UI. */
+/** Aplica a política no motor só quando muda (setAutoSyncSource zera o detector). Chamado a cada passo do StageTransportPoller. */
 object AutoSyncSourceGuard {
     private var applied = -1
 

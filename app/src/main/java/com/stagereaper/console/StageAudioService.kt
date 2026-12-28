@@ -75,12 +75,14 @@ class StageAudioService : Service() {
                     val snap = currentSnapshot
                     if (snap.isRecording || snap.isPlaying) return
                     onSystemPlayPause?.invoke()
+                    StageTransportPoller.kick()
                 }
 
                 override fun onPause() {
                     val snap = currentSnapshot
                     if (snap.isRecording || !snap.isPlaying) return
                     onSystemPlayPause?.invoke()
+                    StageTransportPoller.kick()
                 }
 
                 override fun onStop() {
@@ -90,6 +92,7 @@ class StageAudioService : Service() {
                     } else if (snap.isPlaying) {
                         onSystemPlayPause?.invoke()
                     }
+                    StageTransportPoller.kick()
                 }
 
                 override fun onSeekTo(pos: Long) {
@@ -123,13 +126,16 @@ class StageAudioService : Service() {
         when (intent?.action) {
             ACTION_TOGGLE_PLAY -> {
                 onSystemPlayPause?.invoke()
+                StageTransportPoller.kick()
             }
             ACTION_STOP_RECORDING -> {
                 onSystemStopRecording?.invoke()
+                StageTransportPoller.kick()
             }
             ACTION_PREV -> StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.PREV, currentSnapshot)
             ACTION_NEXT -> StageMediaSessionHelper.execute(StageMediaSessionHelper.Cmd.NEXT, currentSnapshot)
             ACTION_EXIT_APP -> {
+                StageTransportPoller.stop()
                 onSystemExitApp?.invoke()
                 stopSelf()
                 return START_NOT_STICKY

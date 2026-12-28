@@ -429,6 +429,7 @@ internal class StudioSongModel(
             silentActive -> NativeAudioBridge.setVsPlaying(!playing)
             else -> onStatusMessage("Sem VS vinculado: escolha SYNTH para tocar só a partitura.")
         }
+        StageTransportPoller.kick()
     }
 
     fun toggleLoop() {

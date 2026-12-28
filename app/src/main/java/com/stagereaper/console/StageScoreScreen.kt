@@ -423,6 +423,7 @@ private fun AlphaTabScoreViewBody(
                 if (!time.isFinite()) return
                 // Blindagem: nunca além do fim do VS (um andamento corrompido no arquivo não pode mandar o motor longe)
                 NativeAudioBridge.seekVs((time.coerceIn(0.0, durMs) / 1000.0).toFloat())
+                StageTransportPoller.kick()
             }
             // O transporte é do motor Oboe (botão Play do Estúdio); o alphaTab só espelha o estado
             override fun play() {}

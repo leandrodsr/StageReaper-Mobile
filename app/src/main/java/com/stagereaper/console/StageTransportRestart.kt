@@ -67,6 +67,7 @@ internal object TransportRestart {
     fun restartStudio(hasVs: Boolean, vsPlaying: Boolean, countingIn: Boolean = false) {
         restartFromStart(hasVs, vsPlaying, runCatching { NativeAudioBridge.isMetronomePlaying() }.getOrDefault(false),
             seekVs = { if (NativeAudioBridge.isLoaded) NativeAudioBridge.seekVs(it) }, countingIn = countingIn)
+        StageTransportPoller.kick()
     }
 
     /** Players de arquivo (Gravar / Vídeo): seek a 0 mantém tocando quem tocava e parado quem estava parado. */

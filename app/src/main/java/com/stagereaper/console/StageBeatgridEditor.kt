@@ -66,7 +66,7 @@ internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPaylo
     Text("Grade sobre a onda (graves • médios • agudos) — arraste para navegar, toque para ouvir dali",
         color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
     WaveGridCanvas(grid, review.filePath, viewStart, span, live.pos, onDrag = { dx -> dragging = true; viewStart -= dx },
-        onDragEnd = { dragging = false }, onTap = { t -> NativeAudioBridge.seekVs(t.toFloat()) })
+        onDragEnd = { dragging = false }, onTap = { t -> NativeAudioBridge.seekVs(t.toFloat()); StageTransportPoller.kick() })
     BeatgridTransport(grid, viewStart, live, onMapEdit)
     BeatgridFine(onNudgeMs)
 }
@@ -205,6 +205,7 @@ private fun playVisible(g: BeatgridOps.Grid, viewStart: Double, play: Boolean) {
         NativeAudioBridge.setVsPlaying(false)
         NativeAudioBridge.setMetronomePlaying(false)
     }
+    StageTransportPoller.kick()
 }
 
 /** Ajuste fino: arraste e solte (±50 ms); a grade inteira desliza, o BPM não muda. */

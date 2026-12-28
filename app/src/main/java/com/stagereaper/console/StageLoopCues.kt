@@ -34,6 +34,7 @@ object StageLoopCues {
         loopRange.value = r
         NativeAudioBridge.setVsLoop(true, r.first.toFloat(), r.second.toFloat())
         if (posSec < r.first || posSec >= r.second) NativeAudioBridge.seekVs(r.first.toFloat())
+        StageTransportPoller.kick()
     }
 
     fun clearLoop() {
@@ -62,7 +63,7 @@ object StageLoopCues {
     fun tapCue(g: BeatgridOps.Grid, pcmPath: String, slot: Int, posSec: Double) {
         load(pcmPath)
         val cur = cues.value.getOrNull(slot)
-        if (cur != null) { NativeAudioBridge.seekVs(cur.toFloat()); return }
+        if (cur != null) { NativeAudioBridge.seekVs(cur.toFloat()); StageTransportPoller.kick(); return }
         val at = QuantLoop.cueAt(g, posSec) ?: return
         cues.value = cues.value.toMutableList().also { it[slot] = at }
         save(pcmPath)
