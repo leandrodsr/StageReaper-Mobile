@@ -1,8 +1,8 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 > **Versão atual:** **V7.7**, publicada em 24/12/2026 e validada no Galaxy S25.
-> **Próxima:** v7.8, a partir do passo 1 do roadmap abaixo.
-> **Atualizado em:** 25/12/2026 (passo 0, limpeza dos docs).
+> **Próxima:** v7.8, em andamento. A v7.8a-1 já está na `main`; o resto do pacote sem C++ está em PRs empilhados.
+> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 em PR).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -32,11 +32,29 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 ## PENDÊNCIAS VIVAS
 
 ### Coletas e testes no S25 (fazer ainda na V7.7, como base de comparação)
-- [ ] *A Vila* no perfil **Personalizado**: teste físico adiado por calor ambiente (~38 °C). **Não está validado.**
-  Obrigatório antes do A/B do `onnxruntime` (passo 7).
+- [x] *A Vila* no perfil **Personalizado**: coleta base feita em 28/12/2026 (números logo abaixo). O A/B da `1.23.2`
+  (passo 7) exige **aval separado** e reteste com o **aparelho frio**, no mesmo perfil.
 - [ ] Log `MetronomePerf`: Click no alto-falante e no Bluetooth `WZ-BT5.0`. Obrigatório antes do `LatencyTuner` (passo 6).
 - [ ] Log `AlphaTabPerf`: entrar no Estúdio duas vezes.
-- [ ] Rolagem do Setlist com o Spotify em **Prévia** (card aberto rolando junto da lista).
+- [x] Rolagem do Setlist com o Spotify em **Prévia**, testada no S25: ao rolar a lista, o mini player fica lá em cima e
+  some da tela; é preciso rolar de volta para ver ou pausar. Correção planejada para a 7.8d-1 (passo 4).
+
+#### Coleta base: *A Vila* na V7.7 (28/12/2026 15:54, Personalizado, `onnxruntime` 1.22.0)
+| Medida | Valor |
+|---|---|
+| Tempo total | 1566 s (26m06s) |
+| HTDemucs | 385 s |
+| MuScriptor medium | 1119,3 s: decode 930,3 s, 22688 tokens, 41,0 ms/token; prefill 113,2 s; mel 6,3 s; 2 reaberturas lm em 2,2 s |
+| MuScriptor, memória | pesos 308 MB; KV pico 211 MB |
+| Térmico | Sustentado; bateria até 44,8 °C; headroom máx. 1,00; 2 descidas de 5 para 4 threads (4 blocos em 5, 58 em 4) |
+| RAM livre | 1,74 GB (mín. 1,25 GB); aviso de MuScriptor small ausente |
+| Diag bloco 0 s | mel crc32 `9b39f34c` (256512 valores, média -0,5918, pico 3,4603) |
+| RMVPE Pro | 43,7 s (351 notas) |
+| Basic Pitch | 6,9 s |
+| ADTOF | 4,8 s (1680 golpes, 55 crash, 3 ride, 0/58 descartados) |
+| Pistas finais | Guitarra Overdrive 5114; Baixo 913; Bateria 1680; Voz (melodia) 328; Outros 2293 |
+| Cifra | 8320 notas finais, 10 acordes, 86 trocas |
+| Grade | 140,0 BPM, 4/4, 181 compassos (1 anacruse) |
 
 ### Decisão futura
 - [ ] **AudioFocus:** o app não pede foco de áudio em nenhum ponto. Fora da v7.8a-1. Diretriz inicial: no palco,
@@ -81,17 +99,23 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 | 10 | 7.9 | ZIP de stems, PDF, pedal, mix do Palco, XR12, mixdown | Não |
 
 ### Passo 1 — 7.8a (fundação)
-- [ ] **7.8a-1:** `StageTransportPoller` independente da UI e MediaSession fora do Compose (`MainActivity.kt:2102` e
+- [x] **7.8a-1 — concluída e validada no S25** (PR #22, merge `33ea11f` em 28/12/2026, Run `52366805839`; dex-guard:
+  `StageReaperApp` 227/13939): `StageTransportPoller` independente da UI e MediaSession fora do Compose (`MainActivity.kt:2102` e
   `:1923`). Cadência por estado: 25 Hz tocando e visível, ~4 Hz parado, 2–4 Hz em segundo plano tocando, zero sem nada
   ativo. `repeatOnLifecycle(STARTED)` sozinho **não serve**: congelaria a tela de bloqueio. Preservar o
   `AutoSyncSourceGuard`, a contagem e o fim da faixa com a tela apagada.
-- [ ] **PR separado:** Click e `►|` da tela de bloqueio, conforme as decisões 1 e 2.
+- [ ] **7.8a-2 (em PR):**
+  - Click da tela de bloqueio pela regra do botão do app, sem parar o VS durante a música (decisão 1);
+  - `►|` da tela de bloqueio pelo filtro do Setlist, só com busca ativa (decisão 2);
+  - leitor do manual embutido alinhado ao `MANUAL_STAGEREAPER.md`;
+  - remoção de `CapsuleSpec.MINI_FIRE_MIN_DP` e de imports sem uso;
+  - wakelock renovado tocando ou gravando e solto parado (antes: 6 h fixas);
+  - `StageTransportPoller` parado antes de o atualizador encerrar o serviço;
+  - 3 tentativas no download do Basic Pitch durante o build.
 - [ ] **Fatiamento do dex-guard:** `VideoTabScreen` primeiro (folga zero), depois `StageReaperApp` e a dívida do
-  Setlist/Gravar; `StudioTranscriber$run$2` só junto com mudança de motor. Remover `CapsuleSpec.MINI_FIRE_MIN_DP` e
-  imports sem uso.
+  Setlist/Gravar; `StudioTranscriber$run$2` só junto com mudança de motor.
 - [ ] **Trocar `material-icons-extended` por vetores locais:** ~11,4 mil das ~30,2 mil classes do APK V7.7 vêm dele, para
   54 ícones usados. O DEX ocupa 66,7 MB dos 96,4 MB do APK.
-- [ ] Alinhar o manual embutido (`StageManualScreen.kt`) ao `MANUAL_STAGEREAPER.md`.
 
 ### Passo 2 — 7.8b-1 (sem C++)
 - [ ] Aviso "Saída Bluetooth: atraso alto" no Palco (a rota já é detectada em `MetronomePerf.kt:59-70`).
@@ -113,6 +137,8 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 - [ ] Pílulas de seção só em pé e no Cockpit (o mini player deitado não tem espaço), `c. XX.X` e **"Próxima seção em N
   compassos"**.
 - [ ] **Nota curta por música** na setlist.
+- [ ] **Prévia do Spotify sempre à mão:** barra fixa compacta de 1 linha ou botão de retorno rápido, só com prévia ativa, sem
+  fixar o card inteiro.
 
 ### Passo 5 — 7.8.5-1 (Estúdio)
 - [ ] Botão **Restaurar** o Original da IA (o `source.gp` já guarda o original).
