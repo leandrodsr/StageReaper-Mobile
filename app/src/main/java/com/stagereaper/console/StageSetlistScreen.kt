@@ -521,164 +521,17 @@ internal fun SongEditorDialog(
                     placeholder = "Cole aqui o link da música ou playlist"
                 )
 
-                Text("VS Vinculado a esta Música (manual):", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = selectedVs?.title ?: "Nenhum VS vinculado",
-                            color = if (selectedVs != null) AccentGreen else TextSecondary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (selectedVs != null) {
-                            Text(
-                                text = if (selectedVs.hasLinkedBeatMap) {
-                                    String.format(
-                                        Locale.US,
-                                        ".beatmap: %d BPM • %d/%d",
-                                        Math.round(selectedVs.detectedBpm),
-                                        selectedVs.detectedTimeSigNum,
-                                        selectedVs.detectedTimeSigDen
-                                    )
-                                } else {
-                                    "Sem .beatmap confiável (revise o mapa no Palco)"
-                                },
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                    if (selectedVs != null) {
-                        TextButton(onClick = {
-                            selectedVsId = null
-                            showVsLinkPicker = false
-                        }) {
-                            Text("Desvincular", color = AccentRed, fontSize = 12.sp)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { showVsLinkPicker = !showVsLinkPicker },
-                        border = BorderStroke(1.dp, AccentCyan),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (showVsLinkPicker) "Fechar" else "Vincular VS",
-                            color = AccentCyan,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
+                SongVsLinkSection(
+                    title = title, selectedVs = selectedVs, selectedVsId = selectedVsId, sortedVsLibrary = sortedVsLibrary,
+                    showPicker = showVsLinkPicker, onTogglePicker = { showVsLinkPicker = !showVsLinkPicker },
+                    onPick = { id ->
+                        selectedVsId = id
+                        showVsLinkPicker = false
+                    },
+                    onImportVs = onImportVs
+                )
 
-                if (showVsLinkPicker) {
-                    Text("Escolha o VS para vincular (vale ao Salvar):", color = TextSecondary, fontSize = 11.sp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        sortedVsLibrary.forEach { vs ->
-                            val selected = selectedVsId == vs.id
-                            val isHighMatch = title.isNotBlank() && computeNormalizedSimilarity(title, vs.title) >= 0.80f
-                            Surface(
-                                onClick = {
-                                    selectedVsId = vs.id
-                                    showVsLinkPicker = false
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = when {
-                                    selected -> AccentGreen.copy(alpha = 0.2f)
-                                    isHighMatch -> AccentAmber.copy(alpha = 0.14f)
-                                    else -> CardElevated
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        selected -> AccentGreen
-                                        isHighMatch -> AccentAmber
-                                        else -> BorderSubtle
-                                    }
-                                )
-                            ) {
-                                Text(
-                                    text = if (isHighMatch) "★ ${vs.title}" else vs.title,
-                                    color = when {
-                                        selected -> AccentGreen
-                                        isHighMatch -> AccentAmber
-                                        else -> TextPrimary
-                                    },
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onImportVs,
-                            shape = RoundedCornerShape(8.dp),
-                            color = CardElevated,
-                            border = BorderStroke(1.dp, AccentCyan)
-                        ) {
-                            Text(
-                                text = "+ Novo Áudio",
-                                color = AccentCyan,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (recordings.isNotEmpty()) {
-                    Text("Ou Vincular Gravação Salva (para Palco/Karaokê):", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            onClick = { selectedRecFileName = null },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (selectedRecFileName == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                            border = BorderStroke(1.dp, if (selectedRecFileName == null) AccentCyan else BorderSubtle)
-                        ) {
-                            Text(
-                                text = "Nenhuma Gravação",
-                                color = if (selectedRecFileName == null) AccentCyan else TextSecondary,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            )
-                        }
-
-                        recordings.forEach { recFile ->
-                            val selected = selectedRecFileName == recFile.name
-                            val recTitle = recordingsMeta.firstOrNull { it.fileName == recFile.name }
-                                ?.customTitle?.takeIf { it.isNotBlank() } ?: recFile.nameWithoutExtension
-                            Surface(
-                                onClick = { selectedRecFileName = recFile.name },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentAmber.copy(alpha = 0.2f) else CardElevated,
-                                border = BorderStroke(1.dp, if (selected) AccentAmber else BorderSubtle)
-                            ) {
-                                Text(
-                                    text = recTitle,
-                                    color = if (selected) AccentAmber else TextPrimary,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                if (recordings.isNotEmpty()) SongRecordingLinkSection(recordings, recordingsMeta, selectedRecFileName) { selectedRecFileName = it }
 
                 Button(
                     onClick = {
@@ -717,60 +570,17 @@ internal fun SongEditorDialog(
                     Text(text = searchStatus!!, color = AccentCyan, fontSize = 12.sp)
                 }
 
-                if (candidates.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0B1115))
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        candidates.take(6).forEach { item ->
-                            Surface(
-                                onClick = {
-                                    lyrics = item.plainLyrics
-                                    syncedLines = item.syncedLines
-                                    if (artist.isBlank() && item.artist.isNotBlank()) {
-                                        artist = item.artist
-                                    }
-                                    candidates = emptyList()
-                                    searchStatus = if (item.hasSynced) {
-                                        "Importado com Karaokê Sincronizado (${item.artist})!"
-                                    } else {
-                                        "Letra importada (${item.artist})!"
-                                    }
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = CardElevated
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                        Text(
-                                            text = item.artist,
-                                            color = TextSecondary,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                    BadgePill(
-                                        text = if (item.hasSynced) "Karaokê" else "Letra",
-                                        color = if (item.hasSynced) AccentGreen else AccentCyan
-                                    )
-                                }
-                            }
-                        }
+                if (candidates.isNotEmpty()) SongLyricCandidates(candidates) { item ->
+                    lyrics = item.plainLyrics
+                    syncedLines = item.syncedLines
+                    if (artist.isBlank() && item.artist.isNotBlank()) {
+                        artist = item.artist
+                    }
+                    candidates = emptyList()
+                    searchStatus = if (item.hasSynced) {
+                        "Importado com Karaokê Sincronizado (${item.artist})!"
+                    } else {
+                        "Letra importada (${item.artist})!"
                     }
                 }
 
@@ -910,137 +720,19 @@ internal fun BandsManagerDialog(
                 )
 
                 bands.forEach { band ->
-                    val isCurrent = band.id == activeBandId
-                    val logoBmp = remember(band.logoBase64) {
-                        StageStudioExtensions.decodeBase64ToImageBitmap(band.logoBase64)
-                    }
-                    Surface(
-                        onClick = { onSelectBand(band.id) },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isCurrent) AccentGreen.copy(alpha = 0.18f) else CardElevated,
-                        border = BorderStroke(1.dp, if (isCurrent) AccentGreen else BorderSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CardDark)
-                                        .border(1.dp, if (isCurrent) AccentGreen else BorderSubtle, RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (logoBmp != null) {
-                                        Image(
-                                            bitmap = logoBmp,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Text(
-                                            text = band.name.take(2).uppercase(),
-                                            color = if (isCurrent) AccentGreen else TextSecondary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Text(
-                                    text = band.name,
-                                    color = if (isCurrent) AccentGreen else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    onClick = {
-                                        targetBandIdForLogo = band.id
-                                        pickLogoLauncher.launch("image/*")
-                                    },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = CardDark,
-                                    border = BorderStroke(1.dp, AccentCyan)
-                                ) {
-                                    Text(
-                                        text = if (band.logoBase64 == null) "+ Logo" else "Logo",
-                                        color = AccentCyan,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { onDeleteBand(band.id) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        contentDescription = "Remover",
-                                        tint = AccentRed,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    BandListRow(
+                        band = band,
+                        isCurrent = band.id == activeBandId,
+                        onSelect = { onSelectBand(band.id) },
+                        onPickLogo = {
+                            targetBandIdForLogo = band.id
+                            pickLogoLauncher.launch("image/*")
+                        },
+                        onDelete = { onDeleteBand(band.id) }
+                    )
                 }
 
-                if (activeBand != null) {
-                    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
-                    Text(
-                        text = "Playlist Spotify da Banda (${activeBand.name})",
-                        color = AccentGreen,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = "Ao salvar o link de uma playlist pública, as músicas são importadas automaticamente para o Setlist.",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StageTextField(
-                            value = activePlaylistDraft,
-                            onValueChange = { activePlaylistDraft = it },
-                            label = "Link da Playlist / Álbum",
-                            placeholder = "https://open.spotify.com/playlist/...",
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = { onUpdateBandPlaylist(activeBand.id, activePlaylistDraft) },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.padding(top = 6.dp)
-                        ) {
-                            Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
+                if (activeBand != null) BandPlaylistSection(activeBand, activePlaylistDraft, { activePlaylistDraft = it }, onUpdateBandPlaylist)
 
                 HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
 
@@ -1121,6 +813,348 @@ internal fun BandsManagerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Vínculo manual VS ↔ música (só muda por este botão e vale ao tocar em Salvar). */
+@Composable
+private fun SongVsLinkSection(
+    title: String, selectedVs: VsTrackItem?, selectedVsId: String?, sortedVsLibrary: List<VsTrackItem>, showPicker: Boolean,
+    onTogglePicker: () -> Unit, onPick: (String?) -> Unit, onImportVs: () -> Unit
+) {
+    Text("VS Vinculado a esta Música (manual):", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = selectedVs?.title ?: "Nenhum VS vinculado",
+                color = if (selectedVs != null) AccentGreen else TextSecondary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (selectedVs != null) {
+                Text(
+                    text = if (selectedVs.hasLinkedBeatMap) {
+                        String.format(
+                            Locale.US,
+                            ".beatmap: %d BPM • %d/%d",
+                            Math.round(selectedVs.detectedBpm),
+                            selectedVs.detectedTimeSigNum,
+                            selectedVs.detectedTimeSigDen
+                        )
+                    } else {
+                        "Sem .beatmap confiável (revise o mapa no Palco)"
+                    },
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+        }
+        if (selectedVs != null) {
+            TextButton(onClick = { onPick(null) }) {
+                Text("Desvincular", color = AccentRed, fontSize = 12.sp)
+            }
+        }
+        OutlinedButton(
+            onClick = onTogglePicker,
+            border = BorderStroke(1.dp, AccentCyan),
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = if (showPicker) "Fechar" else "Vincular VS",
+                color = AccentCyan,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp
+            )
+        }
+    }
+
+    if (showPicker) {
+        Text("Escolha o VS para vincular (vale ao Salvar):", color = TextSecondary, fontSize = 11.sp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            sortedVsLibrary.forEach { vs ->
+                val selected = selectedVsId == vs.id
+                val isHighMatch = title.isNotBlank() && computeNormalizedSimilarity(title, vs.title) >= 0.80f
+                Surface(
+                    onClick = { onPick(vs.id) },
+                    shape = RoundedCornerShape(8.dp),
+                    color = when {
+                        selected -> AccentGreen.copy(alpha = 0.2f)
+                        isHighMatch -> AccentAmber.copy(alpha = 0.14f)
+                        else -> CardElevated
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            selected -> AccentGreen
+                            isHighMatch -> AccentAmber
+                            else -> BorderSubtle
+                        }
+                    )
+                ) {
+                    Text(
+                        text = if (isHighMatch) "★ ${vs.title}" else vs.title,
+                        color = when {
+                            selected -> AccentGreen
+                            isHighMatch -> AccentAmber
+                            else -> TextPrimary
+                        },
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onImportVs,
+                shape = RoundedCornerShape(8.dp),
+                color = CardElevated,
+                border = BorderStroke(1.dp, AccentCyan)
+            ) {
+                Text(
+                    text = "+ Novo Áudio",
+                    color = AccentCyan,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongRecordingLinkSection(
+    recordings: List<File>, recordingsMeta: List<RecordingMetadata>, selectedRecFileName: String?, onPick: (String?) -> Unit
+) {
+    Text("Ou Vincular Gravação Salva (para Palco/Karaokê):", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            onClick = { onPick(null) },
+            shape = RoundedCornerShape(8.dp),
+            color = if (selectedRecFileName == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+            border = BorderStroke(1.dp, if (selectedRecFileName == null) AccentCyan else BorderSubtle)
+        ) {
+            Text(
+                text = "Nenhuma Gravação",
+                color = if (selectedRecFileName == null) AccentCyan else TextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+
+        recordings.forEach { recFile ->
+            val selected = selectedRecFileName == recFile.name
+            val recTitle = recordingsMeta.firstOrNull { it.fileName == recFile.name }
+                ?.customTitle?.takeIf { it.isNotBlank() } ?: recFile.nameWithoutExtension
+            Surface(
+                onClick = { onPick(recFile.name) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) AccentAmber.copy(alpha = 0.2f) else CardElevated,
+                border = BorderStroke(1.dp, if (selected) AccentAmber else BorderSubtle)
+            ) {
+                Text(
+                    text = recTitle,
+                    color = if (selected) AccentAmber else TextPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongLyricCandidates(candidates: List<LyricSearchCandidate>, onPick: (LyricSearchCandidate) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0B1115))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        candidates.take(6).forEach { item ->
+            Surface(
+                onClick = { onPick(item) },
+                shape = RoundedCornerShape(8.dp),
+                color = CardElevated
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = item.artist,
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                    BadgePill(
+                        text = if (item.hasSynced) "Karaokê" else "Letra",
+                        color = if (item.hasSynced) AccentGreen else AccentCyan
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BandListRow(band: BandProfile, isCurrent: Boolean, onSelect: () -> Unit, onPickLogo: () -> Unit, onDelete: () -> Unit) {
+    val logoBmp = remember(band.logoBase64) {
+        StageStudioExtensions.decodeBase64ToImageBitmap(band.logoBase64)
+    }
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(10.dp),
+        color = if (isCurrent) AccentGreen.copy(alpha = 0.18f) else CardElevated,
+        border = BorderStroke(1.dp, if (isCurrent) AccentGreen else BorderSubtle)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(CardDark)
+                        .border(1.dp, if (isCurrent) AccentGreen else BorderSubtle, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (logoBmp != null) {
+                        Image(
+                            bitmap = logoBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = band.name.take(2).uppercase(),
+                            color = if (isCurrent) AccentGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Text(
+                    text = band.name,
+                    color = if (isCurrent) AccentGreen else TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = onPickLogo,
+                    shape = RoundedCornerShape(6.dp),
+                    color = CardDark,
+                    border = BorderStroke(1.dp, AccentCyan)
+                ) {
+                    Text(
+                        text = if (band.logoBase64 == null) "+ Logo" else "Logo",
+                        color = AccentCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Remover",
+                        tint = AccentRed,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BandPlaylistSection(
+    activeBand: BandProfile, draft: String, onDraftChange: (String) -> Unit, onUpdateBandPlaylist: (String, String) -> Unit
+) {
+    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 2.dp))
+    Text(
+        text = "Playlist Spotify da Banda (${activeBand.name})",
+        color = AccentGreen,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.sp
+    )
+    Text(
+        text = "Ao salvar o link de uma playlist pública, as músicas são importadas automaticamente para o Setlist.",
+        color = TextSecondary,
+        fontSize = 11.sp
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        StageTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            label = "Link da Playlist / Álbum",
+            placeholder = "https://open.spotify.com/playlist/...",
+            modifier = Modifier.weight(1f)
+        )
+        Button(
+            onClick = { onUpdateBandPlaylist(activeBand.id, draft) },
+            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.padding(top = 6.dp)
+        ) {
+            Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
     }
 }
