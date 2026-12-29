@@ -1,8 +1,8 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 > **Versão atual:** **V7.7**, publicada em 24/12/2026 e validada no Galaxy S25.
-> **Próxima:** v7.8, em andamento. A v7.8a-1 já está na `main`; o resto do pacote sem C++ está em PRs empilhados.
-> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 a v7.8a-4, v7.8b-1 e v7.8.5-1 em PR).
+> **Próxima:** v7.8, em andamento. PRs #22 a #26 já na `main` (`541d1c4`).
+> **Revisado em:** 29/12/2026 (merges #22 a #26 registrados; hotfixes dos 4 bugs reportados em PR).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -37,7 +37,8 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 - [ ] Log `MetronomePerf`: Click no alto-falante e no Bluetooth `WZ-BT5.0`. Obrigatório antes do `LatencyTuner` (passo 6).
 - [ ] Log `AlphaTabPerf`: entrar no Estúdio duas vezes.
 - [x] Rolagem do Setlist com o Spotify em **Prévia**, testada no S25: ao rolar a lista, o mini player fica lá em cima e
-  some da tela; é preciso rolar de volta para ver ou pausar. Correção planejada para a 7.8d-1 (passo 4).
+  some da tela; é preciso rolar de volta para ver ou pausar. O tamanho do card está bom. Apareceu também um corte à
+  esquerda no título (`nger Zone - From "Top Gun"`). Correção na 7.8d-1 (passo 4).
 
 #### Coleta base: *A Vila* na V7.7 (28/12/2026 15:54, Personalizado, `onnxruntime` 1.22.0)
 | Medida | Valor |
@@ -55,6 +56,30 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 | Pistas finais | Guitarra Overdrive 5114; Baixo 913; Bateria 1680; Voz (melodia) 328; Outros 2293 |
 | Cifra | 8320 notas finais, 10 acordes, 86 trocas |
 | Grade | 140,0 BPM, 4/4, 181 compassos (1 anacruse) |
+
+### Pacote v7.8 na `main` (PRs #22 a #26): o que já foi validado no S25
+| PR | Etapa | Merge | Validação no S25 |
+|---|---|---|---|
+| #22 | 7.8a-1 | `33ea11f` (28/12/2026) | **Validada inteira** |
+| #23 | 7.8a-2 | `a9f5e63` (29/12/2026) | Regressão básica |
+| #24 | 7.8a-3 | `1441945` (29/12/2026) | Regressão básica |
+| #25 | 7.8a-4 | `09ab756` (29/12/2026) | Regressão básica, com barra inferior e ícones locais do Setlist conferidos |
+| #26 | 7.8b-1 e 7.8.5-1 | `541d1c4` (29/12/2026) | Regressão básica |
+
+Regressão básica: o app abre e funciona como antes. Não substitui os testes finos abaixo, que **ainda aguardam
+validação explícita** no aparelho:
+- [ ] Click na tela de bloqueio com Sync Link ligado, sem parar o VS.
+- [ ] `►|` do bloqueio pelo filtro do Setlist, só com busca ativa.
+- [ ] Aviso "Saída Bluetooth: atraso alto" no Palco.
+- [ ] `.sf2` personalizada preservada ao apagar um pacote de SoundFont.
+- [ ] Restaurar original da IA.
+- [ ] Tom e capo salvos na cifra.
+- [ ] Dica do piano vazio uma vez por relatório.
+
+Medidas do CI: `main` em `541d1c4` verde (Run `52516108518`, 447 testes JVM e 14 nativos). O APK debug caiu de 96,3 MB (#24) para
+**64,0 MB e 19.209 classes DEX** (#25, Run `52516082889`); com o #26 são 64,1 MB e 19.260 classes. Dex-guard em `541d1c4`:
+`VideoTabScreen` 85/4241, `StageReaperApp` 136/8033, `PalcoTab` 146/2955, `StudioTranscribeDialog$3$1` 129/7948,
+`StudioTranscriber$run$2` 73/11762, dívida 25/27.
 
 ### Decisão futura
 - [ ] **AudioFocus:** o app não pede foco de áudio em nenhum ponto. Fora da v7.8a-1. Diretriz inicial: no palco,
@@ -104,7 +129,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   `:1923`). Cadência por estado: 25 Hz tocando e visível, ~4 Hz parado, 2–4 Hz em segundo plano tocando, zero sem nada
   ativo. `repeatOnLifecycle(STARTED)` sozinho **não serve**: congelaria a tela de bloqueio. Preservar o
   `AutoSyncSourceGuard`, a contagem e o fim da faixa com a tela apagada.
-- [x] **7.8a-2 (pronta no PR #23, falta validar no S25):**
+- [x] **7.8a-2 — na `main`** (PR #23, merge `a9f5e63`; regressão básica no S25, testes finos pendentes):
   - Click da tela de bloqueio pela regra do botão do app, sem parar o VS durante a música (decisão 1);
   - `►|` da tela de bloqueio pelo filtro do Setlist, só com busca ativa (decisão 2);
   - leitor do manual embutido alinhado ao `MANUAL_STAGEREAPER.md`;
@@ -112,16 +137,23 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   - wakelock renovado tocando ou gravando e solto parado (antes: 6 h fixas);
   - `StageTransportPoller` parado antes de o atualizador encerrar o serviço;
   - 3 tentativas no download do Basic Pitch durante o build.
-- [x] **7.8a-3 (pronta no PR #24, falta validar no S25), fatiamento do dex-guard:** `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
+- [x] **7.8a-3 — na `main`** (PR #24, merge `1441945`; regressão básica no S25), fatiamento do dex-guard: `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
   objetos únicos (`VideoTabState`, `StageAppUi`, `StageBandUi`); `SongEditorDialog`, `BandsManagerDialog`, `GravarTab` e o
   visor da cabine em helpers. Sem mudança visual nem de comportamento, `dex_baseline.txt` intacto.
   `StudioTranscriber$run$2` só junto com mudança de motor.
-- [x] **7.8a-4 (pronta no PR #25, falta validar no S25), ícones locais:** `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
+- [x] **7.8a-4 — na `main`** (PR #25, merge `09ab756`; barra inferior e Setlist conferidos no S25), ícones locais: `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
   `material-icons-core` e 34 viraram vetores em `StageIcons.kt`, com os mesmos traços e nomes. No APK V7.7 a biblioteca pesava
   ~11,4 mil das ~30,2 mil classes. Ícone novo: usar o core ou acrescentar em `StageIcons.kt`.
 
+- [x] **Hotfixes da v7.8 (em PR, aguardando teste no S25)**, os 4 bugs que o pacote #23 a #26 só reportou:
+  - ligar o Click na tela com Sync Link ligado e o VS tocando só religa o Click, sem refazer a contagem nem recomeçar o VS;
+  - apagar a partitura mantém `cifra_sync.json` quando a cifra fica;
+  - `score.meta.json` gravado em fila única: toques rápidos não gravam fora de ordem, e uma edição de nota em andamento não
+    desfaz um ajuste de sincronia;
+  - a saída Bluetooth aparece como "Saída Bluetooth", não mais "Alto-falante".
+
 ### Passo 2 — 7.8b-1 (sem C++)
-Pronto em PR (branch `claude/v7.8b1-851-quick-wins`), falta validar no S25:
+Na `main` (PR #26, merge `541d1c4`); regressão básica no S25, testes finos pendentes:
 - [x] Aviso "Saída Bluetooth: atraso alto" no Palco, pela rota do stream de saída (`PalcoBluetoothNotice.kt`). Sem laço de
   leitura: consulta só quando um aparelho entra ou sai e quando o som começa ou para. Um toque dispensa.
 - [x] `ensureRuntime()` e `ensureSoundFont()` separados, com trava própria e contador de geração
@@ -147,7 +179,7 @@ Pronto em PR (branch `claude/v7.8b1-851-quick-wins`), falta validar no S25:
   fixar o card inteiro.
 
 ### Passo 5 — 7.8.5-1 (Estúdio)
-Pronto em PR (branch `claude/v7.8b1-851-quick-wins`), falta validar no S25:
+Na `main` (PR #26, merge `541d1c4`); regressão básica no S25, testes finos pendentes:
 - [x] **Restaurar original da IA** no menu ⋯ do Estúdio, com confirmação. Lê o `source.gp` e grava em `score.gp`; o original
   não é tocado e o Desfazer traz as edições de volta.
 - [x] Capo e tom da cifra salvos por música em `studio/<id>/cifra_tom.json` (arquivo opcional, entra no backup), com a linha
