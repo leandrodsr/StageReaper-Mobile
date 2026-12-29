@@ -127,6 +127,12 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 - **Letra, Loops, Mapa e VS:** usam a largura inteira. No rodapé fica o **mini player** (V7.7): nome da música em destaque, `170 BPM • c. 55/155` logo abaixo e uma barra fina de progresso (toque ou arraste para saltar; deitado mostra também `mm:ss / mm:ss`). À direita, três botões redondos: **`|◄`** (voltar ao início), **CLICK** (anel verde quando ligado) e **▶ / ❚❚** ciano do VS.
 - Com o mapa pedindo revisão, **Mapa** fica âmbar com `!` (nunca abre sozinha).
 
+### Seções da música (v7.8d)
+Só no **Cockpit em pé**: pílulas com as seções da música, a posição em `c. 49.3` (compasso.tempo) e **Próxima seção em N compassos**. Os nomes vêm das linhas `[Refrão]` da letra sincronizada; sem elas, das seções do mapa. Sem mapa nem seções, nada aparece.
+
+### Ao terminar a música (v7.8d)
+Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha já fica salva, mas **o app ainda não carrega a próxima sozinho**: isso depende do aviso de fim de música do motor de áudio, que chega na v7.8b-2.
+
 ### Anel de BPM
 - Um segmento por tempo do compasso (4 em `4/4`, 7 em `7/8`, 4 em `12/8` sentido em 4).
 - **Tempo 1:** o anel acende forte na cor da skin e vai apagando suave até o próximo tempo.
@@ -236,9 +242,22 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 ### Tela do Setlist (V7.7)
 - **Cabeçalho numa linha:** `SETLIST • BANDA (N)` e, à direita, **↻** (sincronizar a playlist), **Online** e **+**.
 - **Busca:** campo "Buscar nas N músicas..." logo abaixo.
-- **Bloco do Spotify:** vem **aberto** com a prévia, os botões **Link** e **Abrir no Spotify** e o seletor do toque. Recolhe e abre pela seta **▴ / ▾** (não existe mais o botão Ocultar). Ele é o primeiro item da lista e rola junto com as músicas.
+- **Bloco do Spotify:** vem **aberto** com a prévia, os botões **Link** e **Abrir no Spotify** e o seletor do toque. Recolhe e abre pela seta **▴ / ▾** (não existe mais o botão Ocultar). Em pé, ele fica no topo e rola junto com as músicas, **sem parar o player** (v7.8d).
 - **Cards de música:** título, `Artista • BPM` e, à direita, os atalhos **▶ VS** (se houver VS vinculado), **Spotify**, **Letra** e o **lápis**.
 - **Tocar numa música** sempre a seleciona para o app inteiro (Palco, Letra, Mapa; o VS só pelo vínculo manual) e você continua no Setlist.
+
+### Repertório e montagem (v7.8d)
+- **Linha de totais:** quantas músicas, a duração somada dos VS vinculados e **X de Y prontas**. Pronta = tem VS vinculado **por você** e o arquivo está no aparelho; o app só lê o vínculo, nunca cria. Música sem VS fica fora da soma e aparece como "sem duração".
+- **Nota curta:** no editor, até 60 letras (ex.: `capo 2, entra só voz`). Aparece no card.
+- **Seção atual:** com o VS tocando, o card da música ativa mostra em que seção você está, quando houver mapa ou letra com `[Seção]`.
+- **Mudar a ordem:** lápis → **Ordem, cor e contagem desta música** → **▲ / ▼**.
+- **Desfazer:** depois de excluir ou mover, a barra **Desfazer** fica embaixo por alguns segundos.
+- **Adicionar várias:** a janela **Online** continua aberta depois de cada **+** e marca **✓ Adicionada**; no editor de música nova há **Salvar e nova**. Adicionar não troca a música ativa.
+
+### Spotify ao rolar a lista (v7.8d, em pé)
+- Em **Prévia**, quando o card grande sai da tela, uma barrinha de uma linha fica presa abaixo da busca: a música da prévia, **↑ Player** (volta ao topo) e **Abrir** (app do Spotify, se houver link).
+- **Ícone do Spotify no card:** põe a música na prévia e sobe a lista até o player. Ele **não** troca a música do Palco nem para o VS. Tocar no **nome** continua selecionando a música sem mexer na rolagem.
+- A barrinha não tem ▶/⏸: o player é uma página do próprio Spotify e o app não consegue comandá-lo com segurança. Use **↑ Player**.
 
 ### O que o toque faz: `Só sel. | Prévia | App`
 - **Só sel.** (padrão, bom para o show): só seleciona; nada toca nem abre.
