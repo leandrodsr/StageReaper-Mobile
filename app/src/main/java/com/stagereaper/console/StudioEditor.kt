@@ -318,14 +318,14 @@ object StudioEditor {
         DrumPiece(38, "Caixa"), DrumPiece(41, "Surdo"), DrumPiece(36, "Bumbo")
     )
 
-    private fun gmOf(track: Track, note: Note): Int? {
+    internal fun gmOf(track: Track, note: Note): Int? {
         val idx = note.percussionArticulation.toInt()
         if (idx < 0) return null
         val list = track.percussionArticulations
         return if (idx < list.length.toInt()) list[idx].outputMidiNumber.toInt() else idx
     }
 
-    private fun articulationIndexFor(track: Track, gm: Int): Int {
+    internal fun articulationIndexFor(track: Track, gm: Int): Int {
         val list = track.percussionArticulations
         if (list.length <= 0.0) return gm   // arquivos GP3-5: o índice É o número GM
         return explicitArticulationIndex(track, gm)

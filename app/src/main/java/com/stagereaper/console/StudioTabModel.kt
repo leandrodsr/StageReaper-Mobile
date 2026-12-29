@@ -146,6 +146,9 @@ internal class StudioSongModel(
     var editing by mutableStateOf(false)
     var selection by mutableStateOf<StudioEditor.BeatRef?>(null)
     var editBusy by mutableStateOf(false)
+    /** v7.8.5-2: compasso copiado (só desta música; sai ao trocar ou apagar a partitura). */
+    var barClip by mutableStateOf<StudioScoreEditorBars.Clip?>(null)
+        private set
     val undoStack = mutableStateListOf<ByteArray>()
     val redoStack = mutableStateListOf<ByteArray>()
     var stemsReady by mutableStateOf<StudioStems.Ready?>(null)
@@ -259,7 +262,7 @@ internal class StudioSongModel(
                     meta = kind.meta
                     score = kind.score
                     scoreBytes = ScoreStorage.readSource(context, kind.meta)
-                    undoStack.clear(); redoStack.clear()
+                    undoStack.clear(); redoStack.clear(); barClip = null
                     selection = null
                     quickTabRef = null
                     editing = false
@@ -418,7 +421,7 @@ internal class StudioSongModel(
             editing = false
             selection = null
             quickTabRef = null
-            undoStack.clear(); redoStack.clear()
+            undoStack.clear(); redoStack.clear(); barClip = null
             showCifra = cifra != null
             onStatusMessage("Partitura removida do Estúdio.")
         }
@@ -720,8 +723,18 @@ internal class StudioSongModel(
             onDrum = { gm -> onSel { r -> applyEdit { s -> StudioEditor.toggleDrum(s, r, gm); r } } },
             onChord = { name -> onSel { r -> applyEdit { s -> StudioEditor.setChord(s, r, name); r } } },
             onLyric = { text -> onSel { r -> applyEdit { s -> lyricAndAdvance(s, r, text) } } },
-            onDistributeLyrics = { text -> onSel { r -> applyEdit { s -> StudioEditor.distributeLyrics(s, r, text) } } }
+            onDistributeLyrics = { text -> onSel { r -> applyEdit { s -> StudioEditor.distributeLyrics(s, r, text) } } },
+            onCopyBar = { onSel { r -> copyBar(r) } },
+            onPasteBar = { onSel { r -> barClip?.let { c -> applyEdit { s -> StudioScoreEditorBars.paste(s, r, c) } } } }
         )
+    }
+
+    private fun copyBar(r: StudioEditor.BeatRef) {
+        val s = score ?: return
+        val bytes = scoreBytes ?: return
+        runCatching { StudioScoreEditorBars.copy(bytes, s, r) }
+            .onSuccess { barClip = it; onStatusMessage("Compasso ${it.barNumber} copiado. Toque no compasso de destino e em Colar.") }
+            .onFailure { onStatusMessage("Não copiado: ${it.message ?: "erro"}") }
     }
 
     /** Grava a sílaba e avança para a próxima batida com nota. */
