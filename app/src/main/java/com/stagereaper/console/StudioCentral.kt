@@ -566,7 +566,7 @@ internal fun StudioSoundFontBankDialog(
                     TextButton(onClick = onDismiss) { Text("Fechar", color = AccentCyan) }
                 }
                 Text("PACOTES OFICIAIS (GitHub · Release soundfonts)", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                StudioSoundFontPacks(onSoundFontChanged = onSoundFontChanged, onDefaultSoundFont = onDefault)
+                StudioSoundFontPacks(onSoundFontChanged = onSoundFontChanged)
                 Text("DO APARELHO", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 BankAction("📂", "Importar .sf2 do aparelho", "Até 256 MB · lido direto pelo motor, entra no Backup .ZIP", AccentCyan, onImport)
                 BankAction("↺", "Restaurar Padrão (SONiVOX GM)", "Banco embutido, leve (1,3 MB)", TextSecondary, onDefault)

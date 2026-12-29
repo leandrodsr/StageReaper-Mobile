@@ -322,9 +322,12 @@ internal fun StudioCifraView(
     sync: CifraSync? = null,
     lyrics: List<Triple<Double, Double, String>> = emptyList(),
     positionSec: Float = 0f,
-    playing: Boolean = false
+    playing: Boolean = false,
+    /** v7.8.5-1: transposição e capo salvos na música; [songKey] = tom escrito no Setlist (pode estar vazio). */
+    tone: CifraTone = CifraTone(),
+    songKey: String? = null,
+    onTone: (CifraTone) -> Unit = {}
 ) {
-    var transpose by remember { mutableStateOf(0) }
     var fontSp by remember { mutableStateOf(14) }
     var preferFlats by remember { mutableStateOf(false) }
     var follow by remember { mutableStateOf(true) }
@@ -334,12 +337,14 @@ internal fun StudioCifraView(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val narrow = maxWidth < 520.dp
             val tomLetra: @Composable () -> Unit = {
-                StepperChip(label = "Tom", value = if (transpose > 0) "+$transpose" else "$transpose",
-                    onMinus = { transpose = (transpose - 1).coerceIn(-11, 11) }, onPlus = { transpose = (transpose + 1).coerceIn(-11, 11) })
+                StepperChip(label = "Tom", value = tone.transposeLabel,
+                    onMinus = { onTone(tone.nudgeTranspose(-1)) }, onPlus = { onTone(tone.nudgeTranspose(+1)) })
                 StepperChip(label = "Letra", value = "$fontSp",
                     onMinus = { fontSp = (fontSp - 1).coerceIn(10, 28) }, onPlus = { fontSp = (fontSp + 1).coerceIn(10, 28) })
             }
-            val seguirApagar: @Composable () -> Unit = {
+            val capoSeguirApagar: @Composable () -> Unit = {
+                StepperChip(label = "Capo", value = if (tone.capo == 0) "Sem" else "${tone.capo}",
+                    onMinus = { onTone(tone.nudgeCapo(-1)) }, onPlus = { onTone(tone.nudgeCapo(+1)) })
                 if (sync != null) {
                     Text(if (follow) "Seguir: ON" else "Seguir: OFF", color = if (follow) AccentGreen else TextSecondary, fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
@@ -351,7 +356,7 @@ internal fun StudioCifraView(
             if (narrow) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { tomLetra() }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { seguirApagar() }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { capoSeguirApagar() }
                 }
             } else {
                 Row(
@@ -361,18 +366,19 @@ internal fun StudioCifraView(
                 ) {
                     tomLetra()
                     Spacer(Modifier.weight(1f))
-                    seguirApagar()
+                    capoSeguirApagar()
                 }
             }
         }
+        CifraToneLine(lines, sync, tone, songKey)
         if (sync != null && sync.chords.isNotEmpty()) {
             // V7.5: "Seguir" também com o VS pausado (abre/rola até o compasso da posição atual, não só tocando)
-            CifraClubLines(sync, lyrics, transpose, preferFlats, fontSp, positionSec.toDouble(), follow)
+            CifraClubLines(sync, lyrics, tone.shapeShift, preferFlats, fontSp, positionSec.toDouble(), follow)
         } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
             itemsIndexed(lines) { _, line ->
                 val chordLine = StudioChordPro.isChordLine(line)
                 Text(
-                    if (chordLine) StudioChordPro.transposeLine(line, transpose, preferFlats) else line.ifEmpty { " " },
+                    if (chordLine) StudioChordPro.transposeLine(line, tone.shapeShift, preferFlats) else line.ifEmpty { " " },
                     color = if (chordLine) AccentCyan else TextPrimary,
                     fontWeight = if (chordLine) FontWeight.Bold else FontWeight.Normal,
                     fontFamily = FontFamily.Monospace,
@@ -384,6 +390,19 @@ internal fun StudioCifraView(
             item { Spacer(Modifier.height(160.dp)) }
         }
     }
+}
+
+/** "Original × Transposição" e capo, sempre à vista: os acordes abaixo são as formas a tocar. */
+@Composable
+private fun CifraToneLine(lines: List<String>, sync: CifraSync?, tone: CifraTone, songKey: String?) {
+    val original = remember(lines, sync, songKey) {
+        CifraTone.originalKey(sync?.chords?.map { it.second }?.ifEmpty { null } ?: CifraTone.chordsOf(lines), songKey)
+    }
+    Text(
+        tone.summary(original), color = if (tone == CifraTone()) TextSecondary else AccentAmber, fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
+    )
 }
 
 private val CifraChordColor = Color(0xFFFF9800)
@@ -466,7 +485,9 @@ internal fun StudioActionsMenu(
     onRegrid: (() -> Unit)? = null,
     /** v7.3: o lápis saiu do cabeçalho — "Editar partitura" fica aqui (null = sem partitura/cifra na tela). */
     editing: Boolean = false,
-    onEditScore: (() -> Unit)? = null
+    onEditScore: (() -> Unit)? = null,
+    /** v7.8.5-1: volta à partitura que a IA entregou (null = sem transcrição guardada). */
+    onRestoreOriginal: (() -> Unit)? = null
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
@@ -484,6 +505,7 @@ internal fun StudioActionsMenu(
                 if (onEditScore != null) MenuItem(if (editing) "✓ Concluir edição da partitura" else "✎ Editar partitura (notas, letra)") {
                     onDismiss(); onEditScore()
                 }
+                if (onRestoreOriginal != null) MenuItem("Restaurar original da IA") { onDismiss(); onRestoreOriginal() }
                 if (onStems != null) MenuItem("Faixas & Mixer (stems e synth por instrumento)") { onDismiss(); onStems() }
                 if (hasScore) {
                     MenuItem("Exportar Guitar Pro (.gp)") { onDismiss(); onExportGp() }

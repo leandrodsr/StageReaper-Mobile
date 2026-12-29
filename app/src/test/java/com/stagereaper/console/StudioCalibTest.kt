@@ -486,6 +486,22 @@ class StudioCalibTest {
         val keys = KeysGate.silentLine(Part.KEYS, minus76)
         assertTrue(keys, keys.contains("-76 dBFS") && keys.endsWith(KeysGate.EMPTY_PIANO_HINT))
         assertFalse(KeysGate.silentLine(Part.GUITAR, minus76).contains("Outros"))
-        assertTrue(KeysGate.offLine(minus76).contains("teclado provavelmente em Outros"))
+        assertTrue(mutableListOf<String>().also { KeysGate.reportOff(minus76, it) }.single().endsWith(KeysGate.EMPTY_PIANO_HINT))
+    }
+
+    // v7.8.5-1: no relatório de A Vila a dica do piano saía em "Teclado" e de novo em "Teclado (piano)"
+    @Test
+    fun emptyPianoHintAppearsOncePerReport() {
+        val rms = Math.pow(10.0, -76.0 / 20)
+        val report = mutableListOf(KeysGate.silentLine(Part.KEYS, rms))
+        repeat(3) { KeysGate.reportOff(rms, report) }
+        assertEquals("a explicação do portão entra uma vez", 2, report.size)
+        assertEquals(1, report.count { KeysGate.EMPTY_PIANO_HINT in it })
+        assertTrue(report[1].startsWith("Teclado (piano): stem vazio"))
+
+        val semTeclado = mutableListOf<String>()
+        repeat(2) { KeysGate.reportOff(rms, semTeclado) }
+        assertEquals("sem a linha Teclado, a dica vem no portão", 1, semTeclado.count { KeysGate.EMPTY_PIANO_HINT in it })
+        assertEquals(1, semTeclado.size)
     }
 }

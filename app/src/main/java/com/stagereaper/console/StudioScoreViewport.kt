@@ -78,7 +78,8 @@ private fun StudioCifraOnly(m: StudioSongModel, env: StudioEnv, vsPosSec: Float,
         StudioTitleStrip(title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, "") + " · Cifra", editing = false,
             onDoneEditing = {}, onOpenMenu = { m.showMenu = true }, modifier = Modifier.background(CardDark))
         StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = { m.deleteCifra() },
-            sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying)
+            sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying,
+                tone = m.cifraTone, songKey = env.activeSong.musicalKey, onTone = { m.updateCifraTone(it) })
         Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val hasAudio = env.hasStageAudio
@@ -128,7 +129,8 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
         val h = maxHeight.value.toInt()
         if (cifraLines != null) {
             StudioCifraView(cifraLines, Modifier.fillMaxSize(), onDelete = { m.deleteCifra() },
-                sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying)
+                sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying,
+                tone = m.cifraTone, songKey = env.activeSong.musicalKey, onTone = { m.updateCifraTone(it) })
         } else {
             StudioAlphaTabHost(m, env, score, h)
         }

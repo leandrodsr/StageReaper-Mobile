@@ -33,6 +33,7 @@ internal fun StudioCommonDialogs(m: StudioSongModel, env: StudioEnv) {
     if (m.showStems) StudioStemsHost(m, env)
     if (m.calibUi.visible) StudioCalibrationHost(m)
     if (m.reportUi.visible) StudioReportDialog(m.reportUi)
+    if (m.showRestoreConfirm) StudioRestoreOriginalDialog(m)
 }
 
 @Composable
@@ -46,6 +47,8 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
     }
     val onEditScore: (() -> Unit)? = if (hasScore && !m.showCifra) ({ m.toggleEditFromMenu() }) else null
     val title = env.activeSong.title
+    val meta = m.meta
+    val canRestore = remember(meta) { meta != null && ScoreStorage.hasAiOriginal(m.context, meta) }
     StudioActionsMenu(
         hasScore = hasScore,
         hasCifra = m.cifra != null,
@@ -65,7 +68,8 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
                 TxTitle.full(env.activeSong.title, env.activeVsTrack?.title)) { m.handleImport(it) }
         },
         editing = m.editing,
-        onEditScore = onEditScore
+        onEditScore = onEditScore,
+        onRestoreOriginal = if (hasScore && canRestore) ({ m.showRestoreConfirm = true }) else null
     )
 }
 
@@ -167,6 +171,26 @@ internal fun StudioQuickTabHost(m: StudioSongModel, score: Score) {
         onMove = { from, to -> m.applyEdit { sc -> StudioEditor.moveNote(sc, ref, from.string, to); ref } },
         onDismiss = { m.quickTabRef = null }
     )
+}
+
+@Composable
+private fun StudioRestoreOriginalDialog(m: StudioSongModel) {
+    Dialog(onDismissRequest = { m.showRestoreConfirm = false }) {
+        Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Restaurar o original da IA?", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "A partitura volta a ficar como a transcrição entregou e as suas edições saem da tela. O VS, a sincronia e a cifra " +
+                        "não mudam. Para guardar a versão editada, exporte o .gp antes.",
+                    color = TextSecondary, fontSize = 13.sp
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { m.showRestoreConfirm = false }) { Text("Cancelar", color = TextSecondary) }
+                    TextButton(onClick = { m.restoreAiOriginal() }) { Text("Restaurar", color = AccentCyan, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
 }
 
 @Composable

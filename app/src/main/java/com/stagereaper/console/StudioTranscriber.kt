@@ -1298,8 +1298,7 @@ object StudioTranscriber {
         if (!piano.isFile || !other.isFile) return null
         val pr = rmsOf(piano.absolutePath)
         if (KeysGate.pianoActive(pr, rmsOf(guitarStem.absolutePath))) return piano to other
-        val line = KeysGate.offLine(pr)
-        if (line !in report) report.add(line)
+        KeysGate.reportOff(pr, report)
         return null
     }
 
@@ -1909,7 +1908,14 @@ internal object KeysGate {
 
     fun offLine(pianoRms: Double): String =
         "Teclado (piano): stem vazio (${String.format(Locale.US, "%.0f", dbfs(pianoRms))} dBFS) — portão \"onde o teclado domina\" " +
-            "desligado; o stem Outros sozinho não corta a guitarra. $EMPTY_PIANO_HINT"
+            "desligado; o stem Outros sozinho não corta a guitarra."
+
+    /** v7.8.5-1: uma vez por transcrição, e a dica do piano só se a linha "Teclado" ([silentLine]) ainda não a trouxe. */
+    fun reportOff(pianoRms: Double, report: MutableList<String>) {
+        val line = offLine(pianoRms)
+        if (report.any { it.startsWith(line) }) return
+        report.add(if (report.any { EMPTY_PIANO_HINT in it }) line else "$line $EMPTY_PIANO_HINT")
+    }
 
     /**
      * V7.6: o htdemucs_6s só põe PIANO no stem de piano — synth lead, órgão e teclado com efeito vão para Outros (WTLAD:

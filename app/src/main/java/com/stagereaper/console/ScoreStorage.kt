@@ -26,6 +26,10 @@ object ScoreStorage {
     const val CIFRA_FILE = "cifra.txt"
     /** v6.4: linha do tempo da cifra gerada pela transcrição (modo Cifra Club sincronizado). */
     const val CIFRA_SYNC_FILE = "cifra_sync.json"
+    /** v7.8.5-1: transposição e capo da cifra (opcional: sem o arquivo, tom original e sem capo). */
+    const val CIFRA_TONE_FILE = "cifra_tom.json"
+    /** Partitura como a IA entregou; as edições vão para [EDITED_FILE]. */
+    const val AI_ORIGINAL_FILE = "$SOURCE_BASENAME.gp"
     /** v7.4: grade neural (Beat This!) usada pela transcrição — mesmo formato do .beatmap v5, só para o cursor. */
     const val GRID_FILE = "grid.json"
     private val CIFRA_EXTENSIONS = setOf("cho", "chordpro", "chopro", "crd", "pro", "txt")
@@ -126,6 +130,7 @@ object ScoreStorage {
             val sheet = StudioChordPro.parse(text)
             require(sheet.lines.any { it.isNotBlank() }) { "A cifra está vazia" }
             saveCifra(context, songId, sheet.lines)
+            File(dir, CIFRA_TONE_FILE).delete() // outra cifra pode estar em outro tom: começa do original
             return ImportKind.CifraImported(sheet.lines)
         }
 
@@ -180,6 +185,19 @@ object ScoreStorage {
         }.getOrNull()
     }
 
+    /** v7.8.5-1: a transcrição desta música ainda tem o original da IA guardado? */
+    fun hasAiOriginal(context: Context, meta: StudioScoreMeta): Boolean =
+        meta.format == StudioScoreFormat.TRANSCRIPTION && songDir(context, meta.songId)?.let { File(it, AI_ORIGINAL_FILE).isFile } == true
+
+    fun readAiOriginal(context: Context, meta: StudioScoreMeta): ByteArray? = songDir(context, meta.songId)?.let { aiOriginal(it, meta) }
+
+    /** Só lê: quem grava a versão restaurada é [saveEdited], em `score.gp`. O original nunca é tocado. */
+    internal fun aiOriginal(dir: File, meta: StudioScoreMeta): ByteArray? {
+        val f = File(dir, AI_ORIGINAL_FILE)
+        if (meta.format != StudioScoreFormat.TRANSCRIPTION || !f.isFile) return null
+        return runCatching { f.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
     /** Grade própria da partitura (transcrição com grade neural) ou null = usa o .beatmap do VS. */
     fun loadGridOverride(context: Context, songId: String): String? {
         val dir = songDir(context, songId) ?: return null
@@ -216,7 +234,25 @@ object ScoreStorage {
     fun deleteCifra(context: Context, songId: String): Boolean {
         val dir = songDir(context, songId) ?: return false
         File(dir, CIFRA_SYNC_FILE).let { if (it.exists()) it.delete() }
+        File(dir, CIFRA_TONE_FILE).delete()
         return File(dir, CIFRA_FILE).let { !it.exists() || it.delete() }
+    }
+
+    internal fun loadCifraTone(context: Context, songId: String): CifraTone = songDir(context, songId)?.let { readTone(it) } ?: CifraTone()
+
+    internal fun saveCifraTone(context: Context, songId: String, tone: CifraTone): Boolean {
+        val dir = songDir(context, songId) ?: return false
+        return runCatching { writeTone(dir, tone) }.isSuccess
+    }
+
+    internal fun readTone(dir: File): CifraTone {
+        val f = File(dir, CIFRA_TONE_FILE)
+        return (if (f.isFile) runCatching { f.readText(Charsets.UTF_8) }.getOrNull()?.let { CifraTone.fromJson(it) } else null) ?: CifraTone()
+    }
+
+    internal fun writeTone(dir: File, tone: CifraTone) {
+        if (tone == CifraTone()) File(dir, CIFRA_TONE_FILE).delete()
+        else writeAtomic(File(dir, CIFRA_TONE_FILE), tone.toJson().toByteArray(Charsets.UTF_8))
     }
 
     private fun saveNewMeta(
@@ -284,7 +320,7 @@ object ScoreStorage {
         val dir = songDir(context, songId) ?: return false
         if (!dir.exists()) return true
         var ok = true
-        dir.listFiles()?.forEach { f -> if (f.name != CIFRA_FILE && !f.delete()) ok = false }
+        dir.listFiles()?.forEach { f -> if (f.name != CIFRA_FILE && f.name != CIFRA_TONE_FILE && !f.delete()) ok = false }
         return ok
     }
 

@@ -382,7 +382,7 @@ internal enum class StudioLoopState { OFF, A_SET, ACTIVE }
 
 /** v7.4: SoundFonts opcionais (Release soundfonts-v1/v2): baixar uma vez, usar, apagar. */
 @Composable
-internal fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaultSoundFont: () -> Unit) {
+internal fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val st = remember { SoundFontPacksState() }
@@ -414,7 +414,8 @@ internal fun StudioSoundFontPacks(onSoundFontChanged: (String) -> Unit, onDefaul
                 }
             }, onDelete = { active ->
                 StudioSoundFontStore.delete(context, pack)
-                if (active) onDefaultSoundFont()
+                // v7.8b-1: apagar o pacote não leva junto o .sf2 importado pelo usuário
+                if (active) scope.launch { onSoundFontChanged(withContext(Dispatchers.IO) { StudioNativeBridge.reloadAfterPackRemoved(context) }) }
                 st.version++
             })
         }
