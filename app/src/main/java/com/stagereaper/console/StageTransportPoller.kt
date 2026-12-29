@@ -132,7 +132,8 @@ internal object StageTransportPoller {
         publish = { StageAudioService.updateSnapshot(app, it) },
         shutdown = { StageAudioService.shutdownService(app) },
         nowMs = SystemClock::uptimeMillis,
-        keepAwake = StageAudioService::keepAwake
+        keepAwake = StageAudioService::keepAwake,
+        stopClick = { NativeAudioBridge.setMetronomePlaying(false) }
     )
 
     private fun readEngine(): TransportFrame? {
