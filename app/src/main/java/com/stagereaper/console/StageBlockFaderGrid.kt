@@ -62,6 +62,8 @@ internal object FaderBlocks {
     fun step(value: Float, up: Boolean): Float = clamp((Math.round(value * 20f) + if (up) 1 else -1) / 20f)
 
     fun fraction(value: Float): Float = clamp(value) / MAX
+    /** Topo da linha do valor dentro da área da barra: nunca sobe para o cabeçalho nem some embaixo. */
+    fun lineTop(heightPx: Float, linePx: Float, value: Float): Float = (heightPx - linePx).coerceAtLeast(0f) * (1f - fraction(value))
     fun percent(value: Float): String = "${Math.round(value * 100)}%"
 
     fun loadView(context: Context): Int =
@@ -142,13 +144,8 @@ internal fun StageBlockFaderGrid(blocks: List<FaderBlock>, modifier: Modifier = 
 private fun FaderTile(b: FaderBlock) {
     val value by rememberUpdatedState(b.value)
     val change by rememberUpdatedState(b.onChange)
-    Box(
+    Column(
         Modifier.fillMaxWidth().height(FaderBlocks.BLOCK_DP.dp).clip(stageShape(14.dp)).background(BgDark)
-            .drawBehind {
-                val h = size.height * FaderBlocks.fraction(value)
-                drawRect(b.color.copy(alpha = 0.30f), Offset(0f, size.height - h), Size(size.width, h))
-                drawRect(b.color, Offset(0f, (size.height - h).coerceAtMost(size.height - 3.dp.toPx())), Size(size.width, 3.dp.toPx()))
-            }
             .border(1.dp, b.color.copy(alpha = 0.45f), stageShape(14.dp))
             .semantics {
                 contentDescription = b.spoken
@@ -163,10 +160,19 @@ private fun FaderTile(b: FaderBlock) {
                     change(v)
                 }
             }
-            .padding(10.dp)
     ) {
-        Text(b.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(FaderBlocks.percent(b.value), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 1,
-            style = TabularNums, modifier = Modifier.align(Alignment.BottomStart))
+        // v7.8e: nome e valor num cabeçalho próprio; a barra só existe abaixo dele, em qualquer tamanho de letra
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)) {
+            Text(b.label, color = TextPrimary, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(FaderBlocks.percent(b.value), color = TextPrimary, fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Black,
+                maxLines = 1, style = TabularNums)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).drawBehind {
+            val line = 3.dp.toPx()
+            val top = FaderBlocks.lineTop(size.height, line, value)
+            drawRect(b.color.copy(alpha = 0.10f))
+            drawRect(b.color.copy(alpha = 0.30f), Offset(0f, top), Size(size.width, size.height - top))
+            drawRect(b.color, Offset(0f, top), Size(size.width, line))
+        })
     }
 }

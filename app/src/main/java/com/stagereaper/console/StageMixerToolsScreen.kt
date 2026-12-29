@@ -84,6 +84,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -388,6 +390,10 @@ private fun MixerSegmentedTabs(
 }
 
 /** Preset da grade 2 × 2: largura igual, LED de ativo, cor e escala animadas. */
+/** "Mic S25": o nome curto do aparelho cadastrado no Perfil ou informado pelo Android. */
+private fun presetTileLabel(name: String): String =
+    MixerPresetNames.tileLabel(name, StageRegistry.shortName(GearLabels.deviceName(android.os.Build.MODEL)))
+
 @Composable
 private fun MixerPresetTile(
     name: String,
@@ -431,12 +437,14 @@ private fun MixerPresetTile(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = name,
+                text = presetTileLabel(name),
                 color = if (selected) AccentGreen else TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                lineHeight = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = name }
             )
         }
     }

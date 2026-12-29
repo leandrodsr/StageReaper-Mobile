@@ -116,15 +116,20 @@ internal object ShowReady {
     /** Até 4 nomes e "+N". */
     fun names(l: List<String>): String = l.take(4).joinToString(", ") + if (l.size > 4) " +${l.size - 4}" else ""
 
-    fun summary(items: List<Item>): String {
+    /** Selo do topo. Com músicas sem VS ele conta quantas são, em vez de dizer "Tudo pronto". */
+    fun summary(items: List<Item>, f: Facts): String {
         val bad = items.count { it.level == Level.BAD }
         val warn = items.count { it.level == Level.WARN }
         return when {
             bad > 0 -> if (bad == 1) "1 ponto para resolver" else "$bad pontos para resolver"
             warn > 0 -> if (warn == 1) "1 ponto para conferir" else "$warn pontos para conferir"
+            f.withoutAudio > 0 -> "${f.songs - f.withoutAudio} com VS · ${f.withoutAudio} só Click"
             else -> "Tudo pronto"
         }
     }
+
+    /** Músicas só com Click não são problema: o verde depende apenas dos itens conferidos. */
+    fun allOk(items: List<Item>): Boolean = items.all { it.level == Level.OK }
 
     fun collect(context: Context, band: BandProfile, recordings: List<File>): Facts {
         val (none, missing, weak) = repertoire(band, { File(it).length() > 0L }, { n -> recordings.any { it.name == n && it.exists() } })
@@ -143,15 +148,15 @@ internal object ShowReady {
 internal fun ShowReadySheet(band: BandProfile, recordings: List<File>, onDismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
     var round by remember { mutableIntStateOf(0) }
-    var items by remember { mutableStateOf<List<ShowReady.Item>>(emptyList()) }
-    LaunchedEffect(round, band) {
-        items = withContext(Dispatchers.IO) { ShowReady.evaluate(ShowReady.collect(context, band, recordings)) }
-    }
+    var facts by remember { mutableStateOf<ShowReady.Facts?>(null) }
+    LaunchedEffect(round, band) { facts = withContext(Dispatchers.IO) { ShowReady.collect(context, band, recordings) } }
+    val items = remember(facts) { facts?.let { ShowReady.evaluate(it) }.orEmpty() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = CardDark) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
             .navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MixerHeader("PRONTO PARA O SHOW", if (items.isEmpty()) "Conferindo…" else ShowReady.summary(items))
+            MixerHeader("PRONTO PARA O SHOW", facts?.let { ShowReady.summary(items, it) } ?: "Conferindo…",
+                if (facts == null) TextSecondary else if (ShowReady.allOk(items)) AccentGreen else AccentAmber)
             for (i in items) ReadyRow(i)
             SetlistExportRow(band)
             Text("Só confere: nada aqui bloqueia o app.", color = TextSecondary, fontSize = 11.sp)
