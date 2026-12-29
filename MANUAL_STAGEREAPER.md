@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.7 (app V7.7 — 24/12/2026: onda azul/ciano, botão `|◄` voltar ao início, mini player novo, Setlist compacto com Spotify `Só sel. | Prévia | App`, Afinador sem cortes em pé e deitado, controles na tela de bloqueio). O manual embutido no app (`StageManualScreen.kt`) será alinhado a este texto na v7.8. Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.7 (app V7.7 — 24/12/2026: onda azul/ciano, botão `|◄` voltar ao início, mini player novo, Setlist compacto com Spotify `Só sel. | Prévia | App`, Afinador sem cortes em pé e deitado, controles na tela de bloqueio), com os ajustes da v7.8a na tela de bloqueio. O manual embutido no app é este mesmo texto. Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
@@ -538,8 +538,8 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.1**). *
 Com o app tocando, o card de mídia da tela de bloqueio (e do relógio conectado) mostra o **nome da música**, `170 BPM • Pronto` (ou `Tocando`, `Click`, `Contagem`) e a barra da música. Botões:
 - **`|◄`:** volta ao início (mesma regra do botão do app; nada durante a contagem).
 - **▶ / ❚❚:** toca ou pausa.
-- **`►|`:** carrega a **próxima música** do setlist, **parada** (na ordem da banda, não a ordem filtrada da tela; na última música o botão some).
-- **Click:** liga ou desliga só o Click. Diferente do botão do app, ele **não** passa pelo **Link Click** (Sync Link): não inicia nem para o VS.
+- **`►|`:** carrega a **próxima música** do setlist, **parada**, na ordem da banda. Com uma **busca ativa** na aba Setlist, segue a lista filtrada; apagou a busca ou saiu do Setlist, volta à ordem da banda. Na última música o botão some.
+- **Click:** com o VS tocando, liga ou desliga **só o Click** e a música segue, mesmo com o **Link Click** (Sync Link) ligado. Com tudo parado, faz o mesmo que o botão do app: com o Link Click ligado, inicia o VS e o Click juntos.
 - **Parar:** para o VS e o Click e volta o VS ao início.
 - Durante uma gravação, esses botões não mexem no transporte (para parar a gravação, use **Parar e Salvar**).
 

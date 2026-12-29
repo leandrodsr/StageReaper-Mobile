@@ -110,6 +110,17 @@ internal object StageTransportPoller {
         handler.removeCallbacks(wakeAndTick)
     }
 
+    /** Instalador do app (qualquer thread): para de publicar ANTES de o serviço ser encerrado, senão um passo o religa. */
+    fun pause() {
+        loop?.pause()
+    }
+
+    /** A atualização não aconteceu: a tela volta a acompanhar o motor. */
+    fun resume() {
+        loop?.resume()
+        kick()
+    }
+
     private fun runStep() {
         handler.removeCallbacks(tick)
         loop?.step()?.let { handler.postDelayed(tick, it) }
@@ -120,7 +131,8 @@ internal object StageTransportPoller {
         syncSource = AutoSyncSourceGuard::tick,
         publish = { StageAudioService.updateSnapshot(app, it) },
         shutdown = { StageAudioService.shutdownService(app) },
-        nowMs = SystemClock::uptimeMillis
+        nowMs = SystemClock::uptimeMillis,
+        keepAwake = StageAudioService::keepAwake
     )
 
     private fun readEngine(): TransportFrame? {

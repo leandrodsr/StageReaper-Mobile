@@ -144,7 +144,7 @@ internal object StageManual {
 
     private val numberedRegex = Regex("^(\\s*)(\\d+)\\.\\s+(.*)$")
     private val bulletRegex = Regex("^(\\s*)[-*]\\s+(.*)$")
-    private val chapterRegex = Regex("^(\\d+)\\.\\s*(.*)$")
+    private val chapterRegex = Regex("^(\\d+(?:\\.\\d+)?)\\.?\\s+(.*)$")
     private val tableSeparatorRegex = Regex("^:?-{2,}:?$")
 
     fun parse(markdown: String): ManualDocument {
@@ -173,12 +173,12 @@ internal object StageManual {
         }
 
         fun flushParagraph() {
-            if (paragraph.isNotBlank()) target().add(ManualBlock(ManualBlockKind.PARAGRAPH, paragraph.toString().trim()))
+            if (paragraph.isNotBlank()) target().add(ManualBlock(ManualBlockKind.PARAGRAPH, cleanInline(paragraph.toString().trim())))
             paragraph.setLength(0)
         }
 
         fun flushQuote() {
-            if (quote.isNotBlank()) target().add(ManualBlock(ManualBlockKind.QUOTE, quote.toString().trim()))
+            if (quote.isNotBlank()) target().add(ManualBlock(ManualBlockKind.QUOTE, cleanInline(quote.toString().trim())))
             quote.setLength(0)
         }
 
@@ -236,11 +236,11 @@ internal object StageManual {
             when {
                 trimmed.startsWith("#### ") -> {
                     flushAll()
-                    target().add(ManualBlock(ManualBlockKind.SUBHEADING, trimmed.removePrefix("#### ").trim()))
+                    target().add(ManualBlock(ManualBlockKind.SUBHEADING, cleanInline(trimmed.removePrefix("#### ").trim())))
                 }
                 trimmed.startsWith("### ") -> {
                     closeSection()
-                    val title = trimmed.removePrefix("### ").trim()
+                    val title = cleanInline(trimmed.removePrefix("### ").trim())
                     if (chTitle == null) {
                         preface.add(ManualBlock(ManualBlockKind.SUBHEADING, title))
                     } else {
@@ -249,7 +249,7 @@ internal object StageManual {
                 }
                 trimmed.startsWith("## ") -> {
                     closeChapter()
-                    val heading = trimmed.removePrefix("## ").trim()
+                    val heading = cleanInline(trimmed.removePrefix("## ").trim())
                     val m = chapterRegex.find(heading)
                     chNumber = m?.groupValues?.get(1) ?: ""
                     chTitle = m?.groupValues?.get(2)?.trim()?.ifBlank { heading } ?: heading
@@ -268,7 +268,7 @@ internal object StageManual {
                 trimmed.startsWith("|") -> {
                     flushParagraph()
                     flushQuote()
-                    val cells = trimmed.trim().trim('|').split('|').map { it.trim() }
+                    val cells = splitTableRow(trimmed)
                     when {
                         cells.all { it.isEmpty() || tableSeparatorRegex.matches(it) } -> Unit
                         tableHeader == null -> tableHeader = cells
@@ -284,7 +284,7 @@ internal object StageManual {
                             target().add(
                                 ManualBlock(
                                     ManualBlockKind.BULLET,
-                                    bullet.groupValues[2].trim(),
+                                    cleanInline(bullet.groupValues[2].trim()),
                                     indent = (bullet.groupValues[1].length / 2).coerceAtMost(3)
                                 )
                             )
@@ -294,7 +294,7 @@ internal object StageManual {
                             target().add(
                                 ManualBlock(
                                     ManualBlockKind.NUMBERED,
-                                    numbered.groupValues[3].trim(),
+                                    cleanInline(numbered.groupValues[3].trim()),
                                     marker = numbered.groupValues[2] + ".",
                                     indent = (numbered.groupValues[1].length / 2).coerceAtMost(3)
                                 )
@@ -329,6 +329,31 @@ internal fun foldForSearch(text: String): String {
         sb.append(base.lowercaseChar())
     }
     return sb.toString()
+}
+
+private val escapeRegex = Regex("""\\([\\`*_<>|\[\]#])""")
+private val linkRegex = Regex("""\[([^\]]+)\]\([^)\s]+\)""")
+private val italicRegex = Regex("""(?<![*\\])\*(?=[^\s*])([^*]*[^\s*])\*(?!\*)""")
+
+/**
+ * v7.8a-2 — Markdown que o leitor não desenha vira texto limpo: `*itálico*`, `\<nome\>` e `[texto](link)` apareciam com os
+ * sinais na tela. O que está entre crases não muda; negrito e código seguem com o [manualInlineText].
+ */
+internal fun cleanInline(text: String): String = text.split('`').mapIndexed { i, part ->
+    if (i % 2 == 1) part
+    else escapeRegex.replace(italicRegex.replace(linkRegex.replace(part, "$1"), "$1"), "$1")
+}.joinToString("`")
+
+/** Células de uma linha de tabela: `|` dentro de crases (ex.: o botão `|◄`) ou escapado não separa coluna. */
+internal fun splitTableRow(row: String): List<String> {
+    val cells = mutableListOf(StringBuilder())
+    var inCode = false
+    val line = row.trim().removePrefix("|").removeSuffix("|")
+    line.forEachIndexed { i, c ->
+        if (c == '`') inCode = !inCode
+        if (c == '|' && !inCode && line.getOrNull(i - 1) != '\\') cells.add(StringBuilder()) else cells.last().append(c)
+    }
+    return cells.map { cleanInline(it.toString().trim()) }
 }
 
 internal fun stripInlineMarkup(text: String): String = text.replace("**", "").replace("`", "")
@@ -447,7 +472,7 @@ internal fun ManualEntryCard(onOpen: () -> Unit) {
                     fontSize = 14.sp
                 )
                 Text(
-                    text = "Guia offline: palco, roteamento L/R, cada aba e solução de problemas",
+                    text = "Guia offline: palco, roteamento L/R, as 7 abas, tela de bloqueio e solução de problemas",
                     color = TextSecondary,
                     fontSize = 11.sp,
                     lineHeight = 14.sp
@@ -458,7 +483,11 @@ internal fun ManualEntryCard(onOpen: () -> Unit) {
     }
 }
 
-private val ManualQuickSearches = listOf("Interface USB", "Mesa", "Click", "Auto-Sync", "WAV", "Latência", "In-Ear", "Tempo 1", "Gaveta de Palco", "Token")
+/** Atalhos da busca: assuntos do manual atual (o StageV78LockScreenTest confere que todos acham algum trecho). */
+internal val ManualQuickSearches = listOf(
+    "Interface USB", "Mesa", "Click", "Tela de bloqueio", "Setlist", "Spotify", "Estúdio", "Transcrição", "Stems", "Auto-Sync", "Tempo 1",
+    "Afinador", "WAV", "Latência", "In-Ear", "Gaveta de Palco", "Backup", "Token"
+)
 
 /** Leitor do manual em tela cheia: busca rápida, capítulos recolhíveis e cores da skin ativa. */
 @Composable

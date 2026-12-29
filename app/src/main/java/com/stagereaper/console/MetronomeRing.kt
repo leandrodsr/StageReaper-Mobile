@@ -27,7 +27,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 
 /**
  * V7.5 — modelo do anel pulsante de BPM (Kotlin puro, testado na JVM). O motor entrega o tempo atual (1..N, ou 0

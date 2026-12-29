@@ -37,6 +37,8 @@ internal data class StageTransportInfo(
     val songTitle: String? = null,
     val bandName: String? = null,
     val songs: List<SetlistSong> = emptyList(),
+    /** Busca ativa no Setlist (vazia = nenhuma): o ►| segue a lista filtrada só enquanto ela existir. */
+    val searchQuery: String = "",
     val hasStageAudio: Boolean = false,
     val stageAudioTitle: String? = null,
     val bpm: Float = 120f,
@@ -74,9 +76,11 @@ internal object StageTransportRules {
     /** Desvio entre a posição real e a que o sistema extrapola que já conta como salto (seek, |◄, loop A–B). */
     const val JUMP_MS = 1500L
 
-    fun isActive(f: TransportFrame, i: StageTransportInfo): Boolean =
-        f.vsPlaying || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording ||
-            i.recPlaybackPlaying || (f.autoSync && f.inputActive)
+    fun isActive(f: TransportFrame, i: StageTransportInfo): Boolean = needsCpu(f, i) || (f.autoSync && f.inputActive)
+
+    /** Tocando, contando, prestes a tocar ou gravando: a CPU não pode dormir (StageWakeKeeper). */
+    fun needsCpu(f: TransportFrame, i: StageTransportInfo): Boolean =
+        f.vsPlaying || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording || i.recPlaybackPlaying
 
     /**
      * Intervalo até a próxima leitura; null = 0 Hz (dorme até o próximo [StageTransportPoller.kick]).
@@ -162,7 +166,8 @@ internal class StageTransportLoop(
     private val syncSource: (autoSync: Boolean, vsPlaying: Boolean) -> Unit,
     private val publish: (StageTransportSnapshot) -> Unit,
     private val shutdown: () -> Unit,
-    private val nowMs: () -> Long
+    private val nowMs: () -> Long,
+    private val keepAwake: (Boolean) -> Unit = {}
 ) {
     var visible: Boolean = true
     var info: () -> StageTransportInfo = { StageTransportInfo() }
@@ -174,14 +179,31 @@ internal class StageTransportLoop(
     private var last: StageTransportSnapshot? = null
     private var lastAtMs = 0L
     private var isDown = false
+    private var paused = false
     private var nextSongs: List<SetlistSong>? = null
     private var nextFor: String? = null
+    private var nextQuery = ""
     private var nextId: String? = null
 
     /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
     fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
 
+    /** Atualização do app: daqui em diante nenhum passo publica (o que já corria termina antes de esta voltar). */
+    @Synchronized
+    fun pause() { paused = true }
+
+    /** A atualização não aconteceu: volta a ler e publica tudo de novo (o serviço foi encerrado no meio). */
+    @Synchronized
+    fun resume() {
+        paused = false
+        published = null
+        last = null
+        isDown = false
+    }
+
+    @Synchronized
     fun step(): Long? {
+        if (paused) return null
         readEngine()?.let {
             frame = it
             // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
@@ -189,6 +211,7 @@ internal class StageTransportLoop(
             onFrame(it)
         }
         val i = info()
+        keepAwake(StageTransportRules.needsCpu(frame, i))
         if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(frame, i, nextSongId(i)))
         else if (!isDown) {
             isDown = true
@@ -208,12 +231,13 @@ internal class StageTransportLoop(
         publish(s)
     }
 
-    /** A lista só é percorrida de novo quando o setlist ou a música muda. */
+    /** A lista só é percorrida de novo quando o setlist, a música ou a busca muda. */
     private fun nextSongId(i: StageTransportInfo): String? {
-        if (i.songs !== nextSongs || i.songId != nextFor) {
+        if (i.songs !== nextSongs || i.songId != nextFor || i.searchQuery != nextQuery) {
             nextSongs = i.songs
             nextFor = i.songId
-            nextId = StageMediaSessionHelper.nextSongId(i.songs.map { it.id }, i.songId)
+            nextQuery = i.searchQuery
+            nextId = StageMediaSessionHelper.nextSongId(SetlistSearch.filter(i.songs, i.searchQuery).map { it.id }, i.songId)
         }
         return nextId
     }
