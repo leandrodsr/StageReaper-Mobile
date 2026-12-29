@@ -172,9 +172,11 @@ class StageV78cTest {
         ShowReady.Facts(10, none, missing, weak, free, pct, charging, bt, notif)
 
     @Test fun readyChecklistRules() {
-        assertEquals("Tudo pronto", ShowReady.summary(ShowReady.evaluate(facts())))
-        assertEquals("Tudo pronto", ShowReady.summary(ShowReady.evaluate(facts(none = 4))))
-        assertEquals("Tudo pronto", ShowReady.summary(ShowReady.evaluate(facts(pct = 10, charging = true))))
+        fun seal(f: ShowReady.Facts) = ShowReady.summary(ShowReady.evaluate(f), f)
+        assertEquals("Tudo pronto", seal(facts()))
+        assertEquals("6 com VS · 4 só Click", seal(facts(none = 4)))
+        assertTrue("sem VS não é problema: continua verde", ShowReady.allOk(ShowReady.evaluate(facts(none = 4))))
+        assertEquals("Tudo pronto", seal(facts(pct = 10, charging = true)))
         fun level(f: ShowReady.Facts, title: String) = ShowReady.evaluate(f).first { it.title == title }.level
         assertEquals(ShowReady.Level.BAD, level(facts(missing = listOf("A")), "Arquivos"))
         assertEquals(ShowReady.Level.WARN, level(facts(weak = listOf("A")), "Mapa de batidas"))
@@ -185,7 +187,8 @@ class StageV78cTest {
         assertEquals(ShowReady.Level.WARN, level(facts(pct = null), "Bateria"))
         assertEquals(ShowReady.Level.BAD, level(facts(bt = true), "Saída de áudio"))
         assertEquals(ShowReady.Level.WARN, level(facts(notif = false), "Notificações"))
-        assertEquals("2 pontos para resolver", ShowReady.summary(ShowReady.evaluate(facts(bt = true, pct = 5, notif = false))))
+        assertEquals("2 pontos para resolver", seal(facts(bt = true, pct = 5, notif = false, none = 4)))
+        assertFalse(ShowReady.allOk(ShowReady.evaluate(facts(bt = true))))
         assertEquals("a, b, c, d +2", ShowReady.names(listOf("a", "b", "c", "d", "e", "f")))
     }
 
