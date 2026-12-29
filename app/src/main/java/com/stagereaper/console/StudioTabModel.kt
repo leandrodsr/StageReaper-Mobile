@@ -50,6 +50,13 @@ internal class StudioSession(context: Context) {
     var synthVolume by mutableFloatStateOf(StudioPrefs.synthVolume(context))
     var showSoundFontBank by mutableStateOf(false)
     var staveMode by mutableStateOf(StudioViewMode.BOTH)
+    /** v7.8e: leitura (vale para todas as músicas até fechar o app; a rolagem da partitura fica salva). */
+    var showCifraDelete by mutableStateOf(false)
+    var cifraFontSp by mutableIntStateOf(14)
+    var cifraFollow by mutableStateOf(true)
+    var panelHidden by mutableStateOf(false)
+    var scoreZoom by mutableIntStateOf(100)
+    var scoreContinuous by mutableStateOf(StudioPrefs.scoreContinuous(context))
     var pendingExport by mutableStateOf<ByteArray?>(null)
     var stemsProgress by mutableFloatStateOf(0f)
     var stemsPhase by mutableStateOf("")
@@ -105,6 +112,7 @@ internal class StudioSongModel(
     var synthVolume by session::synthVolume
     var showSoundFontBank by session::showSoundFontBank
     var staveMode by session::staveMode
+    var showCifraDelete by session::showCifraDelete
     var pendingExport by session::pendingExport
     var stemsProgress by session::stemsProgress
     var stemsPhase by session::stemsPhase
@@ -148,6 +156,9 @@ internal class StudioSongModel(
     var editBusy by mutableStateOf(false)
     /** v7.8.5-2: compasso copiado (só desta música; sai ao trocar ou apagar a partitura). */
     var barClip by mutableStateOf<StudioScoreEditorBars.Clip?>(null)
+        private set
+    /** v7.8e: notas copiadas de uma batida. Só um recorte por vez: copiar nota esquece o compasso, e vice-versa. */
+    var noteClip by mutableStateOf<StudioNoteClip.Clip?>(null)
         private set
     val undoStack = mutableStateListOf<ByteArray>()
     val redoStack = mutableStateListOf<ByteArray>()
@@ -262,7 +273,7 @@ internal class StudioSongModel(
                     meta = kind.meta
                     score = kind.score
                     scoreBytes = ScoreStorage.readSource(context, kind.meta)
-                    undoStack.clear(); redoStack.clear(); barClip = null
+                    undoStack.clear(); redoStack.clear(); barClip = null; noteClip = null
                     selection = null
                     quickTabRef = null
                     editing = false
@@ -421,7 +432,7 @@ internal class StudioSongModel(
             editing = false
             selection = null
             quickTabRef = null
-            undoStack.clear(); redoStack.clear(); barClip = null
+            undoStack.clear(); redoStack.clear(); barClip = null; noteClip = null
             showCifra = cifra != null
             onStatusMessage("Partitura removida do Estúdio.")
         }
@@ -725,7 +736,8 @@ internal class StudioSongModel(
             onLyric = { text -> onSel { r -> applyEdit { s -> lyricAndAdvance(s, r, text) } } },
             onDistributeLyrics = { text -> onSel { r -> applyEdit { s -> StudioEditor.distributeLyrics(s, r, text) } } },
             onCopyBar = { onSel { r -> copyBar(r) } },
-            onPasteBar = { onSel { r -> barClip?.let { c -> applyEdit { s -> StudioScoreEditorBars.paste(s, r, c) } } } }
+            onCopyNote = { onSel { r -> copyNote(r) } },
+            onPaste = { onSel { r -> paste(r) } }
         )
     }
 
@@ -733,8 +745,22 @@ internal class StudioSongModel(
         val s = score ?: return
         val bytes = scoreBytes ?: return
         runCatching { StudioScoreEditorBars.copy(bytes, s, r) }
-            .onSuccess { barClip = it; onStatusMessage("Compasso ${it.barNumber} copiado. Toque no compasso de destino e em Colar.") }
+            .onSuccess { barClip = it; noteClip = null; onStatusMessage("Compasso ${it.barNumber} copiado. Toque no compasso de destino e em Colar.") }
             .onFailure { onStatusMessage("Não copiado: ${it.message ?: "erro"}") }
+    }
+
+    private fun copyNote(r: StudioEditor.BeatRef) {
+        val s = score ?: return
+        runCatching { StudioNoteClip.copy(s, r) }
+            .onSuccess { noteClip = it; barClip = null; onStatusMessage("Copiado: ${it.label}. Toque na batida de destino e em Colar.") }
+            .onFailure { onStatusMessage("Não copiado: ${it.message ?: "erro"}") }
+    }
+
+    private fun paste(r: StudioEditor.BeatRef) {
+        val note = noteClip
+        val bar = barClip
+        if (note != null) applyEdit { s -> StudioNoteClip.paste(s, r, note); r }
+        else if (bar != null) applyEdit { s -> StudioScoreEditorBars.paste(s, r, bar) }
     }
 
     /** Grava a sílaba e avança para a próxima batida com nota. */
@@ -762,6 +788,9 @@ internal class StudioSongModel(
         } else if (quickTabOn && ref.track == dt && !StudioEditor.isPercussion(s, dt) &&
             StudioEditor.fingeringsAt(s, ref).isNotEmpty()) {
             quickTabRef = ref
+        } else if (ref.track == dt) {
+            // v7.8e: com a música parada, o toque também escolhe a batida para a barra Copiar | Colar | Desfazer
+            selection = ref
         }
     }
 

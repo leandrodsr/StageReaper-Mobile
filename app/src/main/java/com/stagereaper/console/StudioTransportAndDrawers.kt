@@ -48,11 +48,13 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
     Row(Modifier.fillMaxSize()) {
         // V7.7: o título vai para o topo da coluna da partitura; a coluna da direita começa direto na pílula
         Column(Modifier.weight(1f).fillMaxHeight()) {
-            StudioTitleStripHost(m, env, score)
+            StudioTitleStripHost(m, env, score) { StudioSideReadTools(m, env, score) }
             StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxWidth())
         }
-        Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
+        // v7.8e: ◫ esconde a coluna durante a leitura (editando ela sempre aparece)
+        if (editing || !m.session.panelHidden) Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
             StudioJobBanner()
+            StudioClipBarHost(m, env, score)
             if (editing) {
                 StudioEditPanelHost(m, env, score, Modifier)
             } else {
@@ -82,7 +84,9 @@ internal fun StudioPortraitLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: 
     Column(Modifier.fillMaxSize()) {
         StudioTopRowHost(m, env, score)
         StudioJobBanner()
+        if (!m.showCifra) StudioPortraitReadTools(m, score)
         StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxWidth())
+        StudioClipBarHost(m, env, score)
         if (m.editing) {
             val editModifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
             StudioEditPanelHost(m, env, score, editModifier)
@@ -126,7 +130,7 @@ internal fun StudioPlayHost(m: StudioSongModel, env: StudioEnv, sizeDp: Int = St
 
 /** V7.5 (S25 F2): mapa do VS (compassos numerados como no Palco) para o rodapé. */
 @Composable
-private fun rememberVsBarMap(env: StudioEnv): BeatgridOps.Grid? {
+internal fun rememberVsBarMap(env: StudioEnv): BeatgridOps.Grid? {
     val raw = env.activeVsTrack?.beatMapPayload
     return remember(raw) { runCatching { BeatgridOps.grid(raw) }.getOrNull() }
 }
@@ -135,9 +139,16 @@ private fun rememberVsBarMap(env: StudioEnv): BeatgridOps.Grid? {
 internal fun StudioClockHost(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, modifier: Modifier) {
     val countIn = m.countInLeft
     val barLabel = if (countIn > 0) "Contagem $countIn"
-        else StudioCategories.currentBarLabel(StudioCategories.footerBar(rememberVsBarMap(env), vsPosSec,
-            m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number, m.meta?.barOffset ?: 0))
+        else studioBarLabel(m, env, vsPosSec)
     StudioClock(vsPosSec, env.vsDurSec, barLabel, m.speedPct, onSpeedTap = { m.openCategory = StudioCategory.TEMPO }, modifier = modifier)
+}
+
+/** v7.8e: "c. 49", e "c. 49 · ♪ 50" quando a pauta aberta desenha outro número para o mesmo compasso. */
+@Composable
+private fun studioBarLabel(m: StudioSongModel, env: StudioEnv, vsPosSec: Float): String? {
+    val scoreNumber = m.bars.getOrNull(m.currentBarIdx(vsPosSec))?.number
+    val bar = StudioCategories.footerBar(rememberVsBarMap(env), vsPosSec, scoreNumber, m.meta?.barOffset ?: 0)
+    return StudioBarLabels.clock(StudioCategories.currentBarLabel(bar), bar, scoreNumber, scoreVisible = m.viewMode != StudioViewMode.CIFRA)
 }
 
 @Composable
@@ -258,4 +269,5 @@ private fun StudioSyncDrawer(m: StudioSongModel, env: StudioEnv, meta: StudioSco
         expanded = true,
         onToggleExpanded = {}
     )
+    StudioBarLabels.explain(m.bars.firstOrNull()?.number, meta.barOffset)?.let { Text(it, color = TextSecondary, fontSize = 11.sp) }
 }

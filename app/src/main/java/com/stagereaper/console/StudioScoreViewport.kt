@@ -74,13 +74,14 @@ private const val STUDIO_EMPTY_MESSAGE =
 /** Só cifra: cabeçalho + cifra + transporte simples do VS. */
 @Composable
 private fun StudioCifraOnly(m: StudioSongModel, env: StudioEnv, vsPosSec: Float, cifraLines: List<String>) {
+    val side = env.studioLayout.sidePanel
     Column(Modifier.fillMaxSize()) {
         StudioTitleStrip(title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, "") + " · Cifra", editing = false,
-            onDoneEditing = {}, onOpenMenu = { m.showMenu = true }, modifier = Modifier.background(CardDark))
-        StudioCifraView(cifraLines, Modifier.weight(1f).fillMaxWidth(), onDelete = { m.deleteCifra() },
-            sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying,
-                tone = m.cifraTone, songKey = env.activeSong.musicalKey, onTone = { m.updateCifraTone(it) })
-        Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
+            onDoneEditing = {}, onOpenMenu = { m.showMenu = true }, modifier = Modifier.background(CardDark),
+            trailing = { if (side) StudioPanelToggle(m, env) })
+        VsMismatchNotice()
+        StudioCifraView(m, env, vsPosSec, cifraLines, Modifier.weight(1f).fillMaxWidth())
+        if (!(side && m.session.panelHidden)) Surface(color = CardDark, border = BorderStroke(1.dp, BorderSubtle)) {
             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 val hasAudio = env.hasStageAudio
                 RestartButton(hasAudio) { TransportRestart.restartStudio(hasAudio, env.isVsPlaying) }
@@ -89,7 +90,7 @@ private fun StudioCifraOnly(m: StudioSongModel, env: StudioEnv, vsPosSec: Float,
                     if (hasAudio) env.onToggleVsPlay() else m.onStatusMessage("Vincule um VS a esta música no Setlist.")
                 }
                 Spacer(Modifier.width(10.dp))
-                StudioClock(vsPosSec, env.vsDurSec, null, 100, onSpeedTap = {})
+                StudioClock(vsPosSec, env.vsDurSec, cifraBarLabel(m, env, vsPosSec), 100, onSpeedTap = {})
             }
         }
     }
@@ -125,14 +126,19 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
     }
     val cifraLines = if (m.showCifra) m.cifra else null
     // V7.7: respiro acima da partitura (a afinação "③ = F ⑥ = C" no topo não encosta na borda)
-    BoxWithConstraints(modifier.then(closeOnTouch).padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp)) {
-        val h = maxHeight.value.toInt()
+    Column(modifier.then(closeOnTouch)) {
+        VsMismatchNotice()
         if (cifraLines != null) {
-            StudioCifraView(cifraLines, Modifier.fillMaxSize(), onDelete = { m.deleteCifra() },
-                sync = m.cifraSync, lyrics = env.cifraLyrics, positionSec = vsPosSec, playing = env.isVsPlaying,
-                tone = m.cifraTone, songKey = env.activeSong.musicalKey, onTone = { m.updateCifraTone(it) })
+            StudioCifraView(m, env, vsPosSec, cifraLines, Modifier.weight(1f).fillMaxWidth())
         } else {
-            StudioAlphaTabHost(m, env, score, h)
+            // V7.7: respiro acima da partitura (a afinação "③ = F ⑥ = C" no topo não encosta na borda)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp)) {
+                StudioAlphaTabHost(m, env, score, maxHeight.value.toInt())
+                // coluna da direita recolhida: a barra de copiar/colar vem para cima da partitura
+                if (env.studioLayout.sidePanel && m.session.panelHidden && !m.editing) {
+                    Box(Modifier.align(Alignment.BottomCenter)) { StudioClipBarHost(m, env, score) }
+                }
+            }
         }
     }
 }
@@ -143,13 +149,17 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
     val displayed = m.displayedTrack
     val percussion = StudioEditor.isPercussion(score, displayed)
     val stave = if (percussion) StudioViewMode.BOTH else m.staveMode
-    val scale = StageLayout.alphaTabScale(side, heightDp)
+    val horizontal = side || m.session.scoreContinuous
+    // v7.8e: em pé, abrir gaveta ou a barra de copiar não muda a escala (senão a partitura redesenhava a cada toque)
+    val tallest = remember(side) { intArrayOf(0) }
+    if (heightDp > tallest[0] || side) tallest[0] = heightDp
+    val scale = StudioReading.scale(horizontal, tallest[0], if (side) 100 else m.session.scoreZoom)
     val speed = m.effectiveRate.toDouble()
     AlphaTabScoreView(
         modifier = Modifier.fillMaxSize(),
         score = score,
         trackIndex = displayed,
-        landscape = side,
+        landscape = horizontal,
         staveMode = stave,
         scale = scale,
         vsDurSec = env.vsDurSec,
@@ -164,12 +174,13 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
 
 /** V7.7: faixa do título (retrato e paisagem) — título completo + ⋮; "✓ Concluir" quando está editando. */
 @Composable
-internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score) {
+internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score, trailing: @Composable () -> Unit = {}) {
     StudioTitleStrip(
         title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, score.artist),
         editing = m.editing,
         onDoneEditing = { m.toggleEditFromMenu() },
-        onOpenMenu = { m.showMenu = true }
+        onOpenMenu = { m.showMenu = true },
+        trailing = trailing
     )
 }
 
@@ -237,7 +248,6 @@ internal fun StudioEditPanelHost(m: StudioSongModel, env: StudioEnv, score: Scor
         busy = busy,
         setlistLyrics = env.activeSong.lyricsAndChords,
         actions = m.editActions,
-        modifier = modifier,
-        barClip = m.barClip
+        modifier = modifier
     )
 }

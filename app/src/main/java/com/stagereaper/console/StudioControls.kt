@@ -62,7 +62,7 @@ enum class StudioCategory(val title: String, val icon: String) {
 }
 
 /** O que o visor mostra: partitura + TAB (padrão), só partitura, só TAB ou a cifra (quando existe). */
-enum class StudioViewMode(val label: String) { BOTH("Part.+TAB"), SCORE("Partitura"), TAB("TAB"), CIFRA("Cifra") }
+enum class StudioViewMode(val label: String) { BOTH("Pauta+TAB"), TAB("Só TAB"), SCORE("Só Pauta"), CIFRA("Cifra") }
 
 /** Retrato do que está ligado em cada categoria (só valores; o botão acende e resume). */
 internal class StudioControlsState(
@@ -306,7 +306,8 @@ internal fun StudioClock(posSec: Float, durSec: Float, barLabel: String?, speedP
                 Text(barLabel, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(
+            // v7.8e: com o número da pauta ao lado, os 100% saem para o rótulo caber (a velocidade segue em Tempo & Loop)
+            if (speedPct != 100 || barLabel?.contains(StudioBarLabels.SCORE_MARK) != true) Text(
                 "$speedPct%", color = if (speedPct != 100) LedGreen else TextSecondary, fontSize = 11.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.clip(stageShape(6.dp)).stagePress(onClick = onSpeedTap).padding(horizontal = 4.dp, vertical = 2.dp)
@@ -380,7 +381,9 @@ internal fun StudioTitleStrip(
     editing: Boolean,
     onDoneEditing: () -> Unit,
     onOpenMenu: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** v7.8e: controles de leitura entre o título e o ⋮ (paisagem). */
+    trailing: @Composable () -> Unit = {}
 ) {
     Row(
         modifier = modifier.fillMaxWidth().height(StudioHeaderSpec.TITLE_STRIP_DP.dp).padding(start = 12.dp, end = 2.dp),
@@ -394,6 +397,7 @@ internal fun StudioTitleStrip(
                 modifier = Modifier.clip(stageShape(10.dp)).background(LedAmber).stagePress(onClick = onDoneEditing)
                     .padding(horizontal = 10.dp, vertical = 5.dp))
         }
+        trailing()
         Icon(
             Icons.Default.MoreVert, contentDescription = "Importar, buscar, transcrever, editar e exportar", tint = TextSecondary,
             modifier = Modifier.size(StudioHeaderSpec.TITLE_STRIP_DP.dp).clip(CircleShape).stagePress(onClick = onOpenMenu).padding(6.dp)

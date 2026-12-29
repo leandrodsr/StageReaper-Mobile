@@ -33,6 +33,7 @@ internal fun StudioCommonDialogs(m: StudioSongModel, env: StudioEnv) {
     if (m.showStems) StudioStemsHost(m, env)
     if (m.calibUi.visible) StudioCalibrationHost(m)
     if (m.reportUi.visible) StudioReportDialog(m.reportUi)
+    if (m.showCifraDelete) StudioDeleteCifraDialog(m)
     if (m.showRestoreConfirm) StudioRestoreOriginalDialog(m)
 }
 
@@ -58,6 +59,7 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         onExportGp = { m.export("gp", title) },
         onExportMidi = { m.export("mid", title) },
         onDeleteScore = { if (!ShowMode.blocks("remover a partitura")) m.showDeleteConfirm = true },
+        onDeleteCifra = { if (!ShowMode.blocks("apagar a cifra")) m.showCifraDelete = true },
         onDismiss = { m.showMenu = false },
         onStems = onStems,
         onCalibrate = { m.calibUi.open(env.vsPcmPath, env.activeVsTrack?.beatMapPayload) },
@@ -187,6 +189,29 @@ private fun StudioRestoreOriginalDialog(m: StudioSongModel) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { m.showRestoreConfirm = false }) { Text("Cancelar", color = TextSecondary) }
                     TextButton(onClick = { m.restoreAiOriginal() }) { Text("Restaurar", color = AccentCyan, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudioDeleteCifraDialog(m: StudioSongModel) {
+    StageConfirm("Apagar cifra?", "Apaga a cifra desta música no Estúdio (com o tom e o capo dela). A partitura, o VS e a letra do Setlist não mudam.",
+        "Apagar", onConfirm = { m.showCifraDelete = false; m.deleteCifra() }, onDismiss = { m.showCifraDelete = false })
+}
+
+/** Confirmação simples de ação que apaga algo (cifra no Estúdio, gravação na aba Gravar). */
+@Composable
+internal fun StageConfirm(title: String, text: String, action: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(text, color = TextSecondary, fontSize = 13.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
+                    TextButton(onClick = onConfirm) { Text(action, color = AccentRed, fontWeight = FontWeight.Bold) }
                 }
             }
         }
