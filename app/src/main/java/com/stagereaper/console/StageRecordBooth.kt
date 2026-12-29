@@ -372,74 +372,89 @@ private fun StudioClockDisplay(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = "88:88:88",
-                color = clockColor.copy(alpha = 0.07f),
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 38.sp,
-                maxLines = 1
-            )
-            Text(
-                text = clock,
-                color = clockColor,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 38.sp,
-                maxLines = 1,
-                modifier = Modifier.drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(clockColor.copy(alpha = 0.14f), Color.Transparent),
-                            center = center,
-                            radius = size.width * 0.6f
-                        )
-                    )
-                }
-            )
-        }
+        StudioClockDigits(clock, clockColor)
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(
-                text = if (signalLive) String.format(Locale.US, "%.1f dB", inputLevelDb) else "ENTRADA OFF",
-                color = when {
-                    !signalLive -> TextSecondary.copy(alpha = 0.6f)
-                    inputLevelDb > -3f -> StageSkinState.palette.vuHigh
-                    inputLevelDb > -12f -> StageSkinState.palette.vuMid
-                    else -> StageSkinState.palette.vuLow
-                },
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1
-            )
-        }
+        StudioLevelLabels(signalLive, inputLevelDb)
         Spacer(modifier = Modifier.height(6.dp))
         LedVuBar(level = level, peak = if (signalLive) peak else 0f)
         Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("-60", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-            Text(
-                text = badgeText,
-                color = if (isRecording) AccentRed else AccentGreen,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
-            )
-            Text("0 dB", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        }
+        StudioScaleLabels(badgeText, isRecording)
+    }
+}
+
+@Composable
+private fun StudioLevelLabels(signalLive: Boolean, inputLevelDb: Float) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            text = if (signalLive) String.format(Locale.US, "%.1f dB", inputLevelDb) else "ENTRADA OFF",
+            color = when {
+                !signalLive -> TextSecondary.copy(alpha = 0.6f)
+                inputLevelDb > -3f -> StageSkinState.palette.vuHigh
+                inputLevelDb > -12f -> StageSkinState.palette.vuMid
+                else -> StageSkinState.palette.vuLow
+            },
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun StudioScaleLabels(badgeText: String, isRecording: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("-60", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+        Text(
+            text = badgeText,
+            color = if (isRecording) AccentRed else AccentGreen,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
+        )
+        Text("0 dB", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun StudioClockDigits(clock: String, clockColor: Color) {
+    Box(contentAlignment = Alignment.Center) {
+        Text(
+            text = "88:88:88",
+            color = clockColor.copy(alpha = 0.07f),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 38.sp,
+            maxLines = 1
+        )
+        Text(
+            text = clock,
+            color = clockColor,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 38.sp,
+            maxLines = 1,
+            modifier = Modifier.drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(clockColor.copy(alpha = 0.14f), Color.Transparent),
+                        center = center,
+                        radius = size.width * 0.6f
+                    )
+                )
+            }
+        )
     }
 }
 

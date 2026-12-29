@@ -63,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -480,7 +481,6 @@ internal fun TimeSignatureSubmenuBox(
 // ABA 4: GRAVAR (CABINE WAV & GERENCIAMENTO DE GRAVAÇÕES)
 // ============================================================================
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GravarTab(
     hwStatus: HardwareRouteStatus,
@@ -517,10 +517,7 @@ internal fun GravarTab(
     var playerPosMs by remember { mutableIntStateOf(0) }
     var playerDurMs by remember { mutableIntStateOf(0) }
 
-    var expandedEditFileName by remember { mutableStateOf<String?>(null) }
-    var draftCustomTitle by remember { mutableStateOf("") }
-    var draftNotes by remember { mutableStateOf("") }
-    var draftLinkedSongId by remember { mutableStateOf<String?>(null) }
+    val draft = remember { RecordingDraft() }
     // v7.2.3: excluir gravação pede confirmação
     var pendingDelete by remember { mutableStateOf<File?>(null) }
     pendingDelete?.let { target ->
@@ -544,7 +541,6 @@ internal fun GravarTab(
             containerColor = CardDark
         )
     }
-
 
     DisposableEffect(Unit) {
         onDispose {
@@ -611,236 +607,17 @@ internal fun GravarTab(
                     val meta = recordingsMeta.firstOrNull { it.fileName == file.name }
                     val displayTitle = meta?.customTitle?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
                     val linkedSong = bandSongs.firstOrNull { it.id == meta?.linkedSongId }
-                    val isEditingThis = expandedEditFileName == file.name
+                    val isEditingThis = draft.fileName == file.name
 
                     ConsoleCard {
-                        // v7.2.3: nome inteiro numa linha própria (StageRec_AAAAMMDD_HHMMSS sem cortar a hora) e os
-                        // botões embaixo, com a lixeira afastada de Editar/Compartilhar
-                        Text(
-                            text = displayTitle,
-                            color = if (isThisFile) AccentGreen else TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            maxLines = 2,
-                            softWrap = true,
-                            modifier = Modifier.fillMaxWidth()
+                        RecordingHeader(
+                            file = file, displayTitle = displayTitle, isThisFile = isThisFile, isEditing = isEditingThis,
+                            onToggleEdit = { draft.toggle(file, meta, isEditingThis) }, onDelete = { pendingDelete = file }
                         )
-                        if (displayTitle != file.nameWithoutExtension) {
-                            Text(text = file.name, color = TextSecondary, fontSize = 11.sp, maxLines = 2, softWrap = true)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val sizeMb = file.length() / (1024f * 1024f)
-                            Text(
-                                text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                modifier = Modifier.weight(1f)
-                            )
 
-                            Row {
-                                IconButton(onClick = {
-                                    if (isEditingThis) {
-                                        expandedEditFileName = null
-                                    } else {
-                                        expandedEditFileName = file.name
-                                        draftCustomTitle = meta?.customTitle?.ifBlank { file.nameWithoutExtension }
-                                            ?: file.nameWithoutExtension
-                                        draftNotes = meta?.qualityLabel ?: ""
-                                        draftLinkedSongId = meta?.linkedSongId
-                                    }
-                                }) {
-                                    Icon(
-                                        Icons.Default.Edit,
-                                        contentDescription = "Editar informações",
-                                        tint = if (isEditingThis) AccentAmber else AccentCyan
-                                    )
-                                }
+                        RecordingBadges(linkedSong, meta, onOpenLinkedSongOnStage) { onPromoteRecordingToVs(file, displayTitle) }
 
-                                IconButton(onClick = {
-                                    try {
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "audio/wav"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Compartilhar áudio"))
-                                    } catch (_: Exception) {
-                                    }
-                                }) {
-                                    Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
-                                }
-
-                            }
-                            // v7.2.3: ação destrutiva afastada (24 dp + divisória), contorno vermelho e confirmação
-                            Spacer(modifier = Modifier.width(24.dp))
-                            Box(Modifier.width(1.dp).height(28.dp).background(BorderSubtle))
-                            Spacer(modifier = Modifier.width(12.dp))
-                            IconButton(
-                                onClick = { pendingDelete = file },
-                                modifier = Modifier.border(1.5.dp, AccentRed, CircleShape)
-                            ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Excluir gravação", tint = AccentRed)
-                            }
-                        }
-
-                        FlowRow(
-                            modifier = Modifier.padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (linkedSong != null) {
-                                Surface(
-                                    onClick = { onOpenLinkedSongOnStage(linkedSong.id) },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = AccentGreen.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, AccentGreen)
-                                ) {
-                                    Text(
-                                        text = "Abrir no Palco: ${linkedSong.title}",
-                                        color = AccentGreen,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            } else if (!meta?.linkedSongTitle.isNullOrBlank()) {
-                                BadgePill("Música: ${meta!!.linkedSongTitle}", AccentGreen)
-                            }
-
-                            if (!meta?.qualityLabel.isNullOrBlank() && meta?.qualityLabel != "Estéreo 48 kHz") {
-                                BadgePill(meta!!.qualityLabel, AccentAmber)
-                            }
-
-                            Surface(
-                                onClick = { onPromoteRecordingToVs(file, displayTitle) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = AccentCyan.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, AccentCyan)
-                            ) {
-                                Text(
-                                    text = "+ Usar como VS",
-                                    color = AccentCyan,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-
-                        if (isEditingThis) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF0B1115))
-                                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Editar Detalhes & Vínculos",
-                                    color = AccentAmber,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-
-                                StageTextField(
-                                    value = draftCustomTitle,
-                                    onValueChange = { draftCustomTitle = it },
-                                    label = "Nome da Gravação",
-                                    placeholder = "Ex: Ensaio Trinca - Primeiros Erros"
-                                )
-
-                                StageTextField(
-                                    value = draftNotes,
-                                    onValueChange = { draftNotes = it },
-                                    label = "Anotações / Deixas de Ensaio",
-                                    placeholder = "Ex: Virada no refrão + click em L"
-                                )
-
-                                if (bandSongs.isNotEmpty()) {
-                                    Text(
-                                        text = "Vincular a uma Música / Letra do Setlist:",
-                                        color = TextSecondary,
-                                        fontSize = 11.sp
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Surface(
-                                            onClick = { draftLinkedSongId = null },
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (draftLinkedSongId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
-                                            border = BorderStroke(1.dp, if (draftLinkedSongId == null) AccentCyan else BorderSubtle)
-                                        ) {
-                                            Text(
-                                                text = "Sem vínculo",
-                                                color = if (draftLinkedSongId == null) AccentCyan else TextSecondary,
-                                                fontSize = 11.sp,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-
-                                        bandSongs.forEach { s ->
-                                            val selected = draftLinkedSongId == s.id
-                                            Surface(
-                                                onClick = { draftLinkedSongId = s.id },
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
-                                                border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
-                                            ) {
-                                                Text(
-                                                    text = s.title,
-                                                    color = if (selected) AccentGreen else TextPrimary,
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    TextButton(onClick = { expandedEditFileName = null }) {
-                                        Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Button(
-                                        onClick = {
-                                            val chosenSong = bandSongs.firstOrNull { it.id == draftLinkedSongId }
-                                            onSaveRecordingMeta(
-                                                RecordingMetadata(
-                                                    fileName = file.name,
-                                                    customTitle = draftCustomTitle.trim(),
-                                                    linkedSongId = chosenSong?.id,
-                                                    linkedSongTitle = chosenSong?.title ?: "",
-                                                    qualityLabel = draftNotes.trim()
-                                                )
-                                            )
-                                            expandedEditFileName = null
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                                        shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                                    ) {
-                                        Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                        }
+                        if (isEditingThis) RecordingEditPanel(file, draft, bandSongs, onSaveRecordingMeta)
 
                         val estimatedMs = remember(file.absolutePath, file.length()) {
                             estimateWavDurationMs(file)
@@ -930,6 +707,261 @@ internal fun GravarTab(
             }
         }
     )
+}
+
+/** Rascunho do painel "Editar" de uma gravação ([fileName] = qual está aberta; null = nenhuma). */
+@Stable
+private class RecordingDraft {
+    var fileName by mutableStateOf<String?>(null)
+    var customTitle by mutableStateOf("")
+    var notes by mutableStateOf("")
+    var linkedSongId by mutableStateOf<String?>(null)
+
+    fun toggle(file: File, meta: RecordingMetadata?, isOpen: Boolean) {
+        if (isOpen) {
+            fileName = null
+        } else {
+            fileName = file.name
+            customTitle = meta?.customTitle?.ifBlank { file.nameWithoutExtension } ?: file.nameWithoutExtension
+            notes = meta?.qualityLabel ?: ""
+            linkedSongId = meta?.linkedSongId
+        }
+    }
+}
+
+/** Nome, tamanho e ações (Editar, Compartilhar e a lixeira afastada) de uma gravação salva. */
+@Composable
+private fun RecordingHeader(
+    file: File, displayTitle: String, isThisFile: Boolean, isEditing: Boolean, onToggleEdit: () -> Unit, onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    // v7.2.3: nome inteiro numa linha própria (StageRec_AAAAMMDD_HHMMSS sem cortar a hora) e os
+    // botões embaixo, com a lixeira afastada de Editar/Compartilhar
+    Text(
+        text = displayTitle,
+        color = if (isThisFile) AccentGreen else TextPrimary,
+        fontWeight = FontWeight.Bold,
+        fontSize = 15.sp,
+        maxLines = 2,
+        softWrap = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (displayTitle != file.nameWithoutExtension) {
+        Text(text = file.name, color = TextSecondary, fontSize = 11.sp, maxLines = 2, softWrap = true)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val sizeMb = file.length() / (1024f * 1024f)
+        Text(
+            text = String.format(Locale.US, "WAV • %.2f MB", sizeMb),
+            color = TextSecondary,
+            fontSize = 11.sp,
+            modifier = Modifier.weight(1f)
+        )
+
+        Row {
+            IconButton(onClick = onToggleEdit) {
+                Icon(
+                    Icons.Default.Edit,
+                    contentDescription = "Editar informações",
+                    tint = if (isEditing) AccentAmber else AccentCyan
+                )
+            }
+
+            IconButton(onClick = {
+                try {
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "audio/wav"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Compartilhar áudio"))
+                } catch (_: Exception) {
+                }
+            }) {
+                Icon(Icons.Default.Share, contentDescription = "Compartilhar", tint = AccentCyan)
+            }
+
+        }
+        // v7.2.3: ação destrutiva afastada (24 dp + divisória), contorno vermelho e confirmação
+        Spacer(modifier = Modifier.width(24.dp))
+        Box(Modifier.width(1.dp).height(28.dp).background(BorderSubtle))
+        Spacer(modifier = Modifier.width(12.dp))
+        IconButton(
+            onClick = onDelete,
+            modifier = Modifier.border(1.5.dp, AccentRed, CircleShape)
+        ) {
+            Icon(Icons.Default.Delete, contentDescription = "Excluir gravação", tint = AccentRed)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecordingBadges(
+    linkedSong: SetlistSong?, meta: RecordingMetadata?, onOpenLinkedSongOnStage: (String) -> Unit, onUseAsVs: () -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (linkedSong != null) {
+            Surface(
+                onClick = { onOpenLinkedSongOnStage(linkedSong.id) },
+                shape = RoundedCornerShape(6.dp),
+                color = AccentGreen.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, AccentGreen)
+            ) {
+                Text(
+                    text = "Abrir no Palco: ${linkedSong.title}",
+                    color = AccentGreen,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        } else if (!meta?.linkedSongTitle.isNullOrBlank()) {
+            BadgePill("Música: ${meta!!.linkedSongTitle}", AccentGreen)
+        }
+
+        if (!meta?.qualityLabel.isNullOrBlank() && meta?.qualityLabel != "Estéreo 48 kHz") {
+            BadgePill(meta!!.qualityLabel, AccentAmber)
+        }
+
+        Surface(
+            onClick = onUseAsVs,
+            shape = RoundedCornerShape(6.dp),
+            color = AccentCyan.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, AccentCyan)
+        ) {
+            Text(
+                text = "+ Usar como VS",
+                color = AccentCyan,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecordingEditPanel(
+    file: File, draft: RecordingDraft, bandSongs: List<SetlistSong>, onSaveRecordingMeta: (RecordingMetadata) -> Unit
+) {
+    Spacer(modifier = Modifier.height(8.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0B1115))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Editar Detalhes & Vínculos",
+            color = AccentAmber,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+
+        StageTextField(
+            value = draft.customTitle,
+            onValueChange = { draft.customTitle = it },
+            label = "Nome da Gravação",
+            placeholder = "Ex: Ensaio Trinca - Primeiros Erros"
+        )
+
+        StageTextField(
+            value = draft.notes,
+            onValueChange = { draft.notes = it },
+            label = "Anotações / Deixas de Ensaio",
+            placeholder = "Ex: Virada no refrão + click em L"
+        )
+
+        if (bandSongs.isNotEmpty()) {
+            Text(
+                text = "Vincular a uma Música / Letra do Setlist:",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    onClick = { draft.linkedSongId = null },
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (draft.linkedSongId == null) AccentCyan.copy(alpha = 0.2f) else CardElevated,
+                    border = BorderStroke(1.dp, if (draft.linkedSongId == null) AccentCyan else BorderSubtle)
+                ) {
+                    Text(
+                        text = "Sem vínculo",
+                        color = if (draft.linkedSongId == null) AccentCyan else TextSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                bandSongs.forEach { s ->
+                    val selected = draft.linkedSongId == s.id
+                    Surface(
+                        onClick = { draft.linkedSongId = s.id },
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (selected) AccentGreen.copy(alpha = 0.2f) else CardElevated,
+                        border = BorderStroke(1.dp, if (selected) AccentGreen else BorderSubtle)
+                    ) {
+                        Text(
+                            text = s.title,
+                            color = if (selected) AccentGreen else TextPrimary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = { draft.fileName = null }) {
+                Text("Cancelar", color = TextSecondary, fontSize = 12.sp)
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Button(
+                onClick = {
+                    val chosenSong = bandSongs.firstOrNull { it.id == draft.linkedSongId }
+                    onSaveRecordingMeta(
+                        RecordingMetadata(
+                            fileName = file.name,
+                            customTitle = draft.customTitle.trim(),
+                            linkedSongId = chosenSong?.id,
+                            linkedSongTitle = chosenSong?.title ?: "",
+                            qualityLabel = draft.notes.trim()
+                        )
+                    )
+                    draft.fileName = null
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text("Salvar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+        }
+    }
 }
 
 // ============================================================================

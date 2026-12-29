@@ -87,6 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -162,7 +163,6 @@ class MainActivity : ComponentActivity() {
         if (isFinishing) StageRegistry.clearCallbacks()
         super.onDestroy()
     }
-
 
     private val requestPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -916,77 +916,56 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     // v7.2.3: orientação lida da mesma classe de janela (uma fonte só para todas as decisões de layout)
     val isLandscape = stageWindow.landscape
     val scope = rememberCoroutineScope()
+    val ui = remember { StageAppUi(context, startupCrash) }
 
-    var workspace by remember { mutableStateOf(loadWorkspaceFromPrefs(context)) }
     // v7.1 (Frente 4): apelidos do "Meu Equipamento / Setup" nos rótulos de hardware (sem marcas fixas)
-    LaunchedEffect(workspace.profile.setup) { GearLabels.setup = workspace.profile.setup }
-    var saveWorkspaceJob by remember { mutableStateOf<Job?>(null) }
-    var hasPendingWorkspaceSave by remember { mutableStateOf(false) }
-    val latestWorkspace by rememberUpdatedState(workspace)
+    LaunchedEffect(ui.workspace.profile.setup) { GearLabels.setup = ui.workspace.profile.setup }
+    val latestWorkspace by rememberUpdatedState(ui.workspace)
 
     fun updateWorkspace(newWs: StageWorkspace, debounce: Boolean = false) {
-        workspace = newWs
-        hasPendingWorkspaceSave = true
-        saveWorkspaceJob?.cancel()
-        saveWorkspaceJob = scope.launch {
+        ui.workspace = newWs
+        ui.hasPendingWorkspaceSave = true
+        ui.saveWorkspaceJob?.cancel()
+        ui.saveWorkspaceJob = scope.launch {
             if (debounce) {
                 delay(350L)
             }
             withContext(Dispatchers.IO) {
                 saveWorkspaceToPrefs(context, newWs)
             }
-            hasPendingWorkspaceSave = false
+            ui.hasPendingWorkspaceSave = false
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            if (hasPendingWorkspaceSave) {
-                saveWorkspaceJob?.cancel()
+            if (ui.hasPendingWorkspaceSave) {
+                ui.saveWorkspaceJob?.cancel()
                 runCatching { saveWorkspaceToPrefs(context, latestWorkspace) }
             }
         }
     }
 
-    var splashEnabled by remember { mutableStateOf(isSplashEnabledInPrefs(context)) }
-    // v7.1.9 (M1): depois de uma queda, abre direto (sem a abertura animada) e mostra o aviso do modo seguro
-    var showSplashOverlay by remember { mutableStateOf(startupCrash == null && isSplashEnabledInPrefs(context)) }
-    var crashNotice by remember { mutableStateOf(startupCrash) }
-    // v7.2.3: confirmação única para ações destrutivas (excluir VS, remover banda)
-    var pendingConfirm by remember { mutableStateOf<StageConfirm?>(null) }
-
     val installedVersionName = remember { StageAutoUpdater.getInstalledVersionName(context) }
-    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
-    var isDownloadingUpdate by remember { mutableStateOf(false) }
-    var updateDownloadProgress by remember { mutableIntStateOf(0) }
-    // v6.0: true quando a API do GitHub não deu acesso (repo privado/sem Token) — o Perfil oferece abrir as Releases
-    var updateNeedsBrowser by remember { mutableStateOf(false) }
-    var githubToken by remember { mutableStateOf(StageAutoUpdater.loadGithubToken(context)) }
 
-    val activeBand = workspace.bands.firstOrNull { it.id == workspace.activeBandId }
-        ?: workspace.bands.firstOrNull()
-    val activeSong = activeBand?.songs?.firstOrNull { it.id == workspace.activeSongId }
-    // VS escolhido direto na biblioteca do Palco: só carrega/toca no motor, NUNCA é gravado na música do
-    // Setlist (vínculo só pelo botão "Vincular VS" do modal). Vale enquanto a mesma música estiver ativa.
-    var stageVsOverride by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    val activeBand = ui.workspace.bands.firstOrNull { it.id == ui.workspace.activeBandId }
+        ?: ui.workspace.bands.firstOrNull()
+    val activeSong = activeBand?.songs?.firstOrNull { it.id == ui.workspace.activeSongId }
     val songLinkedVsTrack = activeBand?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }
-    val stageOverrideTrack = stageVsOverride
+    val stageOverrideTrack = ui.stageVsOverride
         ?.takeIf { it.first == activeSong?.id }
         ?.let { pick -> activeBand?.vsLibrary?.firstOrNull { it.id == pick.second } }
         ?.takeIf { it.id != songLinkedVsTrack?.id }
     val isStageVsOverride = stageOverrideTrack != null
     val activeVsTrack = stageOverrideTrack ?: songLinkedVsTrack
 
-    var recordingsList by remember { mutableStateOf(StageStudioExtensions.listRecordings(context)) }
-    val activeLinkedRecFile = remember(activeSong?.linkedRecordingFileName, recordingsList) {
+    val activeLinkedRecFile = remember(activeSong?.linkedRecordingFileName, ui.recordingsList) {
         val fileName = activeSong?.linkedRecordingFileName
-        if (fileName.isNullOrBlank()) null else recordingsList.firstOrNull { it.name == fileName && it.exists() }
+        if (fileName.isNullOrBlank()) null else ui.recordingsList.firstOrNull { it.name == fileName && it.exists() }
     }
-    val activeLinkedRecMeta = remember(activeLinkedRecFile?.name, workspace.recordingsMeta) {
+    val activeLinkedRecMeta = remember(activeLinkedRecFile?.name, ui.workspace.recordingsMeta) {
         val name = activeLinkedRecFile?.name
-        if (name.isNullOrBlank()) null else workspace.recordingsMeta.firstOrNull { it.fileName == name }
+        if (name.isNullOrBlank()) null else ui.workspace.recordingsMeta.firstOrNull { it.fileName == name }
     }
     val hasStageAudio = activeVsTrack != null || (!isStageVsOverride && activeLinkedRecFile != null)
     val activeStageAudioTitle = activeVsTrack?.title
@@ -995,21 +974,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     fun updateActiveBandSettings(debounce: Boolean = false, transform: (BandProfile) -> BandProfile) {
         val band = activeBand ?: return
-        val updatedBands = workspace.bands.map { b ->
+        val updatedBands = ui.workspace.bands.map { b ->
             if (b.id == band.id) transform(b) else b
         }
-        updateWorkspace(workspace.copy(bands = updatedBands), debounce = debounce)
+        updateWorkspace(ui.workspace.copy(bands = updatedBands), debounce = debounce)
     }
 
-    var keepScreenOn by remember { mutableStateOf(false) }
-    var isVideoRecordingActive by remember { mutableStateOf(false) }
     // v7.3: trabalho pesado do Estúdio (transcrição/stems) e Modo OLED decidem a flag junto com "Tela" e o vídeo
     val heavyJob by TranscriptionJobs.state.collectAsState()
     val oledActive by OledMode.active.collectAsState()
     val oledAuto by OledMode.auto.collectAsState()
     val heavyRunning = heavyJob?.running == true
-    var playingForScreen by remember { mutableStateOf(false) }
-    val effectiveKeepScreenOn = OledRules.keepScreenOn(keepScreenOn, isVideoRecordingActive, heavyRunning, playingForScreen, oledActive)
+    val effectiveKeepScreenOn = OledRules.keepScreenOn(ui.keepScreenOn, ui.isVideoRecordingActive, heavyRunning, ui.playingForScreen, oledActive)
     LaunchedEffect(heavyRunning, oledAuto) {
         OledMode.touched(android.os.SystemClock.uptimeMillis())
         while (heavyRunning && oledAuto) {
@@ -1035,92 +1011,54 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
     }
 
-    var currentTab by remember { mutableIntStateOf(0) }
-    // v7.3: barras globais completas abertas no Estúdio (padrão: modo foco na partitura)
-    var studioBarsExpanded by remember { mutableStateOf(false) }
-    var showProfileDialog by remember { mutableStateOf(false) }
-    var showManualDialog by remember { mutableStateOf(false) }
-    var showSkinDialog by remember { mutableStateOf(false) }
-    var showBandsDialog by remember { mutableStateOf(false) }
-    var showHardwareDialog by remember { mutableStateOf(false) }
-    var showOnlineSongDialog by remember { mutableStateOf(false) }
-    var editingSong by remember { mutableStateOf<SetlistSong?>(null) }
-    var isCreatingNewSong by remember { mutableStateOf(false) }
-    var statusToastBanner by remember { mutableStateOf<String?>(null) }
     // v7.1: mensagens do instalador (confirmação do Android, erro, cancelamento)
     val installerMessage by StageApkInstaller.status.collectAsState()
-    LaunchedEffect(installerMessage) { installerMessage?.let { statusToastBanner = it } }
+    LaunchedEffect(installerMessage) { installerMessage?.let { ui.statusToastBanner = it } }
 
-
-    var hwStatus by remember { mutableStateOf(StageStudioExtensions.inspectHardware(context)) }
-    var inputEnabled by remember { mutableStateOf(false) }
-    var outputEnabled by remember { mutableStateOf(true) }
     val tp = remember { StageTransportUi() }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            inputEnabled = true
+            ui.inputEnabled = true
             if (NativeAudioBridge.isLoaded) {
                 NativeAudioBridge.setInputEnabled(true)
                 tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
             }
-            statusToastBanner = "Entrada de áudio ativada!"
+            ui.statusToastBanner = "Entrada de áudio ativada!"
         } else {
-            inputEnabled = false
-            statusToastBanner = "Permissão de microfone negada nas configurações do aparelho"
+            ui.inputEnabled = false
+            ui.statusToastBanner = "Permissão de microfone negada nas configurações do aparelho"
         }
     }
 
     fun requestEnableInputSafe(): Boolean {
         if (!NativeAudioBridge.isLoaded) {
-            statusToastBanner = "Motor de áudio C++ não carregado"
+            ui.statusToastBanner = "Motor de áudio C++ não carregado"
             return false
         }
         if (!hasRecordAudioPermission(context)) {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return false
         }
-        inputEnabled = true
+        ui.inputEnabled = true
         NativeAudioBridge.setInputEnabled(true)
         tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
         return true
     }
 
-    var syncLinkEnabled by remember { mutableStateOf(activeBand?.syncLinkEnabled ?: true) }
-    // Estado do MOTOR (clique): precisa de um valor. Metadado vazio da música cai no padrão da banda,
-    // mas esse padrão nunca é gravado de volta no Setlist.
-    var bpm by remember { mutableFloatStateOf(StageGridCache.initialBpm(activeSong, activeBand, activeVsTrack)) }
-    var timeSigNum by remember { mutableIntStateOf(activeSong?.manualTimeSigNum ?: activeBand?.defaultTimeSigNum ?: 4) }
-    var timeSigDen by remember { mutableIntStateOf(activeSong?.manualTimeSigDen ?: activeBand?.defaultTimeSigDen ?: 4) }
-    // Semínima padrão (1x) ao abrir o app; só o seletor "Sub" da UI muda a subdivisão do clique
-    var clickSubdivision by remember { mutableIntStateOf(NativeAudioBridge.SUBDIV_QUARTER) }
-    var autoSyncBandMode by remember { mutableIntStateOf(0) }
-    var accentFirstBeat by remember { mutableStateOf(activeBand?.accentFirstBeat ?: false) }
-    var clickVolume by remember { mutableFloatStateOf(activeBand?.clickVolume ?: 0.85f) }
-    var clickRouting by remember { mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR) }
+    LaunchedEffect(tp.isVsPlaying) { ui.playingForScreen = tp.isVsPlaying }
 
-    LaunchedEffect(tp.isVsPlaying) { playingForScreen = tp.isVsPlaying }
-    var isVsStartPending by remember { mutableStateOf(false) }
-    var vsVolume by remember { mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f) }
-    var vsRouting by remember { mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR) }
-    var vsRate by remember { mutableFloatStateOf(1.0f) }
-    var countInEnabled by remember { mutableStateOf(activeBand?.countInEnabled ?: false) }
-    var countInJob by remember { mutableStateOf<Job?>(null) }
-    var loopEnabled by remember { mutableStateOf(false) }
-    var loopStartSec by remember { mutableFloatStateOf(0f) }
-    var loopEndSec by remember { mutableFloatStateOf(15f) }
+    val bandUi = remember { StageBandUi(activeBand, activeSong, activeVsTrack) }
 
     // ------------------------------------------------------------------------
     // Etapa 3: revisão do mapa do VS (auto x manual vinculado ao fingerprint)
     // ------------------------------------------------------------------------
-    var activeVsFingerprint by remember { mutableStateOf("") }
-    var activeVsFingerprintTrackId by remember { mutableStateOf<String?>(null) }
 
-    val beatMapReviewState: BeatMapReviewUiState? = remember(activeVsTrack, activeVsFingerprint, activeVsFingerprintTrackId) {
+    val beatMapReviewState: BeatMapReviewUiState? = remember(activeVsTrack, ui.activeVsFingerprint, ui.activeVsFingerprintTrackId) {
         activeVsTrack?.let { track ->
-            val fp = if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else ""
+            val fp = if (ui.activeVsFingerprintTrackId == track.id) ui.activeVsFingerprint else ""
             buildBeatMapReviewUiState(track, fp)
         }
     }
@@ -1128,7 +1066,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     /** Atualiza um VS da biblioteca lendo SEMPRE o workspace atual (seguro dentro de corrotinas). */
     fun updateVsTrackInWorkspace(trackId: String, transform: (VsTrackItem) -> VsTrackItem) {
-        val ws = workspace
+        val ws = ui.workspace
         if (ws.bands.none { b -> b.vsLibrary.any { it.id == trackId } }) return
         updateWorkspace(
             ws.copy(
@@ -1147,7 +1085,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
      */
     fun updateSongTempoInWorkspace(songId: String?, newBpm: Float) {
         if (songId.isNullOrBlank() || newBpm !in 30f..300f || isStageVsOverride) return
-        val ws = workspace
+        val ws = ui.workspace
         val target = ws.bands.firstNotNullOfOrNull { b -> b.songs.firstOrNull { it.id == songId } } ?: return
         if (target.manualBpm == null || target.vsTrackId != activeVsTrack?.id) return
         updateWorkspace(
@@ -1161,7 +1099,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
 
     fun findVsTrackInWorkspace(trackId: String): VsTrackItem? =
-        workspace.bands.firstNotNullOfOrNull { b -> b.vsLibrary.firstOrNull { it.id == trackId } }
+        ui.workspace.bands.firstNotNullOfOrNull { b -> b.vsLibrary.firstOrNull { it.id == trackId } }
 
     /**
      * Guarda a detecção AUTOMÁTICA publicada pelo motor (inclusive de baixa confiança, para manter os
@@ -1207,29 +1145,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val track = activeVsTrack
         val review = beatMapReviewState
         if (track == null || review == null) {
-            statusToastBanner = "Vincule um VS a esta música para revisar o mapa."
+            ui.statusToastBanner = "Vincule um VS a esta música para revisar o mapa."
             return null
         }
         if (!NativeAudioBridge.isLoaded || !NativeAudioBridge.hasVsTrack()) {
-            statusToastBanner = "O VS ainda não está carregado no motor de áudio."
+            ui.statusToastBanner = "O VS ainda não está carregado no motor de áudio."
             return null
         }
         val base = review.effective ?: BeatMapPayload.parse(NativeAudioBridge.exportVsBeatMapJson())
         if (base == null) {
-            statusToastBanner = "O mapa do VS ainda não está pronto para revisão."
+            ui.statusToastBanner = "O mapa do VS ainda não está pronto para revisão."
             return null
         }
-        val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
+        val fp = (if (ui.activeVsFingerprintTrackId == track.id) ui.activeVsFingerprint else "").ifBlank { track.audioFingerprint }
         val frames = VsTrackFingerprint.framesOf(fp)
             ?: base.trackFrames.takeIf { it > 0L }
             ?: Math.round(NativeAudioBridge.getVsDurationSec().toDouble() * BeatMapPayload.SAMPLE_RATE_48K)
         val json = build(base, review.auto, frames)
         if (json == null) {
-            statusToastBanner = failureMessage
+            ui.statusToastBanner = failureMessage
             return null
         }
         if (!NativeAudioBridge.importVsBeatMapJson(json)) {
-            statusToastBanner = "O motor recusou o mapa revisado (faixa diferente ou grade inválida). Nada foi salvo."
+            ui.statusToastBanner = "O motor recusou o mapa revisado (faixa diferente ou grade inválida). Nada foi salvo."
             return null
         }
         val engineJson = NativeAudioBridge.exportVsBeatMapJson()
@@ -1244,7 +1182,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         tp.autoSyncBpmEnabled = false
         if (NativeAudioBridge.isLoaded) NativeAudioBridge.setAutoSyncBpmEnabled(false)
         if ((forceBpm || wasAutoSync) && mapBpm in 30f..300f) {
-            bpm = mapBpm
+            bandUi.bpm = mapBpm
             if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(mapBpm)
         }
         return wasAutoSync
@@ -1253,7 +1191,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     /** v7.5: candidato, BPM digitado, Andamento Fixo × Mapa Variável e compasso — tudo vira revisão manual soberana. */
     fun applyMapEdit(edit: StageMapEdit) {
         if (edit is StageMapEdit.Candidate && !BeatMapReviewEditor.isCandidateUsable(edit.candidate)) {
-            statusToastBanner = "Candidato fora da faixa do motor (45–240 BPM)."
+            ui.statusToastBanner = "Candidato fora da faixa do motor (45–240 BPM)."
             return
         }
         val applied = applyManualBeatMapEdit(failureMessage = StageMapEditText.failure(edit)) { base, auto, frames ->
@@ -1261,7 +1199,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         } ?: return
         val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = true)
         updateSongTempoInWorkspace(activeSong?.id, applied.bpm)
-        statusToastBanner = StageMapEditText.done(edit, applied) + if (wasAutoSync) " • Auto-Sync desligado" else ""
+        ui.statusToastBanner = StageMapEditText.done(edit, applied) + if (wasAutoSync) " • Auto-Sync desligado" else ""
     }
 
     fun saveBeatMapDownbeat(downbeatSample: Long) {
@@ -1270,14 +1208,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         } ?: return
         // v7.6.2: toda edição do Tempo 1 realinha o BPM do motor ao mapa (antes o ajuste fino deixava um BPM antigo valendo)
         val wasAutoSync = lockTempoAfterMapReview(applied.bpm, forceBpm = true)
-        statusToastBanner = "Tempo 1 salvo em ${formatSecWithMs(applied.downbeatSec)} (BPM mantido)" +
+        ui.statusToastBanner = "Tempo 1 salvo em ${formatSecWithMs(applied.downbeatSec)} (BPM mantido)" +
             if (wasAutoSync) " • Auto-Sync desligado" else ""
     }
 
     fun resetBeatMapToAuto() {
         val track = activeVsTrack ?: return
         val auto = track.autoBeatMap
-        val fp = (if (activeVsFingerprintTrackId == track.id) activeVsFingerprint else "").ifBlank { track.audioFingerprint }
+        val fp = (if (ui.activeVsFingerprintTrackId == track.id) ui.activeVsFingerprint else "").ifBlank { track.audioFingerprint }
         // v7.5: o automático é a grade unificada (Beat This! + ADTOF) quando ela já foi calculada para este áudio
         val recalc = StageGridUnifier.consumeRecalc(track.filePath)
         val unified = if (recalc) null else StageGridUnifier.cached(track.filePath)
@@ -1297,7 +1235,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     StageGridUnifier.markPublished(path)
                     persistAutoDetectionIfNeeded(trackId, fp)
                     BeatMapPayload.parse(NativeAudioBridge.exportVsBeatMapJson())?.takeIf { it.isTrusted && it.bpm in 30f..300f }?.let { m ->
-                        bpm = m.bpm
+                        bandUi.bpm = m.bpm
                         NativeAudioBridge.setManualBpm(m.bpm)
                         updateSongTempoInWorkspace(activeSong?.id, m.bpm)
                     }
@@ -1306,29 +1244,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
         val autoMap = BeatMapPayload.parse(unified) ?: auto?.takeIf { !recalc && !StageGridHeal.isCorrupted(it) }
         if (autoMap != null && autoMap.isTrusted && autoMap.bpm in 30f..300f) {
-            bpm = autoMap.bpm
+            bandUi.bpm = autoMap.bpm
             if (NativeAudioBridge.isLoaded) NativeAudioBridge.setManualBpm(autoMap.bpm)
             updateSongTempoInWorkspace(activeSong?.id, autoMap.bpm)
         }
-        statusToastBanner = if (recalc) PalcoNav.recalcBanner("Recalculando a grade (análise nova + Beat This! + ADTOF)…")
+        ui.statusToastBanner = if (recalc) PalcoNav.recalcBanner("Recalculando a grade (análise nova + Beat This! + ADTOF)…")
             else "Revisão manual descartada: usando a detecção automática original."
     }
 
     LaunchedEffect(activeBand?.id) {
         val band = activeBand ?: return@LaunchedEffect
         // Trocar de banda volta o clique para semínima (1x)
-        clickSubdivision = NativeAudioBridge.SUBDIV_QUARTER
-        accentFirstBeat = band.accentFirstBeat
-        syncLinkEnabled = band.syncLinkEnabled
-        countInEnabled = band.countInEnabled
-        clickVolume = band.clickVolume
-        clickRouting = band.clickRouting
-        vsVolume = band.vsVolume
-        vsRouting = band.vsRouting
+        ui.clickSubdivision = NativeAudioBridge.SUBDIV_QUARTER
+        bandUi.accentFirstBeat = band.accentFirstBeat
+        bandUi.syncLinkEnabled = band.syncLinkEnabled
+        bandUi.countInEnabled = band.countInEnabled
+        bandUi.clickVolume = band.clickVolume
+        bandUi.clickRouting = band.clickRouting
+        bandUi.vsVolume = band.vsVolume
+        bandUi.vsRouting = band.vsRouting
         if (activeSong == null) {
-            bpm = band.defaultBpm
-            timeSigNum = band.defaultTimeSigNum
-            timeSigDen = band.defaultTimeSigDen
+            bandUi.bpm = band.defaultBpm
+            bandUi.timeSigNum = band.defaultTimeSigNum
+            bandUi.timeSigDen = band.defaultTimeSigDen
         }
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.setAccentFirstBeat(band.accentFirstBeat)
@@ -1336,7 +1274,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             NativeAudioBridge.setClickRouting(band.clickRouting)
             NativeAudioBridge.setVsVolume(band.vsVolume)
             NativeAudioBridge.setVsRouting(band.vsRouting)
-            NativeAudioBridge.setManualSubdivision(clickSubdivision)
+            NativeAudioBridge.setManualSubdivision(ui.clickSubdivision)
             if (activeSong == null) {
                 NativeAudioBridge.setBpm(band.defaultBpm)
                 NativeAudioBridge.setTimeSignature(band.defaultTimeSigNum, band.defaultTimeSigDen)
@@ -1344,29 +1282,17 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
     }
 
-    val initialMixer = remember { loadMixerPrefs(context) }
-    var masterVolume by remember { mutableFloatStateOf(initialMixer.masterVolume) }
-    var activePreset by remember { mutableStateOf(initialMixer.activePreset) }
-    var inputGainDb by remember { mutableFloatStateOf(initialMixer.inputGainDb) }
-    var eqLowDb by remember { mutableFloatStateOf(initialMixer.eqLowDb) }
-    var eqMidDb by remember { mutableFloatStateOf(initialMixer.eqMidDb) }
-    var eqHighDb by remember { mutableFloatStateOf(initialMixer.eqHighDb) }
-    var hpfEnabled by remember { mutableStateOf(initialMixer.hpfEnabled) }
-    var gateEnabled by remember { mutableStateOf(initialMixer.gateEnabled) }
-    var compEnabled by remember { mutableStateOf(initialMixer.compEnabled) }
-    var limiterEnabled by remember { mutableStateOf(initialMixer.limiterEnabled) }
-
     fun persistMixerState(
-        mVol: Float = masterVolume,
-        preset: String = activePreset,
-        gain: Float = inputGainDb,
-        low: Float = eqLowDb,
-        mid: Float = eqMidDb,
-        high: Float = eqHighDb,
-        hpf: Boolean = hpfEnabled,
-        gate: Boolean = gateEnabled,
-        comp: Boolean = compEnabled,
-        lim: Boolean = limiterEnabled
+        mVol: Float = ui.masterVolume,
+        preset: String = ui.activePreset,
+        gain: Float = ui.inputGainDb,
+        low: Float = ui.eqLowDb,
+        mid: Float = ui.eqMidDb,
+        high: Float = ui.eqHighDb,
+        hpf: Boolean = ui.hpfEnabled,
+        gate: Boolean = ui.gateEnabled,
+        comp: Boolean = ui.compEnabled,
+        lim: Boolean = ui.limiterEnabled
     ) {
         saveMixerPrefs(
             context,
@@ -1385,22 +1311,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         )
     }
 
-
-    var isRecording by remember { mutableStateOf(false) }
-    var usbLostWhileRecording by remember { mutableStateOf(false) } // v7.1.9 (A1)
     val recordNote = remember { arrayOfNulls<String>(1) } // v7.1.9: nota da gravação (M2 partes / M7 cabeçalho)
-    var recElapsedSec by remember { mutableIntStateOf(0) }
-    var recIncludeInput by remember { mutableStateOf(true) }
-    var recIncludeVs by remember { mutableStateOf(true) }
-    var recIncludeClick by remember { mutableStateOf(false) }
-    var recStereo by remember { mutableStateOf(true) }
-    var recordingJob by remember { mutableStateOf<Job?>(null) }
-
-    var activeRecPlaybackTitle by remember { mutableStateOf<String?>(null) }
-    var isRecPlaybackPlaying by remember { mutableStateOf(false) }
 
     fun stopClickAndVsOnly() {
-        countInJob?.cancel()
+        ui.countInJob?.cancel()
         tp.countInRemaining = 0
         runCatching {
             if (NativeAudioBridge.isLoaded) {
@@ -1416,14 +1330,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         val cleanUrl = playlistUrl.trim()
         if (cleanUrl.isBlank() || !isSpotifyCollectionUrl(cleanUrl)) return
 
-        statusToastBanner = "Buscando músicas da playlist no Spotify..."
+        ui.statusToastBanner = "Buscando músicas da playlist no Spotify..."
         scope.launch {
             when (val res = StageStudioExtensions.importSpotifyPlaylist(cleanUrl)) {
                 is SpotifyPlaylistImportResult.Error -> {
-                    statusToastBanner = res.message
+                    ui.statusToastBanner = res.message
                 }
                 is SpotifyPlaylistImportResult.Success -> {
-                    val targetBand = workspace.bands.firstOrNull { it.id == bandId } ?: return@launch
+                    val targetBand = ui.workspace.bands.firstOrNull { it.id == bandId } ?: return@launch
                     val existingUrls = targetBand.songs.map { it.spotifyUrl.trim() }.filter { it.isNotBlank() }.toSet()
                     val existingNormTitles = targetBand.songs.map {
                         StageStudioExtensions.normalizeTitleForMatch(it.title)
@@ -1439,29 +1353,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     val toAdd = StageStudioExtensions.createSetlistSongsFromSpotify(newTracks)
 
                     if (toAdd.isEmpty()) {
-                        statusToastBanner = "Setlist já está atualizado com a playlist (${res.tracks.size} músicas)."
+                        ui.statusToastBanner = "Setlist já está atualizado com a playlist (${res.tracks.size} músicas)."
                     } else {
-                        val updatedBands = workspace.bands.map { b ->
+                        val updatedBands = ui.workspace.bands.map { b ->
                             if (b.id == bandId) b.copy(songs = b.songs + toAdd) else b
                         }
-                        val nextActiveSongId = workspace.activeSongId ?: toAdd.firstOrNull()?.id
+                        val nextActiveSongId = ui.workspace.activeSongId ?: toAdd.firstOrNull()?.id
                         updateWorkspace(
-                            workspace.copy(
+                            ui.workspace.copy(
                                 bands = updatedBands,
                                 activeSongId = nextActiveSongId
                             )
                         )
-                        statusToastBanner = "Playlist \"${res.playlistTitle}\": +${toAdd.size} músicas no Setlist!"
+                        ui.statusToastBanner = "Playlist \"${res.playlistTitle}\": +${toAdd.size} músicas no Setlist!"
                     }
                 }
             }
         }
     }
 
-    LaunchedEffect(statusToastBanner) {
-        if (statusToastBanner != null) {
+    LaunchedEffect(ui.statusToastBanner) {
+        if (ui.statusToastBanner != null) {
             delay(4200L)
-            statusToastBanner = null
+            ui.statusToastBanner = null
         }
     }
 
@@ -1470,29 +1384,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         scope.launch {
             val repaired = withContext(Dispatchers.IO) { StageStudioExtensions.repairOrphanRecordings(context) }
             if (repaired > 0) {
-                recordingsList = StageStudioExtensions.listRecordings(context)
-                statusToastBanner = "$repaired gravação(ões) interrompida(s) por queda do app foram reparadas e salvas."
+                ui.recordingsList = StageStudioExtensions.listRecordings(context)
+                ui.statusToastBanner = "$repaired gravação(ões) interrompida(s) por queda do app foram reparadas e salvas."
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        inputEnabled = false
+        ui.inputEnabled = false
         val started = if (NativeAudioBridge.isLoaded) {
             val ok = NativeAudioBridge.startEngine(enableInput = false, enableOutput = true)
-            NativeAudioBridge.setAccentFirstBeat(accentFirstBeat)
-            NativeAudioBridge.setClickVolume(clickVolume)
-            NativeAudioBridge.setClickRouting(clickRouting)
-            NativeAudioBridge.setVsVolume(vsVolume)
-            NativeAudioBridge.setVsRouting(vsRouting)
-            NativeAudioBridge.setManualSubdivision(clickSubdivision)
-            NativeAudioBridge.setMasterVolume(masterVolume)
-            NativeAudioBridge.setInputGainDb(inputGainDb)
+            NativeAudioBridge.setAccentFirstBeat(bandUi.accentFirstBeat)
+            NativeAudioBridge.setClickVolume(bandUi.clickVolume)
+            NativeAudioBridge.setClickRouting(bandUi.clickRouting)
+            NativeAudioBridge.setVsVolume(bandUi.vsVolume)
+            NativeAudioBridge.setVsRouting(bandUi.vsRouting)
+            NativeAudioBridge.setManualSubdivision(ui.clickSubdivision)
+            NativeAudioBridge.setMasterVolume(ui.masterVolume)
+            NativeAudioBridge.setInputGainDb(ui.inputGainDb)
             // Etapa 4: compensação de latência USB também vale para a aba Gravar (sem abrir a aba Vídeo)
             NativeAudioBridge.setRecordingLatencyTrimMs(StageVideoPrefs.loadRecLatencyTrimMs(context).toFloat())
             StageRecPrefs.applyToEngine(context) // v7.1: Áudio Puro/Mixado da gravação
-            NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
-            NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+            NativeAudioBridge.setEqBandsDb(ui.eqLowDb, ui.eqMidDb, ui.eqHighDb)
+            NativeAudioBridge.setDynamics(ui.hpfEnabled, ui.gateEnabled, ui.compEnabled, ui.limiterEnabled)
             tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
             tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
             ok
@@ -1500,36 +1414,36 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             false
         }
 
-        if (showSplashOverlay) {
+        if (ui.showSplashOverlay) {
             if (started) {
                 delay(120L)
                 runCatching { NativeAudioBridge.playStartupRockRiff() }
             }
             delay(1550L)
-            showSplashOverlay = false
+            ui.showSplashOverlay = false
         }
 
         when (val res = StageAutoUpdater.checkForUpdates(context)) {
             is UpdateCheckResult.UpdateAvailable -> {
-                availableUpdate = res.release
-                updateNeedsBrowser = false
-                updateStatusMessage = "Nova versão disponível: v${res.release.versionName}"
+                ui.availableUpdate = res.release
+                ui.updateNeedsBrowser = false
+                ui.updateStatusMessage = "Nova versão disponível: v${res.release.versionName}"
             }
             is UpdateCheckResult.UpToDate -> {
-                updateNeedsBrowser = false
-                updateStatusMessage = "App atualizado (v${res.currentVersion} • Release ${res.latestTag})"
+                ui.updateNeedsBrowser = false
+                ui.updateStatusMessage = "App atualizado (v${res.currentVersion} • Release ${res.latestTag})"
             }
             is UpdateCheckResult.NoApiAccess -> {
                 // Abertura do app: sem popup; o aviso fica no card de versão do Perfil
-                updateNeedsBrowser = true
-                updateStatusMessage = res.message
+                ui.updateNeedsBrowser = true
+                ui.updateStatusMessage = res.message
             }
             is UpdateCheckResult.NoReleases -> {
-                updateNeedsBrowser = false
-                updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
+                ui.updateNeedsBrowser = false
+                ui.updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
             }
             is UpdateCheckResult.Error -> {
-                updateStatusMessage = null
+                ui.updateStatusMessage = null
             }
         }
     }
@@ -1548,10 +1462,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 val r = Runnable {
                     val wasRemoved = removedPending
                     removedPending = false
-                    val prevUsb = hwStatus.isUsbConnected
-                    val prevOutLabel = hwStatus.outputLabel
+                    val prevUsb = ui.hwStatus.isUsbConnected
+                    val prevOutLabel = ui.hwStatus.outputLabel
                     val nextStatus = StageStudioExtensions.inspectHardware(context)
-                    hwStatus = nextStatus
+                    ui.hwStatus = nextStatus
 
                     val usbDisconnected = wasRemoved && prevUsb && !nextStatus.isUsbConnected
                     val wiredDisconnected = wasRemoved &&
@@ -1560,11 +1474,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
                     // v7.1.9 (A1): interface USB caiu gravando a entrada — para e salva o WAV (nada de seguir pelo
                     // microfone do aparelho sem aviso). Tratado no LaunchedEffect logo após stopAndSaveRecordingNow().
-                    if (usbDisconnected && isRecording && recIncludeInput) usbLostWhileRecording = true
-                    if (usbDisconnected && isVideoRecordingActive)
-                        statusToastBanner = "ATENÇÃO: interface USB desconectada durante o vídeo — o áudio agora vem do microfone do aparelho."
+                    if (usbDisconnected && ui.isRecording && ui.recIncludeInput) ui.usbLostWhileRecording = true
+                    if (usbDisconnected && ui.isVideoRecordingActive)
+                        ui.statusToastBanner = "ATENÇÃO: interface USB desconectada durante o vídeo — o áudio agora vem do microfone do aparelho."
                     if (usbDisconnected || wiredDisconnected) {
-                        countInJob?.cancel()
+                        ui.countInJob?.cancel()
                         tp.countInRemaining = 0
                         runCatching {
                             if (NativeAudioBridge.isLoaded) {
@@ -1574,15 +1488,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         }
                         tp.isVsPlaying = false
                         tp.isMetronomePlaying = false
-                        statusToastBanner = if (usbDisconnected) {
+                        ui.statusToastBanner = if (usbDisconnected) {
                             "USB desconectado — VS e Click pausados por segurança"
                         } else {
                             "Fone / Cabo P2 desconectado — VS e Click pausados por segurança"
                         }
                     } else if (!prevUsb && nextStatus.isUsbConnected) {
-                        statusToastBanner = "Interface USB conectada: ${nextStatus.usbName}"
+                        ui.statusToastBanner = "Interface USB conectada: ${nextStatus.usbName}"
                     } else if (!prevWiredLabelEquals(prevOutLabel, nextStatus.outputLabel)) {
-                        statusToastBanner = "Saída de áudio alterada: ${nextStatus.outputLabel}"
+                        ui.statusToastBanner = "Saída de áudio alterada: ${nextStatus.outputLabel}"
                     }
 
                     if (NativeAudioBridge.isLoaded) {
@@ -1598,7 +1512,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 tp.isOutStreamActive = outOn
                                 tp.isInStreamActive = inOn
                             }.onFailure {
-                                statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
+                                ui.statusToastBanner = "Aviso: falha ao reiniciar stream de áudio"
                             }
                         }
                     }
@@ -1617,7 +1531,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     it.isSource && (it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
                         it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY)
                 }
-                if (usbGone && isRecording && recIncludeInput) usbLostWhileRecording = true
+                if (usbGone && ui.isRecording && ui.recIncludeInput) ui.usbLostWhileRecording = true
                 scheduleRefresh(wasRemovedNow = true)
             }
         }
@@ -1653,10 +1567,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         if (!NativeAudioBridge.isLoaded) return
 
         if (!hasStageAudio) {
-            NativeAudioBridge.setBpm(bpm)
-            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+            NativeAudioBridge.setBpm(bandUi.bpm)
+            NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
             if (forceClickWithVs && !tp.isMetronomePlaying) {
-                if (countInEnabled) {
+                if (bandUi.countInEnabled) {
                     NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
                     tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
                 } else {
@@ -1667,26 +1581,26 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             return
         }
 
-        if (isVsStartPending) return
-        countInJob?.cancel()
-        val keepClickRunning = clickOverride ?: (syncLinkEnabled || forceClickWithVs)
-        isVsStartPending = true
-        countInJob = scope.launch {
+        if (ui.isVsStartPending) return
+        ui.countInJob?.cancel()
+        val keepClickRunning = clickOverride ?: (bandUi.syncLinkEnabled || forceClickWithVs)
+        ui.isVsStartPending = true
+        ui.countInJob = scope.launch {
             try {
                 val map = if (keepClickRunning) {
                     // Aguarda a prontidão real do mapa fora da UI thread (IO), com timeout e cancelamento.
                     when (val awaited = StageStudioExtensions.awaitVsBeatMapReady(timeoutMs = 60_000L)) {
                         is VsBeatMapAwaitResult.Ready -> awaited.analysis
                         VsBeatMapAwaitResult.TimedOut -> {
-                            statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
+                            ui.statusToastBanner = "Metrônomo não iniciado: mapa de batidas do VS ainda não está pronto. Tente novamente."
                             return@launch
                         }
                         VsBeatMapAwaitResult.AnalysisFailed -> {
-                            statusToastBanner = "Metrônomo não iniciado: a análise do VS não gerou mapa de batidas. Ajuste o BPM manualmente."
+                            ui.statusToastBanner = "Metrônomo não iniciado: a análise do VS não gerou mapa de batidas. Ajuste o BPM manualmente."
                             return@launch
                         }
                         VsBeatMapAwaitResult.NoTrack, VsBeatMapAwaitResult.EngineUnavailable -> {
-                            statusToastBanner = "Metrônomo não iniciado: VS não está carregado no motor de áudio."
+                            ui.statusToastBanner = "Metrônomo não iniciado: VS não está carregado no motor de áudio."
                             return@launch
                         }
                     }
@@ -1697,28 +1611,28 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
                 if (trustedMap != null) {
                     // v7.6.3: durante a análise da grade o motor está no nativo (85); vale o BPM do mapa salvo
-                    bpm = StageGridUnifier.bpmDuringAnalysis(trustedMap.bpm)
-                    timeSigNum = trustedMap.timeSigNumerator
-                    timeSigDen = trustedMap.timeSigDenominator
+                    bandUi.bpm = StageGridUnifier.bpmDuringAnalysis(trustedMap.bpm)
+                    bandUi.timeSigNum = trustedMap.timeSigNumerator
+                    bandUi.timeSigDen = trustedMap.timeSigDenominator
                 } else if (keepClickRunning) {
                     if (map != null) {
-                        statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar (Palco → Mapa)."
+                        ui.statusToastBanner = "Aviso: confiança baixa no mapa do VS; confira a sincronia antes de gravar (Palco → Mapa)."
                     }
                 }
                 // Revisão de segurança (Etapa 3): mudança grande de BPM/compasso só gera aviso, nunca trava o Play.
                 val safetyWarning = latestBeatMapReview?.safetyWarning
                 if (keepClickRunning && trustedMap != null && safetyWarning != null) {
-                    statusToastBanner = safetyWarning
+                    ui.statusToastBanner = safetyWarning
                 }
-                NativeAudioBridge.setBpm(bpm)
-                NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+                NativeAudioBridge.setBpm(bandUi.bpm)
+                NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
 
                 // v7.4: o VS SEMPRE toca desde 0 ms (a introdução nunca é cortada). O relógio do mapa já conta as
                 // batidas antes do Tempo 1 (anacruse/intro), então o clique continua alinhado sem pular para o Tempo 1.
                 // O Count-In só é usado quando não come áudio: se houver som antes de onde a contagem faria o VS
                 // começar, toca-se desde 0 ms e o próprio clique da intro faz a contagem.
                 val atStart = NativeAudioBridge.getVsPositionSec() <= 0.05f
-                var useCountIn = countInEnabled
+                var useCountIn = bandUi.countInEnabled
                 if (useCountIn && atStart && trustedMap != null) {
                     val payload = BeatMapPayload.parse(runCatching { NativeAudioBridge.exportVsBeatMapJson() }.getOrDefault(""))
                     if (payload != null) {
@@ -1728,7 +1642,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         val audibleSec = payload.firstAudibleSec.toDouble().coerceAtLeast(0.0)
                         if (beat0Sec - barSec - audibleSec > 0.3) {
                             useCountIn = false
-                            statusToastBanner = "Introdução preservada: o VS toca desde 0:00 e o clique conta a intro até o Tempo 1."
+                            ui.statusToastBanner = "Introdução preservada: o VS toca desde 0:00 e o clique conta a intro até o Tempo 1."
                         }
                     }
                 }
@@ -1750,7 +1664,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     tp.isVsPlaying = true
                 }
             } finally {
-                isVsStartPending = false
+                ui.isVsStartPending = false
             }
         }
     }
@@ -1762,9 +1676,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             // Repassa exatamente a escolha de Click da gravação (marcado/desmarcado).
             startVsWithOptionalCountIn(forceClickWithVs = wantClick, clickOverride = wantClick)
         } else if (wantClick) {
-            NativeAudioBridge.setBpm(bpm)
-            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
-            if (countInEnabled) {
+            NativeAudioBridge.setBpm(bandUi.bpm)
+            NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
+            if (bandUi.countInEnabled) {
                 NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
                 tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
             } else {
@@ -1777,11 +1691,11 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     /** Regras em [ClickToggle]; [fromLockScreen] = botão CLICK da tela de bloqueio, que nunca para o VS na música. */
     fun handleToggleMetronome(fromLockScreen: Boolean = false) {
         if (!NativeAudioBridge.isLoaded) return
-        val action = ClickToggle.plan(fromLockScreen, isVsStartPending, tp.isMetronomePlaying, tp.isVsPlaying, syncLinkEnabled, hasStageAudio)
-        countInJob?.cancel()
+        val action = ClickToggle.plan(fromLockScreen, ui.isVsStartPending, tp.isMetronomePlaying, tp.isVsPlaying, bandUi.syncLinkEnabled, hasStageAudio)
+        ui.countInJob?.cancel()
         if (action == ClickToggle.Action.CANCEL_START) {
-            countInJob = null
-            isVsStartPending = false
+            ui.countInJob = null
+            ui.isVsStartPending = false
             NativeAudioBridge.setVsPlaying(false)
             NativeAudioBridge.setMetronomePlaying(false)
             return
@@ -1792,8 +1706,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             return
         }
         if (action == ClickToggle.Action.CLICK_ON) {
-            NativeAudioBridge.setBpm(bpm)
-            NativeAudioBridge.setTimeSignature(timeSigNum, timeSigDen)
+            NativeAudioBridge.setBpm(bandUi.bpm)
+            NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
         }
         tp.isMetronomePlaying = action.clickOn
         NativeAudioBridge.setMetronomePlaying(action.clickOn)
@@ -1805,20 +1719,20 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
 
     fun handleToggleVsPlay() {
         if (!NativeAudioBridge.isLoaded) return
-        if (isVsStartPending) {
-            countInJob?.cancel()
-            countInJob = null
-            isVsStartPending = false
+        if (ui.isVsStartPending) {
+            ui.countInJob?.cancel()
+            ui.countInJob = null
+            ui.isVsStartPending = false
             NativeAudioBridge.setVsPlaying(false)
             NativeAudioBridge.setMetronomePlaying(false)
             return
         }
-        countInJob?.cancel()
+        ui.countInJob?.cancel()
         tp.countInRemaining = 0
         if (tp.isVsPlaying) {
             tp.isVsPlaying = false
             NativeAudioBridge.setVsPlaying(false)
-            if (syncLinkEnabled && tp.isMetronomePlaying) {
+            if (bandUi.syncLinkEnabled && tp.isMetronomePlaying) {
                 tp.isMetronomePlaying = false
                 NativeAudioBridge.setMetronomePlaying(false)
             }
@@ -1828,29 +1742,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
 
     fun stopAndSaveRecordingNow(savedMessage: String = "Gravação salva! VS e Click parados.") {
-        if (!isRecording) return
-        countInJob?.cancel()
+        if (!ui.isRecording) return
+        ui.countInJob?.cancel()
         tp.countInRemaining = 0
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.stopRecording()
             NativeAudioBridge.setVsPlaying(false)
             NativeAudioBridge.setMetronomePlaying(false)
         }
-        isRecording = false
+        ui.isRecording = false
         tp.isVsPlaying = false
         tp.isMetronomePlaying = false
         scope.launch {
-            recordingJob?.join()
-            recordingsList = StageStudioExtensions.listRecordings(context)
-            statusToastBanner = recordNote[0]?.let { "$savedMessage $it" } ?: savedMessage
+            ui.recordingJob?.join()
+            ui.recordingsList = StageStudioExtensions.listRecordings(context)
+            ui.statusToastBanner = recordNote[0]?.let { "$savedMessage $it" } ?: savedMessage
             recordNote[0] = null
         }
     }
 
     // v7.1.9 (A1): interface USB caiu no meio da gravação → para e salva o que foi gravado pela interface
-    LaunchedEffect(usbLostWhileRecording) {
-        if (usbLostWhileRecording) {
-            usbLostWhileRecording = false
+    LaunchedEffect(ui.usbLostWhileRecording) {
+        if (ui.usbLostWhileRecording) {
+            ui.usbLostWhileRecording = false
             stopAndSaveRecordingNow("ATENÇÃO: interface USB desconectada — gravação PARADA e SALVA até o ponto da queda.")
         }
     }
@@ -1869,7 +1783,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
     val latestSystemSeekTo by rememberUpdatedState { posMs: Long ->
         // Etapa 3: seek vindo do sistema nunca interfere na gravação nem no Count-In / arranque pendente.
-        val transportBusy = isRecording || tp.countInRemaining > 0 || isVsStartPending
+        val transportBusy = ui.isRecording || tp.countInRemaining > 0 || ui.isVsStartPending
         if (hasStageAudio && NativeAudioBridge.isLoaded && !transportBusy) {
             val targetSec = (posMs / 1000f).coerceIn(0f, maxOf(0f, tp.vsDurSec))
             tp.vsPosSec = targetSec
@@ -1905,8 +1819,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
         StageAudioService.onSystemSelectSong = { id ->
             mainHandler.post {
-                stageVsOverride = null
-                updateWorkspace(workspace.copy(activeSongId = id))
+                ui.stageVsOverride = null
+                updateWorkspace(ui.workspace.copy(activeSongId = id))
             }
         }
         onDispose {
@@ -1929,29 +1843,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             searchQuery = SetlistSearch.query,
             hasStageAudio = hasStageAudio,
             stageAudioTitle = activeStageAudioTitle,
-            bpm = bpm,
-            timeSigNum = timeSigNum,
-            timeSigDen = timeSigDen,
-            vsRate = vsRate,
-            inputEnabled = inputEnabled,
-            startPending = isVsStartPending,
-            isRecording = isRecording,
-            recElapsedSec = recElapsedSec,
-            recInput = recIncludeInput,
-            recVs = recIncludeVs,
-            recClick = recIncludeClick,
-            recStereo = recStereo,
-            recPlaybackTitle = activeRecPlaybackTitle,
-            recPlaybackPlaying = isRecPlaybackPlaying
+            bpm = bandUi.bpm,
+            timeSigNum = bandUi.timeSigNum,
+            timeSigDen = bandUi.timeSigDen,
+            vsRate = ui.vsRate,
+            inputEnabled = ui.inputEnabled,
+            startPending = ui.isVsStartPending,
+            isRecording = ui.isRecording,
+            recElapsedSec = ui.recElapsedSec,
+            recInput = ui.recIncludeInput,
+            recVs = ui.recIncludeVs,
+            recClick = ui.recIncludeClick,
+            recStereo = ui.recStereo,
+            recPlaybackTitle = ui.activeRecPlaybackTitle,
+            recPlaybackPlaying = ui.isRecPlaybackPlaying
         )
     }
     // v7.8a-1: comando na tela → o poller lê e publica já, sem esperar o próximo passo
-    LaunchedEffect(activeSong?.id, hasStageAudio, tp.isVsPlaying, tp.isMetronomePlaying, isVsStartPending, isRecording, isRecPlaybackPlaying) {
+    LaunchedEffect(activeSong?.id, hasStageAudio, tp.isVsPlaying, tp.isMetronomePlaying, ui.isVsStartPending, ui.isRecording, ui.isRecPlaybackPlaying) {
         StageTransportPoller.kick()
     }
 
     LaunchedEffect(activeSong?.id, activeSong?.vsTrackId, activeSong?.linkedRecordingFileName, activeVsTrack?.id) {
-        countInJob?.cancel()
+        ui.countInJob?.cancel()
         tp.countInRemaining = 0
 
         // VS do Palco (override) ou o vinculado manualmente à música; o override nunca é salvo na música.
@@ -1965,8 +1879,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         } else {
             ""
         }
-        activeVsFingerprint = vsFingerprint
-        activeVsFingerprintTrackId = storedVsTrack?.id
+        ui.activeVsFingerprint = vsFingerprint
+        ui.activeVsFingerprintTrackId = storedVsTrack?.id
         val vsTrack = storedVsTrack?.let { t ->
             t.copy(beatMapPayload = t.resolveEffectiveBeatMapPayload(vsFingerprint.ifBlank { t.audioFingerprint }))
         }
@@ -1975,7 +1889,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         } else {
             val recName = songMeta?.linkedRecordingFileName
             val recFile = if (!recName.isNullOrBlank()) {
-                recordingsList.firstOrNull { it.name == recName && it.exists() }
+                ui.recordingsList.firstOrNull { it.name == recName && it.exists() }
             } else null
             if (recFile != null) {
                 StageStudioExtensions.loadRecordingFileToEngine(context, recFile)
@@ -2029,10 +1943,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         // (colcheia/semicolcheia do dedilhado) é só informativa e nunca é aplicada automaticamente.
         val resolvedSub = NativeAudioBridge.SUBDIV_QUARTER
 
-        bpm = resolvedBpm
-        timeSigNum = resolvedNum
-        timeSigDen = resolvedDen
-        clickSubdivision = resolvedSub
+        bandUi.bpm = resolvedBpm
+        bandUi.timeSigNum = resolvedNum
+        bandUi.timeSigDen = resolvedDen
+        ui.clickSubdivision = resolvedSub
 
         if (NativeAudioBridge.isLoaded) {
             NativeAudioBridge.setBpm(resolvedBpm)
@@ -2045,33 +1959,30 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         tp.isVsPlaying = false
         tp.vsPosSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsPositionSec() else 0f
         tp.vsDurSec = if (loaded && NativeAudioBridge.isLoaded) NativeAudioBridge.getVsDurationSec() else 0f
-        loopEnabled = false
-        loopStartSec = tp.vsPosSec
-        loopEndSec = if (tp.vsDurSec > tp.vsPosSec + 1f) tp.vsDurSec else (tp.vsPosSec + 15f)
+        ui.loopEnabled = false
+        ui.loopStartSec = tp.vsPosSec
+        ui.loopEndSec = if (tp.vsDurSec > tp.vsPosSec + 1f) tp.vsDurSec else (tp.vsPosSec + 15f)
         StageTransportPoller.kick() // duração e BPM da música nova na tela de bloqueio, mesmo com a tela apagada
     }
 
     // v7.8a-1: leitura do motor e MediaSession fora do Compose (StageTransportPoller)
     LaunchedEffect(Unit) {
-        StageTransportPoller.bind(context, tp, { latestTransportInfo() }) { bpm = it }
+        StageTransportPoller.bind(context, tp, { latestTransportInfo() }) { bandUi.bpm = it }
     }
 
-    // v7.1.9 (A4): uma importação de VS por vez — o motor tem UMA análise de .beatmap; duas importações juntas
-    // poderiam ler o mapa uma da outra
-    var vsImportBusy by remember { mutableStateOf(false) }
     val importVsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null && activeBand != null && vsImportBusy) {
-            statusToastBanner = "Aguarde: outro VS ainda está sendo convertido e analisado."
+        if (uri != null && activeBand != null && ui.vsImportBusy) {
+            ui.statusToastBanner = "Aguarde: outro VS ainda está sendo convertido e analisado."
         } else if (uri != null && activeBand != null) {
-            vsImportBusy = true
-            statusToastBanner = "Convertendo e analisando áudio em 3 passadas..."
+            ui.vsImportBusy = true
+            ui.statusToastBanner = "Convertendo e analisando áudio em 3 passadas..."
             scope.launch {
               try {
                 when (val result = StageStudioExtensions.importAndConvertVs(context, uri)) {
                     is VsImportResult.Error -> {
-                        statusToastBanner = result.message
+                        ui.statusToastBanner = result.message
                     }
                     is VsImportResult.Success -> {
                         // Etapa 3: vincula o mapa ao fingerprint e guarda a detecção automática completa
@@ -2093,26 +2004,26 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             }
                             withAuto.copy(audioFingerprint = importedFp)
                         }
-                        val updatedBands = workspace.bands.map { b ->
+                        val updatedBands = ui.workspace.bands.map { b ->
                             if (b.id == activeBand.id) b.copy(vsLibrary = b.vsLibrary + imported) else b
                         }
-                        updateWorkspace(workspace.copy(bands = updatedBands))
-                        if (editingSong != null) {
+                        updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                        if (ui.editingSong != null) {
                             // "+ Novo Áudio" foi tocado dentro do painel "Vincular VS" do modal: só pré-seleciona
                             // o VS no modal (vale ao tocar em Salvar). BPM/compasso/tom da música não são tocados;
                             // o tempo passa a ser exibido a partir do .beatmap vinculado.
-                            editingSong = editingSong?.copy(vsTrackId = imported.id)
+                            ui.editingSong = ui.editingSong?.copy(vsTrackId = imported.id)
                         }
                         val bpmLabel = if (imported.detectedBpm in 30f..300f) {
                             String.format(Locale.US, "%.1f BPM (%d/%d)", imported.detectedBpm, imported.detectedTimeSigNum, imported.detectedTimeSigDen)
                         } else {
                             "pronto"
                         }
-                        statusToastBanner = "VS importado: ${imported.title} • $bpmLabel"
+                        ui.statusToastBanner = "VS importado: ${imported.title} • $bpmLabel"
                     }
                 }
               } finally {
-                vsImportBusy = false
+                ui.vsImportBusy = false
               }
             }
         }
@@ -2125,12 +2036,12 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             try {
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     // v7.1: o modo de gravação (Puro/Mixado) vai junto; o Setup já está dentro do perfil
-                    val json = JSONObject(workspace.toJsonString()).put("recCapture", StageRecPrefs.load(context).toJson())
+                    val json = JSONObject(ui.workspace.toJsonString()).put("recCapture", StageRecPrefs.load(context).toJson())
                     out.write(json.toString(2).toByteArray(Charsets.UTF_8))
                 }
-                statusToastBanner = "Backup JSON salvo com sucesso!"
+                ui.statusToastBanner = "Backup JSON salvo com sucesso!"
             } catch (_: Exception) {
-                statusToastBanner = "Falha ao exportar backup JSON."
+                ui.statusToastBanner = "Falha ao exportar backup JSON."
             }
         }
     }
@@ -2145,9 +2056,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 runCatching { JSONObject(raw ?: "").optJSONObject("recCapture") }.getOrNull()
                     ?.let { StageRecPrefs.save(context, StageRecPrefs.Settings.fromJson(it)) }
                 updateWorkspace(restored)
-                statusToastBanner = "Backup restaurado (caminhos de VS re-vinculados)!"
+                ui.statusToastBanner = "Backup restaurado (caminhos de VS re-vinculados)!"
             } catch (_: Exception) {
-                statusToastBanner = "Arquivo JSON inválido."
+                ui.statusToastBanner = "Arquivo JSON inválido."
             }
         }
     }
@@ -2156,13 +2067,13 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri: Uri? ->
         if (uri != null) {
-            statusToastBanner = "Gerando backup completo (.ZIP)..."
+            ui.statusToastBanner = "Gerando backup completo (.ZIP)..."
             scope.launch {
-                val res = exportCompleteWorkspaceZip(context, uri, workspace)
+                val res = exportCompleteWorkspaceZip(context, uri, ui.workspace)
                 res.onSuccess { totalFiles ->
-                    statusToastBanner = "Backup completo (.ZIP) salvo ($totalFiles itens empacotados)!"
+                    ui.statusToastBanner = "Backup completo (.ZIP) salvo ($totalFiles itens empacotados)!"
                 }.onFailure { err ->
-                    statusToastBanner = "Falha ao gerar ZIP: ${err.message ?: "erro"}"
+                    ui.statusToastBanner = "Falha ao gerar ZIP: ${err.message ?: "erro"}"
                 }
             }
         }
@@ -2172,22 +2083,22 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            statusToastBanner = "Restaurando backup completo (.ZIP)..."
+            ui.statusToastBanner = "Restaurando backup completo (.ZIP)..."
             scope.launch {
                 val res = importCompleteWorkspaceZip(context, uri)
                 res.onSuccess { summary ->
                     updateWorkspace(summary.workspace)
                     summary.mixerPrefs?.let { m ->
-                        masterVolume = m.masterVolume
-                        activePreset = m.activePreset
-                        inputGainDb = m.inputGainDb
-                        eqLowDb = m.eqLowDb
-                        eqMidDb = m.eqMidDb
-                        eqHighDb = m.eqHighDb
-                        hpfEnabled = m.hpfEnabled
-                        gateEnabled = m.gateEnabled
-                        compEnabled = m.compEnabled
-                        limiterEnabled = m.limiterEnabled
+                        ui.masterVolume = m.masterVolume
+                        ui.activePreset = m.activePreset
+                        ui.inputGainDb = m.inputGainDb
+                        ui.eqLowDb = m.eqLowDb
+                        ui.eqMidDb = m.eqMidDb
+                        ui.eqHighDb = m.eqHighDb
+                        ui.hpfEnabled = m.hpfEnabled
+                        ui.gateEnabled = m.gateEnabled
+                        ui.compEnabled = m.compEnabled
+                        ui.limiterEnabled = m.limiterEnabled
                         persistMixerState(
                             mVol = m.masterVolume,
                             preset = m.activePreset,
@@ -2207,25 +2118,25 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             NativeAudioBridge.setDynamics(m.hpfEnabled, m.gateEnabled, m.compEnabled, m.limiterEnabled)
                         }
                     }
-                    splashEnabled = isSplashEnabledInPrefs(context)
-                    recordingsList = StageStudioExtensions.listRecordings(context)
-                    statusToastBanner = "Backup completo restaurado (${summary.restoredMediaCount} arquivos de mídia)!"
+                    ui.splashEnabled = isSplashEnabledInPrefs(context)
+                    ui.recordingsList = StageStudioExtensions.listRecordings(context)
+                    ui.statusToastBanner = "Backup completo restaurado (${summary.restoredMediaCount} arquivos de mídia)!"
                 }.onFailure { err ->
-                    statusToastBanner = "Falha ao restaurar ZIP: ${err.message ?: "arquivo inválido"}"
+                    ui.statusToastBanner = "Falha ao restaurar ZIP: ${err.message ?: "arquivo inválido"}"
                 }
             }
         }
     }
 
-    val avatarBitmap = remember(workspace.profile.photoBase64) {
-        StageStudioExtensions.decodeBase64ToImageBitmap(workspace.profile.photoBase64)
+    val avatarBitmap = remember(ui.workspace.profile.photoBase64) {
+        StageStudioExtensions.decodeBase64ToImageBitmap(ui.workspace.profile.photoBase64)
     }
 
     val bandLogoBitmap = remember(activeBand?.logoBase64) {
         StageStudioExtensions.decodeBase64ToImageBitmap(activeBand?.logoBase64)
     }
 
-    val studioFocus = currentTab == STUDIO_TAB_INDEX && workspace.bands.isNotEmpty() && !studioBarsExpanded
+    val studioFocus = ui.currentTab == STUDIO_TAB_INDEX && ui.workspace.bands.isNotEmpty() && !ui.studioBarsExpanded
     Box(modifier = Modifier.fillMaxSize().pointerInput(Unit) {
         // v7.3: último toque (Modo OLED automático após 15 s sem toque) — só observa, não consome
         awaitEachGesture {
@@ -2236,7 +2147,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
       // v7.3: a barra lateral ocupa a altura INTEIRA da tela (ao lado do cabeçalho) — antes ficava abaixo das barras
       // globais e, no S25 deitado, Palco e Mixer saíam cortados no topo
       Row(Modifier.fillMaxSize()) {
-        if (stageWindow.useNavRail) StageNavRail(currentTab, STAGE_TAB_LABELS) { currentTab = it }
+        if (stageWindow.useNavRail) StageNavRail(ui.currentTab, STAGE_TAB_LABELS) { ui.currentTab = it }
         Scaffold(
             modifier = Modifier.weight(1f).then(
                 if (stageWindow.useNavRail) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start))
@@ -2256,14 +2167,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             bandName = activeBand?.name?.ifBlank { "Criar Banda" } ?: "Criar Banda",
                             bandTag = (activeBand?.name ?: "SR").trim().split(" ").filter { it.isNotBlank() }.take(2)
                                 .joinToString("") { it.take(1).uppercase() }.ifBlank { "SR" },
-                            inputEnabled = inputEnabled,
+                            inputEnabled = ui.inputEnabled,
                             isInStreamActive = tp.isInStreamActive,
-                            outputEnabled = outputEnabled,
+                            outputEnabled = ui.outputEnabled,
                             isOutStreamActive = tp.isOutStreamActive,
-                            onOpenBands = { showBandsDialog = true },
+                            onOpenBands = { ui.showBandsDialog = true },
                             onToggleInput = {
-                                if (inputEnabled) {
-                                    inputEnabled = false
+                                if (ui.inputEnabled) {
+                                    ui.inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
                                         tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -2273,15 +2184,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onToggleOutput = {
-                                val next = !outputEnabled
-                                outputEnabled = next
+                                val next = !ui.outputEnabled
+                                ui.outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
                                     tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                                 }
                             },
-                            onOpenProfile = { showProfileDialog = true },
-                            onExpand = { studioBarsExpanded = true }
+                            onOpenProfile = { ui.showProfileDialog = true },
+                            onExpand = { ui.studioBarsExpanded = true }
                         )
                     } else
                     // v7.2.3: cabeçalho compacto quando falta ALTURA (celular deitado); tablet deitado usa o completo
@@ -2289,26 +2200,26 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         LandscapeCompactHeader(
                             activeBand = activeBand,
                             bandLogoBitmap = bandLogoBitmap,
-                            profileName = workspace.profile.name,
+                            profileName = ui.workspace.profile.name,
                             avatarBitmap = avatarBitmap,
-                            hwStatus = hwStatus,
+                            hwStatus = ui.hwStatus,
                             keepScreenOn = effectiveKeepScreenOn,
-                            inputEnabled = inputEnabled,
-                            outputEnabled = outputEnabled,
+                            inputEnabled = ui.inputEnabled,
+                            outputEnabled = ui.outputEnabled,
                             isInStreamActive = tp.isInStreamActive,
                             isOutStreamActive = tp.isOutStreamActive,
                             inputLevelDb = tp.inputLevelDb,
-                            onOpenBands = { showBandsDialog = true },
-                            onOpenProfile = { showProfileDialog = true },
-                            onOpenSkins = { showSkinDialog = true },
-                            onOpenHardware = { showHardwareDialog = true },
+                            onOpenBands = { ui.showBandsDialog = true },
+                            onOpenProfile = { ui.showProfileDialog = true },
+                            onOpenSkins = { ui.showSkinDialog = true },
+                            onOpenHardware = { ui.showHardwareDialog = true },
                             onToggleKeepScreenOn = {
-                                keepScreenOn = !keepScreenOn
-                                statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
+                                ui.keepScreenOn = !ui.keepScreenOn
+                                ui.statusToastBanner = if (ui.keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
                             },
                             onToggleInput = {
-                                if (inputEnabled) {
-                                    inputEnabled = false
+                                if (ui.inputEnabled) {
+                                    ui.inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
                                         tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -2318,8 +2229,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onToggleOutput = {
-                                val next = !outputEnabled
-                                outputEnabled = next
+                                val next = !ui.outputEnabled
+                                ui.outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
                                     tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
@@ -2335,25 +2246,25 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            PortraitBandButton(activeBand?.name, bandLogoBitmap, workspace.profile.name, Modifier.weight(1f)) { showBandsDialog = true }
-                            PortraitProfileActions(workspace.profile.name, avatarBitmap, { showSkinDialog = true }, { showProfileDialog = true }, onExitApp)
+                            PortraitBandButton(activeBand?.name, bandLogoBitmap, ui.workspace.profile.name, Modifier.weight(1f)) { ui.showBandsDialog = true }
+                            PortraitProfileActions(ui.workspace.profile.name, avatarBitmap, { ui.showSkinDialog = true }, { ui.showProfileDialog = true }, onExitApp)
                         }
 
                         GlobalMonitoringBar(
-                            hwStatus = hwStatus,
+                            hwStatus = ui.hwStatus,
                             keepScreenOn = effectiveKeepScreenOn,
-                            inputEnabled = inputEnabled,
-                            outputEnabled = outputEnabled,
+                            inputEnabled = ui.inputEnabled,
+                            outputEnabled = ui.outputEnabled,
                             isInStreamActive = tp.isInStreamActive,
                             isOutStreamActive = tp.isOutStreamActive,
                             inputLevelDb = tp.inputLevelDb,
                             onToggleKeepScreenOn = {
-                                keepScreenOn = !keepScreenOn
-                                statusToastBanner = if (keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
+                                ui.keepScreenOn = !ui.keepScreenOn
+                                ui.statusToastBanner = if (ui.keepScreenOn) "Tela sempre acesa ativada" else "Bloqueio de tela automático"
                             },
                             onToggleInput = {
-                                if (inputEnabled) {
-                                    inputEnabled = false
+                                if (ui.inputEnabled) {
+                                    ui.inputEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setInputEnabled(false)
                                         tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -2363,14 +2274,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onToggleOutput = {
-                                val next = !outputEnabled
-                                outputEnabled = next
+                                val next = !ui.outputEnabled
+                                ui.outputEnabled = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setOutputEnabled(next)
                                     tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                                 }
                             },
-                            onOpenHardware = { showHardwareDialog = true }
+                            onOpenHardware = { ui.showHardwareDialog = true }
                         )
                     }
 
@@ -2390,7 +2301,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    } else if (statusToastBanner != null) {
+                    } else if (ui.statusToastBanner != null) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2398,7 +2309,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = statusToastBanner!!,
+                                text = ui.statusToastBanner!!,
                                 color = AccentCyan,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -2411,7 +2322,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     // v6.4: faixa fina dedicada do monitor de hardware (não cobre o cabeçalho). v7.3: no modo foco o HUD
                     // vai dentro da linha fina
                     if (!studioFocus) HardwareHudStrip()
-                    if (currentTab == STUDIO_TAB_INDEX && studioBarsExpanded) StageFocusCollapse { studioBarsExpanded = false }
+                    if (ui.currentTab == STUDIO_TAB_INDEX && ui.studioBarsExpanded) StageFocusCollapse { ui.studioBarsExpanded = false }
 
                     HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
                 }
@@ -2419,9 +2330,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             bottomBar = {
                 // v7.1 (Frente 5, D4): barra inferior só no celular em pé; paisagem e telas largas usam a barra lateral
                 if (!stageWindow.useNavRail) StageBottomNavBar(
-                    selectedIndex = currentTab,
+                    selectedIndex = ui.currentTab,
                     compact = false,
-                    onSelectTab = { currentTab = it }
+                    onSelectTab = { ui.currentTab = it }
                 )
             }
         ) { innerPadding ->
@@ -2434,14 +2345,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     .fillMaxHeight()
                     .background(stageBackgroundBrush())
             ) {
-                if (workspace.bands.isEmpty()) {
+                if (ui.workspace.bands.isEmpty()) {
                     EmptyWorkspaceWelcome(
-                        onCreateFirstBand = { showBandsDialog = true },
+                        onCreateFirstBand = { ui.showBandsDialog = true },
                         onRestoreZipBackup = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                         onRestoreJsonBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
                     )
                 } else {
-                    when (currentTab) {
+                    when (ui.currentTab) {
                         0 -> PalcoTab(
                             isLandscape = isLandscape,
                             activeBand = activeBand,
@@ -2450,29 +2361,29 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             activeStageAudioTitle = activeStageAudioTitle,
                             hasStageAudio = hasStageAudio,
                             vsLibrary = activeBand?.vsLibrary ?: emptyList(),
-                            syncLinkEnabled = syncLinkEnabled,
+                            syncLinkEnabled = bandUi.syncLinkEnabled,
                             autoSyncBpmEnabled = tp.autoSyncBpmEnabled,
                             detectedBpm = tp.detectedBpm,
                             detectedBeatCounter = tp.detectedBeatCounter,
                             isMetronomePlaying = tp.isMetronomePlaying,
-                            bpm = bpm,
-                            timeSigNum = timeSigNum,
-                            timeSigDen = timeSigDen,
-                            accentFirstBeat = accentFirstBeat,
+                            bpm = bandUi.bpm,
+                            timeSigNum = bandUi.timeSigNum,
+                            timeSigDen = bandUi.timeSigDen,
+                            accentFirstBeat = bandUi.accentFirstBeat,
                             currentBeat = tp.currentBeat,
-                            clickVolume = clickVolume,
-                            clickRouting = clickRouting,
+                            clickVolume = bandUi.clickVolume,
+                            clickRouting = bandUi.clickRouting,
                             isVsPlaying = tp.isVsPlaying,
                             vsPosSec = tp.vsPosSec,
                             vsDurSec = tp.vsDurSec,
-                            vsVolume = vsVolume,
-                            vsRouting = vsRouting,
-                            vsRate = vsRate,
-                            countInEnabled = countInEnabled,
+                            vsVolume = bandUi.vsVolume,
+                            vsRouting = bandUi.vsRouting,
+                            vsRate = ui.vsRate,
+                            countInEnabled = bandUi.countInEnabled,
                             countInRemaining = tp.countInRemaining,
-                            loopEnabled = loopEnabled,
-                            loopStartSec = loopStartSec,
-                            loopEndSec = loopEndSec,
+                            loopEnabled = ui.loopEnabled,
+                            loopStartSec = ui.loopStartSec,
+                            loopEndSec = ui.loopEndSec,
                             onToggleAutoSyncBpm = {
                                 val next = !tp.autoSyncBpmEnabled
                                 if (NativeAudioBridge.isLoaded) {
@@ -2482,15 +2393,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     NativeAudioBridge.setAutoSyncBpmEnabled(next)
                                 }
                                 tp.autoSyncBpmEnabled = next
-                                statusToastBanner = AutoSyncSourcePolicy.toggleMessage(
+                                ui.statusToastBanner = AutoSyncSourcePolicy.toggleMessage(
                                     next, NativeAudioBridge.isVsPlaying(), NativeAudioBridge.isInputStreamActive()
                                 )
                             },
                             onToggleSyncLink = {
-                                val next = !syncLinkEnabled
-                                syncLinkEnabled = next
+                                val next = !bandUi.syncLinkEnabled
+                                bandUi.syncLinkEnabled = next
                                 updateActiveBandSettings { it.copy(syncLinkEnabled = next) }
-                                statusToastBanner = if (next) {
+                                ui.statusToastBanner = if (next) {
                                     "Link VS + Click ativado (iniciam e pausam juntos)"
                                 } else {
                                     "Modo Individual (VS e Click independentes)"
@@ -2498,8 +2409,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             },
                             onToggleMetronome = { handleToggleMetronome() },
                             onToggleAccentFirstBeat = {
-                                val next = !accentFirstBeat
-                                accentFirstBeat = next
+                                val next = !bandUi.accentFirstBeat
+                                bandUi.accentFirstBeat = next
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setAccentFirstBeat(next)
                                 }
@@ -2512,9 +2423,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     tp.autoSyncBpmEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setAutoSyncBpmEnabled(false)
-                                        NativeAudioBridge.setManualBpm(bpm.coerceIn(30f, 300f))
+                                        NativeAudioBridge.setManualBpm(bandUi.bpm.coerceIn(30f, 300f))
                                     }
-                                    statusToastBanner = "Auto-Sync desligado: BPM travado manualmente (TAP)"
+                                    ui.statusToastBanner = "Auto-Sync desligado: BPM travado manualmente (TAP)"
                                 }
                             },
                             onChangeBpm = { newBpm ->
@@ -2524,16 +2435,16 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 val clamped = decision.bpm
                                 val wasAutoSync = decision.announce
                                 tp.autoSyncBpmEnabled = decision.autoSync
-                                bpm = clamped
+                                bandUi.bpm = clamped
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setAutoSyncBpmEnabled(decision.autoSync)
                                     NativeAudioBridge.setManualBpm(clamped)
                                 }
                                 if (wasAutoSync) {
-                                    statusToastBanner = "Auto-Sync desligado: BPM travado manualmente em ${"%.1f".format(clamped)}"
+                                    ui.statusToastBanner = "Auto-Sync desligado: BPM travado manualmente em ${"%.1f".format(clamped)}"
                                 }
                                 if (activeBand != null) {
-                                    val updatedBands = workspace.bands.map { b ->
+                                    val updatedBands = ui.workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(
                                                 defaultBpm = clamped,
@@ -2545,17 +2456,17 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                             )
                                         } else b
                                     }
-                                    updateWorkspace(workspace.copy(bands = updatedBands), debounce = true)
+                                    updateWorkspace(ui.workspace.copy(bands = updatedBands), debounce = true)
                                 }
                             },
                             onChangeTimeSig = { n, d ->
-                                timeSigNum = n
-                                timeSigDen = d
+                                bandUi.timeSigNum = n
+                                bandUi.timeSigDen = d
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setTimeSignature(n, d)
                                 }
                                 if (activeBand != null) {
-                                    val updatedBands = workspace.bands.map { b ->
+                                    val updatedBands = ui.workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(
                                                 defaultTimeSigNum = n,
@@ -2570,18 +2481,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                             )
                                         } else b
                                     }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
+                                    updateWorkspace(ui.workspace.copy(bands = updatedBands))
                                 }
                             },
                             onChangeClickVolume = {
-                                clickVolume = it
+                                bandUi.clickVolume = it
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setClickVolume(it)
                                 }
                                 updateActiveBandSettings(debounce = true) { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
-                                clickRouting = it
+                                bandUi.clickRouting = it
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setClickRouting(it)
                                 }
@@ -2595,56 +2506,56 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onNotifyNoVsForLyricJump = {
-                                statusToastBanner = "Vincule um VS ou gravação a esta música para pular pelo toque na letra"
+                                ui.statusToastBanner = "Vincule um VS ou gravação a esta música para pular pelo toque na letra"
                             },
                             onToggleCountIn = {
-                                val next = !countInEnabled
-                                countInEnabled = next
+                                val next = !bandUi.countInEnabled
+                                bandUi.countInEnabled = next
                                 updateActiveBandSettings { b -> b.copy(countInEnabled = next) }
                             },
                             onToggleLoop = {
-                                if (!loopEnabled) {
-                                    loopStartSec = tp.vsPosSec
-                                    loopEndSec = (tp.vsPosSec + 16f).coerceAtMost(maxOf(tp.vsPosSec + 2f, tp.vsDurSec))
-                                    loopEnabled = true
+                                if (!ui.loopEnabled) {
+                                    ui.loopStartSec = tp.vsPosSec
+                                    ui.loopEndSec = (tp.vsPosSec + 16f).coerceAtMost(maxOf(tp.vsPosSec + 2f, tp.vsDurSec))
+                                    ui.loopEnabled = true
                                     if (NativeAudioBridge.isLoaded) {
-                                        NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
+                                        NativeAudioBridge.setVsLoop(true, ui.loopStartSec, ui.loopEndSec)
                                     }
                                 } else {
-                                    loopEnabled = false
+                                    ui.loopEnabled = false
                                     if (NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.setVsLoop(false, 0f, 0f)
                                     }
                                 }
                             },
                             onChangeVsRouting = {
-                                vsRouting = it
+                                bandUi.vsRouting = it
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setVsRouting(it)
                                 }
                                 updateActiveBandSettings { b -> b.copy(vsRouting = it) }
                             },
                             onChangeVsRate = {
-                                vsRate = it
+                                ui.vsRate = it
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setVsPlaybackRate(it)
                                 }
                             },
                             onChangeVsVolume = {
-                                vsVolume = it
+                                bandUi.vsVolume = it
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setVsVolume(it)
                                 }
                                 updateActiveBandSettings(debounce = true) { b -> b.copy(vsVolume = it) }
                             },
-                            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
+                            onImportVs = { if (ui.vsImportBusy) ui.statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
                             onSelectVsFromLibrary = { chosenVs ->
                                 if (activeBand != null) {
                                     // Bloqueio de auto-vínculo: o VS clicado no Palco só é carregado/tocado no motor.
                                     // Nenhuma música do Setlist é alterada ou criada; o vínculo é feito apenas pelo
                                     // botão "Vincular VS" no modal de edição da música.
-                                    stageVsOverride = activeSong?.id to chosenVs.id
-                                    statusToastBanner = if (activeSong != null && activeSong.vsTrackId != chosenVs.id) {
+                                    ui.stageVsOverride = activeSong?.id to chosenVs.id
+                                    ui.statusToastBanner = if (activeSong != null && activeSong.vsTrackId != chosenVs.id) {
                                         "VS no Palco: ${chosenVs.title} (não vinculado a \"${activeSong.title}\")"
                                     } else {
                                         "VS carregado no Palco: ${chosenVs.title}"
@@ -2654,31 +2565,31 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             onRenameVsTrack = { trackId, newTitle ->
                                 val clean = newTitle.trim()
                                 if (activeBand != null && clean.isNotBlank()) {
-                                    val updatedBands = workspace.bands.map { b ->
+                                    val updatedBands = ui.workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(vsLibrary = b.vsLibrary.map { v ->
                                                 if (v.id == trackId) v.copy(title = clean) else v
                                             })
                                         } else b
                                     }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
-                                    statusToastBanner = "VS renomeado para $clean"
+                                    updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                                    ui.statusToastBanner = "VS renomeado para $clean"
                                 }
                             },
-                            onDeleteVsTrack = { track -> pendingConfirm = StageConfirm(
+                            onDeleteVsTrack = { track -> ui.pendingConfirm = StageConfirm(
                                 "Excluir o VS \"${track.title}\"?",
                                 "O arquivo do VS sai do aparelho e as músicas vinculadas a ele ficam sem VS. Não dá para desfazer."
                             ) {
                                 if (activeBand != null) {
                                     StageStudioExtensions.deleteVsCacheFile(track)
-                                    if (stageVsOverride?.second == track.id) stageVsOverride = null
+                                    if (ui.stageVsOverride?.second == track.id) ui.stageVsOverride = null
                                     if (activeVsTrack?.id == track.id && NativeAudioBridge.isLoaded) {
                                         NativeAudioBridge.unloadVsTrack()
                                         tp.isVsPlaying = false
                                         tp.vsPosSec = 0f
                                         tp.vsDurSec = 0f
                                     }
-                                    val updatedBands = workspace.bands.map { b ->
+                                    val updatedBands = ui.workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(
                                                 vsLibrary = b.vsLibrary.filterNot { it.id == track.id },
@@ -2688,23 +2599,23 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                             )
                                         } else b
                                     }
-                                    updateWorkspace(workspace.copy(bands = updatedBands))
-                                    statusToastBanner = "VS removido do armazenamento"
+                                    updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                                    ui.statusToastBanner = "VS removido do armazenamento"
                                 }
                             } },
-                            onGoToSetlist = { currentTab = 2 },
-                            clickSubdivision = clickSubdivision,
-                            autoSyncBandMode = autoSyncBandMode,
+                            onGoToSetlist = { ui.currentTab = 2 },
+                            clickSubdivision = ui.clickSubdivision,
+                            autoSyncBandMode = ui.autoSyncBandMode,
                             onChangeClickSubdivision = { sub ->
                                 val safeSub = sub.coerceIn(1, 4)
-                                clickSubdivision = safeSub
+                                ui.clickSubdivision = safeSub
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setManualSubdivision(safeSub)
                                 }
                             },
                             onChangeAutoSyncBandMode = { mode ->
                                 val safeMode = mode.coerceIn(0, 3)
-                                autoSyncBandMode = safeMode
+                                ui.autoSyncBandMode = safeMode
                                 if (NativeAudioBridge.isLoaded) {
                                     NativeAudioBridge.setAutoSyncBandMode(safeMode)
                                 }
@@ -2716,96 +2627,96 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         )
 
                         1 -> MixerTab(
-                            hwStatus = hwStatus,
+                            hwStatus = ui.hwStatus,
                             compGrDb = tp.compGrDb,
-                            masterVolume = masterVolume,
-                            vsVolume = vsVolume,
-                            vsRouting = vsRouting,
-                            clickVolume = clickVolume,
-                            clickRouting = clickRouting,
-                            activePreset = activePreset,
-                            inputGainDb = inputGainDb,
-                            eqLowDb = eqLowDb,
-                            eqMidDb = eqMidDb,
-                            eqHighDb = eqHighDb,
-                            hpfEnabled = hpfEnabled,
-                            gateEnabled = gateEnabled,
-                            compEnabled = compEnabled,
-                            limiterEnabled = limiterEnabled,
+                            masterVolume = ui.masterVolume,
+                            vsVolume = bandUi.vsVolume,
+                            vsRouting = bandUi.vsRouting,
+                            clickVolume = bandUi.clickVolume,
+                            clickRouting = bandUi.clickRouting,
+                            activePreset = ui.activePreset,
+                            inputGainDb = ui.inputGainDb,
+                            eqLowDb = ui.eqLowDb,
+                            eqMidDb = ui.eqMidDb,
+                            eqHighDb = ui.eqHighDb,
+                            hpfEnabled = ui.hpfEnabled,
+                            gateEnabled = ui.gateEnabled,
+                            compEnabled = ui.compEnabled,
+                            limiterEnabled = ui.limiterEnabled,
                             onChangeMasterVolume = {
-                                masterVolume = it
+                                ui.masterVolume = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setMasterVolume(it)
                                 persistMixerState(mVol = it)
                             },
                             onChangeVsVolume = {
-                                vsVolume = it
+                                bandUi.vsVolume = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setVsVolume(it)
                                 updateActiveBandSettings(debounce = true) { b -> b.copy(vsVolume = it) }
                             },
                             onChangeVsRouting = {
-                                vsRouting = it
+                                bandUi.vsRouting = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setVsRouting(it)
                                 updateActiveBandSettings { b -> b.copy(vsRouting = it) }
                             },
                             onChangeClickVolume = {
-                                clickVolume = it
+                                bandUi.clickVolume = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setClickVolume(it)
                                 updateActiveBandSettings(debounce = true) { b -> b.copy(clickVolume = it) }
                             },
                             onChangeClickRouting = {
-                                clickRouting = it
+                                bandUi.clickRouting = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setClickRouting(it)
                                 updateActiveBandSettings { b -> b.copy(clickRouting = it) }
                             },
                             onSelectPreset = { presetName ->
-                                activePreset = presetName
+                                ui.activePreset = presetName
                                 when (presetName) {
                                     MixerPresetNames.DIRECT -> {
-                                        inputGainDb = 0f; eqLowDb = 0f; eqMidDb = 0f; eqHighDb = 0f
-                                        hpfEnabled = false; gateEnabled = false; compEnabled = false; limiterEnabled = true
+                                        ui.inputGainDb = 0f; ui.eqLowDb = 0f; ui.eqMidDb = 0f; ui.eqHighDb = 0f
+                                        ui.hpfEnabled = false; ui.gateEnabled = false; ui.compEnabled = false; ui.limiterEnabled = true
                                     }
                                     "Show In-Ear" -> {
-                                        inputGainDb = 0f; eqLowDb = -1.5f; eqMidDb = 1.5f; eqHighDb = 1.0f
-                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                        ui.inputGainDb = 0f; ui.eqLowDb = -1.5f; ui.eqMidDb = 1.5f; ui.eqHighDb = 1.0f
+                                        ui.hpfEnabled = true; ui.gateEnabled = true; ui.compEnabled = true; ui.limiterEnabled = true
                                     }
                                     MixerPresetNames.PHONE_MIC -> {
-                                        inputGainDb = 3f; eqLowDb = -3.0f; eqMidDb = 1.0f; eqHighDb = 2.0f
-                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                        ui.inputGainDb = 3f; ui.eqLowDb = -3.0f; ui.eqMidDb = 1.0f; ui.eqHighDb = 2.0f
+                                        ui.hpfEnabled = true; ui.gateEnabled = true; ui.compEnabled = true; ui.limiterEnabled = true
                                     }
                                     "Bateria Kit" -> {
-                                        inputGainDb = -2f; eqLowDb = 2.5f; eqMidDb = -2.0f; eqHighDb = 3.0f
-                                        hpfEnabled = true; gateEnabled = true; compEnabled = true; limiterEnabled = true
+                                        ui.inputGainDb = -2f; ui.eqLowDb = 2.5f; ui.eqMidDb = -2.0f; ui.eqHighDb = 3.0f
+                                        ui.hpfEnabled = true; ui.gateEnabled = true; ui.compEnabled = true; ui.limiterEnabled = true
                                     }
                                 }
                                 if (NativeAudioBridge.isLoaded) {
-                                    NativeAudioBridge.setInputGainDb(inputGainDb)
-                                    NativeAudioBridge.setEqBandsDb(eqLowDb, eqMidDb, eqHighDb)
-                                    NativeAudioBridge.setDynamics(hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
+                                    NativeAudioBridge.setInputGainDb(ui.inputGainDb)
+                                    NativeAudioBridge.setEqBandsDb(ui.eqLowDb, ui.eqMidDb, ui.eqHighDb)
+                                    NativeAudioBridge.setDynamics(ui.hpfEnabled, ui.gateEnabled, ui.compEnabled, ui.limiterEnabled)
                                 }
                                 persistMixerState(
                                     preset = presetName,
-                                    gain = inputGainDb,
-                                    low = eqLowDb,
-                                    mid = eqMidDb,
-                                    high = eqHighDb,
-                                    hpf = hpfEnabled,
-                                    gate = gateEnabled,
-                                    comp = compEnabled,
-                                    lim = limiterEnabled
+                                    gain = ui.inputGainDb,
+                                    low = ui.eqLowDb,
+                                    mid = ui.eqMidDb,
+                                    high = ui.eqHighDb,
+                                    hpf = ui.hpfEnabled,
+                                    gate = ui.gateEnabled,
+                                    comp = ui.compEnabled,
+                                    lim = ui.limiterEnabled
                                 )
                             },
                             onChangeInputGain = {
-                                inputGainDb = it
+                                ui.inputGainDb = it
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setInputGainDb(it)
                                 persistMixerState(gain = it)
                             },
                             onChangeEq = { l, m, h ->
-                                eqLowDb = l; eqMidDb = m; eqHighDb = h
+                                ui.eqLowDb = l; ui.eqMidDb = m; ui.eqHighDb = h
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setEqBandsDb(l, m, h)
                                 persistMixerState(low = l, mid = m, high = h)
                             },
                             onChangeDynamics = { hpf, gate, comp, lim ->
-                                hpfEnabled = hpf; gateEnabled = gate; compEnabled = comp; limiterEnabled = lim
+                                ui.hpfEnabled = hpf; ui.gateEnabled = gate; ui.compEnabled = comp; ui.limiterEnabled = lim
                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.setDynamics(hpf, gate, comp, lim)
                                 persistMixerState(hpf = hpf, gate = gate, comp = comp, lim = lim)
                             }
@@ -2814,18 +2725,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         2 -> SetlistTab(
                             band = activeBand,
                             activeSongId = activeSong?.id,
-                            recordingsList = recordingsList,
+                            recordingsList = ui.recordingsList,
                             onSelectSong = { song ->
                                 // Escolher a música no Setlist volta o Palco para o VS vinculado a ela (se houver).
                                 // V7.7.1: seleção universal sem sair do Setlist (a referência do Spotify carrega aqui)
-                                stageVsOverride = null
-                                updateWorkspace(workspace.copy(activeSongId = song.id))
+                                ui.stageVsOverride = null
+                                updateWorkspace(ui.workspace.copy(activeSongId = song.id))
                             },
                             onQuickLoadVs = { song ->
-                                stageVsOverride = null
-                                updateWorkspace(workspace.copy(activeSongId = song.id))
-                                currentTab = 0
-                                statusToastBanner = "Carregado no Palco: ${song.title}"
+                                ui.stageVsOverride = null
+                                updateWorkspace(ui.workspace.copy(activeSongId = song.id))
+                                ui.currentTab = 0
+                                ui.statusToastBanner = "Carregado no Palco: ${song.title}"
                             },
                             onQuickOpenSpotify = { song ->
                                 val targetUrl = song.spotifyUrl.takeIf { it.isNotBlank() }
@@ -2840,9 +2751,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onNewSong = {
-                                isCreatingNewSong = true
+                                ui.isCreatingNewSong = true
                                 // Música nova nasce zerada: "-- BPM", sem compasso e sem tom até o músico preencher.
-                                editingSong = SetlistSong(
+                                ui.editingSong = SetlistSong(
                                     title = "",
                                     artist = "",
                                     bpm = null,
@@ -2854,107 +2765,107 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 if (activeBand != null) {
                                     val clean = newUrl.trim()
                                     if (isSpotifyCollectionUrl(clean) || activeSong == null) {
-                                        val updatedBands = workspace.bands.map { b ->
+                                        val updatedBands = ui.workspace.bands.map { b ->
                                             if (b.id == activeBand.id) b.copy(spotifyPlaylistUrl = clean) else b
                                         }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na banda!"
+                                        updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                                        ui.statusToastBanner = "Link do Spotify salvo na banda!"
                                         if (isSpotifyCollectionUrl(clean)) {
                                             syncSpotifyPlaylistToBand(activeBand.id, clean)
                                         }
                                     } else {
-                                        val updatedBands = workspace.bands.map { b ->
+                                        val updatedBands = ui.workspace.bands.map { b ->
                                             if (b.id == activeBand.id) {
                                                 b.copy(songs = b.songs.map { s ->
                                                     if (s.id == activeSong.id) s.copy(spotifyUrl = clean) else s
                                                 })
                                             } else b
                                         }
-                                        updateWorkspace(workspace.copy(bands = updatedBands))
-                                        statusToastBanner = "Link do Spotify salvo na música!"
+                                        updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                                        ui.statusToastBanner = "Link do Spotify salvo na música!"
                                     }
                                 }
                             },
-                            onOpenOnlineSearch = { showOnlineSongDialog = true },
+                            onOpenOnlineSearch = { ui.showOnlineSongDialog = true },
                             onEditSong = { song ->
-                                isCreatingNewSong = false
-                                editingSong = song
+                                ui.isCreatingNewSong = false
+                                ui.editingSong = song
                             },
-                            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) }
+                            onImportVs = { if (ui.vsImportBusy) ui.statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) }
                         )
 
                         3 -> AfinadorTab(
                             detectedPitchHz = tp.detectedPitchHz,
-                            inputEnabled = inputEnabled,
-                            tuningNotes = workspace.profile.tuningNotes,
+                            inputEnabled = ui.inputEnabled,
+                            tuningNotes = ui.workspace.profile.tuningNotes,
                             onEnableInput = {
                                 requestEnableInputSafe()
                             }
                         )
 
                         4 -> GravarTab(
-                            hwStatus = hwStatus,
-                            inputEnabled = inputEnabled,
+                            hwStatus = ui.hwStatus,
+                            inputEnabled = ui.inputEnabled,
                             isInStreamActive = tp.isInStreamActive,
                             inputLevelDb = tp.inputLevelDb,
-                            isRecording = isRecording,
-                            recElapsedSec = recElapsedSec,
-                            recIncludeInput = recIncludeInput,
-                            recIncludeVs = recIncludeVs,
-                            recIncludeClick = recIncludeClick,
-                            recStereo = recStereo,
-                            recordings = recordingsList,
-                            recordingsMeta = workspace.recordingsMeta,
+                            isRecording = ui.isRecording,
+                            recElapsedSec = ui.recElapsedSec,
+                            recIncludeInput = ui.recIncludeInput,
+                            recIncludeVs = ui.recIncludeVs,
+                            recIncludeClick = ui.recIncludeClick,
+                            recStereo = ui.recStereo,
+                            recordings = ui.recordingsList,
+                            recordingsMeta = ui.workspace.recordingsMeta,
                             bandSongs = activeBand?.songs ?: emptyList(),
-                            onToggleIncludeInput = { recIncludeInput = !recIncludeInput },
-                            onToggleIncludeVs = { recIncludeVs = !recIncludeVs },
-                            onToggleIncludeClick = { recIncludeClick = !recIncludeClick },
-                            onToggleStereo = { recStereo = it },
+                            onToggleIncludeInput = { ui.recIncludeInput = !ui.recIncludeInput },
+                            onToggleIncludeVs = { ui.recIncludeVs = !ui.recIncludeVs },
+                            onToggleIncludeClick = { ui.recIncludeClick = !ui.recIncludeClick },
+                            onToggleStereo = { ui.recStereo = it },
                             onPlaybackStateChanged = { title, playing ->
-                                activeRecPlaybackTitle = title
-                                isRecPlaybackPlaying = playing
+                                ui.activeRecPlaybackTitle = title
+                                ui.isRecPlaybackPlaying = playing
                             },
                             onToggleRecord = {
-                                if (isRecording) {
+                                if (ui.isRecording) {
                                     stopAndSaveRecordingNow()
-                                } else if (isVideoRecordingActive) {
-                                    statusToastBanner = "Pare a gravação de vídeo na aba Vídeo antes de gravar só áudio."
+                                } else if (ui.isVideoRecordingActive) {
+                                    ui.statusToastBanner = "Pare a gravação de vídeo na aba Vídeo antes de gravar só áudio."
                                 } else {
                                     if (!NativeAudioBridge.isLoaded) {
-                                        statusToastBanner = "Motor de áudio C++ não carregado"
-                                    } else if (!recIncludeInput && !recIncludeVs && !recIncludeClick) {
-                                        statusToastBanner = "Ative pelo menos 1 fonte: Entrada, VS ou Click"
+                                        ui.statusToastBanner = "Motor de áudio C++ não carregado"
+                                    } else if (!ui.recIncludeInput && !ui.recIncludeVs && !ui.recIncludeClick) {
+                                        ui.statusToastBanner = "Ative pelo menos 1 fonte: Entrada, VS ou Click"
                                     } else {
-                                        if (recIncludeInput && !inputEnabled) {
+                                        if (ui.recIncludeInput && !ui.inputEnabled) {
                                             if (!requestEnableInputSafe()) return@GravarTab
                                         }
-                                        recElapsedSec = 0
-                                        val rawRate = if (recIncludeInput) {
+                                        ui.recElapsedSec = 0
+                                        val rawRate = if (ui.recIncludeInput) {
                                             NativeAudioBridge.getInputSampleRate()
                                         } else {
                                             NativeAudioBridge.getOutputSampleRate()
                                         }
                                         val safeRate = if (rawRate > 8000) rawRate else 48000
                                         NativeAudioBridge.startRecording(
-                                            includeInput = recIncludeInput,
-                                            includeVs = recIncludeVs,
-                                            includeClick = recIncludeClick,
-                                            stereo = recStereo
+                                            includeInput = ui.recIncludeInput,
+                                            includeVs = ui.recIncludeVs,
+                                            includeClick = ui.recIncludeClick,
+                                            stereo = ui.recStereo
                                         )
-                                        isRecording = true
-                                        if (recIncludeVs || recIncludeClick) {
+                                        ui.isRecording = true
+                                        if (ui.recIncludeVs || ui.recIncludeClick) {
                                             startClickAndVsForRecording(
-                                                wantVs = recIncludeVs,
-                                                wantClick = recIncludeClick
+                                                wantVs = ui.recIncludeVs,
+                                                wantClick = ui.recIncludeClick
                                             )
                                         }
-                                        recordingJob = scope.launch {
+                                        ui.recordingJob = scope.launch {
                                             try {
                                                 val rec = StageStudioExtensions.recordAudioLoop(
                                                     context = context,
-                                                    stereo = recStereo,
+                                                    stereo = ui.recStereo,
                                                     sampleRate = safeRate,
-                                                    onElapsedSec = { sec -> recElapsedSec = sec }
+                                                    onElapsedSec = { sec -> ui.recElapsedSec = sec }
                                                 )
                                                 // M7: cabeçalho não fechou agora → avisa; o reparo da próxima abertura (A2) resolve
                                                 recordNote[0] = when {
@@ -2972,10 +2883,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                                 // nem deixa o motor gravando no vazio (o cabecalho ja foi fechado).
                                                 android.util.Log.e("StageReaper", "Falha ao gravar WAV", e)
                                                 if (NativeAudioBridge.isLoaded) NativeAudioBridge.stopRecording()
-                                                isRecording = false
-                                                statusToastBanner = "Gravação interrompida: falha ao salvar o WAV (armazenamento cheio?)"
+                                                ui.isRecording = false
+                                                ui.statusToastBanner = "Gravação interrompida: falha ao salvar o WAV (armazenamento cheio?)"
                                             }
-                                            recordingsList = StageStudioExtensions.listRecordings(context)
+                                            ui.recordingsList = StageStudioExtensions.listRecordings(context)
                                         }
                                     }
                                 }
@@ -2997,10 +2908,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     linkedSongId = resolvedSong?.id,
                                     linkedSongTitle = resolvedSong?.title ?: ""
                                 )
-                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == finalMeta.fileName }
+                                val filtered = ui.workspace.recordingsMeta.filterNot { it.fileName == finalMeta.fileName }
 
                                 val updatedBands = if (activeBand != null) {
-                                    workspace.bands.map { b ->
+                                    ui.workspace.bands.map { b ->
                                         if (b.id == activeBand.id) {
                                             b.copy(songs = b.songs.map { s ->
                                                 when {
@@ -3013,15 +2924,15 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                             })
                                         } else b
                                     }
-                                } else workspace.bands
+                                } else ui.workspace.bands
 
                                 updateWorkspace(
-                                    workspace.copy(
+                                    ui.workspace.copy(
                                         bands = updatedBands,
                                         recordingsMeta = filtered + finalMeta
                                     )
                                 )
-                                statusToastBanner = if (resolvedSong != null && meta.linkedSongId.isNullOrBlank()) {
+                                ui.statusToastBanner = if (resolvedSong != null && meta.linkedSongId.isNullOrBlank()) {
                                     "Salvo e vinculado automaticamente a \"${resolvedSong.title}\"!"
                                 } else {
                                     "Informações da gravação salvas!"
@@ -3029,57 +2940,57 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             },
                             onPromoteRecordingToVs = { file, title ->
                                 if (activeBand != null) {
-                                    statusToastBanner = "Convertendo gravação para VS..."
+                                    ui.statusToastBanner = "Convertendo gravação para VS..."
                                     scope.launch {
                                         when (val res = StageStudioExtensions.convertRecordingFileToVs(context, file, title)) {
-                                            is VsImportResult.Error -> statusToastBanner = res.message
+                                            is VsImportResult.Error -> ui.statusToastBanner = res.message
                                             is VsImportResult.Success -> {
                                                 val imported = res.track
-                                                val updatedBands = workspace.bands.map { b ->
+                                                val updatedBands = ui.workspace.bands.map { b ->
                                                     if (b.id == activeBand.id) {
                                                         b.copy(vsLibrary = b.vsLibrary + imported)
                                                     } else b
                                                 }
-                                                updateWorkspace(workspace.copy(bands = updatedBands))
-                                                statusToastBanner = "Gravação adicionada ao VS: ${imported.title}"
+                                                updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                                                ui.statusToastBanner = "Gravação adicionada ao VS: ${imported.title}"
                                             }
                                         }
                                     }
                                 }
                             },
                             onOpenLinkedSongOnStage = { songId ->
-                                stageVsOverride = null
-                                updateWorkspace(workspace.copy(activeSongId = songId))
-                                currentTab = 0
+                                ui.stageVsOverride = null
+                                updateWorkspace(ui.workspace.copy(activeSongId = songId))
+                                ui.currentTab = 0
                             },
                             onDeleteRecording = { file ->
                                 if (file.exists()) file.delete()
-                                val filtered = workspace.recordingsMeta.filterNot { it.fileName == file.name }
-                                val updatedBands = workspace.bands.map { b ->
+                                val filtered = ui.workspace.recordingsMeta.filterNot { it.fileName == file.name }
+                                val updatedBands = ui.workspace.bands.map { b ->
                                     b.copy(songs = b.songs.map { s ->
                                         if (s.linkedRecordingFileName == file.name) s.copy(linkedRecordingFileName = null) else s
                                     })
                                 }
-                                updateWorkspace(workspace.copy(bands = updatedBands, recordingsMeta = filtered))
-                                recordingsList = StageStudioExtensions.listRecordings(context)
+                                updateWorkspace(ui.workspace.copy(bands = updatedBands, recordingsMeta = filtered))
+                                ui.recordingsList = StageStudioExtensions.listRecordings(context)
                             }
                         )
 
                         5 -> VideoTabScreen(
-                            isAudioOnlyRecording = isRecording,
+                            isAudioOnlyRecording = ui.isRecording,
                             activeSongTitle = activeSong?.title,
-                            defaultIncludeInput = recIncludeInput,
-                            defaultIncludeVs = recIncludeVs,
-                            defaultIncludeClick = recIncludeClick,
-                            defaultStereo = recStereo,
+                            defaultIncludeInput = ui.recIncludeInput,
+                            defaultIncludeVs = ui.recIncludeVs,
+                            defaultIncludeClick = ui.recIncludeClick,
+                            defaultStereo = ui.recStereo,
                             onEnableInput = { requestEnableInputSafe() },
                             onStartClickAndVs = { wantVsVideo, wantClickVideo ->
                                 latestStartClickAndVs(wantVsVideo, wantClickVideo)
                             },
                             onStopClickAndVs = { latestStopClickAndVs() },
-                            onStatusMessage = { statusToastBanner = it },
+                            onStatusMessage = { ui.statusToastBanner = it },
                             onVideoRecordingStateChanged = { recording ->
-                                isVideoRecordingActive = recording
+                                ui.isVideoRecordingActive = recording
                             }
                         )
                         6 -> StudioTab(
@@ -3090,8 +3001,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             vsPosSec = tp.vsPosSec,
                             vsDurSec = tp.vsDurSec,
                             onToggleVsPlay = { handleToggleVsPlay() },
-                            onGoToSetlist = { currentTab = 2 },
-                            onStatusMessage = { statusToastBanner = it },
+                            onGoToSetlist = { ui.currentTab = 2 },
+                            onStatusMessage = { ui.statusToastBanner = it },
                             onApplyStemBeatMap = { build ->
                                 // v7.1 (6a): mesmo caminho da revisão manual — o motor confere a faixa antes de salvar
                                 val applied = applyManualBeatMapEdit("Os stems não deram um mapa utilizável — nada foi alterado.") { _, _, frames ->
@@ -3100,14 +3011,14 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 if (applied != null) String.format(java.util.Locale.US,
                                     "Mapa recalibrado pelos stems: %.1f BPM, Tempo 1 em %.2f s (salvo como edição manual).",
                                     applied.bpm, applied.downbeatSample / BeatMapPayload.SAMPLE_RATE_48K.toDouble())
-                                else statusToastBanner ?: "Nada foi alterado."
+                                else ui.statusToastBanner ?: "Nada foi alterado."
                             },
                             onLeaveStudio = {
                                 // Palco intacto: sem synth/stretch/VS silencioso; velocidade e loop do Palco de volta
                                 StudioNativeBridge.resetToStage()
                                 if (NativeAudioBridge.isLoaded) {
-                                    NativeAudioBridge.setVsPlaybackRate(vsRate)
-                                    if (loopEnabled) NativeAudioBridge.setVsLoop(true, loopStartSec, loopEndSec)
+                                    NativeAudioBridge.setVsPlaybackRate(ui.vsRate)
+                                    if (ui.loopEnabled) NativeAudioBridge.setVsLoop(true, ui.loopStartSec, ui.loopEndSec)
                                     else NativeAudioBridge.setVsLoop(false, 0f, 0f)
                                 }
                             }
@@ -3120,213 +3031,176 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
       }
 
         AnimatedVisibility(
-            visible = showSplashOverlay,
+            visible = ui.showSplashOverlay,
             exit = fadeOut(animationSpec = tween(350))
         ) {
-            StageSplashOverlay(onSkip = { showSplashOverlay = false })
+            StageSplashOverlay(onSkip = { ui.showSplashOverlay = false })
         }
 
         // v6.4: monitor de hardware — leitura única + cápsula solta (arrastável); a faixa fixa fica no topBar
         HardwareHudSampler()
         HardwareHudFloating()
 
-        pendingConfirm?.let { c ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { pendingConfirm = null },
-                title = { Text(c.title, color = TextPrimary, fontWeight = FontWeight.Bold) },
-                text = { Text(c.message, color = TextSecondary, fontSize = 13.sp) },
-                confirmButton = {
-                    TextButton(onClick = { pendingConfirm = null; c.onConfirm() }) { Text(c.confirmLabel, color = AccentRed) }
-                },
-                dismissButton = { TextButton(onClick = { pendingConfirm = null }) { Text("Cancelar", color = TextSecondary) } },
-                containerColor = CardDark
-            )
-        }
+        PendingConfirmDialog(ui)
+        CrashNoticeDialog(ui)
 
-        // v7.1.9 (M1): aviso do modo seguro após uma queda (log local, nada enviado pela internet)
-        crashNotice?.let { crash ->
-            androidx.compose.material3.AlertDialog(
-                onDismissRequest = { crashNotice = null },
-                title = { Text("O app fechou inesperadamente", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                text = {
-                    Text(
-                        "Quando: ${crash.whenText}\nErro: ${crash.summary}\n\nAbertura segura: sem abertura animada, monitor de " +
-                            "hardware desligado nesta sessão, nada tocando e gravações abertas reparadas. O registro fica só neste aparelho.",
-                        color = TextSecondary, fontSize = 13.sp
-                    )
-                },
-                confirmButton = { TextButton(onClick = { crashNotice = null }) { Text("OK", color = AccentCyan) } },
-                dismissButton = {
-                    TextButton(onClick = {
-                        runCatching {
-                            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_SUBJECT, "StageReaper — registro de falha")
-                                .putExtra(Intent.EXTRA_TEXT, crash.log), "Compartilhar registro").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                        crashNotice = null
-                    }) { Text("Compartilhar registro", color = TextSecondary) }
-                },
-                containerColor = CardDark
-            )
-        }
-    
         // v7.3: Modo Tela Preta OLED por cima de tudo (transcrição/stems em segundo plano)
         if (oledActive) StageOledOverlay(heavyJob)
     }
 
-    if (availableUpdate != null) {
+    if (ui.availableUpdate != null) {
         UpdateAvailableDialog(
-            release = availableUpdate!!,
+            release = ui.availableUpdate!!,
             currentVersion = installedVersionName,
-            isDownloading = isDownloadingUpdate,
-            downloadProgress = updateDownloadProgress,
+            isDownloading = ui.isDownloadingUpdate,
+            downloadProgress = ui.updateDownloadProgress,
             onDismiss = {
-                if (!isDownloadingUpdate) {
-                    availableUpdate = null
+                if (!ui.isDownloadingUpdate) {
+                    ui.availableUpdate = null
                 }
             },
             onOpenReleasePage = {
                 if (!StageAutoUpdater.openReleasesInBrowser(context)) {
-                    statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
+                    ui.statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
                 }
-                availableUpdate = null
+                ui.availableUpdate = null
             },
             onStartDownload = {
-                val targetRelease = availableUpdate ?: return@UpdateAvailableDialog
-                isDownloadingUpdate = true
-                updateDownloadProgress = 0
+                val targetRelease = ui.availableUpdate ?: return@UpdateAvailableDialog
+                ui.isDownloadingUpdate = true
+                ui.updateDownloadProgress = 0
                 scope.launch {
                     val result = StageAutoUpdater.downloadApk(
                         context = context,
                         release = targetRelease,
-                        onProgress = { pct -> updateDownloadProgress = pct }
+                        onProgress = { pct -> ui.updateDownloadProgress = pct }
                     )
-                    isDownloadingUpdate = false
+                    ui.isDownloadingUpdate = false
                     result.onSuccess { apkFile ->
                         // v7.1: SHA-256 do Release + pacote + versão + assinatura conferidos; PackageInstaller.Session
                         val expected = StageAutoUpdater.fetchExpectedSha256(context, targetRelease)
                         StageAutoUpdater.installDownloadedApk(context, apkFile, expected)
-                            .onSuccess { availableUpdate = null }
-                            .onFailure { err -> statusToastBanner = err.message ?: "Falha ao instalar a atualização" }
+                            .onSuccess { ui.availableUpdate = null }
+                            .onFailure { err -> ui.statusToastBanner = err.message ?: "Falha ao instalar a atualização" }
                     }.onFailure { err ->
-                        statusToastBanner = "Falha ao baixar atualização: ${err.message ?: "erro"}"
+                        ui.statusToastBanner = "Falha ao baixar atualização: ${err.message ?: "erro"}"
                     }
                 }
             }
         )
     }
 
-    if (showOnlineSongDialog && activeBand != null) {
+    if (ui.showOnlineSongDialog && activeBand != null) {
         QuickOnlineSongDialog(
-            onDismiss = { showOnlineSongDialog = false },
+            onDismiss = { ui.showOnlineSongDialog = false },
             onAddSong = { newSong ->
                 // Busca online (letra/karaokê) também entra com metadados zerados, sem defaults da banda.
                 val cleanSong = newSong.copy(bpm = null, timeSignature = "", musicalKey = "", vsTrackId = null)
-                val updatedBands = workspace.bands.map { b ->
+                val updatedBands = ui.workspace.bands.map { b ->
                     if (b.id == activeBand.id) b.copy(songs = b.songs + cleanSong) else b
                 }
-                updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = cleanSong.id))
-                showOnlineSongDialog = false
-                statusToastBanner = "Música adicionada ao Setlist: ${cleanSong.title}"
+                updateWorkspace(ui.workspace.copy(bands = updatedBands, activeSongId = cleanSong.id))
+                ui.showOnlineSongDialog = false
+                ui.statusToastBanner = "Música adicionada ao Setlist: ${cleanSong.title}"
             }
         )
     }
 
-    if (showSkinDialog) {
-        StageSkinDialog(onDismiss = { showSkinDialog = false })
+    if (ui.showSkinDialog) {
+        StageSkinDialog(onDismiss = { ui.showSkinDialog = false })
     }
 
-    if (showProfileDialog) {
+    if (ui.showProfileDialog) {
         ProfileAndBackupDialog(
-            profile = workspace.profile,
-            splashEnabled = splashEnabled,
+            profile = ui.workspace.profile,
+            splashEnabled = ui.splashEnabled,
             currentVersionName = installedVersionName,
-            isCheckingUpdate = isCheckingUpdate,
-            updateStatusMessage = updateStatusMessage,
+            isCheckingUpdate = ui.isCheckingUpdate,
+            updateStatusMessage = ui.updateStatusMessage,
             onCheckForUpdates = {
-                isCheckingUpdate = true
-                updateStatusMessage = "Consultando GitHub Releases..."
+                ui.isCheckingUpdate = true
+                ui.updateStatusMessage = "Consultando GitHub Releases..."
                 scope.launch {
                     when (val res = StageAutoUpdater.checkForUpdates(context)) {
                         is UpdateCheckResult.UpdateAvailable -> {
-                            availableUpdate = res.release
-                            updateNeedsBrowser = false
-                            updateStatusMessage = "Nova versão encontrada: v${res.release.versionName}"
-                            showProfileDialog = false
+                            ui.availableUpdate = res.release
+                            ui.updateNeedsBrowser = false
+                            ui.updateStatusMessage = "Nova versão encontrada: v${res.release.versionName}"
+                            ui.showProfileDialog = false
                         }
                         is UpdateCheckResult.UpToDate -> {
-                            updateNeedsBrowser = false
-                            updateStatusMessage =
+                            ui.updateNeedsBrowser = false
+                            ui.updateStatusMessage =
                                 "Você já está na última versão (v${res.currentVersion} • Release ${res.latestTag})"
                         }
                         is UpdateCheckResult.NoApiAccess -> {
-                            updateNeedsBrowser = true
-                            updateStatusMessage = res.message
+                            ui.updateNeedsBrowser = true
+                            ui.updateStatusMessage = res.message
                         }
                         is UpdateCheckResult.NoReleases -> {
-                            updateNeedsBrowser = false
-                            updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
+                            ui.updateNeedsBrowser = false
+                            ui.updateStatusMessage = "Nenhuma Release publicada no GitHub ainda"
                         }
                         is UpdateCheckResult.Error -> {
-                            updateNeedsBrowser = true
-                            updateStatusMessage = res.message
+                            ui.updateNeedsBrowser = true
+                            ui.updateStatusMessage = res.message
                         }
                     }
-                    isCheckingUpdate = false
+                    ui.isCheckingUpdate = false
                 }
             },
-            updateNeedsBrowser = updateNeedsBrowser,
+            updateNeedsBrowser = ui.updateNeedsBrowser,
             onOpenReleases = {
                 if (!StageAutoUpdater.openReleasesInBrowser(context)) {
-                    statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
+                    ui.statusToastBanner = "Nenhum navegador encontrado para abrir as Releases"
                 }
             },
-            githubToken = githubToken,
+            githubToken = ui.githubToken,
             onSaveGithubToken = { newToken ->
-                githubToken = newToken.trim()
+                ui.githubToken = newToken.trim()
                 StageAutoUpdater.saveGithubToken(context, newToken)
-                updateStatusMessage = if (newToken.isBlank()) {
+                ui.updateStatusMessage = if (newToken.isBlank()) {
                     "Token removido — consulta anônima às Releases"
                 } else {
                     "Token salvo neste aparelho — toque em Verificar"
                 }
             },
             onToggleSplash = { enabled ->
-                splashEnabled = enabled
+                ui.splashEnabled = enabled
                 setSplashEnabledInPrefs(context, enabled)
             },
-            onDismiss = { showProfileDialog = false },
+            onDismiss = { ui.showProfileDialog = false },
             onSave = { updatedProfile ->
-                updateWorkspace(workspace.copy(profile = updatedProfile))
-                showProfileDialog = false
+                updateWorkspace(ui.workspace.copy(profile = updatedProfile))
+                ui.showProfileDialog = false
             },
             onExportZip = { exportZipLauncher.launch("StageReaper_Backup_Completo.zip") },
             onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
             onExportJson = { exportJsonLauncher.launch("StageReaper_Backup.json") },
             onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
-            onOpenManual = { showManualDialog = true }
+            onOpenManual = { ui.showManualDialog = true }
         )
     }
 
     // Auditoria Geral (Fase 4): Manual Oficial offline, aberto por cima do Perfil (fechar volta ao Perfil)
-    if (showManualDialog) {
-        StageManualDialog(onDismiss = { showManualDialog = false })
+    if (ui.showManualDialog) {
+        StageManualDialog(onDismiss = { ui.showManualDialog = false })
     }
 
-    if (showBandsDialog) {
+    if (ui.showBandsDialog) {
         BandsManagerDialog(
-            bands = workspace.bands,
-            activeBandId = workspace.activeBandId,
-            onDismiss = { showBandsDialog = false },
+            bands = ui.workspace.bands,
+            activeBandId = ui.workspace.activeBandId,
+            onDismiss = { ui.showBandsDialog = false },
             onSelectBand = { bandId ->
-                val band = workspace.bands.firstOrNull { it.id == bandId }
+                val band = ui.workspace.bands.firstOrNull { it.id == bandId }
                 updateWorkspace(
-                    workspace.copy(
+                    ui.workspace.copy(
                         activeBandId = bandId,
                         activeSongId = band?.songs?.firstOrNull()?.id
                     )
                 )
-                showBandsDialog = false
+                ui.showBandsDialog = false
             },
             onCreateBand = { bandName, logoBase64, playlistUrl ->
                 val clean = bandName.trim()
@@ -3338,44 +3212,44 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                         spotifyPlaylistUrl = cleanUrl
                     )
                     updateWorkspace(
-                        workspace.copy(
-                            bands = workspace.bands + created,
+                        ui.workspace.copy(
+                            bands = ui.workspace.bands + created,
                             activeBandId = created.id,
                             activeSongId = null
                         )
                     )
-                    showBandsDialog = false
+                    ui.showBandsDialog = false
                     if (isSpotifyCollectionUrl(cleanUrl)) {
                         syncSpotifyPlaylistToBand(created.id, cleanUrl)
                     }
                 }
             },
             onUpdateBandLogo = { bandId, logoBase64 ->
-                val updatedBands = workspace.bands.map { b ->
+                val updatedBands = ui.workspace.bands.map { b ->
                     if (b.id == bandId) b.copy(logoBase64 = logoBase64) else b
                 }
-                updateWorkspace(workspace.copy(bands = updatedBands))
-                statusToastBanner = "Logo da banda atualizado!"
+                updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                ui.statusToastBanner = "Logo da banda atualizado!"
             },
             onUpdateBandPlaylist = { bandId, playlistUrl ->
                 val cleanUrl = playlistUrl.trim()
-                val updatedBands = workspace.bands.map { b ->
+                val updatedBands = ui.workspace.bands.map { b ->
                     if (b.id == bandId) b.copy(spotifyPlaylistUrl = cleanUrl) else b
                 }
-                updateWorkspace(workspace.copy(bands = updatedBands))
-                statusToastBanner = "Playlist Spotify da banda salva!"
+                updateWorkspace(ui.workspace.copy(bands = updatedBands))
+                ui.statusToastBanner = "Playlist Spotify da banda salva!"
                 if (isSpotifyCollectionUrl(cleanUrl)) {
                     syncSpotifyPlaylistToBand(bandId, cleanUrl)
                 }
             },
-            onDeleteBand = { bandId -> pendingConfirm = StageConfirm(
-                "Remover a banda \"${workspace.bands.firstOrNull { it.id == bandId }?.name ?: ""}\"?",
+            onDeleteBand = { bandId -> ui.pendingConfirm = StageConfirm(
+                "Remover a banda \"${ui.workspace.bands.firstOrNull { it.id == bandId }?.name ?: ""}\"?",
                 "Setlist, letras e vínculos desta banda saem do app. Faça um Backup .ZIP antes se tiver dúvida."
             ) {
-                val remaining = workspace.bands.filterNot { it.id == bandId }
+                val remaining = ui.workspace.bands.filterNot { it.id == bandId }
                 val nextActive = remaining.firstOrNull()
                 updateWorkspace(
-                    workspace.copy(
+                    ui.workspace.copy(
                         bands = remaining,
                         activeBandId = nextActive?.id ?: "",
                         activeSongId = nextActive?.songs?.firstOrNull()?.id
@@ -3385,18 +3259,18 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         )
     }
 
-    if (showHardwareDialog) {
+    if (ui.showHardwareDialog) {
         HardwareStatusDialog(
-            hwStatus = hwStatus,
-            inputEnabled = inputEnabled,
-            outputEnabled = outputEnabled,
+            hwStatus = ui.hwStatus,
+            inputEnabled = ui.inputEnabled,
+            outputEnabled = ui.outputEnabled,
             isInStreamActive = tp.isInStreamActive,
             isOutStreamActive = tp.isOutStreamActive,
-            clickRouting = clickRouting,
-            vsRouting = vsRouting,
+            clickRouting = bandUi.clickRouting,
+            vsRouting = bandUi.vsRouting,
             onToggleInput = {
-                if (inputEnabled) {
-                    inputEnabled = false
+                if (ui.inputEnabled) {
+                    ui.inputEnabled = false
                     if (NativeAudioBridge.isLoaded) {
                         NativeAudioBridge.setInputEnabled(false)
                         tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
@@ -3406,55 +3280,55 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 }
             },
             onToggleOutput = {
-                val next = !outputEnabled
-                outputEnabled = next
+                val next = !ui.outputEnabled
+                ui.outputEnabled = next
                 if (NativeAudioBridge.isLoaded) {
                     NativeAudioBridge.setOutputEnabled(next)
                     tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                 }
             },
             onRescan = {
-                hwStatus = StageStudioExtensions.inspectHardware(context)
+                ui.hwStatus = StageStudioExtensions.inspectHardware(context)
                 if (NativeAudioBridge.isLoaded) {
                     NativeAudioBridge.restartOnDeviceChange()
                     tp.isOutStreamActive = NativeAudioBridge.isOutputStreamActive()
                     tp.isInStreamActive = NativeAudioBridge.isInputStreamActive()
                 }
             },
-            onDismiss = { showHardwareDialog = false }
+            onDismiss = { ui.showHardwareDialog = false }
         )
     }
 
-    if (editingSong != null && activeBand != null) {
+    if (ui.editingSong != null && activeBand != null) {
         SongEditorDialog(
-            song = editingSong!!,
-            isNew = isCreatingNewSong,
+            song = ui.editingSong!!,
+            isNew = ui.isCreatingNewSong,
             vsLibrary = activeBand.vsLibrary,
-            recordings = recordingsList,
-            recordingsMeta = workspace.recordingsMeta,
-            onImportVs = { if (vsImportBusy) statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
-            onDismiss = { editingSong = null },
-            onDelete = if (isCreatingNewSong) null else {
+            recordings = ui.recordingsList,
+            recordingsMeta = ui.workspace.recordingsMeta,
+            onImportVs = { if (ui.vsImportBusy) ui.statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
+            onDismiss = { ui.editingSong = null },
+            onDelete = if (ui.isCreatingNewSong) null else {
                 {
-                    val targetId = editingSong!!.id
-                    val updatedBands = workspace.bands.map { b ->
+                    val targetId = ui.editingSong!!.id
+                    val updatedBands = ui.workspace.bands.map { b ->
                         if (b.id == activeBand.id) {
                             b.copy(songs = b.songs.filterNot { it.id == targetId })
                         } else b
                     }
-                    val nextSongId = if (workspace.activeSongId == targetId) {
+                    val nextSongId = if (ui.workspace.activeSongId == targetId) {
                         updatedBands.firstOrNull { it.id == activeBand.id }?.songs?.firstOrNull()?.id
-                    } else workspace.activeSongId
-                    updateWorkspace(workspace.copy(bands = updatedBands, activeSongId = nextSongId))
-                    editingSong = null
+                    } else ui.workspace.activeSongId
+                    updateWorkspace(ui.workspace.copy(bands = updatedBands, activeSongId = nextSongId))
+                    ui.editingSong = null
                 }
             },
             onSave = { savedSong ->
                 // Vínculo salvo pelo modal passa a valer no Palco (descarta VS escolhido só no Palco).
-                stageVsOverride = null
-                val updatedBands = workspace.bands.map { b ->
+                ui.stageVsOverride = null
+                val updatedBands = ui.workspace.bands.map { b ->
                     if (b.id == activeBand.id) {
-                        val newSongs = if (isCreatingNewSong) {
+                        val newSongs = if (ui.isCreatingNewSong) {
                             b.songs + savedSong
                         } else {
                             b.songs.map { if (it.id == savedSong.id) savedSong else it }
@@ -3463,13 +3337,160 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     } else b
                 }
                 updateWorkspace(
-                    workspace.copy(
+                    ui.workspace.copy(
                         bands = updatedBands,
                         activeSongId = savedSong.id
                     )
                 )
-                editingSong = null
+                ui.editingSong = null
             }
+        )
+    }
+}
+
+/**
+ * v7.8a-3 — estado da tela principal num objeto só (cada `remember` solto custava um registrador no `StageReaperApp`).
+ * Criado uma vez por composição, com os mesmos valores iniciais de antes.
+ */
+@Stable
+internal class StageAppUi(context: Context, startupCrash: StageCrashGuard.CrashInfo?) {
+    var workspace by mutableStateOf(loadWorkspaceFromPrefs(context))
+    var saveWorkspaceJob by mutableStateOf<Job?>(null)
+    var hasPendingWorkspaceSave by mutableStateOf(false)
+    var splashEnabled by mutableStateOf(isSplashEnabledInPrefs(context))
+    // v7.1.9 (M1): depois de uma queda, abre direto (sem a abertura animada) e mostra o aviso do modo seguro
+    var showSplashOverlay by mutableStateOf(startupCrash == null && isSplashEnabledInPrefs(context))
+    var crashNotice by mutableStateOf(startupCrash)
+    // v7.2.3: confirmação única para ações destrutivas (excluir VS, remover banda)
+    var pendingConfirm by mutableStateOf<StageConfirm?>(null)
+    var availableUpdate by mutableStateOf<AppReleaseInfo?>(null)
+    var isCheckingUpdate by mutableStateOf(false)
+    var updateStatusMessage by mutableStateOf<String?>(null)
+    var isDownloadingUpdate by mutableStateOf(false)
+    var updateDownloadProgress by mutableIntStateOf(0)
+    // v6.0: true quando a API do GitHub não deu acesso (repo privado/sem Token) — o Perfil oferece abrir as Releases
+    var updateNeedsBrowser by mutableStateOf(false)
+    var githubToken by mutableStateOf(StageAutoUpdater.loadGithubToken(context))
+    // VS escolhido direto na biblioteca do Palco: só carrega/toca no motor, NUNCA é gravado na música do
+    // Setlist (vínculo só pelo botão "Vincular VS" do modal). Vale enquanto a mesma música estiver ativa.
+    var stageVsOverride by mutableStateOf<Pair<String?, String>?>(null)
+    var recordingsList by mutableStateOf(StageStudioExtensions.listRecordings(context))
+    var keepScreenOn by mutableStateOf(false)
+    var isVideoRecordingActive by mutableStateOf(false)
+    var playingForScreen by mutableStateOf(false)
+    var currentTab by mutableIntStateOf(0)
+    // v7.3: barras globais completas abertas no Estúdio (padrão: modo foco na partitura)
+    var studioBarsExpanded by mutableStateOf(false)
+    var showProfileDialog by mutableStateOf(false)
+    var showManualDialog by mutableStateOf(false)
+    var showSkinDialog by mutableStateOf(false)
+    var showBandsDialog by mutableStateOf(false)
+    var showHardwareDialog by mutableStateOf(false)
+    var showOnlineSongDialog by mutableStateOf(false)
+    var editingSong by mutableStateOf<SetlistSong?>(null)
+    var isCreatingNewSong by mutableStateOf(false)
+    var statusToastBanner by mutableStateOf<String?>(null)
+    var hwStatus by mutableStateOf(StageStudioExtensions.inspectHardware(context))
+    var inputEnabled by mutableStateOf(false)
+    var outputEnabled by mutableStateOf(true)
+    // Semínima padrão (1x) ao abrir o app; só o seletor "Sub" da UI muda a subdivisão do clique
+    var clickSubdivision by mutableIntStateOf(NativeAudioBridge.SUBDIV_QUARTER)
+    var autoSyncBandMode by mutableIntStateOf(0)
+    var isVsStartPending by mutableStateOf(false)
+    var vsRate by mutableFloatStateOf(1.0f)
+    var countInJob by mutableStateOf<Job?>(null)
+    var loopEnabled by mutableStateOf(false)
+    var loopStartSec by mutableFloatStateOf(0f)
+    var loopEndSec by mutableFloatStateOf(15f)
+    var activeVsFingerprint by mutableStateOf("")
+    var activeVsFingerprintTrackId by mutableStateOf<String?>(null)
+    private val mixer = loadMixerPrefs(context)
+    var masterVolume by mutableFloatStateOf(mixer.masterVolume)
+    var activePreset by mutableStateOf(mixer.activePreset)
+    var inputGainDb by mutableFloatStateOf(mixer.inputGainDb)
+    var eqLowDb by mutableFloatStateOf(mixer.eqLowDb)
+    var eqMidDb by mutableFloatStateOf(mixer.eqMidDb)
+    var eqHighDb by mutableFloatStateOf(mixer.eqHighDb)
+    var hpfEnabled by mutableStateOf(mixer.hpfEnabled)
+    var gateEnabled by mutableStateOf(mixer.gateEnabled)
+    var compEnabled by mutableStateOf(mixer.compEnabled)
+    var limiterEnabled by mutableStateOf(mixer.limiterEnabled)
+    var isRecording by mutableStateOf(false)
+    var usbLostWhileRecording by mutableStateOf(false) // v7.1.9 (A1)
+    var recElapsedSec by mutableIntStateOf(0)
+    var recIncludeInput by mutableStateOf(true)
+    var recIncludeVs by mutableStateOf(true)
+    var recIncludeClick by mutableStateOf(false)
+    var recStereo by mutableStateOf(true)
+    var recordingJob by mutableStateOf<Job?>(null)
+    var activeRecPlaybackTitle by mutableStateOf<String?>(null)
+    var isRecPlaybackPlaying by mutableStateOf(false)
+    // v7.1.9 (A4): uma importação de VS por vez — o motor tem UMA análise de .beatmap; duas importações juntas
+    // poderiam ler o mapa uma da outra
+    var vsImportBusy by mutableStateOf(false)
+}
+
+/** Tempo, Click e VS que nascem dos padrões da banda/música ativa (mesmo ciclo de vida de [StageAppUi]). */
+@Stable
+internal class StageBandUi(activeBand: BandProfile?, activeSong: SetlistSong?, activeVsTrack: VsTrackItem?) {
+    var syncLinkEnabled by mutableStateOf(activeBand?.syncLinkEnabled ?: true)
+    // Estado do MOTOR (clique): precisa de um valor. Metadado vazio da música cai no padrão da banda,
+    // mas esse padrão nunca é gravado de volta no Setlist.
+    var bpm by mutableFloatStateOf(StageGridCache.initialBpm(activeSong, activeBand, activeVsTrack))
+    var timeSigNum by mutableIntStateOf(activeSong?.manualTimeSigNum ?: activeBand?.defaultTimeSigNum ?: 4)
+    var timeSigDen by mutableIntStateOf(activeSong?.manualTimeSigDen ?: activeBand?.defaultTimeSigDen ?: 4)
+    var accentFirstBeat by mutableStateOf(activeBand?.accentFirstBeat ?: false)
+    var clickVolume by mutableFloatStateOf(activeBand?.clickVolume ?: 0.85f)
+    var clickRouting by mutableIntStateOf(activeBand?.clickRouting ?: NativeAudioBridge.ROUTE_LR)
+    var vsVolume by mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f)
+    var vsRouting by mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR)
+    var countInEnabled by mutableStateOf(activeBand?.countInEnabled ?: false)
+}
+
+/** v7.2.3: confirmação única das ações destrutivas. */
+@Composable
+private fun PendingConfirmDialog(ui: StageAppUi) {
+    ui.pendingConfirm?.let { c ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ui.pendingConfirm = null },
+            title = { Text(c.title, color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text(c.message, color = TextSecondary, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { ui.pendingConfirm = null; c.onConfirm() }) { Text(c.confirmLabel, color = AccentRed) }
+            },
+            dismissButton = { TextButton(onClick = { ui.pendingConfirm = null }) { Text("Cancelar", color = TextSecondary) } },
+            containerColor = CardDark
+        )
+    }
+}
+
+@Composable
+private fun CrashNoticeDialog(ui: StageAppUi) {
+    val context = LocalContext.current
+    // v7.1.9 (M1): aviso do modo seguro após uma queda (log local, nada enviado pela internet)
+    ui.crashNotice?.let { crash ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ui.crashNotice = null },
+            title = { Text("O app fechou inesperadamente", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Quando: ${crash.whenText}\nErro: ${crash.summary}\n\nAbertura segura: sem abertura animada, monitor de " +
+                        "hardware desligado nesta sessão, nada tocando e gravações abertas reparadas. O registro fica só neste aparelho.",
+                    color = TextSecondary, fontSize = 13.sp
+                )
+            },
+            confirmButton = { TextButton(onClick = { ui.crashNotice = null }) { Text("OK", color = AccentCyan) } },
+            dismissButton = {
+                TextButton(onClick = {
+                    runCatching {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, "StageReaper — registro de falha")
+                            .putExtra(Intent.EXTRA_TEXT, crash.log), "Compartilhar registro").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    ui.crashNotice = null
+                }) { Text("Compartilhar registro", color = TextSecondary) }
+            },
+            containerColor = CardDark
         )
     }
 }
