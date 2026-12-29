@@ -313,14 +313,18 @@ object ScoreStorage {
         return if (utf8.contains('\uFFFD')) String(bytes, Charsets.ISO_8859_1) else utf8
     }
 
-    /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida. */
+    /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida, com o tom e a linha do tempo dela. */
     fun deleteProject(context: Context, songId: String): Boolean {
         // V7.5 (S25 G5): stems da IA da música (pasta persistente) saem com a partitura
         runCatching { StemCache.deleteSong(context, songId) }
         val dir = songDir(context, songId) ?: return false
-        if (!dir.exists()) return true
+        return !dir.exists() || clearProject(dir)
+    }
+
+    internal fun clearProject(dir: File): Boolean {
+        val keep = if (File(dir, CIFRA_FILE).isFile) setOf(CIFRA_FILE, CIFRA_TONE_FILE, CIFRA_SYNC_FILE) else emptySet()
         var ok = true
-        dir.listFiles()?.forEach { f -> if (f.name != CIFRA_FILE && f.name != CIFRA_TONE_FILE && !f.delete()) ok = false }
+        dir.listFiles()?.forEach { f -> if (f.name !in keep && !f.delete()) ok = false }
         return ok
     }
 
