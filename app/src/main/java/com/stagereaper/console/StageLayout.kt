@@ -47,6 +47,13 @@ object StageLayout {
     fun railItemMinDp(fontScale: Float): Int =
         maxOf(RAIL_ITEM_MIN_DP, kotlin.math.ceil(18f + 4f + 11f * 1.3f * fontScale.coerceAtLeast(1f) + 8f).toInt())
 
+    // ---------------- v7.8c: medidas do Vídeo (a tela usa estas mesmas constantes) ----------------
+    const val VIDEO_RAIL_DP = 96
+    const val VIDEO_PANEL_MIN_DP = 220
+    const val VIDEO_PANEL_MAX_DP = 300
+    /** Em pé: faixa de controles na base; os popovers só usam o que sobra acima dela. */
+    const val VIDEO_BOTTOM_DP = 330
+
     data class Rect(val x: Int, val y: Int, val w: Int, val h: Int) {
         val right: Int get() = x + w
         val bottom: Int get() = y + h
@@ -199,6 +206,22 @@ object StageLayout {
                 val colW = (c.w - (cols + 1) * pad) / cols
                 List(cols) { Slot("coluna$it", Rect(c.x + pad + it * (colW + pad), c.y + pad, colW, min(200, c.h - 2 * pad))) }
             }
+            "mixer_blocos" -> {
+                val colW = if (adaptive(w, c)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
+                listOf(Slot("blocos", Rect(c.x + pad, c.y, colW, FaderBlocks.firstScreenDp())))
+            }
+            "setlist" -> setlistSlots(w, c)
+            "afinador" -> {
+                val two = adaptive(w, c)
+                val colW = if (two) (c.w - 3 * pad) / 2 else c.w - 2 * pad
+                val dial = min(560, colW - 2 * TunerSpec.CARD_PAD_DP).toFloat()
+                val gauge = TunerSpec.gaugeCardDp(two, dial)
+                val top = c.y + TunerSpec.PANE_PAD_DP
+                val targets = if (two) Rect(c.x + 2 * pad + colW, top, colW, max(TunerSpec.targetsCardDp(0, true), TunerSpec.targetsCardDp(1, true)))
+                else Rect(c.x + pad, top + gauge + TunerSpec.PANE_GAP_DP, colW, 2 * TunerSpec.CARD_PAD_DP + TunerSpec.toggleDp(false))
+                listOf(Slot("manometro", Rect(c.x + pad, top, colW, gauge)), Slot("alvos", targets))
+            }
+            "video" -> videoSlots(w)
             "dialogo" -> {
                 val dw = dialogMaxWidthDp(w)
                 listOf(
@@ -210,11 +233,55 @@ object StageLayout {
         }
     }
 
+    private fun adaptive(w: StageWindow, c: Rect): Boolean =
+        adaptiveTwoPane(c.w.toFloat(), c.h.toFloat(), w.landscape, w.width == StageSizeClass.EXPANDED)
+
+    /** Setlist: título, busca, referência do Spotify recolhida e os primeiros cards (3 em pé, 2 na coluna da direita deitado). */
+    private fun setlistSlots(w: StageWindow, c: Rect): List<Slot> {
+        val s = SetlistCompact
+        val two = c.w >= TWO_PANE_MIN_DP && (w.landscape || c.w > c.h)
+        val usable = c.w - 3 * s.LIST_PAD_DP
+        val headW = if (two) (usable * 0.45f).toInt() else c.w - 2 * s.LIST_PAD_DP
+        val x = c.x + s.LIST_PAD_DP
+        var y = c.y + s.LIST_PAD_DP
+        val out = ArrayList<Slot>()
+        for ((id, h) in listOf("titulo" to s.HEADER_DP, "busca" to s.SEARCH_DP, "spotify" to s.SPOTIFY_COLLAPSED_DP)) {
+            out += Slot(id, Rect(x, y, headW, h))
+            y += h + s.GAP_DP
+        }
+        val cardX = if (two) x + headW + s.LIST_PAD_DP else x
+        if (two) y = c.y + s.LIST_PAD_DP
+        repeat(if (two) 2 else 3) {
+            out += Slot("card$it", Rect(cardX, y, if (two) usable - headW else headW, s.CARD_MAX_DP), StageUi.TOUCH_MIN_DP)
+            y += s.CARD_MAX_DP + s.GAP_DP
+        }
+        return out
+    }
+
+    /** Vídeo: a aba esconde o topo global; lado a lado = visor · trilho · painel, em pé = visor acima dos controles. */
+    fun videoArea(w: StageWindow): Rect {
+        val c = content(w)
+        val top = if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP
+        return Rect(c.x, top, c.w, c.bottom - top)
+    }
+
+    private fun videoSlots(w: StageWindow): List<Slot> {
+        val a = videoArea(w)
+        if (!videoSideBySide(w)) return listOf(
+            Slot("visor", Rect(a.x, a.y, a.w, a.h - VIDEO_BOTTOM_DP)), Slot("controles", Rect(a.x, a.bottom - VIDEO_BOTTOM_DP, a.w, VIDEO_BOTTOM_DP))
+        )
+        val panel = (a.w * 0.30f).toInt().coerceIn(VIDEO_PANEL_MIN_DP, VIDEO_PANEL_MAX_DP)
+        val view = a.w - VIDEO_RAIL_DP - panel
+        return listOf(Slot("visor", Rect(a.x, a.y, view, a.h)), Slot("trilho", Rect(a.x + view, a.y, VIDEO_RAIL_DP, a.h)),
+            Slot("painel", Rect(a.right - panel, a.y, panel, a.h)))
+    }
+
     /** Problemas de encaixe (vazio = ok): fora da área útil, sobreposição entre peças, alvo de toque pequeno. */
     fun problems(screen: String, w: StageWindow): List<String> {
         val area = when (screen) {
             "dialogo" -> Rect(0, 0, w.widthDp, w.heightDp)
             "estudio" -> content(w, focus = true)
+            "video" -> videoArea(w)
             else -> content(w)
         }
         val slots = essentials(screen, w)
@@ -248,5 +315,5 @@ object StageLayout {
         "tablet em pé 800×1280" to StageWindow.of(800, 1280),
         "tablet deitado 1280×800" to StageWindow.of(1280, 800)
     )
-    val screens = listOf("gravar", "estudio", "palco", "mixer", "dialogo")
+    val screens = listOf("gravar", "estudio", "palco", "mixer", "mixer_blocos", "setlist", "afinador", "video", "dialogo")
 }
