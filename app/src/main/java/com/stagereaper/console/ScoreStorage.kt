@@ -55,6 +55,10 @@ object ScoreStorage {
 
     fun saveMeta(context: Context, meta: StudioScoreMeta): Boolean {
         val dir = songDir(context, meta.songId) ?: return false
+        return writeMeta(dir, meta)
+    }
+
+    internal fun writeMeta(dir: File, meta: StudioScoreMeta): Boolean {
         return runCatching {
             dir.mkdirs()
             val tmp = File(dir, "$META_FILE.tmp")
@@ -174,15 +178,10 @@ object ScoreStorage {
         return ImportKind.ScoreImported(meta, score)
     }
 
-    /** Grava a versão editada (`score.gp`, canônica a partir da 7.3) e aponta o projeto para ela. */
-    fun saveEdited(context: Context, meta: StudioScoreMeta, gpBytes: ByteArray): StudioScoreMeta? {
-        val dir = songDir(context, meta.songId) ?: return null
-        return runCatching {
-            writeAtomic(File(dir, EDITED_FILE), gpBytes)
-            val next = meta.copy(sourceFileName = EDITED_FILE)
-            if (!saveMeta(context, next)) error("meta")
-            next
-        }.getOrNull()
+    /** Grava a versão editada (`score.gp`, canônica a partir da 7.3). Quem aponta o projeto para ela é o [StudioSongModel]. */
+    fun writeEdited(context: Context, songId: String, gpBytes: ByteArray): Boolean {
+        val dir = songDir(context, songId) ?: return false
+        return runCatching { writeAtomic(File(dir, EDITED_FILE), gpBytes) }.isSuccess
     }
 
     /** v7.8.5-1: a transcrição desta música ainda tem o original da IA guardado? */
@@ -191,7 +190,7 @@ object ScoreStorage {
 
     fun readAiOriginal(context: Context, meta: StudioScoreMeta): ByteArray? = songDir(context, meta.songId)?.let { aiOriginal(it, meta) }
 
-    /** Só lê: quem grava a versão restaurada é [saveEdited], em `score.gp`. O original nunca é tocado. */
+    /** Só lê: quem grava a versão restaurada é [writeEdited], em `score.gp`. O original nunca é tocado. */
     internal fun aiOriginal(dir: File, meta: StudioScoreMeta): ByteArray? {
         val f = File(dir, AI_ORIGINAL_FILE)
         if (meta.format != StudioScoreFormat.TRANSCRIPTION || !f.isFile) return null
@@ -313,14 +312,18 @@ object ScoreStorage {
         return if (utf8.contains('\uFFFD')) String(bytes, Charsets.ISO_8859_1) else utf8
     }
 
-    /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida. */
+    /** Remove a partitura (fonte, edição e metadados); a cifra da música é mantida, com o tom e a linha do tempo dela. */
     fun deleteProject(context: Context, songId: String): Boolean {
         // V7.5 (S25 G5): stems da IA da música (pasta persistente) saem com a partitura
         runCatching { StemCache.deleteSong(context, songId) }
         val dir = songDir(context, songId) ?: return false
-        if (!dir.exists()) return true
+        return !dir.exists() || clearProject(dir)
+    }
+
+    internal fun clearProject(dir: File): Boolean {
+        val keep = if (File(dir, CIFRA_FILE).isFile) setOf(CIFRA_FILE, CIFRA_TONE_FILE, CIFRA_SYNC_FILE) else emptySet()
         var ok = true
-        dir.listFiles()?.forEach { f -> if (f.name != CIFRA_FILE && f.name != CIFRA_TONE_FILE && !f.delete()) ok = false }
+        dir.listFiles()?.forEach { f -> if (f.name !in keep && !f.delete()) ok = false }
         return ok
     }
 

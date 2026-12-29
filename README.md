@@ -3,7 +3,7 @@
 App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o Galaxy S25 e afins (`arm64-v8a`).
 
 **Versão atual: [V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7)**, publicada em 24/12/2026.
-Próxima: v7.8.
+Próxima: v7.8. Revisado em 29/12/2026.
 
 | Documento | Para quê |
 |---|---|

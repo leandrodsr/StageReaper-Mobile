@@ -278,10 +278,12 @@ private fun PublishHardware(hw: HardwareRouteStatus) {
     }
 }
 
-internal fun outDestination(hw: HardwareRouteStatus): String = StageRegistry.outputDestination(
-    GearLabels.setup, usbOut = hw.outputLabel == "Saída USB", wired = hw.outputLabel == "Fone P2",
-    productName = hw.usbName, model = android.os.Build.MODEL
-)
+internal fun outDestination(hw: HardwareRouteStatus): String =
+    if (hw.outputLabel == OutputRoute.BLUETOOTH) "Bluetooth"
+    else StageRegistry.outputDestination(
+        GearLabels.setup, usbOut = hw.outputLabel == OutputRoute.USB, wired = hw.outputLabel == OutputRoute.WIRED,
+        productName = hw.usbName, model = android.os.Build.MODEL
+    )
 
 /** IN: toque abre o submenu de entrada (ligar/desligar, fonte, hardware). */
 @Composable

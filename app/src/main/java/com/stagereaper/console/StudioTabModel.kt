@@ -384,14 +384,12 @@ internal class StudioSongModel(
                 onStatusMessage("A partitura já está igual ao original da IA.")
             } else {
                 withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(original) } }.onSuccess { s ->
-                    val saved = withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m.forAiOriginal(s.tracks.length.toInt()), original) }
-                    if (saved == null) {
+                    if (!saveEdited(original) { it.forAiOriginal(s.tracks.length.toInt()) }) {
                         onStatusMessage("Não foi possível gravar a partitura restaurada.")
                     } else {
                         pushUndo(current)
                         scoreBytes = original
                         score = s
-                        meta = saved
                         selection = null
                         quickTabRef = null
                         onStatusMessage("Original da IA restaurado. Desfazer (↶) traz as edições de volta.")
@@ -411,7 +409,8 @@ internal class StudioSongModel(
     fun deleteScore() {
         showDeleteConfirm = false
         scope.launch {
-            withContext(Dispatchers.IO) { ScoreStorage.deleteProject(context, songId) }
+            val ticket = metaWrites.issue() // gravação de metadados ainda na fila não recria o projeto apagado
+            withContext(Dispatchers.IO) { metaWrites.commit(ticket) { ScoreStorage.deleteProject(context, songId) } }
             meta = null
             score = null
             scoreBytes = null
@@ -429,7 +428,25 @@ internal class StudioSongModel(
         val next = transform(current)
         if (next == current) return
         meta = next
-        scope.launch(Dispatchers.IO) { ScoreStorage.saveMeta(context, next) }
+        val ticket = metaWrites.issue()
+        // escopo do processo: sair da aba logo depois do toque não perde a gravação
+        TranscriptionJobs.launchIo { metaWrites.commit(ticket) { ScoreStorage.saveMeta(context, next) } }
+    }
+
+    /** Fila única do `score.meta.json` desta música: toques rápidos nunca gravam fora de ordem. */
+    private val metaWrites = LatestWriteQueue()
+
+    /**
+     * Grava a partitura editada e aponta o projeto para ela. [change] parte do `meta` de AGORA, não do que valia quando a
+     * edição começou: um ajuste de sincronia ou de volume feito nesse intervalo não é desfeito.
+     */
+    private suspend fun saveEdited(gp: ByteArray, change: (StudioScoreMeta) -> StudioScoreMeta = { it }): Boolean {
+        if (!withContext(Dispatchers.IO) { ScoreStorage.writeEdited(context, songId, gp) }) return false
+        val next = change(meta ?: return false).copy(sourceFileName = ScoreStorage.EDITED_FILE)
+        meta = next
+        val ticket = metaWrites.issue()
+        withContext(Dispatchers.IO) { metaWrites.commit(ticket) { ScoreStorage.saveMeta(context, next) } }
+        return true
     }
 
     fun toggleEditFromMenu() {
@@ -638,8 +655,7 @@ internal class StudioSongModel(
     // ---------------- edição ----------------
     fun applyEdit(op: (Score) -> StudioEditor.BeatRef?) {
         val bytes = scoreBytes ?: return
-        val m = meta ?: return
-        if (editBusy) return
+        if (meta == null || editBusy) return
         editBusy = true
         scope.launch {
             val result = withContext(Dispatchers.Default) {
@@ -654,7 +670,7 @@ internal class StudioSongModel(
                 scoreBytes = gp
                 score = newScore
                 if (newRef != null) selection = newRef
-                withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, gp) }?.let { meta = it }
+                saveEdited(gp)
             }.onFailure { onStatusMessage("Edição não aplicada: ${it.message ?: "erro"}") }
             editBusy = false
         }
@@ -664,8 +680,7 @@ internal class StudioSongModel(
         if (editBusy) return
         val target = from.removeLastOrNull() ?: return
         val current = scoreBytes
-        val m = meta
-        if (current == null || m == null) { from.add(target); return }
+        if (current == null || meta == null) { from.add(target); return }
         editBusy = true
         scope.launch {
             val parsed = withContext(Dispatchers.Default) { runCatching { ScoreStorage.parseScore(target) } }
@@ -673,7 +688,7 @@ internal class StudioSongModel(
                 to.add(current)
                 scoreBytes = target
                 score = it
-                withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, target) }?.let { saved -> meta = saved }
+                saveEdited(target)
             }.onFailure {
                 from.add(target)
                 onStatusMessage("Não foi possível desfazer: ${it.message ?: "erro"}")
@@ -836,8 +851,7 @@ internal class StudioSongModel(
     /** Edição de pistas (como [applyEdit], com o mixer/visor ajustados no mesmo passo e Desfazer). */
     private fun editTracks(op: (Score) -> Int?, metaOp: (StudioScoreMeta, Int) -> StudioScoreMeta, after: (Int) -> Unit) {
         val bytes = scoreBytes ?: return
-        val m = meta ?: return
-        if (editBusy) return
+        if (meta == null || editBusy) return
         editBusy = true
         scope.launch {
             val result = withContext(Dispatchers.Default) {
@@ -854,10 +868,7 @@ internal class StudioSongModel(
                     pushUndo(bytes)
                     scoreBytes = gp
                     score = newScore
-                    val saved = withContext(Dispatchers.IO) { ScoreStorage.saveEdited(context, m, gp) } ?: m
-                    val next = metaOp(saved, idx)
-                    meta = next
-                    withContext(Dispatchers.IO) { ScoreStorage.saveMeta(context, next) }
+                    saveEdited(gp) { metaOp(it, idx) }
                     after(idx)
                 }
             }.onFailure { onStatusMessage("Pista não alterada: ${it.message ?: "erro"}") }
