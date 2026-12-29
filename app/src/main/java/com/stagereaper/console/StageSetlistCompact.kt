@@ -87,6 +87,7 @@ internal fun SetlistTopBlock(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)) {
         SetlistTitleRow(band, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
+        VsMismatchNotice()
         SetlistUndoBar(band.id)
         if (band.songs.isNotEmpty()) SetlistSearchField(band.songs.size, query, onQuery)
     }
@@ -109,7 +110,7 @@ private fun SetlistTitleRow(band: BandProfile, onSync: (String) -> Unit, onOnlin
     }
 }
 
-/** "8 de 12 prontas • 42 min com VS" (só leitura do vínculo manual). */
+/** "7/40 prontas · 28 min (7 VS)" (só leitura do vínculo manual). */
 @Composable
 private fun SetlistTotalsLine(band: BandProfile) {
     if (band.songs.isEmpty()) return
@@ -206,9 +207,27 @@ internal fun SetlistCompactSongCard(
             Text(SetlistCompact.subtitle(song.artist, song.displayBpmLabel(linkedVs)), color = TextSecondary, fontSize = 12.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             SongCardNote(song, selected)
+            if (selected) SelectedSongRow(song, SetlistPlan.stageLink(song, band, hasLinkedRecording), onQuickLoadVs)
         }
         Spacer(Modifier.width(6.dp))
-        SongCardActions(song, band, linkedVs != null || hasLinkedRecording, onSelectSong, onQuickLoadVs, onQuickOpenSpotify, onEditSong)
+        SongCardActions(song, band, linkedVs != null || hasLinkedRecording, selected && linkedVs != null, onSelectSong, onQuickLoadVs, onQuickOpenSpotify, onEditSong)
+    }
+}
+
+/** v7.8e: só na música selecionada. Com VS vinculado, o botão que leva ao Palco; sem, um selo que não leva a lugar nenhum. */
+@Composable
+private fun SelectedSongRow(song: SetlistSong, link: SetlistPlan.StageLink, onPalco: (SetlistSong) -> Unit) {
+    if (link == SetlistPlan.StageLink.RECORDING) return
+    if (link == SetlistPlan.StageLink.CLICK_ONLY) {
+        Text("Sem VS · só Click", color = TextSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+        return
+    }
+    val shape = RoundedCornerShape(10.dp)
+    Box(Modifier.padding(top = 6.dp).height(40.dp).clip(shape).background(AccentCyan).stagePress { onPalco(song) }
+        .semantics { contentDescription = "Abrir ${song.title.ifBlank { "a música" }} no Palco" }.padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center) {
+        Text("► Palco", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -227,12 +246,12 @@ private fun SongColorBar(color: Color) {
 
 @Composable
 private fun SongCardActions(
-    song: SetlistSong, band: BandProfile, hasAudio: Boolean, onSelectSong: (SetlistSong) -> Unit,
+    song: SetlistSong, band: BandProfile, hasAudio: Boolean, palcoShown: Boolean, onSelectSong: (SetlistSong) -> Unit,
     onQuickLoadVs: (SetlistSong) -> Unit, onQuickOpenSpotify: (SetlistSong) -> Unit, onEditSong: (SetlistSong) -> Unit
 ) {
     val name = song.title.ifBlank { "música sem título" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (hasAudio) SongChip("▶ VS", "Carregar o VS de $name", AccentCyan) { onQuickLoadVs(song) }
+        if (hasAudio && !palcoShown) SongChip("▶ VS", "Carregar o VS de $name", AccentCyan) { onQuickLoadVs(song) }
         if (song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()) {
             Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onQuickOpenSpotify(song) }.semantics { contentDescription = "Mostrar $name no player do Spotify" },
                 contentAlignment = Alignment.Center) { SpotifyGlyph(20) }
