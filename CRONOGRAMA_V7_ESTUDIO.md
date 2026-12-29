@@ -1,12 +1,15 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 ## SEMÁFORO ATUAL (29/12/2026)
-- **Commit da `main`:** `65056f0` (PRs #22 a #31 mergeados; Run `52547291156` verde, 502 testes JVM e 14 nativos).
-- **Release pública:** V7.7.
-- **Etapa aberta agora:** 🧪 **Portão v7.8e** em PR (#32 a #35), aguardando o teste no S25.
-- **Bloqueios físicos (só no S25):** `MetronomePerf` no alto-falante e no `WZ-BT5.0`; `AlphaTabPerf` 2x; reteste a frio de *A Vila*.
-- **Próximo portão único liberado:** aprovar a v7.8e no S25 → Release V7.8 → Passo 6 (`7.8b-2`, C++, com aval).
-- **Bugs P0/P1 abertos e o que falta testar:** último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
+- **Commit da `main`:** `33b210d` (PRs #22 a #35 mergeados; Run `52634892270` verde, 542 testes JVM e 14 nativos), mais o PR
+  de fechamento dos docs.
+- **Release pública:** ✅ **V7.8 fechada** em 29/12/2026. A V7.7 continua publicada como fallback.
+- **Etapa aberta agora:** nenhuma. O portão v7.8e foi ✅ validado no S25 pelo Leandro em 29/12/2026 (APK `18161008445`).
+- **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- **`MetronomePerf` e `AlphaTabPerf`:** ok no uso do S25, mas log bruto ainda não anexado ao repo para calibrar constantes no
+  `LatencyTuner`.
+- **Próximo portão único liberado:** Passo 6 (`7.8b-2`, C++), um PR por item.
+- **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
 | Status | Quando usar |
@@ -18,9 +21,9 @@
 
 ---
 
-> **Versão atual:** **V7.7**, publicada em 24/12/2026 e validada no Galaxy S25.
-> **Próxima:** V7.8. PRs #22 a #31 já na `main` (`65056f0`); falta fechar o portão v7.8e.
-> **Revisado em:** 29/12/2026 (merges #22 a #31 registrados; portão v7.8e aberto).
+> **Versão atual:** **V7.8**, publicada em 29/12/2026 e validada no Galaxy S25. Fallback: V7.7 (24/12/2026).
+> **Próxima etapa:** Passo 6 (`7.8b-2`, C++).
+> **Revisado em:** 29/12/2026 (PRs #22 a #35 na `main`; portão v7.8e fechado).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -39,6 +42,7 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 | V7.5 | `8054799` | 21/12/2026 | **Concluída, sem Release própria** | Palco em Cockpit, cadastro universal, medidor de pico, pratos do ADTOF |
 | V7.6 | — | — | **Nunca foi versão pública** | Só rodadas internas v7.6 a v7.6.8, publicadas na V7.4 |
 | V7.7 | `2e117a2` | 24/12/2026 | Tag e Release (Run `51653137963`) | Polimento de UI, `\|◄` unificado, MediaSession, telemetria |
+| V7.8 | tag `V7.8` | 29/12/2026 | Tag e Release | Transporte fora da UI, Setlist e Mixer de palco, Cifra e Partitura novas, Gravar sem rolagem, editor de compasso, PDF e TalkBack |
 
 - **Duas "7.5" diferentes:** a `v7.5` minúscula (13/12, com v7.5.1 e v7.5.2) é rodada interna do PR #20 e saiu na V7.4. A
   `V7.5` maiúscula é o Palco em Cockpit; chegou ao público dentro da V7.7. **Não terá tag retroativa.**
@@ -52,8 +56,9 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 ### Coletas e testes no S25 (fazer ainda na V7.7, como base de comparação)
 - [x] *A Vila* no perfil **Personalizado**: coleta base feita em 28/12/2026 (números logo abaixo). O A/B da `1.23.2`
   (passo 7) exige **aval separado** e reteste com o **aparelho frio**, no mesmo perfil.
-- [ ] Log `MetronomePerf`: Click no alto-falante e no Bluetooth `WZ-BT5.0`. Obrigatório antes do `LatencyTuner` (passo 6).
-- [ ] Log `AlphaTabPerf`: entrar no Estúdio duas vezes.
+- [ ] Log `MetronomePerf` (Click no alto-falante e no Bluetooth `WZ-BT5.0`) e log `AlphaTabPerf` (entrar no Estúdio duas
+  vezes): ok no uso do S25, mas log bruto ainda não anexado ao repo para calibrar constantes no `LatencyTuner` (passo 6).
+- [ ] ⏳ Reteste a frio de *A Vila*, em Personalizado: bloqueia só o Passo 7 (`7.8b-3`, ONNX).
 - [x] Rolagem do Setlist com o Spotify em **Prévia**, testada no S25: ao rolar a lista, o mini player fica lá em cima e
   some da tela; é preciso rolar de volta para ver ou pausar. O tamanho do card está bom. Apareceu também um corte à
   esquerda no título (`nger Zone - From "Top Gun"`). Correção na 7.8d-1 (passo 4).
@@ -75,22 +80,25 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 | Cifra | 8320 notas finais, 10 acordes, 86 trocas |
 | Grade | 140,0 BPM, 4/4, 181 compassos (1 anacruse) |
 
-### Pacote v7.8 na `main` (PRs #22 a #31): o que já foi validado no S25
+### Pacote v7.8 na `main` (PRs #22 a #35): validado no S25
+O Leandro confirmou em 29/12/2026, com o APK `18161008445`, os 8 itens do roteiro da v7.8e e os testes finos que faltavam.
+
 | PR | Etapa | Merge | Status |
 |---|---|---|---|
-| #22 | 7.8a-1 | `33ea11f` (28/12/2026) | ✅ Validado S25, inteira |
-| #23 | 7.8a-2 | `a9f5e63` (29/12/2026) | 🧪 regressão básica feita, testes finos pendentes |
-| #24 | 7.8a-3 | `1441945` (29/12/2026) | 🧪 regressão básica feita |
-| #25 | 7.8a-4 | `09ab756` (29/12/2026) | ✅ Validado S25: ícones locais e barra inferior do Setlist |
-| #26 | 7.8b-1 e 7.8.5-1 | `541d1c4` (29/12/2026) | ✅ `.sf2` preservada e Restaurar original da IA; 🧪 o restante |
-| #27 | Hotfixes e docs | `8d8005d` (29/12/2026) | 🧪 testes finos pendentes |
-| #28 | 7.8c | `fd6459b` (29/12/2026) | ✅ visual geral de ♪ Música, ✓ Show e Mixer; 🧪 o restante |
-| #29 | 7.8d-1 | `d77f19a` (29/12/2026) | ✅ barrinha do Spotify em Prévia; 🧪 o restante |
-| #30 | 7.8.5-2 | `9d2d69c` (29/12/2026) | ✅ Backup `.ZIP` antigo compatível; 🧪 o restante |
-| #31 | 7.9 (PDF e TalkBack) | `65056f0` (29/12/2026) | 🧪 testes finos pendentes |
-
-Regressão básica: o app abre e funciona como antes; não substitui o teste fino. A lista única de acertos, erros e testes
-pendentes fica em `docs/VALIDACOES_V7_8.md`, para não haver duas listas divergindo.
+| #22 | 7.8a-1 | `33ea11f` (28/12/2026) | ✅ Validado S25 |
+| #23 | 7.8a-2 | `a9f5e63` (29/12/2026) | ✅ Validado S25 |
+| #24 | 7.8a-3 | `1441945` (29/12/2026) | ✅ Validado S25 |
+| #25 | 7.8a-4 | `09ab756` (29/12/2026) | ✅ Validado S25 |
+| #26 | 7.8b-1 e 7.8.5-1 | `541d1c4` (29/12/2026) | ✅ Validado S25 |
+| #27 | Hotfixes e docs | `8d8005d` (29/12/2026) | ✅ Validado S25 |
+| #28 | 7.8c | `fd6459b` (29/12/2026) | ✅ Validado S25 |
+| #29 | 7.8d-1 | `d77f19a` (29/12/2026) | ✅ Validado S25 |
+| #30 | 7.8.5-2 | `9d2d69c` (29/12/2026) | ✅ Validado S25 |
+| #31 | 7.9 (PDF e TalkBack) | `65056f0` (29/12/2026) | ✅ Validado S25 |
+| #32 | v7.8e, docs | `769fa10` (29/12/2026) | ✅ Validado S25 |
+| #33 | v7.8e, Palco, Mixer e Setlist | `5fe80ad` (29/12/2026) | ✅ Validado S25 |
+| #34 | v7.8e, Cifra e Partitura | `e7e2d42` (29/12/2026) | ✅ Validado S25 |
+| #35 | v7.8e, Gravar e fechamento | `33b210d` (29/12/2026) | ✅ Validado S25 |
 
 Medidas do CI: `main` em `541d1c4` verde (Run `52516108518`, 447 testes JVM e 14 nativos). O APK debug caiu de 96,3 MB (#24) para
 **64,0 MB e 19.209 classes DEX** (#25, Run `52516082889`); com o #26 são 64,1 MB e 19.260 classes. Dex-guard em `541d1c4`:
@@ -145,7 +153,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   `:1923`). Cadência por estado: 25 Hz tocando e visível, ~4 Hz parado, 2–4 Hz em segundo plano tocando, zero sem nada
   ativo. `repeatOnLifecycle(STARTED)` sozinho **não serve**: congelaria a tela de bloqueio. Preservar o
   `AutoSyncSourceGuard`, a contagem e o fim da faixa com a tela apagada.
-- [x] **7.8a-2 — na `main`** (PR #23, merge `a9f5e63`; regressão básica no S25, testes finos pendentes):
+- [x] **7.8a-2 — na `main`** (PR #23, merge `a9f5e63`; ✅ Validado S25):
   - Click da tela de bloqueio pela regra do botão do app, sem parar o VS durante a música (decisão 1);
   - `►|` da tela de bloqueio pelo filtro do Setlist, só com busca ativa (decisão 2);
   - leitor do manual embutido alinhado ao `MANUAL_STAGEREAPER.md`;
@@ -153,15 +161,15 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   - wakelock renovado tocando ou gravando e solto parado (antes: 6 h fixas);
   - `StageTransportPoller` parado antes de o atualizador encerrar o serviço;
   - 3 tentativas no download do Basic Pitch durante o build.
-- [x] **7.8a-3 — na `main`** (PR #24, merge `1441945`; regressão básica no S25), fatiamento do dex-guard: `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
+- [x] **7.8a-3 — na `main`** (PR #24, merge `1441945`; ✅ Validado S25), fatiamento do dex-guard: `VideoTabScreen` (era folga zero) e `StageReaperApp` com o estado em
   objetos únicos (`VideoTabState`, `StageAppUi`, `StageBandUi`); `SongEditorDialog`, `BandsManagerDialog`, `GravarTab` e o
   visor da cabine em helpers. Sem mudança visual nem de comportamento, `dex_baseline.txt` intacto.
   `StudioTranscriber$run$2` só junto com mudança de motor.
-- [x] **7.8a-4 — na `main`** (PR #25, merge `09ab756`; barra inferior e Setlist conferidos no S25), ícones locais: `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
+- [x] **7.8a-4 — na `main`** (PR #25, merge `09ab756`; ✅ Validado S25), ícones locais: `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
   `material-icons-core` e 34 viraram vetores em `StageIcons.kt`, com os mesmos traços e nomes. No APK V7.7 a biblioteca pesava
   ~11,4 mil das ~30,2 mil classes. Ícone novo: usar o core ou acrescentar em `StageIcons.kt`.
 
-- [x] **Hotfixes da v7.8** — 🧪 na `main` (PR #27, merge `8d8005d`), os 4 bugs que o pacote #23 a #26 só reportou:
+- [x] **Hotfixes da v7.8** — ✅ Validado S25, na `main` (PR #27, merge `8d8005d`), os 4 bugs que o pacote #23 a #26 só reportou:
   - ligar o Click na tela com Sync Link ligado e o VS tocando só religa o Click, sem refazer a contagem nem recomeçar o VS;
   - apagar a partitura mantém `cifra_sync.json` quando a cifra fica;
   - `score.meta.json` gravado em fila única: toques rápidos não gravam fora de ordem, e uma edição de nota em andamento não
@@ -169,7 +177,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   - a saída Bluetooth aparece como "Saída Bluetooth", não mais "Alto-falante".
 
 ### Passo 2 — 7.8b-1 (sem C++)
-🧪 Na `main` (PR #26, merge `541d1c4`). ✅ `.sf2` preservada; aviso Bluetooth pendente de teste físico:
+✅ Validado S25, na `main` (PR #26, merge `541d1c4`):
 - [x] Aviso "Saída Bluetooth: atraso alto" no Palco, pela rota do stream de saída (`PalcoBluetoothNotice.kt`). Sem laço de
   leitura: consulta só quando um aparelho entra ou sai e quando o som começa ou para. Um toque dispensa.
 - [x] `ensureRuntime()` e `ensureSoundFont()` separados, com trava própria e contador de geração
@@ -177,7 +185,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   troca a escolha salva. Apagar um pacote em uso também deixou de levar junto o `.sf2` importado.
 
 ### Passo 3 — 7.8c (visual de palco)
-Na `main` (PR #28, merge `fd6459b`). ✅ visual geral de ♪ Música, ✓ Show e Mixer; 🧪 o restante. Ajustes no portão v7.8e:
+✅ Validado S25, na `main` (PR #28, merge `fd6459b`). Ajustes no portão v7.8e:
 - [x] Modo show (trava nos botões destrutivos), animações só de GPU e testes de orçamento de altura nas telas que faltam.
 - [x] `StageTrackColors` e `StageSongSettingsSheet` (`Efetivo × Original`, `↺`, Tap, Count-in), com campos opcionais por
   música.
@@ -186,7 +194,7 @@ Na `main` (PR #28, merge `fd6459b`). ✅ visual geral de ♪ Música, ✓ Show e
 - [x] **Checklist "Pronto para o show":** arquivos presentes, mapa confiável, espaço, bateria, Bluetooth e notificações.
 
 ### Passo 4 — 7.8d-1 (Setlist e transporte)
-Na `main` (PR #29, merge `d77f19a`). ✅ barrinha do Spotify em Prévia; 🧪 o restante. Ajustes no portão v7.8e:
+✅ Validado S25, na `main` (PR #29, merge `d77f19a`). Ajustes no portão v7.8e:
 - [x] Duração total, "X de Y prontas" (só leitura do vínculo manual), seção atual no card, Undo e modal de adicionar que
   fica aberto.
 - [x] `Ao terminar`: `Parar | Carregar próxima`, com `Parar` de padrão. Só a preferência e o contrato; o disparo
@@ -199,7 +207,7 @@ Na `main` (PR #29, merge `d77f19a`). ✅ barrinha do Spotify em Prévia; 🧪 o 
   (o embed é de outra origem).
 
 ### Passo 5 — 7.8.5-1 (Estúdio)
-🧪 Na `main` (PR #26, merge `541d1c4`). ✅ Restaurar original da IA; tom, capo e dica do piano pendentes:
+✅ Validado S25, na `main` (PR #26, merge `541d1c4`):
 - [x] **Restaurar original da IA** no menu ⋯ do Estúdio, com confirmação. Lê o `source.gp` e grava em `score.gp`; o original
   não é tocado e o Desfazer traz as edições de volta.
 - [x] Capo e tom da cifra salvos por música em `studio/<id>/cifra_tom.json` (arquivo opcional, entra no backup), com a linha
@@ -207,8 +215,8 @@ Na `main` (PR #29, merge `d77f19a`). ✅ barrinha do Spotify em Prévia; 🧪 o 
 - [x] Dica "Stem de piano vazio…" uma vez por relatório.
 
 ### Portão v7.8e — estabilização antes da Release V7.8
-🧪 Em PR (aguarda S25), em 4 PRs empilhados, todos com CI verde. Nada de C++, IA ou item novo da 7.9. Merge só com o aval do
-Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
+✅ Validado S25 em 29/12/2026 (APK `18161008445`) e na `main` em `33b210d`, com merges na ordem #32 → #33 → #34 → #35. Nada de
+C++, IA ou item novo da 7.9.
 - [x] **PR 1 (#32):** semáforo, diário de validações e docs em sincronia.
 - [x] **PR 2 (#33):** Click que não parava com o VS; aviso de VS avulso; Mixer, Setlist, ♪ Música e ✓ Show.
 - [x] **PR 3 (#34):** Cifra sem corte e com barra fina; Pauta/TAB, rolagem em linha e tamanho; compasso único; copiar nota e
@@ -216,7 +224,8 @@ Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
 - [x] **PR 4 (#35):** aba Gravar sem rolagem, lista compacta, nome editável; fechamento documental.
 
 ### Passo 6 — 7.8b-2 (**aval para C++**, um PR por item)
-⏳ Bloqueado até a Release V7.8.
+Próximo portão liberado, com a Release V7.8 fechada. Ainda sem código. `MetronomePerf`: ok no uso do S25, mas log bruto ainda
+não anexado ao repo para calibrar constantes no `LatencyTuner`.
 - [ ] `LatencyTuner` em `AudioEngine.cpp:550`: teto de 4 bursts, travado em 2 com monitoração. A latência estimada
   (`:555-556`) tem de acompanhar o buffer.
 - [ ] Fade de 2 s só do VS, com rampa própria no callback, sem tocar no volume do usuário, restaurada também na contagem
@@ -224,6 +233,7 @@ Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
 - [ ] Evento de fim natural da música.
 
 ### Passo 7 — 7.8b-3 (**aval para IA**)
+⏳ Bloqueado até o reteste a frio de *A Vila*.
 - [ ] Versão do `onnxruntime-android` numa propriedade do Gradle e A/B **`1.22.0` vs `1.23.2`** em *A Vila* e *Abandoned*:
   tokens, F1, tempo, grade (ms), ops `com.microsoft` e tamanho do APK. Nunca *nightly*.
 - **Telemetria:** nos AARs medidos, da `1.29.0` em diante há um `ContentProvider` que carrega a lib no boot e telemetria da
@@ -239,7 +249,7 @@ Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
   Play a partir de 01/02/2027; não bloqueia a distribuição por Release nem o S25, que usa páginas de 4 KB.
 
 ### Passo 9 — 7.8.5-2 (Estúdio)
-🧪 Na `main` (PR #30, merge `9d2d69c`), testes finos pendentes:
+✅ Validado S25, na `main` (PR #30, merge `9d2d69c`):
 - [x] Grid tool em Kotlin sobre o `.beatmap` **v5** (âncoras e nomes de seção em `vs_cache/<id do VS>.secoes.json`, dentro do
   Backup `.ZIP`).
 - [x] Editor simplificado: **copiar/colar compasso**, em `StudioScoreEditor*`.
@@ -247,8 +257,8 @@ Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
 ### Passo 10 — 7.9 (integrações e exportação)
 - [ ] ZIP de stems (WAV/M4A); **depois** dele, mixdown e L-R com `Igual ao mixer`. Nunca instanciar um segundo
   `AudioEngine`.
-- [x] Exportar o Setlist em PDF/texto de palco (`PdfDocument` do Android, sem lib nova): 🧪 na `main` (PR #31, merge `65056f0`).
-- [x] TalkBack básico nos controles do Palco, do Setlist e do Spotify: 🧪 na `main` (PR #31).
+- [x] Exportar o Setlist em PDF/texto de palco (`PdfDocument` do Android, sem lib nova): ✅ Validado S25, na `main` (PR #31, merge `65056f0`).
+- [x] TalkBack básico nos controles do Palco, do Setlist e do Spotify: ✅ Validado S25, na `main` (PR #31).
 - [ ] Teclado/pedal HID. Mix do Palco independente do Estúdio.
 - [ ] **Behringer XR12:** começa **só com leitura e mute** (`StageOscClient` em thread própria, UDP 10024, `/xremote` a cada
   9 s).
