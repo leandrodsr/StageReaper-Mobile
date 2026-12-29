@@ -1,8 +1,12 @@
 package com.stagereaper.console
 
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -46,5 +50,35 @@ class StageV78HotfixTest {
         listOf(ScoreStorage.EDITED_FILE, ScoreStorage.CIFRA_SYNC_FILE, ScoreStorage.CIFRA_TONE_FILE).forEach { File(dir, it).writeText("x") }
         assertTrue(ScoreStorage.clearProject(dir))
         assertEquals(0, dir.listFiles()!!.size)
+    }
+
+    @Test
+    fun fastTapsNeverSaveTheMetaOutOfOrder() {
+        val dir = tmp.newFolder("meta")
+        val queue = LatestWriteQueue()
+        val base = StudioScoreMeta(songId = "s1", sourceFileName = ScoreStorage.EDITED_FILE)
+        repeat(20) { round ->
+            // senhas na ordem dos toques; as gravações chegam de várias threads em ordem qualquer
+            val taps = (1..24).map { queue.issue() to base.copy(fineOffsetMs = round * 24 + it) }
+            val go = CountDownLatch(1)
+            val workers = taps.shuffled(java.util.Random(round.toLong())).map { (ticket, meta) ->
+                thread { go.await(); queue.commit(ticket) { ScoreStorage.writeMeta(dir, meta) } }
+            }
+            go.countDown()
+            workers.forEach { it.join() }
+            val saved = StudioScoreMeta.fromJson(JSONObject(File(dir, ScoreStorage.META_FILE).readText()))!!
+            assertEquals("vale o último toque", taps.last().second.fineOffsetMs, saved.fineOffsetMs)
+        }
+    }
+
+    @Test
+    fun aLateWriteDoesNotBringTheDeletedProjectBack() {
+        val queue = LatestWriteQueue()
+        val log = mutableListOf<String>()
+        val nudge = queue.issue()
+        val delete = queue.issue()
+        assertEquals(true, queue.commit(delete) { log.add("apaga") })
+        assertNull(queue.commit(nudge) { log.add("grava") })
+        assertEquals(listOf("apaga"), log)
     }
 }
