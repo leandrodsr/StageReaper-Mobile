@@ -3,7 +3,7 @@
 ## SEMÁFORO ATUAL (29/12/2026)
 - **Commit da `main`:** `65056f0` (PRs #22 a #31 mergeados; Run `52547291156` verde, 502 testes JVM e 14 nativos).
 - **Release pública:** V7.7.
-- **Etapa aberta agora:** 🔧 **Portão v7.8e**, estabilização antes da Release V7.8.
+- **Etapa aberta agora:** 🧪 **Portão v7.8e** em PR (#32 a #35), aguardando o teste no S25.
 - **Bloqueios físicos (só no S25):** `MetronomePerf` no alto-falante e no `WZ-BT5.0`; `AlphaTabPerf` 2x; reteste a frio de *A Vila*.
 - **Próximo portão único liberado:** aprovar a v7.8e no S25 → Release V7.8 → Passo 6 (`7.8b-2`, C++, com aval).
 - **Bugs P0/P1 abertos e o que falta testar:** último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
@@ -207,11 +207,13 @@ Na `main` (PR #29, merge `d77f19a`). ✅ barrinha do Spotify em Prévia; 🧪 o 
 - [x] Dica "Stem de piano vazio…" uma vez por relatório.
 
 ### Portão v7.8e — estabilização antes da Release V7.8
-🔧 Em andamento, em 4 PRs empilhados. Nada de C++, IA ou item novo da 7.9; nenhum merge sem o teste do Leandro no S25.
-- [ ] **PR 1:** semáforo, diário de validações e docs em sincronia.
-- [ ] **PR 2:** paridade do VS entre as telas; Click que não parava com o VS; Mixer, Setlist, ♪ Música e ✓ Show.
-- [ ] **PR 3:** Cifra e Partitura/TAB legíveis; copiar e colar à vista.
-- [ ] **PR 4:** aba Gravar e fechamento documental.
+🧪 Em PR (aguarda S25), em 4 PRs empilhados, todos com CI verde. Nada de C++, IA ou item novo da 7.9. Merge só com o aval do
+Leandro, na ordem #32 → #33 → #34 → #35, por merge commit.
+- [x] **PR 1 (#32):** semáforo, diário de validações e docs em sincronia.
+- [x] **PR 2 (#33):** Click que não parava com o VS; aviso de VS avulso; Mixer, Setlist, ♪ Música e ✓ Show.
+- [x] **PR 3 (#34):** Cifra sem corte e com barra fina; Pauta/TAB, rolagem em linha e tamanho; compasso único; copiar nota e
+  compasso à vista.
+- [x] **PR 4 (#35):** aba Gravar sem rolagem, lista compacta, nome editável; fechamento documental.
 
 ### Passo 6 — 7.8b-2 (**aval para C++**, um PR por item)
 ⏳ Bloqueado até a Release V7.8.

@@ -250,6 +250,7 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 - **Busca:** campo "Buscar nas N músicas..." logo abaixo.
 - **Bloco do Spotify:** vem **aberto** com a prévia, os botões **Link** e **Abrir no Spotify** e o seletor do toque. Recolhe e abre pela seta **▴ / ▾** (não existe mais o botão Ocultar). Em pé, ele fica no topo e rola junto com as músicas, **sem parar o player** (v7.8d).
 - **Cards de música:** título, `Artista • BPM` e, à direita, os atalhos **▶ VS** (se houver VS vinculado), **Spotify**, **Letra** e o **lápis**.
+- **► Palco (v7.8):** o card da música escolhida mostra o botão **► Palco**; sem VS vinculado, `Sem VS · só Click`.
 - **Tocar numa música** sempre a seleciona para o app inteiro (Palco, Letra, Mapa; o VS só pelo vínculo manual) e você continua no Setlist.
 
 ### Repertório e montagem (v7.8d)
@@ -321,36 +322,45 @@ Afina peças da bateria pela **frequência fundamental**: escolha a peça (caixa
 
 ## 8. Aba Gravar
 
-### Cabine NO AR
-- Em espera, o letreiro mostra **ESTÚDIO PRONTO** apagado. Gravando, acende **NO AR • GRAVANDO** com as luzes piloto.
-- O visor digital mostra o tempo `00:00:00` e o **NÍVEL DE ENTRADA** num VU de 32 LEDs com pico retido.
-- **REC sempre à vista (v7.2):** o botão **GRAVAR AGORA (REC)** fica logo abaixo do visor, então continua visível mesmo com o painel do **Áudio Mixado** (Reverb/Sala) aberto. Com o celular deitado o letreiro sai e o REC vem primeiro.
+### Cabine (v7.8)
+De cima para baixo, sem rolar a tela:
+1. **Cabeçalho:** `● Pronto para gravar · XX,X GB livres · música ativa`. Gravando, o ponto fica vermelho e pisca. Com menos de 1 GB livre ele fica âmbar.
+2. **Visor:** tempo `00:00:00` e **NÍVEL DE ENTRADA** em 32 LEDs com pico retido.
+3. **FONTES:** **Entrada**, **VS** e **Click**, em qualquer combinação (pelo menos uma). VS e Click marcados começam a tocar junto com o REC. Se o **VS** estiver ligado sem nenhum VS carregado, aparece um aviso âmbar. O áudio da entrada é alinhado ao que soou no fone (compensação de latência ida-e-volta).
+4. **GRAVAR (REC).**
+5. **Formato.**
 
-### Estéreo L/R ou Mono
-- **Estéreo (L/R):** mantém os lados separados (ex.: VS no L, Click no R, entrada nos dois). Ideal para mixar depois.
-- **Rascunho Mono:** arquivo menor, tudo somado num canal. Ideal para ideias rápidas.
+Com o celular deitado, FONTES e REC vêm antes do visor.
+
+### Estéreo ou Mono
+- **Estéreo:** mantém os lados separados (ex.: VS no L, Click no R, entrada nos dois). Ideal para mixar depois.
+- **Mono:** arquivo menor, tudo somado num canal. Ideal para ideias rápidas.
 
 ### Áudio Puro ou Áudio Mixado (v7.1)
-Chave **ÁUDIO DA INTERFACE NO ARQUIVO** (também no popover Áudio/Sync do Vídeo):
-- **Áudio Puro (padrão):** o sinal da interface entra no WAV/vídeo sem nenhum processamento (nem ganho, EQ, dinâmica ou limiter).
-- **Áudio Mixado:** a cadeia do Mixer (ganho, EQ de 3 bandas, HPF/gate/compressor) + **Reverb/Sala** (controles Reverb e Sala) + **Limiter de segurança −1 dB**, **só no arquivo**. O que você ouve no fone/interface não muda (o reverb nunca volta para o monitoramento, para não somar eco e atraso ao retorno direto da interface).
+Vale para a entrada no WAV e no vídeo (também no popover Áudio/Sync do Vídeo):
+- **Áudio Puro (padrão):** o sinal da interface entra no arquivo sem nenhum processamento (nem ganho, EQ, dinâmica ou limiter).
+- **Áudio Mixado:** a cadeia do Mixer (ganho, EQ de 3 bandas, HPF/gate/compressor) + **Reverb/Sala** + **Limiter de segurança −1 dB**, **só no arquivo**. Os controles **Reverb** e **Sala** só aparecem neste modo. O que você ouve no fone/interface não muda.
 
-A chave fica travada durante a gravação e entra no backup.
-
-### Mistura de fontes
-Em **FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE)** ligue qualquer combinação de **Entrada**, **VS** e **Click**. Pelo menos uma precisa estar ativa. Com VS ou Click marcados, eles começam a tocar junto com o REC. O áudio da entrada é alinhado ao que soou no fone (compensação de latência ida-e-volta).
+Fontes e formato ficam travados durante a gravação. O modo entra no backup.
 
 ### Gravar e exportar WAV
-1. Toque em **GRAVAR AGORA (REC)**.
-2. Para encerrar, toque em **PARAR E SALVAR WAV**. VS e Click param juntos.
-3. O arquivo aparece em **Gravações Salvas** (`StageRec_AAAAMMDD_HHMMSS.wav`, 48 kHz, 16 bits).
-4. Em cada gravação: **Ouvir**, **−10s / +10s**, **Editar Detalhes & Vínculos** (nome, anotações, vínculo com música do Setlist), **Compartilhar**, **+ Usar como VS** e **Excluir**. O nome aparece inteiro (com a hora) numa linha própria; a lixeira fica separada de Editar/Compartilhar e sempre pede confirmação.
+1. Toque em **GRAVAR (REC)**.
+2. Para encerrar, toque em **PARAR E SALVAR**. VS e Click param juntos.
+3. O arquivo (WAV 48 kHz, 16 bits) aparece em **Gravações salvas**.
 
-> Fontes e modo Estéreo/Mono ficam travados durante a gravação. Se o armazenamento encher, a gravação é encerrada com aviso e o WAV gravado até ali é preservado.
+### Gravações salvas (v7.8)
+- **Uma linha por gravação:** **▶** ouve; o nome abre a barra de posição, **|◄**, **−10s / +10s** e **+ Usar como VS**. Só a gravação ativa fica aberta.
+- **⋮:** **Renomear e vincular**, **Compartilhar**, **Abrir no Palco** (se houver música vinculada) e **Excluir**, com confirmação e travado no **Modo show**.
+- **Nome automático:** `Banda — Música (DD/MM HHhMM)`, com a banda e a música ativas na hora do REC; sem música ativa, `Gravação (DD/MM HHhMM)`. Isso não vincula a gravação à música.
+- **Nome livre:** use acentos, espaços e traços. O arquivo no aparelho continua `StageRec_AAAAMMDD_HHMMSS.wav`, então nenhum vínculo quebra. Ao compartilhar, vai o nome bonito, sem os caracteres que Windows e nuvens recusam.
+- **Gravações antigas** aparecem pela data (`18/12/2026 · 22:06`), sem renomear nada.
+- **Vínculo com a música:** só o que você escolher em **Renomear e vincular**.
+
+> Se o armazenamento encher, a gravação é encerrada com aviso e o WAV gravado até ali é preservado.
 
 ### Proteções da gravação (v7.1.9)
 - **Cabo USB puxado gravando:** se a interface USB cair durante uma gravação que usa a entrada, a gravação **para e é salva** até o ponto da queda, com aviso vermelho. Religue a interface e grave de novo. Na aba **Vídeo**, a gravação de vídeo continua (com o microfone que sobrar) e aparece só o aviso vermelho.
-- **Gravações longas:** ao chegar perto de 2 GB (cerca de 3 h em estéreo 48 kHz), o WAV é dividido sozinho em `StageRec_…_parte2.wav`, `_parte3`… sem cortar a gravação nem perder áudio. O aviso final diz em quantas partes ficou.
+- **Gravações longas:** ao chegar perto de 2 GB (cerca de 3 h em estéreo 48 kHz), o WAV é dividido sozinho em `StageRec_…_parte2.wav`, `_parte3`… (na lista, **· parte 2**) sem cortar a gravação nem perder áudio. O aviso final diz em quantas partes ficou.
 - **Queda do app ou do aparelho gravando:** o WAV interrompido é **reparado automaticamente** na próxima abertura (aviso "gravação(ões) interrompida(s) … reparadas e salvas").
 - Se o cabeçalho do WAV não puder ser fechado na hora (disco cheio, cartão removido), o app avisa e o reparo acontece na próxima abertura.
 
@@ -457,10 +467,18 @@ Ficam na barra de prática do Estúdio (o Palco não muda):
 
 ### Edição, letra e cifra
 - **Editar partitura:** toque numa nota e use as setas de batida, Ponto, Tercina, Pausa, Apagar, Desfazer/Refazer; **Concluir edição** grava.
-- **Copiar e colar compasso (v7.8.5-2):** com uma batida escolhida, **Copiar compasso N**; toque no compasso de destino e em **Colar o N aqui** (dá para colar várias vezes). O conteúdo do destino é trocado e o **Desfazer** volta. O app recusa, dizendo o motivo, se a fórmula de compasso, a afinação ou o tipo de pista forem diferentes, ou se o compasso copiado não fecha.
+- **Copiar, Colar e Desfazer (v7.8):** com a música parada (ou editando), toque numa batida e a barra aparece na tela. **Copiar compasso N** leva o compasso inteiro; **Copiar nota** leva só as notas daquela batida (corda e casa, ou peças da bateria), sem técnicas como bend e slide. Toque no destino e em **Colar** (dá para colar várias vezes). A nota colada mantém o ritmo da batida de destino. O app recusa, dizendo o motivo, se a afinação ou o tipo de pista forem diferentes; no compasso, também se a fórmula for outra ou se ele não fecha. No **Modo show** a barra só aparece editando.
 - **Letra:** distribui sílabas (`can- tar`) a partir da nota tocada, ou usa a letra do Setlist.
-- **Cifra:** a transcrição gera uma cifra sincronizada (troca de acordes por meio-compasso, com o baixo); **Seguir: ON** rola junto com o VS. Toque num acorde para trocá-lo (ex.: `Dsus4`).
-- **Tom e Capo da cifra:** **Tom** sobe ou desce os acordes e **Capo** mostra as formas para tocar com o capotraste naquela casa. A linha **Original × Tom · Capo** fica sempre à vista, e o ajuste é salvo na música e entra no **Backup .ZIP**. Não muda o áudio nem a partitura.
+- **Cifra:** a transcrição gera uma cifra sincronizada (troca de acordes por meio-compasso, com o baixo). As linhas quebram na largura da tela, com cada acorde preso à sua sílaba, e a linha atual mostra o compasso que está tocando.
+- **Barra da cifra (v7.8):** `Original`, `Tom cifra`, `Capo` e **Aa**. O **Aa** abre **Tamanho da fonte**, **Seguir a música**, **Tom cifra** e **Capo**. O **Tom cifra** muda só os acordes escritos; para mudar o som, use **♯ Tom** no player. **Capo** mostra as formas para tocar com o capotraste naquela casa. Tom e capo são salvos na música e entram no **Backup .ZIP**.
+- **Apagar cifra:** menu **⋮**, com confirmação e travado no **Modo show**.
+
+### Leitura da partitura (v7.8)
+- **Pauta+TAB | Só TAB | Só Pauta:** acima da partitura (deitado, na linha do título).
+- **↔ Linha / ▤ Página (em pé):** em **Linha** a partitura fica numa linha só que rola para o lado, sem espremer os números; **Página** é o modo antigo. A escolha fica salva. **A− / A+** muda o tamanho.
+- **◫ (deitado):** esconde a coluna de controles para ler; o Play continua na linha do título.
+- **`c. 49 · ♪ 50`:** o primeiro número é o compasso do VS, igual no Palco, no player e na Cifra. O `♪` é o número desenhado na pauta, que conta a anacruse como compasso 1. Só aparece quando os dois são diferentes.
+- **Faixa âmbar "VS avulso…":** o VS carregado não é o da música aberta. O app só avisa; não troca o VS nem a partitura.
 
 ### Sintetizador e SoundFonts (.sf2)
 - O sintetizador nativo usa **SONiVOX** embutido ou os pacotes baixáveis (ex.: **Estúdio Completo HD — FluidR3 GM**), sugeridos pelo perfil de hardware.
