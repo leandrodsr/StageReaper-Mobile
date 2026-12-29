@@ -591,7 +591,9 @@ data class SetlistSong(
     /** v7.8c: contagem só desta música; null = padrão da banda (backups antigos não têm o campo). */
     val countIn: Boolean? = null,
     /** v7.8c: id de [StageTrackColors.SONG]; vazio = sem cor. */
-    val colorTag: String = ""
+    val colorTag: String = "",
+    /** v7.8d-1: lembrete curto do músico ("capo 2", "entra no refrão"); vazio = sem nota. */
+    val note: String = ""
 ) {
     val hasManualVsLink: Boolean
         get() = !vsTrackId.isNullOrBlank()
@@ -651,6 +653,7 @@ data class SetlistSong(
         put("subdivision", subdivision)
         countIn?.let { put("countIn", it) }
         if (colorTag.isNotBlank()) put("colorTag", colorTag)
+        if (note.isNotBlank()) put("note", note)
     }
 
     companion object {
@@ -720,7 +723,8 @@ data class SetlistSong(
                 lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f),
                 subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4),
                 countIn = obj.opt("countIn") as? Boolean,
-                colorTag = StageTrackColors.clean(obj.optString("colorTag", ""))
+                colorTag = StageTrackColors.clean(obj.optString("colorTag", "")),
+                note = SetlistPlan.cleanNote(obj.optString("note", ""))
             )
         }
     }

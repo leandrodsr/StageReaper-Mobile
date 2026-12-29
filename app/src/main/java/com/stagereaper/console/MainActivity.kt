@@ -2737,13 +2737,6 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 ui.currentTab = 0
                                 ui.statusToastBanner = "Carregado no Palco: ${song.title}"
                             },
-                            onQuickOpenSpotify = { song ->
-                                val targetUrl = song.spotifyUrl.takeIf { it.isNotBlank() }
-                                    ?: activeBand?.spotifyPlaylistUrl.orEmpty()
-                                if (targetUrl.isNotBlank()) {
-                                    openSpotifyInApp(context, targetUrl)
-                                }
-                            },
                             onSyncPlaylistNow = { playlistUrl ->
                                 if (activeBand != null) {
                                     syncSpotifyPlaylistToBand(activeBand.id, playlistUrl)
@@ -3099,8 +3092,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 val updatedBands = ui.workspace.bands.map { b ->
                     if (b.id == activeBand.id) b.copy(songs = b.songs + cleanSong) else b
                 }
-                updateWorkspace(ui.workspace.copy(bands = updatedBands, activeSongId = cleanSong.id))
-                ui.showOnlineSongDialog = false
+                updateWorkspace(ui.workspace.copy(bands = updatedBands, activeSongId = SetlistBatch.activeAfterAdd(ui.workspace.activeSongId, cleanSong.id)))
                 ui.statusToastBanner = "Música adicionada ao Setlist: ${cleanSong.title}"
             }
         )
@@ -3299,7 +3291,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         )
     }
 
-    if (ui.editingSong != null && activeBand != null) {
+    if (ui.editingSong != null && activeBand != null) androidx.compose.runtime.key(ui.editingSong!!.id) {
         SongEditorDialog(
             song = ui.editingSong!!,
             isNew = ui.isCreatingNewSong,
@@ -3312,6 +3304,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 delSong@{
                     if (ShowMode.blocks("excluir uma música")) return@delSong
                     val targetId = ui.editingSong!!.id
+                    activeBand.songs.firstOrNull { it.id == targetId }?.let { SetlistUndo.removed(activeBand, it, ui.workspace.activeSongId) }
                     val updatedBands = ui.workspace.bands.map { b ->
                         if (b.id == activeBand.id) {
                             b.copy(songs = b.songs.filterNot { it.id == targetId })
@@ -3340,10 +3333,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 updateWorkspace(
                     ui.workspace.copy(
                         bands = updatedBands,
-                        activeSongId = savedSong.id
+                        activeSongId = if (SetlistBatch.another) SetlistBatch.activeAfterAdd(ui.workspace.activeSongId, savedSong.id) else savedSong.id
                     )
                 )
-                ui.editingSong = null
+                ui.editingSong = SetlistBatch.nextEditor(ui.isCreatingNewSong)
             }
         )
     }

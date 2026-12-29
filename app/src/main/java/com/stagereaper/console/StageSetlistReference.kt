@@ -52,7 +52,7 @@ internal object SetlistReference {
     /** V7.7.4: o card do Spotify abre expandido (preferência do usuário no S25); recolher continua pelo ▴/▾. */
     const val OPEN_BY_DEFAULT = true
     val expanded = mutableStateOf(OPEN_BY_DEFAULT)
-    /** O card é o 1º item da MESMA rolagem da lista (LazyColumn): rola junto e nunca prende só 1 música na tela. */
+    /** O card rola junto com a lista e nunca prende só 1 música na tela (v7.8d-1: fora do LazyColumn, ver [SetlistPortrait]). */
     const val SCROLLS_WITH_LIST = true
     const val PILL_DP = 32
     /** V7.7.3: só 2 ações com o bloco aberto (o ▴ já recolhe — "Ocultar" saiu). */
@@ -87,6 +87,24 @@ internal object SetlistReference {
 
     /** Pedido de prévia (música, contador): a barra de referência abre e carrega a faixa daquela música. */
     val previewRequest = mutableStateOf<Pair<String, Int>?>(null)
+
+    /** v7.8d-1 — ícone do Spotify de uma música: (música, música aberta naquele momento). Só muda a referência, não o Palco. */
+    val picked = mutableStateOf<Pair<String, String?>?>(null)
+    /** Contador: cada pedido rola a lista até o player. */
+    val scrollRequest = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** Música da referência: a do ícone, enquanto a música aberta não mudar; senão a aberta. */
+    fun shownSong(songs: List<SetlistSong>, activeId: String?): SetlistSong? {
+        val byIcon = picked.value?.takeIf { it.second == activeId }?.first
+        return songs.firstOrNull { it.id == byIcon } ?: songs.firstOrNull { it.id == activeId }
+    }
+
+    /** Mostra o player com a música do ícone e volta ao topo. Não troca a música do Palco (o VS tocando não para). */
+    fun onIcon(songId: String, activeId: String?) {
+        picked.value = songId to activeId
+        expanded.value = true
+        scrollRequest.intValue++
+    }
 
     fun parseMode(saved: String?, legacyOpenApp: Boolean): TapMode =
         TapMode.entries.firstOrNull { it.name == saved } ?: if (legacyOpenApp) TapMode.APP else TapMode.SELECT
@@ -124,6 +142,7 @@ internal object SetlistReference {
      * quem resolve é o onSelect de sempre). Prévia: abre o mini player na faixa da música; App: o Spotify externo.
      */
     fun onTap(ctx: Context, song: SetlistSong, onSelect: (SetlistSong) -> Unit) {
+        picked.value = null
         onSelect(song)
         val m = load(ctx)
         if (previewUrl(m, song.spotifyUrl) != null) previewRequest.value = song.id to ((previewRequest.value?.second ?: 0) + 1)
@@ -194,6 +213,13 @@ internal fun SetlistReferenceBar(
         ReferenceHeader(open) { open = !open }
         if (open) ReferenceBody(playlistUrl, url, embed, onSaveUrl)
     }
+}
+
+/** v7.8d-1: a barra de referência com a música certa (ícone do Spotify ou música aberta). */
+@Composable
+internal fun SetlistReferenceHost(band: BandProfile, activeSongId: String?, onSaveUrl: (String) -> Unit) {
+    val song = SetlistReference.shownSong(band.songs, activeSongId)
+    SetlistReferenceBar(band.spotifyPlaylistUrl, song?.id, song?.spotifyUrl.orEmpty(), onSaveUrl)
 }
 
 /** V7.7.3 — linha recolhida (~42 dp): [logo] Ref. + seletor Só sel. | Prévia | App + ▾ (um card só). */

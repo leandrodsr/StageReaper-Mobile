@@ -20,6 +20,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +49,12 @@ internal object StageSheets {
 internal fun StageSheetsHost(
     ui: StageAppUi, bandUi: StageBandUi, tp: StageTransportUi, band: BandProfile?, activeSong: SetlistSong?, onWorkspace: (StageWorkspace) -> Unit
 ) {
-    SideEffect { bandUi.songCountIn = activeSong?.countIn }
+    SideEffect {
+        bandUi.songCountIn = activeSong?.countIn
+        SetlistCommands.edit = { change -> onWorkspace(change(ui.workspace)) }
+    }
+    DisposableEffect(Unit) { onDispose { SetlistCommands.edit = null } }
+    SectionTracker(tp, activeSong, band?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }?.takeIf { ui.stageVsOverride == null })
     if (band == null) return
     if (StageSheets.ready) ShowReadySheet(band, ui.recordingsList) { StageSheets.ready = false }
     val song = StageSheets.songId?.let { id -> band.songs.firstOrNull { it.id == id } } ?: return
@@ -99,6 +105,7 @@ private fun SongSettingsSheet(
             MeterBlock(song, band, onChange)
             CountInBlock(song, bandCountIn, onChange)
             ColorBlock(song, onChange)
+            OrderBlock(song, band)
         }
     }
 }
@@ -189,6 +196,26 @@ private fun ColorBlock(song: SetlistSong, onChange: ((SetlistSong) -> SetlistSon
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             ColorDot("Sem cor", null, song.colorTag.isEmpty()) { onChange { it.copy(colorTag = "") } }
             for (c in StageTrackColors.SONG) ColorDot(c.label, c.color, song.colorTag == c.id) { onChange { it.copy(colorTag = c.id) } }
+        }
+    }
+}
+
+/** Posição no Setlist: uma casa por toque, com Desfazer no topo da lista. */
+@Composable
+private fun OrderBlock(song: SetlistSong, band: BandProfile) {
+    val at = band.songs.indexOfFirst { it.id == song.id }
+    if (at < 0 || band.songs.size < 2) return
+    val move: (Int) -> Unit = { d ->
+        if (at + d in band.songs.indices && !ShowMode.blocks("mudar a ordem do Setlist")) {
+            SetlistUndo.moved(band)
+            SetlistCommands.edit?.invoke { ws -> ws.copy(bands = ws.bands.map { if (it.id == band.id) it.copy(songs = SetlistPlan.move(it.songs, song.id, d)) else it }) }
+        }
+    }
+    MixerInset {
+        Text("Posição no Setlist: ${at + 1} de ${band.songs.size}", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TactileButton("▲ Subir", onClick = { move(-1) }, height = 44.dp, fontSize = 12, modifier = Modifier.weight(1f))
+            TactileButton("▼ Descer", onClick = { move(1) }, height = 44.dp, fontSize = 12, modifier = Modifier.weight(1f))
         }
     }
 }
