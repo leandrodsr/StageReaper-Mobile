@@ -1,5 +1,6 @@
 package com.stagereaper.console
 
+import android.media.AudioDeviceInfo
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -80,5 +81,25 @@ class StageV78HotfixTest {
         assertEquals(true, queue.commit(delete) { log.add("apaga") })
         assertNull(queue.commit(nudge) { log.add("grava") })
         assertEquals(listOf("apaga"), log)
+    }
+
+    @Test
+    fun bluetoothOutputIsNotCalledSpeaker() {
+        val speaker = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        assertEquals("Saída Bluetooth", OutputRoute.label(false, false, listOf(speaker, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
+        assertEquals("LE Audio", OutputRoute.BLUETOOTH, OutputRoute.label(false, false, listOf(speaker, 26)))
+        assertEquals("só o canal de chamada", OutputRoute.SPEAKER, OutputRoute.label(false, false, listOf(speaker, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)))
+        assertEquals("Alto-falante", OutputRoute.label(false, false, listOf(speaker)))
+        assertEquals("Fone P2", OutputRoute.label(false, true, listOf(speaker, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
+        assertEquals("Saída USB", OutputRoute.label(true, true, listOf(speaker, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)))
+    }
+
+    @Test
+    fun safetyPauseStaysOnlyForTheCable() {
+        assertTrue(OutputRoute.lostWired(OutputRoute.WIRED, OutputRoute.SPEAKER))
+        assertTrue("P2 saiu com Bluetooth ligado", OutputRoute.lostWired(OutputRoute.WIRED, OutputRoute.BLUETOOTH))
+        assertFalse("perder o Bluetooth nunca pausou", OutputRoute.lostWired(OutputRoute.BLUETOOTH, OutputRoute.SPEAKER))
+        assertFalse(OutputRoute.lostWired(OutputRoute.WIRED, OutputRoute.USB))
+        assertFalse(OutputRoute.lostWired(OutputRoute.WIRED, OutputRoute.WIRED))
     }
 }

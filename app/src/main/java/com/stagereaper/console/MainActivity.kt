@@ -1468,9 +1468,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     ui.hwStatus = nextStatus
 
                     val usbDisconnected = wasRemoved && prevUsb && !nextStatus.isUsbConnected
-                    val wiredDisconnected = wasRemoved &&
-                        prevOutLabel != nextStatus.outputLabel &&
-                        nextStatus.outputLabel.contains("Alto-falante", ignoreCase = true)
+                    val wiredDisconnected = wasRemoved && OutputRoute.lostWired(prevOutLabel, nextStatus.outputLabel)
 
                     // v7.1.9 (A1): interface USB caiu gravando a entrada — para e salva o WAV (nada de seguir pelo
                     // microfone do aparelho sem aviso). Tratado no LaunchedEffect logo após stopAndSaveRecordingNow().

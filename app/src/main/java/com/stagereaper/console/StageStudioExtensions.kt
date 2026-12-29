@@ -443,11 +443,7 @@ object StageStudioExtensions {
         // v7.1 (Frente 4): nome real da interface (AudioDeviceInfo.productName) ou o apelido do Setup; sem marcas fixas
         val cleanUsbName = GearLabels.usbName(rawUsbName, Build.MODEL)
         val inLabel = GearLabels.inputLabel(usbIn != null, rawUsbName, Build.MODEL)
-        val outLabel = when {
-            usbOut != null -> "Saída USB"
-            wiredOut != null -> "Fone P2"
-            else -> "Alto-falante"
-        }
+        val outLabel = OutputRoute.label(usbOut != null, wiredOut != null, outputs.map { it.type })
 
         return HardwareRouteStatus(
             isUsbConnected = isUsb,
