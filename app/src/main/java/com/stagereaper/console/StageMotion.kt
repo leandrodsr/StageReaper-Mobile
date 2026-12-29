@@ -53,7 +53,8 @@ fun Modifier.stagePress(enabled: Boolean = true, haptic: Boolean = true, onClick
     val feedback = LocalHapticFeedback.current
     return this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = interaction, indication = LocalIndication.current, enabled = enabled) {
+        .clickable(interactionSource = interaction, indication = LocalIndication.current, enabled = enabled,
+            role = androidx.compose.ui.semantics.Role.Button) {   // v7.9: o TalkBack anuncia "botão"
             if (haptic) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
         }

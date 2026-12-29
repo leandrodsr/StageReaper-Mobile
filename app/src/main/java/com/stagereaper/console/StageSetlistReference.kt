@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -162,7 +165,7 @@ internal fun SetlistTapModePill() {
             val on = m == current
             Box(
                 Modifier.height(SetlistReference.PILL_DP.dp).clip(shape).background(if (on) CockpitTone.Border else Color.Transparent)
-                    .stagePress { SetlistReference.setMode(context, m) }.padding(horizontal = 10.dp),
+                    .stagePress { SetlistReference.setMode(context, m) }.semantics { selected = on }.padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(m.label, color = if (on) CockpitTone.Mint else CockpitTone.Icon, fontSize = 12.sp,
@@ -235,7 +238,8 @@ private fun ReferenceHeader(open: Boolean, onToggle: () -> Unit) {
             modifier = Modifier.weight(1f))
         SetlistTapModePill()
         Spacer(Modifier.width(8.dp))
-        Text(if (open) "▴" else "▾", color = CockpitTone.Icon, fontSize = 14.sp)
+        Text(if (open) "▴" else "▾", color = CockpitTone.Icon, fontSize = 14.sp,
+            modifier = Modifier.semantics { contentDescription = if (open) "Recolher o Spotify" else "Abrir o Spotify do Setlist" })
     }
 }
 
@@ -284,6 +288,7 @@ internal fun SpotifyEmbedPlayer(embedUrl: String) {
         AndroidView(
             factory = { ctx ->
                 WebView(ctx).apply {
+                    contentDescription = "Player do Spotify"
                     layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     setBackgroundColor(android.graphics.Color.parseColor("#121212"))
                     settings.javaScriptEnabled = true

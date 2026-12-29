@@ -161,22 +161,26 @@ Na `main` (PR #26, merge `541d1c4`); regressão básica no S25, testes finos pen
   troca a escolha salva. Apagar um pacote em uso também deixou de levar junto o `.sf2` importado.
 
 ### Passo 3 — 7.8c (visual de palco)
-- [ ] Modo show (trava nos botões destrutivos), animações só de GPU e testes de orçamento de altura nas telas que faltam.
-- [ ] `StageTrackColors` e `StageSongSettingsSheet` (`Efetivo × Original`, `↺`, Tap, Count-in), com campos opcionais por
+Concluído **em PR, aguardando teste no S25** (PR #28):
+- [x] Modo show (trava nos botões destrutivos), animações só de GPU e testes de orçamento de altura nas telas que faltam.
+- [x] `StageTrackColors` e `StageSongSettingsSheet` (`Efetivo × Original`, `↺`, Tap, Count-in), com campos opcionais por
   música.
-- [ ] `StageBlockFaderGrid` (`Blocos | Lista`), sem misturar stems do Estúdio com o mixer do Palco.
-- [ ] **Desfazer no reset do mixer.**
-- [ ] **Checklist "Pronto para o show":** arquivos presentes, mapa confiável, espaço, bateria, Bluetooth e notificações.
+- [x] `StageBlockFaderGrid` (`Blocos | Lista`), sem misturar stems do Estúdio com o mixer do Palco.
+- [x] **Desfazer no reset do mixer.**
+- [x] **Checklist "Pronto para o show":** arquivos presentes, mapa confiável, espaço, bateria, Bluetooth e notificações.
 
 ### Passo 4 — 7.8d-1 (Setlist e transporte)
-- [ ] Duração total, "X de Y prontas" (só leitura do vínculo manual), seção atual no card, Undo e modal de adicionar que
+Concluído **em PR, aguardando teste no S25** (PR #29):
+- [x] Duração total, "X de Y prontas" (só leitura do vínculo manual), seção atual no card, Undo e modal de adicionar que
   fica aberto.
-- [ ] `Ao terminar`: `Parar | Carregar próxima`, com `Parar` de padrão.
-- [ ] Pílulas de seção só em pé e no Cockpit (o mini player deitado não tem espaço), `c. XX.X` e **"Próxima seção em N
+- [x] `Ao terminar`: `Parar | Carregar próxima`, com `Parar` de padrão. Só a preferência e o contrato; o disparo
+  automático depende do evento de fim do Passo 6, e a opção avisa isso na tela.
+- [x] Pílulas de seção só em pé e no Cockpit (o mini player deitado não tem espaço), `c. XX.X` e **"Próxima seção em N
   compassos"**.
-- [ ] **Nota curta por música** na setlist.
-- [ ] **Prévia do Spotify sempre à mão:** barra fixa compacta de 1 linha ou botão de retorno rápido, só com prévia ativa, sem
-  fixar o card inteiro.
+- [x] **Nota curta por música** na setlist.
+- [x] **Prévia do Spotify sempre à mão:** barra fixa compacta de 1 linha ou botão de retorno rápido, só com prévia ativa, sem
+  fixar o card inteiro. O player saiu do item da lista, então rolar não o destrói; a barra tem `↑ Player` e `Abrir`, sem ▶/⏸
+  (o embed é de outra origem).
 
 ### Passo 5 — 7.8.5-1 (Estúdio)
 Na `main` (PR #26, merge `541d1c4`); regressão básica no S25, testes finos pendentes:
@@ -209,14 +213,17 @@ Na `main` (PR #26, merge `541d1c4`); regressão básica no S25, testes finos pen
   Play a partir de 01/02/2027; não bloqueia a distribuição por Release nem o S25, que usa páginas de 4 KB.
 
 ### Passo 9 — 7.8.5-2 (Estúdio)
-- [ ] Grid tool em Kotlin sobre o `.beatmap` **v5** (âncoras e nomes de seção em arquivo auxiliar dentro do Backup `.ZIP`).
-- [ ] Editor simplificado: **copiar/colar compasso**, em `StudioScoreEditor*`.
+Concluído **em PR, aguardando teste no S25** (PR #30):
+- [x] Grid tool em Kotlin sobre o `.beatmap` **v5** (âncoras e nomes de seção em `vs_cache/<id do VS>.secoes.json`, dentro do
+  Backup `.ZIP`).
+- [x] Editor simplificado: **copiar/colar compasso**, em `StudioScoreEditor*`.
 
 ### Passo 10 — 7.9 (integrações e exportação)
 - [ ] ZIP de stems (WAV/M4A); **depois** dele, mixdown e L-R com `Igual ao mixer`. Nunca instanciar um segundo
   `AudioEngine`.
-- [ ] Exportar o Setlist em PDF/texto de palco (`PdfDocument` do Android, sem lib nova).
-- [ ] Teclado/pedal HID e TalkBack. Mix do Palco independente do Estúdio.
+- [x] Exportar o Setlist em PDF/texto de palco (`PdfDocument` do Android, sem lib nova): **em PR, aguardando teste no S25** (PR #31).
+- [x] TalkBack básico nos controles do Palco, do Setlist e do Spotify: **em PR, aguardando teste no S25** (PR #31).
+- [ ] Teclado/pedal HID. Mix do Palco independente do Estúdio.
 - [ ] **Behringer XR12:** começa **só com leitura e mute** (`StageOscClient` em thread própria, UDP 10024, `/xremote` a cada
   9 s).
 - [ ] **Amazfit:** validar a MediaSession no relógio.

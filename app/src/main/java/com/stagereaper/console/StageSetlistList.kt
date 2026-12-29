@@ -35,7 +35,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,7 +101,10 @@ private fun SongsWithReference(
         LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(bottom = SetlistCompact.LIST_PAD_DP.dp),
             verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)) {
             item(key = "referencia") { Spacer(Modifier.height(with(LocalDensity.current) { cardPx.toDp() })) }
-            if (!hasSongs) item(key = "vazio") { empty() } else items(songs, key = { it.id }) { card(it) }
+            if (!hasSongs) item(key = "vazio") { empty() } else {
+                items(songs, key = { it.id }) { card(it) }
+                item(key = "exportar") { SetlistExportRow(band) }
+            }
         }
         Box(
             Modifier.fillMaxWidth()
@@ -150,7 +155,9 @@ private fun MiniAction(text: String, spoken: String, color: androidx.compose.ui.
 internal fun SetlistUndoBar(bandId: String) {
     val step = SetlistUndo.last?.takeIf { it.bandId == bandId } ?: return
     Row(Modifier.fillMaxWidth().height(44.dp).stageEnter(), verticalAlignment = Alignment.CenterVertically) {
-        Text(step.label, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        // a barra aparece sozinha: o TalkBack avisa sem o músico ter de achar
+        Text(step.label, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
         MiniAction("↺ Desfazer", "Desfazer: ${step.label}", AccentAmber) { SetlistCommands.edit?.invoke { SetlistUndo.undo(it) } }
         MiniAction("✕", "Dispensar", CockpitTone.Icon) { SetlistUndo.clear() }
     }

@@ -260,6 +260,9 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 - **Desfazer:** depois de excluir ou mover, a barra **Desfazer** aparece no topo do Setlist, até você usar ou fechar.
 - **Adicionar várias:** a janela **Online** continua aberta depois de cada **+** e marca **✓ Adicionada**; no editor de música nova há **Salvar e nova**. Adicionar não troca a música ativa.
 
+### Setlist em PDF ou texto (v7.9)
+No fim da lista (e em **✓ Show**), **Setlist em PDF** gera folhas A4 com letra grande: número, título, artista, BPM, compasso, tom, duração, `Pronta` ou `Sem VS` e a nota. **Setlist em texto** manda o mesmo conteúdo para WhatsApp, e-mail e afins. Vai sempre o Setlist inteiro, mesmo com a busca ativa, e o que você não preencheu não aparece.
+
 ### Spotify ao rolar a lista (v7.8d, em pé)
 - Em **Prévia**, quando o card grande sai da tela, uma barrinha de uma linha fica presa abaixo da busca: a música da prévia, **↑ Player** (volta ao topo) e **Abrir** (app do Spotify, se houver link).
 - **Ícone do Spotify no card:** põe a música na prévia e sobe a lista até o player. Ele **não** troca a música do Palco nem para o VS. Tocar no **nome** continua selecionando a música sem mexer na rolagem.
