@@ -2,7 +2,7 @@
 
 > **Versão atual:** **V7.7**, publicada em 24/12/2026 e validada no Galaxy S25.
 > **Próxima:** v7.8, em andamento. A v7.8a-1 já está na `main`; o resto do pacote sem C++ está em PRs empilhados.
-> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 e v7.8a-3 em PR).
+> **Atualizado em:** 28/12/2026 (v7.8a-1 concluída; v7.8a-2 a v7.8a-4 em PR).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -116,8 +116,9 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
   objetos únicos (`VideoTabState`, `StageAppUi`, `StageBandUi`); `SongEditorDialog`, `BandsManagerDialog`, `GravarTab` e o
   visor da cabine em helpers. Sem mudança visual nem de comportamento, `dex_baseline.txt` intacto.
   `StudioTranscriber$run$2` só junto com mudança de motor.
-- [ ] **Trocar `material-icons-extended` por vetores locais:** ~11,4 mil das ~30,2 mil classes do APK V7.7 vêm dele, para
-  54 ícones usados. O DEX ocupa 66,7 MB dos 96,4 MB do APK.
+- [ ] **7.8a-4 (em PR), ícones locais:** `material-icons-extended` fora do Gradle. Dos 51 ícones usados, 17 já são do
+  `material-icons-core` e 34 viraram vetores em `StageIcons.kt`, com os mesmos traços e nomes. No APK V7.7 a biblioteca pesava
+  ~11,4 mil das ~30,2 mil classes. Ícone novo: usar o core ou acrescentar em `StageIcons.kt`.
 
 ### Passo 2 — 7.8b-1 (sem C++)
 - [ ] Aviso "Saída Bluetooth: atraso alto" no Palco (a rota já é detectada em `MetronomePerf.kt:59-70`).
