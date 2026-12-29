@@ -35,8 +35,8 @@ import kotlinx.coroutines.withContext
 internal data class SectionMark(val name: String, val sec: Double)
 
 /**
- * v7.8d-1 — seções da música no tempo do VS (Kotlin puro). Fontes, nesta ordem: títulos `[Refrão]` da letra sincronizada;
- * sem eles, os trechos automáticos do mapa (troca de compasso), os mesmos dos saltos de Loops. Só leitura.
+ * v7.8d-1 — seções da música no tempo do VS (Kotlin puro). Fontes, nesta ordem: seções marcadas pelo músico em
+ * Ajustar grade (v7.8.5-2); títulos `[Refrão]` da letra sincronizada; trechos automáticos do mapa (troca de compasso).
  */
 internal object StageSections {
     /** Seção em que a música aberta está agora (só o nome, e só muda na virada: o card do Setlist não recompõe a 40 ms). */
@@ -45,12 +45,18 @@ internal object StageSections {
     /** Uma marca só (o começo) não é seção: sem pílulas. */
     const val MIN_MARKS = 2
 
-    fun marks(song: SetlistSong?, grid: BeatgridOps.Grid?): List<SectionMark> {
+    fun marks(song: SetlistSong?, grid: BeatgridOps.Grid?, anchors: List<GridAnchor> = emptyList()): List<SectionMark> {
+        val own = StageAnchors.marks(anchors, grid)
+        if (own.size >= MIN_MARKS) return own
         val fromLyrics = song?.syncedLines.orEmpty().mapNotNull { l -> title(l.text)?.let { SectionMark(it, l.timeSec.toDouble()) } }
         if (fromLyrics.size >= MIN_MARKS) return fromLyrics.sortedBy { it.sec }
         val fromMap = grid?.let { g -> QuantLoop.sections(g).map { (n, t) -> SectionMark(n, t) } }.orEmpty()
         return if (fromMap.size >= MIN_MARKS) fromMap else emptyList()
     }
+
+    /** Saltos da sub-aba Loops: as seções do músico, ou os trechos do mapa. */
+    fun jumps(grid: BeatgridOps.Grid, anchors: List<GridAnchor>): List<Pair<String, Double>> =
+        if (anchors.isEmpty()) QuantLoop.sections(grid) else StageAnchors.marks(anchors, grid).map { it.name to it.sec }
 
     private fun title(line: String): String? {
         val t = line.trim()
@@ -100,7 +106,8 @@ internal object StageSections {
 internal fun rememberSectionMarks(ui: PalcoUiState): List<SectionMark> {
     val raw = ui.v.review?.effective?.rawJson
     val song = ui.s.song?.takeIf { it.vsTrackId == ui.v.track?.id }
-    return remember(raw, song?.syncedLines) { StageSections.marks(song, raw?.let { BeatgridOps.grid(it) }) }
+    val anchors = StageAnchorStore.remember(ui.v.track?.filePath.orEmpty())
+    return remember(raw, song?.syncedLines, anchors) { StageSections.marks(song, raw?.let { BeatgridOps.grid(it) }, anchors) }
 }
 
 /** Só no Cockpit em pé (no mini player deitado não cabem). Toque salta para a seção. */
@@ -130,10 +137,11 @@ private fun SectionPill(name: String, on: Boolean, onClick: () -> Unit) {
 /** Publica o nome da seção atual da música aberta (só com o VS vinculado a ela no Palco). */
 @Composable
 internal fun SectionTracker(tp: StageTransportUi, song: SetlistSong?, vs: VsTrackItem?) {
-    LaunchedEffect(song?.id, song?.syncedLines, vs?.id, vs?.beatMapPayload, vs?.manualBeatMapPayload, vs?.autoBeatMapPayload) {
+    val anchors = StageAnchorStore.remember(vs?.filePath.orEmpty())
+    LaunchedEffect(song?.id, song?.syncedLines, anchors, vs?.id, vs?.beatMapPayload, vs?.manualBeatMapPayload, vs?.autoBeatMapPayload) {
         StageSections.current = null
         if (song == null || vs == null) return@LaunchedEffect
-        val marks = withContext(Dispatchers.Default) { StageSections.marks(song, BeatgridOps.grid(vs.resolveEffectiveBeatMapPayload())) }
+        val marks = withContext(Dispatchers.Default) { StageSections.marks(song, BeatgridOps.grid(vs.resolveEffectiveBeatMapPayload()), anchors) }
         if (marks.isEmpty()) return@LaunchedEffect
         snapshotFlow { tp.vsPosSec }.map { StageSections.indexAt(marks, it.toDouble()) }.distinctUntilChanged()
             .collect { StageSections.current = marks.getOrNull(it)?.name }

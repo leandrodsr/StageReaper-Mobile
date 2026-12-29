@@ -65,11 +65,11 @@ internal fun PalcoLoopsPane(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
         if (wide) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoopGroup(AccentGreen, Modifier) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
-                LoopGroup(AccentCyan, Modifier.weight(1f)) { JumpPills(grid, va) }
+                LoopGroup(AccentCyan, Modifier.weight(1f)) { JumpPills(grid, review.filePath, va) }
             }
         } else {
             LoopGroup(AccentGreen, Modifier.fillMaxWidth(), scroll = true) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
-            LoopGroup(AccentCyan, Modifier.fillMaxWidth()) { JumpPills(grid, va) }
+            LoopGroup(AccentCyan, Modifier.fillMaxWidth()) { JumpPills(grid, review.filePath, va) }
         }
     }
 }
@@ -126,8 +126,9 @@ private fun CuePills(grid: BeatgridOps.Grid, path: String, pos: Double) {
 }
 
 @Composable
-private fun JumpPills(grid: BeatgridOps.Grid, va: PalcoVsActions) {
-    val sections = remember(grid) { QuantLoop.sections(grid) }
+private fun JumpPills(grid: BeatgridOps.Grid, path: String, va: PalcoVsActions) {
+    val anchors = StageAnchorStore.remember(path)
+    val sections = remember(grid, anchors) { StageSections.jumps(grid, anchors) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for ((name, t) in sections) LoopPill(LoopsSpec.jumpLabel(name), AccentCyan, false, true) { va.onSeek(t.toFloat()) }
     }

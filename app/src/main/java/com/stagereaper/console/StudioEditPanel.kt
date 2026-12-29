@@ -87,7 +87,9 @@ internal class StudioEditActions(
     val onDrum: (gm: Int) -> Unit,
     val onChord: (String?) -> Unit,
     val onLyric: (String) -> Unit,
-    val onDistributeLyrics: (String) -> Unit
+    val onDistributeLyrics: (String) -> Unit,
+    val onCopyBar: () -> Unit,
+    val onPasteBar: () -> Unit
 )
 
 @Composable
@@ -100,7 +102,8 @@ internal fun StudioEditPanel(
     busy: Boolean,
     setlistLyrics: String,
     actions: StudioEditActions,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    barClip: StudioScoreEditorBars.Clip? = null
 ) {
     var tab by remember(percussion) { mutableStateOf(StudioEditTab.RHYTHM) }
     Column(modifier.fillMaxWidth().background(CardDark).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -148,18 +151,28 @@ internal fun StudioEditPanel(
                 )
             }
         }
-        if (info == null) {
-            Text("Modo edição: toque numa batida da partitura para selecioná-la (o VS não pula enquanto edita).",
-                color = TextSecondary, fontSize = 12.sp)
-            return@Column
-        }
-        when (tab) {
-            StudioEditTab.RHYTHM -> RhythmTab(info, actions)
-            StudioEditTab.FRETS -> FretboardTab(info, stringCount, actions)
-            StudioEditTab.DRUMS -> DrumTab(info, actions)
-            StudioEditTab.CHORD -> ChordTab(info, actions)
-            StudioEditTab.LYRICS -> LyricsTab(info, setlistLyrics, actions)
-        }
+        EditTabContent(tab, info, stringCount, setlistLyrics, actions, busy, barClip)
+    }
+}
+
+/** Miolo do painel: copiar/colar compasso e a aba aberta (ou a dica, sem batida escolhida). */
+@Composable
+private fun EditTabContent(
+    tab: StudioEditTab, info: StudioBeatInfo?, stringCount: Int, setlistLyrics: String, actions: StudioEditActions, busy: Boolean,
+    barClip: StudioScoreEditorBars.Clip?
+) {
+    if (info == null) {
+        Text("Modo edição: toque numa batida da partitura para selecioná-la (o VS não pula enquanto edita).",
+            color = TextSecondary, fontSize = 12.sp)
+        return
+    }
+    BarClipRow(info.barNumber, barClip, busy, actions.onCopyBar, actions.onPasteBar)
+    when (tab) {
+        StudioEditTab.RHYTHM -> RhythmTab(info, actions)
+        StudioEditTab.FRETS -> FretboardTab(info, stringCount, actions)
+        StudioEditTab.DRUMS -> DrumTab(info, actions)
+        StudioEditTab.CHORD -> ChordTab(info, actions)
+        StudioEditTab.LYRICS -> LyricsTab(info, setlistLyrics, actions)
     }
 }
 

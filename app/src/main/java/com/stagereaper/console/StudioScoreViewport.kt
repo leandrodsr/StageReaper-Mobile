@@ -237,6 +237,7 @@ internal fun StudioEditPanelHost(m: StudioSongModel, env: StudioEnv, score: Scor
         busy = busy,
         setlistLyrics = env.activeSong.lyricsAndChords,
         actions = m.editActions,
-        modifier = modifier
+        modifier = modifier,
+        barClip = m.barClip
     )
 }
