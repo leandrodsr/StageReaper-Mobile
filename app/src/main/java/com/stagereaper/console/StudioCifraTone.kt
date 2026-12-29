@@ -21,6 +21,13 @@ internal data class CifraTone(val transpose: Int = 0, val capo: Int = 0) {
         if (capo > 0) append(" · Capo $capo").append(original?.let { " (formas de " + shiftKey(it, shapeShift) + ")" }.orEmpty())
     }
 
+    /** Valor do botão "Tom cifra": o tom que a cifra passa a soar, ou só o deslocamento quando o original é desconhecido. */
+    fun toneValue(original: String?): String = when {
+        transpose == 0 -> "Original"
+        original == null -> transposeLabel
+        else -> "${shiftKey(original, transpose)} ($transposeLabel)"
+    }
+
     fun toJson(): String = JSONObject().put("version", 1).put("transpose", transpose).put("capo", capo).toString()
 
     companion object {
