@@ -20,6 +20,10 @@ internal object StageTrackColors {
         SongColor("rosa", "Rosa", Color(0xFFFF7EB6))
     )
 
+    const val PER_ROW = 4
+    /** A paleta em linhas de [PER_ROW]; null = "Sem cor", sempre a primeira. */
+    fun rows(): List<List<SongColor?>> = (listOf<SongColor?>(null) + SONG).chunked(PER_ROW)
+
     /** Id conhecido ou "" (backup de versão futura com cor nova não quebra nada). */
     fun clean(id: String?): String = SONG.firstOrNull { it.id == id?.trim() }?.id.orEmpty()
 

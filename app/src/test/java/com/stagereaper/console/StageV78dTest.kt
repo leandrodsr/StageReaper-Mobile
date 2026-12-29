@@ -32,10 +32,10 @@ class StageV78dTest {
         assertEquals(5, t.songs)
         assertEquals("nome igual ao do VS não conta como vínculo", 3, t.ready)
         assertEquals(390.0, t.seconds, 1e-6)
-        assertEquals("3 de 5 prontas • 7 min com VS", SetlistPlan.summary(t))
+        assertEquals("3/5 prontas · 7 min (3 VS)", SetlistPlan.summary(t))
         assertNull(b.songs[2].vsTrackId)
-        assertEquals("0 de 2 prontas", SetlistPlan.summary(SetlistPlan.totals(band(listOf(song("a"), song("c"))))))
-        assertEquals("1 de 1 prontas • 3 min", SetlistPlan.summary(SetlistPlan.totals(band(listOf(song("a", "v2")), lib))))
+        assertEquals("0/2 prontas", SetlistPlan.summary(SetlistPlan.totals(band(listOf(song("a"), song("c"))))))
+        assertEquals("1/1 prontas · 3 min", SetlistPlan.summary(SetlistPlan.totals(band(listOf(song("a", "v2")), lib))))
     }
 
     @Test fun durationTexts() {

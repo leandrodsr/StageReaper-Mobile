@@ -42,7 +42,7 @@ class StageV79SheetTest {
         val t = SetlistSheet.text(band(listOf(SetlistSong(title = "Ação", vsTrackId = "v1", note = "entra só voz"), SetlistSong(title = "Fé"))), "29/12/2026")
         assertEquals("""
             SETLIST • OS ÍMÃS
-            2 músicas • 1 de 2 prontas • 4 min com VS • 29/12/2026
+            2 músicas • 1/2 prontas · 4 min (1 VS) • 29/12/2026
 
             01. Ação
                 3:45 • Pronta

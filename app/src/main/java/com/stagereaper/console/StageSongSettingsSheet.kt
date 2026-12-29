@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +52,7 @@ internal fun StageSheetsHost(
 ) {
     SideEffect {
         bandUi.songCountIn = activeSong?.countIn
+        StageVsIdentity.mismatch = StageVsIdentity.mismatchText(activeSong, StageVsIdentity.loaded(ui.stageVsOverride, activeSong, band))
         SetlistCommands.edit = { change -> onWorkspace(change(ui.workspace)) }
     }
     DisposableEffect(Unit) { onDispose { SetlistCommands.edit = null } }
@@ -100,13 +102,33 @@ private fun SongSettingsSheet(
         ) {
             Text(song.title.ifBlank { "Sem título" }, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Vale só para esta música. ↺ volta ao original.", color = TextSecondary, fontSize = 11.sp)
+            IdentityCard(song, band)
+            Text("Os ajustes valem só para esta música. ↺ volta ao original.", color = TextSecondary, fontSize = 11.sp)
             BpmBlock(song, band, onChange)
             MeterBlock(song, band, onChange)
             CountInBlock(song, bandCountIn, onChange)
             ColorBlock(song, onChange)
             OrderBlock(song, band)
         }
+    }
+}
+
+/** v7.8e: de qual música, de qual VS e de qual faixa são os ajustes abaixo. Só leitura. */
+@Composable
+private fun IdentityCard(song: SetlistSong, band: BandProfile) {
+    MixerInset {
+        IdentityLine("Setlist", StageVsIdentity.setlistLine(song, band))
+        IdentityLine("VS manual", StageVsIdentity.vsLine(song, band))
+        IdentityLine("Spotify", StageVsIdentity.spotifyLine(song))
+        Text("Nada daqui muda a sua conta ou playlist do Spotify.", color = TextSecondary, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun IdentityLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}) {
+        Text("$label:", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(80.dp))
+        Text(value, color = TextPrimary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
 
@@ -188,14 +210,15 @@ private fun CountInBlock(song: SetlistSong, bandCountIn: Boolean, onChange: ((Se
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** 8 opções em 4×2: colunas de largura igual, nenhuma bolinha sobra numa linha só dela. */
 @Composable
 private fun ColorBlock(song: SetlistSong, onChange: ((SetlistSong) -> SetlistSong) -> Unit) {
     MixerInset {
         Text("Cor no Setlist", color = AccentCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            ColorDot("Sem cor", null, song.colorTag.isEmpty()) { onChange { it.copy(colorTag = "") } }
-            for (c in StageTrackColors.SONG) ColorDot(c.label, c.color, song.colorTag == c.id) { onChange { it.copy(colorTag = c.id) } }
+        for (row in StageTrackColors.rows()) Row(Modifier.fillMaxWidth()) {
+            for (c in row) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                ColorDot(c?.label ?: "Sem cor", c?.color, song.colorTag == c?.id.orEmpty()) { onChange { it.copy(colorTag = c?.id.orEmpty()) } }
+            }
         }
     }
 }

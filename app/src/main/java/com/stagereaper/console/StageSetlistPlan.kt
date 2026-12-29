@@ -28,10 +28,31 @@ internal object SetlistPlan {
         }
     }
 
-    /** "8 de 12 prontas • 42 min com VS" (faltando VS, o tempo é só o das prontas). */
+    /** Duração sem espaços, para o cabeçalho: "28 min", "2h", "2h45". */
+    fun durationShort(seconds: Double): String {
+        val min = Math.round(seconds / 60.0).toInt()
+        return when {
+            seconds <= 0.0 -> "0 min"
+            min < 1 -> "<1 min"
+            min < 60 -> "$min min"
+            min % 60 == 0 -> "${min / 60}h"
+            else -> "${min / 60}h" + (min % 60).toString().padStart(2, '0')
+        }
+    }
+
+    /** "7/40 prontas · 28 min (7 VS)" (faltando VS, o tempo é só o das prontas). Cabe em pé no S25 com 3 botões ao lado. */
     fun summary(t: Totals): String {
-        val ready = "${t.ready} de ${t.songs} prontas"
-        return if (t.ready == 0) ready else ready + " • " + durationText(t.seconds) + if (t.ready < t.songs) " com VS" else ""
+        val ready = "${t.ready}/${t.songs} prontas"
+        return if (t.ready == 0) ready else ready + " · " + durationShort(t.seconds) + if (t.ready < t.songs) " (${t.ready} VS)" else ""
+    }
+
+    /** O que a linha de ação da música selecionada oferece. Só lê o vínculo manual; nunca cria. */
+    enum class StageLink { PALCO, RECORDING, CLICK_ONLY }
+
+    fun stageLink(song: SetlistSong, band: BandProfile, hasRecording: Boolean): StageLink = when {
+        SongSettings.linkedVs(song, band) != null -> StageLink.PALCO
+        hasRecording -> StageLink.RECORDING
+        else -> StageLink.CLICK_ONLY
     }
 
     fun cleanNote(raw: String): String = raw.replace(Regex("\\s+"), " ").trim().take(NOTE_MAX).trim()

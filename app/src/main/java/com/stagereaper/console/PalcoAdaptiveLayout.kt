@@ -151,6 +151,7 @@ private fun PalcoAdaptiveBody(ui: PalcoUiState, act: PalcoActions) {
         Column(Modifier.fillMaxSize()) {
             if (!wide) StageSubNavBar(items)
             PalcoBluetoothNotice(ui.m.playing || ui.v.playing)
+            VsMismatchNotice()
             PalcoTabContent(tab, ui, act, taps, wide, compact, Modifier.weight(1f).fillMaxWidth()) { selected = PalcoSubTab.COCKPIT.ordinal }
             if (wide) StageSubNavBar(items, dense = true)
         }

@@ -1855,7 +1855,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             recClick = ui.recIncludeClick,
             recStereo = ui.recStereo,
             recPlaybackTitle = ui.activeRecPlaybackTitle,
-            recPlaybackPlaying = ui.isRecPlaybackPlaying
+            recPlaybackPlaying = ui.isRecPlaybackPlaying,
+            syncLink = bandUi.syncLinkEnabled
         )
     }
     // v7.8a-1: comando na tela → o poller lê e publica já, sem esperar o próximo passo

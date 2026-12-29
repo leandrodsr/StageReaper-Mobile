@@ -55,7 +55,9 @@ internal data class StageTransportInfo(
     val recClick: Boolean = false,
     val recStereo: Boolean = true,
     val recPlaybackTitle: String? = null,
-    val recPlaybackPlaying: Boolean = false
+    val recPlaybackPlaying: Boolean = false,
+    /** Link Click (Sync Link) da banda: o Click acompanha o VS ([ClickFollow]). */
+    val syncLink: Boolean = false
 ) {
     /** A tela foi embora: o que dependia dela acabou; o que o motor toca continua sendo publicado. */
     fun detached(): StageTransportInfo = copy(startPending = false, isRecording = false, recPlaybackPlaying = false)
@@ -167,7 +169,8 @@ internal class StageTransportLoop(
     private val publish: (StageTransportSnapshot) -> Unit,
     private val shutdown: () -> Unit,
     private val nowMs: () -> Long,
-    private val keepAwake: (Boolean) -> Unit = {}
+    private val keepAwake: (Boolean) -> Unit = {},
+    private val stopClick: () -> Unit = {}
 ) {
     var visible: Boolean = true
     var info: () -> StageTransportInfo = { StageTransportInfo() }
@@ -184,6 +187,7 @@ internal class StageTransportLoop(
     private var nextFor: String? = null
     private var nextQuery = ""
     private var nextId: String? = null
+    private val clickFollow = ClickFollow()
 
     /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
     fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
@@ -204,13 +208,14 @@ internal class StageTransportLoop(
     @Synchronized
     fun step(): Long? {
         if (paused) return null
-        readEngine()?.let {
+        val i = info()
+        readEngine()?.let { read ->
+            val it = followVs(read, i)
             frame = it
             // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
             syncSource(it.autoSync, it.vsPlaying)
             onFrame(it)
         }
-        val i = info()
         keepAwake(StageTransportRules.needsCpu(frame, i))
         if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(frame, i, nextSongId(i)))
         else if (!isDown) {
@@ -219,6 +224,13 @@ internal class StageTransportLoop(
             shutdown()
         }
         return StageTransportRules.intervalMs(visible, StageTransportRules.isActive(frame, i), frame.inputActive, nowMs() < settleUntilMs)
+    }
+
+    /** v7.8e: o VS parou → o Click que tocava com ele para no mesmo passo, e a tela já recebe os dois parados. */
+    private fun followVs(f: TransportFrame, i: StageTransportInfo): TransportFrame {
+        if (!clickFollow.onFrame(f.vsPlaying, f.clickPlaying, f.countInRemaining > 0, i.syncLink, i.bandName)) return f
+        stopClick()
+        return f.copy(clickPlaying = false, beat = 0)
     }
 
     private fun publishIfChanged(s: StageTransportSnapshot) {

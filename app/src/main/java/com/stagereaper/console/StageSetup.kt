@@ -70,6 +70,14 @@ object MixerPresetNames {
     const val DRUM_KIT = "Bateria Kit"
     val ALL = listOf(DIRECT, SHOW_IN_EAR, PHONE_MIC, DRUM_KIT)
 
+    /** v7.8e: rótulo curto do botão. Só muda o que aparece: o nome salvo e o comportamento são os de sempre. */
+    fun tileLabel(name: String, deviceShort: String = ""): String = when (name) {
+        DIRECT -> "USB Direto"
+        PHONE_MIC -> if (deviceShort.length in 1..8 && '-' !in deviceShort) "Mic $deviceShort" else "Mic do celular"
+        DRUM_KIT -> "Bateria"
+        else -> name
+    }
+
     fun migrate(name: String?): String {
         val n = name?.trim().orEmpty()
         if (n.isEmpty()) return DIRECT
