@@ -188,9 +188,9 @@ internal class StudioClipBarState(val copyNote: Boolean, val copyBar: String, va
 internal fun StudioClipBarHost(m: StudioSongModel, env: StudioEnv, score: Score) {
     val editing = m.editing
     val playing = env.isVsPlaying
-    // tocou: a escolha feita para copiar sai, para a barra não voltar sozinha na próxima pausa
-    LaunchedEffect(playing) { if (playing && !m.editing) m.selection = null }
     val sel = m.selectedRef
+    // tocando, a escolha para copiar sai (inclusive a de um toque durante a música), para a barra não surgir na próxima pausa
+    LaunchedEffect(playing, sel) { if (playing && !m.editing) m.selection = null }
     if (!StudioClipBarState.visible(sel != null, editing, playing, m.showCifra, ShowMode.on)) return
     val info = remember(score, sel) { sel?.let { beatInfoOf(score, it) } } ?: return
     StudioClipBar(StudioClipBarState.of(info, m.noteClip, m.barClip, m.undoStack.isNotEmpty(), m.editBusy), m.editActions,
