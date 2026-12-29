@@ -970,8 +970,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
     }
     val hasStageAudio = activeVsTrack != null || (!isStageVsOverride && activeLinkedRecFile != null)
     val activeStageAudioTitle = activeVsTrack?.title
-        ?: activeLinkedRecMeta?.customTitle?.takeIf { it.isNotBlank() }
-        ?: activeLinkedRecFile?.nameWithoutExtension
+        ?: activeLinkedRecFile?.let { RecNames.display(it.name, activeLinkedRecMeta?.customTitle) }
 
     fun updateActiveBandSettings(debounce: Boolean = false, transform: (BandProfile) -> BandProfile) {
         val band = activeBand ?: return
@@ -2834,6 +2833,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                             if (!requestEnableInputSafe()) return@GravarTab
                                         }
                                         ui.recElapsedSec = 0
+                                        // v7.8e: banda e música do instante em que o REC foi tocado
+                                        val recTitle = StageVsIdentity.recordingTitle()
                                         val rawRate = if (ui.recIncludeInput) {
                                             NativeAudioBridge.getInputSampleRate()
                                         } else {
@@ -2861,6 +2862,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                                     sampleRate = safeRate,
                                                     onElapsedSec = { sec -> ui.recElapsedSec = sec }
                                                 )
+                                                updateWorkspace(RecLinks.withNew(ui.workspace, rec.files.map { it.name }, recTitle))
                                                 // M7: cabeçalho não fechou agora → avisa; o reparo da próxima abertura (A2) resolve
                                                 recordNote[0] = when {
                                                     rec.headerRepairPending.isNotEmpty() ->
@@ -2886,51 +2888,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             onSaveRecordingMeta = { meta ->
-                                val songs = activeBand?.songs ?: emptyList()
-                                val resolvedSong = if (!meta.linkedSongId.isNullOrBlank()) {
-                                    songs.firstOrNull { it.id == meta.linkedSongId }
-                                } else if (meta.customTitle.isNotBlank()) {
-                                    StageStudioExtensions.findBestStrictMatch(
-                                        queryTitle = meta.customTitle,
-                                        candidates = songs,
-                                        titleSelector = { it.title },
-                                        minSimilarity = 0.85f
-                                    )
-                                } else null
-
-                                val finalMeta = meta.copy(
-                                    linkedSongId = resolvedSong?.id,
-                                    linkedSongTitle = resolvedSong?.title ?: ""
-                                )
-                                val filtered = ui.workspace.recordingsMeta.filterNot { it.fileName == finalMeta.fileName }
-
-                                val updatedBands = if (activeBand != null) {
-                                    ui.workspace.bands.map { b ->
-                                        if (b.id == activeBand.id) {
-                                            b.copy(songs = b.songs.map { s ->
-                                                when {
-                                                    resolvedSong != null && s.id == resolvedSong.id ->
-                                                        s.copy(linkedRecordingFileName = finalMeta.fileName)
-                                                    s.linkedRecordingFileName == finalMeta.fileName ->
-                                                        s.copy(linkedRecordingFileName = null)
-                                                    else -> s
-                                                }
-                                            })
-                                        } else b
-                                    }
-                                } else ui.workspace.bands
-
-                                updateWorkspace(
-                                    ui.workspace.copy(
-                                        bands = updatedBands,
-                                        recordingsMeta = filtered + finalMeta
-                                    )
-                                )
-                                ui.statusToastBanner = if (resolvedSong != null && meta.linkedSongId.isNullOrBlank()) {
-                                    "Salvo e vinculado automaticamente a \"${resolvedSong.title}\"!"
-                                } else {
-                                    "Informações da gravação salvas!"
-                                }
+                                updateWorkspace(RecLinks.save(ui.workspace, activeBand?.id, meta))
+                                ui.statusToastBanner = "Gravação atualizada."
                             },
                             onPromoteRecordingToVs = { file, title ->
                                 if (activeBand != null) {
@@ -2959,13 +2918,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             },
                             onDeleteRecording = { file ->
                                 if (file.exists()) file.delete()
-                                val filtered = ui.workspace.recordingsMeta.filterNot { it.fileName == file.name }
-                                val updatedBands = ui.workspace.bands.map { b ->
-                                    b.copy(songs = b.songs.map { s ->
-                                        if (s.linkedRecordingFileName == file.name) s.copy(linkedRecordingFileName = null) else s
-                                    })
-                                }
-                                updateWorkspace(ui.workspace.copy(bands = updatedBands, recordingsMeta = filtered))
+                                updateWorkspace(RecLinks.without(ui.workspace, file.name))
                                 ui.recordingsList = StageStudioExtensions.listRecordings(context)
                             }
                         )

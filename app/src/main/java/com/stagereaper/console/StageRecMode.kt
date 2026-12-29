@@ -72,41 +72,40 @@ object StageRecPrefs {
     fun applyToEngine(context: Context) = applyToEngine(load(context))
 }
 
-/** Chave rápida da cabine (aba Gravar): Áudio Puro | Áudio Mixado (+ Reverb e Sala quando mixado). */
+/**
+ * v7.8e — formato da gravação em 1 fileira: Estéreo | Mono e Áudio Puro | Áudio Mixado. Reverb e Sala só aparecem com o
+ * Áudio Mixado ([RecBooth.showsReverb]); no Puro o bloco fica só com a fileira.
+ */
 @Composable
-internal fun RecordCaptureModeKeys(isRecording: Boolean) {
+internal fun RecordFormatBlock(isRecording: Boolean, stereo: Boolean, onStereo: (Boolean) -> Unit) {
     val context = LocalContext.current
     val initial = remember { StageRecPrefs.load(context) }
     var mode by remember { mutableIntStateOf(initial.mode) }
     var mix by remember { mutableFloatStateOf(initial.reverbMix) }
     var room by remember { mutableFloatStateOf(initial.roomSize) }
     fun commit() = StageRecPrefs.save(context, StageRecPrefs.Settings(mode, mix, room))
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("ÁUDIO DA INTERFACE NO ARQUIVO (WAV E VÍDEO):", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ConsoleSwitchKey("Áudio Puro", active = mode == StageRecPrefs.MODE_PURE, ledColor = AccentGreen, enabled = !isRecording,
-                onClick = { mode = StageRecPrefs.MODE_PURE; commit() }, modifier = Modifier.weight(1f))
-            ConsoleSwitchKey("Áudio Mixado", active = mode == StageRecPrefs.MODE_MIXED, ledColor = AccentAmber, enabled = !isRecording,
-                onClick = { mode = StageRecPrefs.MODE_MIXED; commit() }, modifier = Modifier.weight(1f))
+            StageSegmented(listOf("Estéreo", "Mono"), if (stereo) 0 else 1, { onStereo(it == 0) }, Modifier.weight(0.8f), height = 40.dp,
+                fontSize = 11, enabledAt = { !isRecording })
+            StageSegmented(listOf("Áudio Puro", "Áudio Mixado"), if (RecBooth.showsReverb(mode)) 1 else 0,
+                { mode = if (it == 1) StageRecPrefs.MODE_MIXED else StageRecPrefs.MODE_PURE; commit() }, Modifier.weight(1.2f),
+                accent = AccentAmber, height = 40.dp, fontSize = 11, enabledAt = { !isRecording })
         }
-        Text(
-            if (mode == StageRecPrefs.MODE_PURE) "Puro: o sinal da interface entra no arquivo sem nenhum processamento."
-            else "Mixado: EQ e dinâmica do Mixer + Reverb/Sala + Limiter −1 dB, só no arquivo (o fone não muda).",
-            color = TextSecondary, fontSize = 11.sp
-        )
-        if (mode == StageRecPrefs.MODE_MIXED) {
-            @Composable
-            fun knob(label: String, value: Float, onChange: (Float) -> Unit) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$label ${String.format(Locale.US, "%.0f%%", value * 100)}", color = TextPrimary, fontSize = 12.sp,
-                        modifier = Modifier.width(96.dp))
-                    Slider(value = value, onValueChange = onChange, onValueChangeFinished = { commit() }, enabled = !isRecording,
-                        colors = SliderDefaults.colors(thumbColor = AccentAmber, activeTrackColor = AccentAmber),
-                        modifier = Modifier.weight(1f))
-                }
-            }
-            knob("Reverb", mix) { mix = it }
-            knob("Sala", room) { room = it }
+        if (RecBooth.showsReverb(mode)) {
+            Text("EQ e dinâmica do Mixer + Reverb/Sala + Limiter −1 dB, só no arquivo (WAV e vídeo); o fone não muda.",
+                color = TextSecondary, fontSize = 11.sp)
+            RecReverbKnob("Reverb", mix, !isRecording, { mix = it }) { commit() }
+            RecReverbKnob("Sala", room, !isRecording, { room = it }) { commit() }
         }
+    }
+}
+
+@Composable
+private fun RecReverbKnob(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$label ${String.format(Locale.US, "%.0f%%", value * 100)}", color = TextPrimary, fontSize = 12.sp, modifier = Modifier.width(96.dp))
+        Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, enabled = enabled,
+            colors = SliderDefaults.colors(thumbColor = AccentAmber, activeTrackColor = AccentAmber), modifier = Modifier.weight(1f))
     }
 }

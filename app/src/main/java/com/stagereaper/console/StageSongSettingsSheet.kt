@@ -52,7 +52,9 @@ internal fun StageSheetsHost(
 ) {
     SideEffect {
         bandUi.songCountIn = activeSong?.countIn
-        StageVsIdentity.mismatch = StageVsIdentity.mismatchText(activeSong, StageVsIdentity.loaded(ui.stageVsOverride, activeSong, band))
+        val loaded = StageVsIdentity.loaded(ui.stageVsOverride, activeSong, band)
+        StageVsIdentity.mismatch = StageVsIdentity.mismatchText(activeSong, loaded)
+        StageVsIdentity.stage = StageVsIdentity.stageOf(activeSong, loaded, ui.recordingsList.map { it.name }, band?.name)
         SetlistCommands.edit = { change -> onWorkspace(change(ui.workspace)) }
     }
     DisposableEffect(Unit) { onDispose { SetlistCommands.edit = null } }

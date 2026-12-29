@@ -3,7 +3,7 @@
 App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o Galaxy S25 e afins (`arm64-v8a`).
 
 **Versão atual: [V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7)**, publicada em 24/12/2026.
-Próxima: V7.8 (PRs #22 a #31 já na `main`, em `65056f0`; portão v7.8e em validação). Revisado em 29/12/2026.
+Próxima: V7.8 (PRs #22 a #31 já na `main`, em `65056f0`; portão v7.8e nos PRs #32 a #35, aguardando o S25). Revisado em 29/12/2026.
 
 | Documento | Para quê |
 |---|---|
@@ -45,7 +45,7 @@ Próxima: V7.8 (PRs #22 a #31 já na `main`, em `65056f0`; portão v7.8e em vali
   numa branch. Ele compila, roda os testes e o dex-guard e publica o artefato `StageReaper-S25-APK`, que dura 2 dias.
 - O repositório não traz o Gradle Wrapper. Para compilar localmente (JDK 17, NDK e CMake instalados), siga os mesmos passos
   do CI: `gradle wrapper --gradle-version 8.13` e depois `./gradlew assembleDebug testDebugUnitTest`.
-- Fechamento da V7.7: 406 testes JVM e 14 nativos verdes. `main` em `65056f0`: 502 JVM e 14 nativos.
+- Fechamento da V7.7: 406 testes JVM e 14 nativos verdes. `main` em `65056f0`: 502 JVM e 14 nativos. Portão v7.8e (PR #35): 542 JVM e 14 nativos.
 - **Dex-guard** (`tools/ci/dex_guard.py` e `tools/ci/dex_baseline.txt`): todo método com até 120 registradores e 3500
   instruções, salvo a dívida congelada de 27 métodos, que não pode crescer. Os tetos de trabalho estão no `CLAUDE.md`.
 

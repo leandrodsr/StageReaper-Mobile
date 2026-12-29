@@ -952,8 +952,7 @@ private fun SongRecordingLinkSection(
 
         recordings.forEach { recFile ->
             val selected = selectedRecFileName == recFile.name
-            val recTitle = recordingsMeta.firstOrNull { it.fileName == recFile.name }
-                ?.customTitle?.takeIf { it.isNotBlank() } ?: recFile.nameWithoutExtension
+            val recTitle = RecNames.display(recFile.name, recordingsMeta)
             Surface(
                 onClick = { onPick(recFile.name) },
                 shape = RoundedCornerShape(8.dp),

@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -63,13 +64,12 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 // ============================================================================
-// ETAPA 5.2: CABINE DE ESTÚDIO RETRO (ABA GRAVAR)
-// Só visual: as ações chamam exatamente os mesmos callbacks de antes
-// (onToggleRecord com debounce, fontes, estéreo/mono).
+// v7.8e: CABINE DA ABA GRAVAR — cabeçalho fino, visor, FONTES, REC e formato, nesta ordem e sem rolar
+// (deitado, FONTES e REC vêm antes do visor). As ações são os mesmos callbacks de antes.
 // ============================================================================
 
-/** Vermelho-alaranjado quente do letreiro "NO AR" aceso. */
-private val OnAirWarm = Color(0xFFFF5A3C)
+/** O que entra no arquivo; [vsLoaded] = há áudio de palco carregado. */
+internal class RecSources(val input: Boolean, val vs: Boolean, val click: Boolean, val vsLoaded: Boolean)
 
 @Composable
 internal fun RecordingBoothCard(
@@ -79,252 +79,60 @@ internal fun RecordingBoothCard(
     inputLevelDb: Float,
     isRecording: Boolean,
     recElapsedSec: Int,
-    recIncludeInput: Boolean,
-    recIncludeVs: Boolean,
-    recIncludeClick: Boolean,
+    sources: RecSources,
     recStereo: Boolean,
+    activeSongTitle: String?,
     onToggleIncludeInput: () -> Unit,
     onToggleIncludeVs: () -> Unit,
     onToggleIncludeClick: () -> Unit,
     onToggleStereo: (Boolean) -> Unit,
     onToggleRecord: () -> Unit
 ) {
-    val borderColor by animateColorAsState(
-        targetValue = if (isRecording) AccentRed else BorderSubtle,
-        animationSpec = tween(300),
-        label = "booth_border"
-    )
-    val signalLive = inputEnabled && isInStreamActive
-
+    val compact = StageLayout.recordCompact(LocalStageWindow.current)
+    val badge = "$inputLabel • ${if (recStereo) "ESTÉREO" else "MONO"}"
     Surface(
-        shape = stageShape(16.dp),
-        color = CardDark,
-        border = BorderStroke(if (isRecording) 2.dp else 1.dp, borderColor),
-        modifier = Modifier.fillMaxWidth()
+        shape = stageShape(14.dp), color = CardDark, modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(if (isRecording) 2.dp else 1.dp, if (isRecording) AccentRed else BorderSubtle)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // v7.2.3: em altura compacta (celular deitado) o letreiro sai e o REC vem antes do visor — sempre à vista
-            val compact = StageLayout.recordCompact(LocalStageWindow.current)
-            if (compact) RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
-            else OnAirSign(isRecording = isRecording)
-
-            StudioClockDisplay(
-                recElapsedSec = recElapsedSec,
-                isRecording = isRecording,
-                inputLevelDb = inputLevelDb,
-                signalLive = signalLive,
-                badgeText = "$inputLabel • ${if (recStereo) "ESTÉREO" else "MONO"}"
-            )
-
-            // v7.2.3: REC logo abaixo do visor — sempre à vista, mesmo com o painel do Áudio Mixado (Reverb/Sala) aberto
-            if (!compact) RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ConsoleSwitchKey(
-                    label = "Estéreo (L/R)",
-                    active = recStereo,
-                    ledColor = AccentCyan,
-                    enabled = !isRecording,
-                    onClick = { onToggleStereo(true) },
-                    modifier = Modifier.weight(1f)
-                )
-                ConsoleSwitchKey(
-                    label = "Rascunho Mono",
-                    active = !recStereo,
-                    ledColor = AccentCyan,
-                    enabled = !isRecording,
-                    onClick = { onToggleStereo(false) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // v7.1 (Frente 3): Áudio Puro (padrão) × Áudio Mixado — só no arquivo
-            RecordCaptureModeKeys(isRecording = isRecording)
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "FONTES NA GRAVAÇÃO (COMBINE LIVREMENTE):",
-                    color = TextSecondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ConsoleSwitchKey(
-                        label = "Entrada",
-                        active = recIncludeInput,
-                        ledColor = AccentCyan,
-                        enabled = !isRecording,
-                        onClick = onToggleIncludeInput,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ConsoleSwitchKey(
-                        label = "VS",
-                        active = recIncludeVs,
-                        ledColor = AccentGreen,
-                        enabled = !isRecording,
-                        onClick = onToggleIncludeVs,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ConsoleSwitchKey(
-                        label = "Click",
-                        active = recIncludeClick,
-                        ledColor = AccentAmber,
-                        enabled = !isRecording,
-                        onClick = onToggleIncludeClick,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
+        Column(Modifier.fillMaxWidth().padding(RecBooth.PAD_DP.dp), verticalArrangement = Arrangement.spacedBy(RecBooth.GAP_DP.dp)) {
+            RecHeaderLine(isRecording, recElapsedSec, activeSongTitle)
+            if (!compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
+            RecSourcesRow(sources, isRecording, onToggleIncludeInput, onToggleIncludeVs, onToggleIncludeClick)
+            RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
+            if (compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
+            RecordFormatBlock(isRecording, recStereo, onToggleStereo)
         }
     }
 }
 
-/** Letreiro luminoso com moldura metálica: apagado em espera, aceso e pulsando quando grava. */
+/** "● Pronto para gravar · 48,2 GB livres · YMCA"; gravando, o ponto fica vermelho e pisca. */
 @Composable
-private fun OnAirSign(isRecording: Boolean) {
-    val lit by animateFloatAsState(
-        targetValue = if (isRecording) 1f else 0f,
-        animationSpec = tween(450),
-        label = "on_air_lit"
-    )
-    val pulse = rememberInfiniteTransition(label = "on_air_pulse")
-    val glow by pulse.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "on_air_glow"
-    )
-    val pilot by pulse.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "on_air_pilot"
-    )
-    val intensity = lit * glow
-    val textColor = if (isRecording) OnAirWarm.copy(alpha = 0.55f + 0.45f * intensity) else TextSecondary.copy(alpha = 0.38f)
-
-    // Moldura metálica escura (aço escovado) com parafusos nos cantos
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .clip(stageShape(10.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF4A535B), Color(0xFF22282D), Color(0xFF3A4249))
-                )
-            )
-            .drawBehind {
-                val r = 2.dp.toPx()
-                val inset = 6.dp.toPx()
-                listOf(
-                    Offset(inset, inset),
-                    Offset(size.width - inset, inset),
-                    Offset(inset, size.height - inset),
-                    Offset(size.width - inset, size.height - inset)
-                ).forEach { c ->
-                    drawCircle(Color(0xFF14181B), radius = r + 0.8.dp.toPx(), center = c)
-                    drawCircle(Color(0xFF8C969E), radius = r, center = c)
-                }
-            }
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    ) {
-        // Vidro do letreiro com brilho quente atrás do texto
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(stageShape(6.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF120A08),
-                            if (isRecording) Color(0xFF2A0D08) else Color(0xFF0E1114)
-                        )
-                    )
-                )
-                .drawBehind {
-                    if (intensity > 0.01f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(OnAirWarm.copy(alpha = 0.45f * intensity), Color.Transparent),
-                                center = center,
-                                radius = size.width * 0.55f
-                            )
-                        )
-                    }
-                }
-                .border(1.dp, Color.Black.copy(alpha = 0.6f), stageShape(6.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                PilotLight(on = isRecording, level = pilot)
-                Text(
-                    text = if (isRecording) "NO AR • GRAVANDO" else "ESTÚDIO PRONTO",
-                    color = textColor,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 16.sp,
-                    letterSpacing = 3.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                )
-                PilotLight(on = isRecording, level = pilot)
-            }
-        }
+private fun RecHeaderLine(isRecording: Boolean, elapsedSec: Int, song: String?) {
+    val context = LocalContext.current
+    // o espaço muda devagar: relê ao começar/parar e a cada 15 s de gravação
+    val free = remember(isRecording, elapsedSec / 15) { (context.getExternalFilesDir(null) ?: context.filesDir).usableSpace }
+    val low = RecBooth.lowSpace(free)
+    val dot = if (isRecording) AccentRed.copy(alpha = if (elapsedSec % 2 == 0) 1f else 0.45f) else if (low) AccentAmber else AccentGreen
+    Row(Modifier.fillMaxWidth().height(RecBooth.HEAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(7.dp))
+        Text(RecBooth.header(isRecording, free, song), color = if (isRecording) AccentRed else if (low) AccentAmber else TextPrimary, fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
-private fun PilotLight(on: Boolean, level: Float) {
-    Canvas(modifier = Modifier.size(14.dp)) {
-        val r = size.minDimension / 2f
-        if (on) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(OnAirWarm.copy(alpha = 0.6f * level), Color.Transparent),
-                    center = center,
-                    radius = r * 1.6f
-                ),
-                radius = r * 1.6f
-            )
+private fun RecSourcesRow(s: RecSources, isRecording: Boolean, onInput: () -> Unit, onVs: () -> Unit, onClick: () -> Unit) {
+    val warning = RecBooth.sourceWarning(s.input, s.vs, s.click, s.vsLoaded)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("FONTES", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            ConsoleSwitchKey("Entrada", s.input, AccentCyan, !isRecording, onInput, Modifier.weight(1.25f))
+            ConsoleSwitchKey("VS", s.vs, if (s.vs && !s.vsLoaded) AccentAmber else AccentGreen, !isRecording, onVs, Modifier.weight(0.9f))
+            ConsoleSwitchKey("Click", s.click, AccentAmber, !isRecording, onClick, Modifier.weight(1f))
         }
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = if (on) {
-                    listOf(Color(0xFFFFD0B8), OnAirWarm.copy(alpha = 0.6f + 0.4f * level), Color(0xFF5A1608))
-                } else {
-                    listOf(Color(0xFF4A3530), Color(0xFF2A1C19), Color(0xFF140D0C))
-                },
-                center = center,
-                radius = r * 0.8f
-            ),
-            radius = r * 0.8f
-        )
+        if (warning != null) Text("⚠ $warning", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+        else if (s.vs) VsMismatchNotice()
     }
 }
 
@@ -369,13 +177,13 @@ private fun StudioClockDisplay(
             .clip(stageShape(12.dp))
             .background(Brush.verticalGradient(listOf(Color(0xFF05080A), Color(0xFF0A0F12))))
             .border(1.dp, BorderSubtle, stageShape(12.dp))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         StudioClockDigits(clock, clockColor)
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         StudioLevelLabels(signalLive, inputLevelDb)
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         LedVuBar(level = level, peak = if (signalLive) peak else 0f)
         Spacer(modifier = Modifier.height(4.dp))
         StudioScaleLabels(badgeText, isRecording)
@@ -390,10 +198,10 @@ private fun StudioLevelLabels(signalLive: Boolean, inputLevelDb: Float) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(
-            text = if (signalLive) String.format(Locale.US, "%.1f dB", inputLevelDb) else "ENTRADA OFF",
+        // sem sinal o rótulo some: o "IN: OFF" da tira de cima já diz isso
+        if (signalLive) Text(
+            text = String.format(Locale.US, "%.1f dB", inputLevelDb),
             color = when {
-                !signalLive -> TextSecondary.copy(alpha = 0.6f)
                 inputLevelDb > -3f -> StageSkinState.palette.vuHigh
                 inputLevelDb > -12f -> StageSkinState.palette.vuMid
                 else -> StageSkinState.palette.vuLow
@@ -580,7 +388,7 @@ internal fun ConsoleSwitchKey(
 
 /**
  * Transporte central: botão circular grande com física de clique (mola + háptico),
- * anel externo girando e pulsando enquanto grava e troca suave REC ↔ PARAR E SALVAR WAV.
+ * anel externo girando e pulsando enquanto grava e troca suave REC ↔ PARAR E SALVAR.
  */
 @Composable
 private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit) {
@@ -588,12 +396,12 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val innerSize by animateDpAsState(
-        targetValue = if (isRecording) 26.dp else 44.dp,
+        targetValue = if (isRecording) 22.dp else 38.dp,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "rec_transport_inner"
     )
     val innerCorner by animateDpAsState(
-        targetValue = if (isRecording) 6.dp else 22.dp,
+        targetValue = if (isRecording) 6.dp else 19.dp,
         animationSpec = tween(240),
         label = "rec_transport_corner"
     )
@@ -622,15 +430,15 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Box(
-            modifier = Modifier.size(92.dp),
+            modifier = Modifier.size(RecBooth.REC_DP.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val base = 38.dp.toPx()
+                val base = 32.dp.toPx()
                 if (isRecording) {
                     drawCircle(
                         color = AccentRed.copy(alpha = 0.5f * (1f - breath)),
-                        radius = base + breath * 7.dp.toPx(),
+                        radius = base + breath * 5.dp.toPx(),
                         style = Stroke(width = 3.dp.toPx())
                     )
                     rotate(degrees = spin) {
@@ -652,7 +460,7 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
             }
             Box(
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(58.dp)
                     .pressScale(interaction, 0.86f)
                     .drawBehind {
                         drawCircle(Color.Black.copy(alpha = 0.45f), radius = size.minDimension / 2f + 2.dp.toPx())
@@ -668,7 +476,7 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         safeToggleRecord()
                     }
-                    .padding(6.dp),
+                    .padding(5.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -692,18 +500,12 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
         ) { recording ->
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (recording) "PARAR E SALVAR WAV" else "GRAVAR AGORA (REC)",
+                    text = if (recording) "PARAR E SALVAR" else "GRAVAR (REC)",
                     color = if (recording) AccentRed else TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = 16.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (recording) "Toque no botão para encerrar e salvar o arquivo" else "Toque no botão vermelho para entrar no ar",
-                    color = TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 2
                 )
             }
         }

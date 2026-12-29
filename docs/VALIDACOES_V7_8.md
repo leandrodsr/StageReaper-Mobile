@@ -58,3 +58,58 @@ Base: PRs #22 a #31 na `main`, Run `52547291156` verde (502 testes JVM, 14 nativ
 
 ### Próximo portão permitido
 Fechar a v7.8e → validar no S25 → Release `V7.8` → Passo 6 (`7.8b-2`, C++, com aval).
+
+---
+
+## Bloco 2 — 29/12/2026: portão v7.8e nos PRs #32 a #35
+
+Nada aqui foi testado no aparelho: os testes são JVM, nativos e CI. Todos os erros E1 a E11 do Bloco 1 passaram de 🔧 para 🧪.
+
+### Acertos (🧪 Em PR, aguarda S25)
+| # | PR | O que mudou |
+|---|---|---|
+| E1 | #33 | O Click segue o VS por uma regra única no poller: VS que para por qualquer caminho (fim, troca, exclusão, outra tela) para o Click quando o Sync Link está ligado |
+| E2 | #34 | Cifra quebra por palavra na largura da tela, com o acorde preso à sílaba; barra de 46 dp; `Tom cifra` separado do `♯ Tom`; Apagar cifra no ⋮ |
+| E3 | #34 | Pauta+TAB, Só TAB, Só Pauta; em pé, rolagem em linha (padrão) ou página, 80% a 150%; compasso ativo com ~11% e contorno; Copiar, Colar e Desfazer na tela |
+| E4 | #35 | FONTES e REC na primeira tela, visual limpo, lista de 1 linha, Excluir no ⋮ |
+| E5, E6 | #33 | Barra dos faders fora do rótulo; presets com o nome inteiro em 2 linhas |
+| E7, E8, E9, E11 | #33 | Cabeçalho do Setlist, cores em 4×2, selo do ✓ Show, card de vínculo e `► Palco` |
+| E10 | #34 | Compasso único (abaixo) |
+
+**E10, a causa.** `c. 44 × 43`: a Cifra contava os compassos inteiros gravados na transcrição, sem a anacruse, e mostrava só o
+compasso em que a linha começa. Agora lê o mapa do VS, como o player. `c. 49 × 50`: a pauta guarda a anacruse como compasso 1
+(`barOffset = −1`) e o alphaTab 1.8.4 desenha a posição no arquivo, sem opção de mudar. O player mostra os dois: `c. 49 · ♪ 50`.
+
+### Erros corrigidos no caminho
+- **Gravar, P1:** salvar o nome de uma gravação vinculava sozinho a uma música de nome parecido (feria o vínculo manual).
+- **Gravar, P1:** renomear apagava o vínculo que tinha sido feito pela edição do Setlist.
+- **Gravar, P2:** renomear com outra banda ativa perdia a música vinculada nos metadados.
+
+### Só registrado (fora do escopo)
+- **Fim natural da música:** o motor C++ para o Click junto com o VS mesmo com o Sync Link desligado (`AudioEngine.cpp`, perto da
+  linha 3133). Precisa de aval; cabe no Passo 6.
+- **Copiar nota não leva técnicas** (bend, slide, ghost): levar exigiria clonar objetos do alphaTab. Copiar compasso leva tudo.
+- **Trocar de música no Setlist** carrega o VS vinculado a ela e para o que estava tocando, como sempre foi.
+
+### Pendentes reais de teste fino no S25
+Continuam abertos **todos** os do Bloco 1 (testes finos dos PRs #22 a #31 e as três coletas físicas). Somam-se:
+- [ ] Click parando com o VS avulso, com a tela acesa e bloqueada.
+- [ ] Cifra em pé e deitado, em letra pequena e grande; ◫; compasso igual ao do player.
+- [ ] Partitura em linha e em página; peso do destaque; número `♪`.
+- [ ] Copiar nota e compasso, colar, desfazer, sair e voltar.
+- [ ] Gravar em pé e deitado; nome automático, renomear, compartilhar, + Usar como VS, Excluir no Modo show.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | `main` `65056f0` | v7.8e | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 25 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou.
+
+### Próximo portão permitido
+Validar o APK do PR #35 no S25 → merge dos 4 PRs com aval → Release `V7.8` → Passo 6 (`7.8b-2`, C++, com aval).
