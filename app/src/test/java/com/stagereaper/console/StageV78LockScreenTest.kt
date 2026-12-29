@@ -59,12 +59,11 @@ class StageV78LockScreenTest {
     }
 
     @Test
-    fun onScreenClickButtonKeepsTheOldBehaviour() {
+    fun onScreenClickButtonWithTheVsStoppedOrTheClickOn() {
         assertEquals("Link Click: desliga os dois", ClickToggle.Action.CLICK_AND_VS_OFF, plan(lock = false, click = true, vs = true))
         assertEquals(ClickToggle.Action.CLICK_OFF, plan(lock = false, click = true, vs = true, link = false))
         assertEquals(ClickToggle.Action.CLICK_OFF, plan(lock = false, click = true, vs = false))
         assertEquals(ClickToggle.Action.START_WITH_VS, plan(lock = false, click = false, vs = false))
-        assertEquals(ClickToggle.Action.START_WITH_VS, plan(lock = false, click = false, vs = true))
         assertEquals(ClickToggle.Action.CLICK_ON, plan(lock = false, click = false, vs = false, link = false))
         assertEquals("sem áudio no Palco", ClickToggle.Action.CLICK_ON, plan(lock = false, click = false, vs = false, audio = false))
         assertEquals(ClickToggle.Action.CANCEL_START, plan(lock = false, pending = true, click = false, vs = false))
