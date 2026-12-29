@@ -194,11 +194,13 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
  */
 @Composable
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
+    val marks = rememberSectionMarks(ui)
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
             AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
-            RingAndSteps(ui, act, taps, compact, PalcoSpace.PORTRAIT_RING_MAX_DP)
-            CockpitProgress(ui.v, act.va, ui.m)
+            RingAndSteps(ui, act, taps, compact, StageSections.ringMaxDp(marks.size))
+            CockpitProgress(ui.v, act.va, ui.m, marks)
+            SectionPills(marks, ui.v.posSec, act.va.onSeek)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
             CockpitFaders(ui.m, act.ma, ui.v, act.va)
         }

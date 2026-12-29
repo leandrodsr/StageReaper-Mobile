@@ -94,7 +94,6 @@ internal fun SetlistTab(
     recordingsList: List<File>,
     onSelectSong: (SetlistSong) -> Unit,
     onQuickLoadVs: (SetlistSong) -> Unit,
-    onQuickOpenSpotify: (SetlistSong) -> Unit,
     onSyncPlaylistNow: (String) -> Unit,
     onNewSong: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
@@ -167,7 +166,7 @@ internal fun SetlistTab(
             recordingsList = recordingsList,
             onSelectSong = onSelectSong,
             onQuickLoadVs = onQuickLoadVs,
-            onQuickOpenSpotify = onQuickOpenSpotify,
+            onQuickOpenSpotify = { SetlistReference.onIcon(it.id, activeSongId) },
             onEditSong = onEditSong
         )
     }
@@ -209,20 +208,9 @@ internal fun SetlistTab(
                 }
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp),
-                contentPadding = PaddingValues(vertical = SetlistCompact.LIST_PAD_DP.dp),
-                verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)
-            ) {
-                item { setlistHeader() }
-                if (!hasSongList) {
-                    item { setlistEmptyState() }
-                } else {
-                    items(filteredSongs, key = { it.id }) { song -> songCard(song) }
-                }
-            }
+            SetlistPortrait(band, activeSongId, hasSongList, filteredSongs, top = {
+                SetlistTopBlock(band, searchQuery, { searchQuery = it }, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
+            }, empty = setlistEmptyState, card = songCard, onSavePlaylistUrl = onSavePlaylistUrl)
         }
     }
 }
@@ -262,6 +250,7 @@ internal fun QuickOnlineSongDialog(
     var isSearching by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
+    var added by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -355,7 +344,10 @@ internal fun QuickOnlineSongDialog(
                                     syncedLines = item.syncedLines
                                 )
                             )
+                            added = added + item
+                            statusText = SetlistBatch.addedText(item.title, added.size)
                         },
+                        enabled = item !in added,
                         shape = RoundedCornerShape(10.dp),
                         color = CardElevated,
                         border = BorderStroke(1.dp, BorderSubtle)
@@ -372,7 +364,7 @@ internal fun QuickOnlineSongDialog(
                                 Text(item.artist, color = TextSecondary, fontSize = 12.sp)
                             }
                             BadgePill(
-                                text = if (item.hasSynced) "+ Karaokê" else "+ Letra",
+                                text = SetlistBatch.badge(item in added, item.hasSynced),
                                 color = if (item.hasSynced) AccentGreen else AccentCyan
                             )
                         }
@@ -384,7 +376,7 @@ internal fun QuickOnlineSongDialog(
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Fechar", color = TextSecondary)
+                        Text(if (added.isEmpty()) "Fechar" else "Pronto", color = if (added.isEmpty()) TextSecondary else AccentGreen)
                     }
                 }
             }
@@ -420,6 +412,7 @@ internal fun SongEditorDialog(
     var selectedRecFileName by remember(song.linkedRecordingFileName) { mutableStateOf(song.linkedRecordingFileName) }
     var lyrics by remember { mutableStateOf(song.lyricsAndChords) }
     var syncedLines by remember { mutableStateOf(song.syncedLines) }
+    var note by remember { mutableStateOf(song.note) }
 
     var isSearchingLyrics by remember { mutableStateOf(false) }
     var searchStatus by remember { mutableStateOf<String?>(null) }
@@ -531,6 +524,8 @@ internal fun SongEditorDialog(
                     onImportVs = onImportVs
                 )
 
+                SongEditorExtras(song, isNew, note, onDismiss) { note = it }
+
                 if (recordings.isNotEmpty()) SongRecordingLinkSection(recordings, recordingsMeta, selectedRecFileName) { selectedRecFileName = it }
 
                 Button(
@@ -593,54 +588,49 @@ internal fun SongEditorDialog(
                     minLines = 4
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (onDelete != null) {
-                        TextButton(onClick = onDelete) {
-                            Text("Excluir", color = AccentRed, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(8.dp))
+                val save: (Boolean) -> Unit = save@{ another ->
+                    // Vazio continua vazio: nada de 120 BPM / 4/4 / tom padrão ao salvar.
+                    val parsedBpm = bpmText.toFloatOrNull()?.coerceIn(30f, 300f)
+                    val cleanTimeSig = SetlistSong.normalizeTimeSignature(timeSigText)
+                    if (timeSigText.isNotBlank() && cleanTimeSig.isBlank()) {
+                        metaError = "Compasso inválido. Use N/4 ou N/8 (N de 2 a 12), ex.: 3/4, 6/8."
+                        return@save
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onDismiss) {
-                            Text("Cancelar", color = TextSecondary)
-                        }
-                        Button(
-                            onClick = {
-                                // Vazio continua vazio: nada de 120 BPM / 4/4 / tom padrão ao salvar.
-                                val parsedBpm = bpmText.toFloatOrNull()?.coerceIn(30f, 300f)
-                                val cleanTimeSig = SetlistSong.normalizeTimeSignature(timeSigText)
-                                if (timeSigText.isNotBlank() && cleanTimeSig.isBlank()) {
-                                    metaError = "Compasso inválido. Use N/4 ou N/8 (N de 2 a 12), ex.: 3/4, 6/8."
-                                    return@Button
-                                }
-                                onSave(
-                                    song.copy(
-                                        title = title.trim().ifBlank { "Música sem título" },
-                                        artist = artist.trim(),
-                                        bpm = parsedBpm,
-                                        timeSignature = cleanTimeSig,
-                                        musicalKey = keySig.trim(),
-                                        spotifyUrl = spotifyUrl.trim(),
-                                        vsTrackId = selectedVsId,
-                                        linkedRecordingFileName = selectedRecFileName,
-                                        lyricsAndChords = lyrics,
-                                        syncedLines = syncedLines
-                                    )
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Salvar", fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    SetlistBatch.another = another
+                    onSave(
+                        song.copy(
+                            title = title.trim().ifBlank { "Música sem título" },
+                            artist = artist.trim(),
+                            bpm = parsedBpm,
+                            timeSignature = cleanTimeSig,
+                            musicalKey = keySig.trim(),
+                            spotifyUrl = spotifyUrl.trim(),
+                            vsTrackId = selectedVsId,
+                            linkedRecordingFileName = selectedRecFileName,
+                            lyricsAndChords = lyrics,
+                            syncedLines = syncedLines,
+                            note = SetlistPlan.cleanNote(note)
+                        )
+                    )
                 }
+                SongEditorFooter(isNew, onDelete, onDismiss, save)
+            }
+        }
+    }
+}
+
+/** Excluir à esquerda; Cancelar, "Salvar e nova" (só música nova) e Salvar à direita. */
+@Composable
+private fun SongEditorFooter(isNew: Boolean, onDelete: (() -> Unit)?, onDismiss: () -> Unit, save: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        if (onDelete != null) TextButton(onClick = onDelete) { Text("Excluir", color = AccentRed, fontWeight = FontWeight.Bold) }
+        else Spacer(modifier = Modifier.width(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
+            if (isNew) TextButton(onClick = { save(true) }) { Text("Salvar e nova", color = AccentCyan) }
+            Button(onClick = { save(false) }, shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color.Black)) {
+                Text("Salvar", fontWeight = FontWeight.Bold)
             }
         }
     }

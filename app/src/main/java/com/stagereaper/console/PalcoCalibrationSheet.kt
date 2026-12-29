@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -209,6 +210,7 @@ internal fun PalcoCalibrationSheet(m: MetronomeUi, ma: MetronomeActions, v: Palc
         if (AjustesSpec.slowsPitch(v.rate)) Text(AjustesSpec.PITCH_DROP_HINT, color = AccentAmber, fontSize = 11.sp)
     }
     SheetBlock("CLICK & COMPASSO") { ClickBlock(m, ma, v, va, open) { open = CalibMenu.toggle(open, it) } }
+    SheetBlock("AO TERMINAR A MÚSICA") { EndOfSongRow() }
     SheetBlock("ANDAMENTO / AUTO-SYNC") { SyncBlock(m, ma, open) { open = CalibMenu.toggle(open, it) } }
 }
 
@@ -240,9 +242,19 @@ private fun SegmentRow(label: String, modes: IntArray, selected: Int, accent: Co
 private fun SegmentCell(text: String, on: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(50)).background(if (on) accent else Color.Transparent)
+        modifier = modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(50)).background(if (on) accent else Color.Transparent)
             .stagePress(onClick = onClick)
     ) { Text(text, color = if (on) BgDark else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+}
+
+@Composable
+private fun EndOfSongRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    remember(context) { EndOfSong.load(context); 0 }
+    Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(50)).background(CardElevated)) {
+        for (m in EndOfSong.Mode.entries) SegmentCell(m.label, EndOfSong.mode == m, AccentCyan, Modifier.weight(1f)) { EndOfSong.save(context, m) }
+    }
+    Text(EndOfSong.PENDING_NOTE, color = TextSecondary, fontSize = 11.sp)
 }
 
 @Composable

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,10 +73,21 @@ internal fun SetlistHeaderBlock(
     onSyncPlaylistNow: (String) -> Unit, onOpenOnlineSearch: () -> Unit, onNewSong: () -> Unit, onSavePlaylistUrl: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)) {
+        SetlistTopBlock(band, query, onQuery, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
+        SetlistReferenceHost(band, activeSongId, onSavePlaylistUrl)
+    }
+}
+
+/** Título com os números do repertório, Desfazer (quando houver) e busca — o que fica fixo em pé. */
+@Composable
+internal fun SetlistTopBlock(
+    band: BandProfile, query: String, onQuery: (String) -> Unit, onSyncPlaylistNow: (String) -> Unit, onOpenOnlineSearch: () -> Unit,
+    onNewSong: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)) {
         SetlistTitleRow(band, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
+        SetlistUndoBar(band.id)
         if (band.songs.isNotEmpty()) SetlistSearchField(band.songs.size, query, onQuery)
-        val active = band.songs.firstOrNull { it.id == activeSongId }
-        SetlistReferenceBar(band.spotifyPlaylistUrl, active?.id, active?.spotifyUrl.orEmpty(), onSavePlaylistUrl)
     }
 }
 
@@ -83,14 +95,25 @@ internal fun SetlistHeaderBlock(
 private fun SetlistTitleRow(band: BandProfile, onSync: (String) -> Unit, onOnline: () -> Unit, onNew: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(SetlistCompact.HEADER_DP.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(SetlistCompact.title(band.name, band.songs.size), color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(SetlistCompact.title(band.name, band.songs.size), color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            SetlistTotalsLine(band)
+        }
         if (isSpotifyCollectionUrl(band.spotifyPlaylistUrl)) {
             SetlistRoundAction(Icons.Default.Refresh, "Sincronizar a playlist", AccentGreen) { onSync(band.spotifyPlaylistUrl) }
         }
         SetlistPillAction(Icons.Default.Search, "Online", AccentCyan, onOnline)
         SetlistRoundAction(Icons.Default.Add, "Nova música", Color.Black, AccentGreen, onNew)
     }
+}
+
+/** "8 de 12 prontas • 42 min com VS" (só leitura do vínculo manual). */
+@Composable
+private fun SetlistTotalsLine(band: BandProfile) {
+    if (band.songs.isEmpty()) return
+    val text = remember(band.songs, band.vsLibrary) { SetlistPlan.summary(SetlistPlan.totals(band)) }
+    Text(text, color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -180,10 +203,18 @@ internal fun SetlistCompactSongCard(
                 fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(SetlistCompact.subtitle(song.artist, song.displayBpmLabel(linkedVs)), color = TextSecondary, fontSize = 12.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            SongCardNote(song, selected)
         }
         Spacer(Modifier.width(6.dp))
         SongCardActions(song, band, linkedVs != null || hasLinkedRecording, onSelectSong, onQuickLoadVs, onQuickOpenSpotify, onEditSong)
     }
+}
+
+/** 3ª linha (só quando existe): seção atual da música aberta e a nota curta. O card continua dentro dos 70 dp. */
+@Composable
+private fun SongCardNote(song: SetlistSong, selected: Boolean) {
+    val line = SetlistPlan.cardLine(if (selected) StageSections.current else null, song.note) ?: return
+    Text(line, color = AccentAmber, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** Tarja da cor escolhida nos ajustes da música. */
