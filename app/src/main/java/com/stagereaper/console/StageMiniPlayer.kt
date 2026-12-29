@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -157,7 +160,13 @@ private fun MiniProgressBar(v: PalcoVsUi, va: PalcoVsActions, modifier: Modifier
                 drag = WaveSeek.fraction(ch.position.x, size.width.toFloat())
             }
         }
-    Canvas(modifier.then(input).semantics { contentDescription = "Posição do VS" }) {
+    Canvas(modifier.then(input).semantics {
+        contentDescription = "Posição do VS"
+        if (live) {
+            progressBarRangeInfo = ProgressBarRangeInfo(frac, 0f..1f)
+            setProgress { seek(it.coerceIn(0f, 1f) * dur); true }
+        }
+    }) {
         val h = MiniPlayerSpec.BAR_DP.dp.toPx()
         val cy = size.height / 2f
         val r = CornerRadius(h / 2f)

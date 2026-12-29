@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -179,7 +181,8 @@ internal fun TapButton(ma: MetronomeActions, taps: TapHolder, modifier: Modifier
     var stamp by remember { mutableLongStateOf(0L) }
     LaunchedEffect(stamp) { if (stamp > 0L) { delay(1000L); shown = null } }
     // vibração curta a cada toque (CapsuleFire) e o BPM calculado fica 1 s no próprio botão
-    CapsuleFire(CapsuleSpec.tapLabel(shown), AccentAmber, false, true, false, null, 15, modifier) {
+    CapsuleFire(CapsuleSpec.tapLabel(shown), AccentAmber, false, true, false, null, 15,
+        modifier.semantics { contentDescription = "Marcar o andamento com toques" }) {
         ma.onManualLock()
         val step = TapTempo.tap(taps.taps, System.currentTimeMillis())
         taps.taps = step.taps
@@ -191,7 +194,8 @@ internal fun TapButton(ma: MetronomeActions, taps: TapHolder, modifier: Modifier
 @Composable
 internal fun ClickButton(m: MetronomeUi, ma: MetronomeActions, modifier: Modifier) {
     val toggle = rememberDebouncedAction(350L, ma.onToggleMetronome)
-    CapsuleFire(CapsuleSpec.clickLabel(m.playing), AccentGreen, m.playing, true, m.playing && m.currentBeat == 1, null, 15, modifier, toggle)
+    CapsuleFire(CapsuleSpec.clickLabel(m.playing), AccentGreen, m.playing, true, m.playing && m.currentBeat == 1, null, 15,
+        modifier.semantics { contentDescription = if (m.playing) "Parar o Click" else "Tocar o Click" }, toggle)
 }
 
 @Composable
@@ -199,7 +203,8 @@ internal fun VsButton(ui: PalcoUiState, va: PalcoVsActions, modifier: Modifier) 
     val toggle = rememberDebouncedAction(350L, va.onTogglePlay)
     val v = ui.v
     CapsuleFire(CapsuleSpec.vsLabel(v.playing, short = false), AccentCyan, v.playing, v.hasAudio, v.playing && ui.m.currentBeat == 1,
-        if (v.playing && v.durSec > 0f) v.posSec / v.durSec else null, 15, modifier, toggle)
+        if (v.playing && v.durSec > 0f) v.posSec / v.durSec else null, 15,
+        modifier.semantics { contentDescription = if (v.playing) "Pausar o VS" else "Tocar o VS" }, toggle)
 }
 
 @Composable

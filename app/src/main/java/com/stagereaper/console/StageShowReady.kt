@@ -30,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,6 +110,9 @@ internal object ShowReady {
         if (on) Item(Level.OK, "Notificações", "Permitidas: controles na tela de bloqueio.")
         else Item(Level.WARN, "Notificações", "Sem permissão: os controles não aparecem na tela de bloqueio.")
 
+    /** O ✓ / ! / ✕ falado pelo TalkBack. */
+    fun spoken(l: Level): String = when (l) { Level.OK -> "Certo"; Level.WARN -> "Conferir"; Level.BAD -> "Resolver" }
+
     /** Até 4 nomes e "+N". */
     fun names(l: List<String>): String = l.take(4).joinToString(", ") + if (l.size > 4) " +${l.size - 4}" else ""
 
@@ -148,6 +153,7 @@ internal fun ShowReadySheet(band: BandProfile, recordings: List<File>, onDismiss
             .navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MixerHeader("PRONTO PARA O SHOW", if (items.isEmpty()) "Conferindo…" else ShowReady.summary(items))
             for (i in items) ReadyRow(i)
+            SetlistExportRow(band)
             Text("Só confere: nada aqui bloqueia o app.", color = TextSecondary, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TactileButton("Conferir de novo", onClick = { round++ }, height = 48.dp, fontSize = 12, modifier = Modifier.weight(1f))
@@ -165,7 +171,8 @@ private fun ReadyRow(i: ShowReady.Item) {
         ShowReady.Level.WARN -> "!" to AccentAmber
         ShowReady.Level.BAD -> "✕" to AccentRed
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    val spoken = "${ShowReady.spoken(i.level)}: ${i.title}. ${i.detail}"
+    Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken }, verticalAlignment = Alignment.CenterVertically) {
         Text(mark, color = color, fontSize = 18.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(26.dp))
         Column(Modifier.weight(1f)) {
             Text(i.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)

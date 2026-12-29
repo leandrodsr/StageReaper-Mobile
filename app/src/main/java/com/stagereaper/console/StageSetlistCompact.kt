@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -162,13 +163,14 @@ private fun SearchInput(count: Int, query: String, onQuery: (String) -> Unit, mo
         if (query.isEmpty()) Text(SetlistCompact.searchHint(count), color = CockpitTone.Icon.copy(alpha = 0.75f), fontSize = 13.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         BasicTextField(query, onQuery, singleLine = true, cursorBrush = SolidColor(AccentCyan),
-            textStyle = TextStyle(color = CockpitTone.Text, fontSize = 13.sp), modifier = Modifier.fillMaxWidth())
+            textStyle = TextStyle(color = CockpitTone.Text, fontSize = 13.sp), modifier = Modifier.fillMaxWidth()
+                .semantics { contentDescription = SetlistCompact.searchHint(count) })
     }
 }
 
 @Composable
 private fun SearchClear(onClear: () -> Unit) {
-    Box(Modifier.size(34.dp).clip(CircleShape).stagePress(onClick = onClear).semantics { contentDescription = "Limpar" },
+    Box(Modifier.size(34.dp).clip(CircleShape).stagePress(onClick = onClear).semantics { contentDescription = "Limpar a busca" },
         contentAlignment = Alignment.Center) {
         Icon(Icons.Default.Clear, contentDescription = null, tint = CockpitTone.Icon, modifier = Modifier.size(18.dp))
     }
@@ -193,7 +195,7 @@ internal fun SetlistCompactSongCard(
         Modifier.fillMaxWidth().heightIn(min = SetlistCompact.CARD_MIN_DP.dp).clip(shape)
             .background(if (selected) CardElevated else CardDark)
             .border(if (selected) 1.5.dp else 1.dp, if (selected) AccentGreen else BorderSubtle, shape)
-            .stagePress { SetlistReference.onTap(context, song, onSelectSong) }
+            .stagePress { SetlistReference.onTap(context, song, onSelectSong) }.semantics { this.selected = selected }
             .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -228,15 +230,16 @@ private fun SongCardActions(
     song: SetlistSong, band: BandProfile, hasAudio: Boolean, onSelectSong: (SetlistSong) -> Unit,
     onQuickLoadVs: (SetlistSong) -> Unit, onQuickOpenSpotify: (SetlistSong) -> Unit, onEditSong: (SetlistSong) -> Unit
 ) {
+    val name = song.title.ifBlank { "música sem título" }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (hasAudio) SongChip("▶ VS", AccentCyan) { onQuickLoadVs(song) }
+        if (hasAudio) SongChip("▶ VS", "Carregar o VS de $name", AccentCyan) { onQuickLoadVs(song) }
         if (song.spotifyUrl.isNotBlank() || band.spotifyPlaylistUrl.isNotBlank()) {
-            Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onQuickOpenSpotify(song) }.semantics { contentDescription = "Spotify" },
+            Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onQuickOpenSpotify(song) }.semantics { contentDescription = "Mostrar $name no player do Spotify" },
                 contentAlignment = Alignment.Center) { SpotifyGlyph(20) }
         }
         val karaoke = song.syncedLines.isNotEmpty() && hasAudio
-        if (karaoke || song.lyricsAndChords.isNotBlank()) SongChip("Letra", if (karaoke) AccentAmber else TextSecondary) { onSelectSong(song) }
-        Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onEditSong(song) }.semantics { contentDescription = "Editar" },
+        if (karaoke || song.lyricsAndChords.isNotBlank()) SongChip("Letra", "Abrir a letra de $name", if (karaoke) AccentAmber else TextSecondary) { onSelectSong(song) }
+        Box(Modifier.size(34.dp).clip(CircleShape).stagePress { onEditSong(song) }.semantics { contentDescription = "Editar $name" },
             contentAlignment = Alignment.Center) {
             Icon(Icons.Default.Edit, contentDescription = null, tint = AccentCyan, modifier = Modifier.size(18.dp))
         }
@@ -244,9 +247,9 @@ private fun SongCardActions(
 }
 
 @Composable
-private fun SongChip(text: String, color: Color, onClick: () -> Unit) {
+private fun SongChip(text: String, spoken: String, color: Color, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         modifier = Modifier.height(28.dp).clip(shape).background(color.copy(alpha = 0.14f)).border(1.dp, color.copy(alpha = 0.6f), shape)
-            .stagePress(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp))
+            .stagePress(onClick = onClick).semantics { contentDescription = spoken }.padding(horizontal = 8.dp, vertical = 6.dp))
 }

@@ -204,6 +204,7 @@ internal fun SetlistTab(
                         item { setlistEmptyState() }
                     } else {
                         items(filteredSongs, key = { it.id }) { song -> songCard(song) }
+                        item(key = "exportar") { SetlistExportRow(band) }
                     }
                 }
             }
