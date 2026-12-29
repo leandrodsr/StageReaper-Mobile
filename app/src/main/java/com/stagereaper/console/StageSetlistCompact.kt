@@ -174,6 +174,7 @@ internal fun SetlistCompactSongCard(
             .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        StageTrackColors.of(song.colorTag)?.let { SongColorBar(it) }
         Column(Modifier.weight(1f)) {
             Text(song.title.ifBlank { "Sem título" }, color = if (selected) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold,
                 fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -183,6 +184,12 @@ internal fun SetlistCompactSongCard(
         Spacer(Modifier.width(6.dp))
         SongCardActions(song, band, linkedVs != null || hasLinkedRecording, onSelectSong, onQuickLoadVs, onQuickOpenSpotify, onEditSong)
     }
+}
+
+/** Tarja da cor escolhida nos ajustes da música. */
+@Composable
+private fun SongColorBar(color: Color) {
+    Box(Modifier.padding(end = 8.dp).width(4.dp).height(36.dp).clip(RoundedCornerShape(50)).background(color))
 }
 
 @Composable

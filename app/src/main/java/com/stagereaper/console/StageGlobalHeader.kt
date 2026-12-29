@@ -135,11 +135,12 @@ internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
 private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, wide: Boolean, bandMax: Dp) {
     // °C dentro do grupo da direita, colado à esquerda do Perfil (acompanha o tamanho do nome)
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-        BandBlock(id, Modifier.widthIn(max = bandMax))
-        Spacer(Modifier.weight(1f))
+        // a banda fica com o que sobrar à esquerda: o chip do Modo show não empurra Perfil · Tela · Sair para fora
+        Box(Modifier.weight(1f)) { BandBlock(id, Modifier.widthIn(max = bandMax)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             TempPill()
             ProfileMenuChip(id, wide)
+            ShowModeChip()
             ScreenToggleChip(io)
             ExitChip(id.onExit)
         }
@@ -199,6 +200,7 @@ private fun ProfileMenuChip(id: HeaderIdentity, wide: Boolean) {
 private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
     MenuPanel("PERFIL", id.profileName.trim().ifBlank { "Sem nome — toque em Perfil e Backup" }) {
         MenuAction(HeaderMenus.PROFILE_BACKUP, AccentCyan) { onClose(); id.onOpenProfile() }
+        MenuAction(ShowMode.menuLabel(ShowMode.on), AccentAmber) { onClose(); ShowMode.set(!ShowMode.on) }
         MenuAction(HeaderMenus.SKINS, AccentAmber) { onClose(); id.onOpenSkins() }
     }
 }

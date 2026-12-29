@@ -351,6 +351,7 @@ internal class StudioSongModel(
     }
 
     fun deleteCifra() {
+        if (ShowMode.blocks("apagar a cifra")) return
         scope.launch {
             withContext(Dispatchers.IO) { ScoreStorage.deleteCifra(context, songId) }
             cifra = null
@@ -836,7 +837,7 @@ internal class StudioSongModel(
     /** Exclui uma pista criada pelo "+ Nova Pista" (a partitura fica com pelo menos 1 pista). */
     fun deleteManualTrack(index: Int) {
         val m = meta ?: return
-        if (index !in m.manualTracks) return
+        if (index !in m.manualTracks || ShowMode.blocks("excluir uma pista")) return
         editTracks(
             op = { s -> if (StudioNewTrack.remove(s, index)) index else null },
             metaOp = { mm, idx -> StudioNewTrack.metaAfterRemove(mm, idx) },

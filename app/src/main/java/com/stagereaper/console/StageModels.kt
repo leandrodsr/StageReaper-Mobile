@@ -587,7 +587,11 @@ data class SetlistSong(
     val linkedRecordingFileName: String? = null,
     val syncedLines: List<SyncedLyricLine> = emptyList(),
     val lyricOffsetSec: Float = 0f,
-    val subdivision: Int = 1
+    val subdivision: Int = 1,
+    /** v7.8c: contagem só desta música; null = padrão da banda (backups antigos não têm o campo). */
+    val countIn: Boolean? = null,
+    /** v7.8c: id de [StageTrackColors.SONG]; vazio = sem cor. */
+    val colorTag: String = ""
 ) {
     val hasManualVsLink: Boolean
         get() = !vsTrackId.isNullOrBlank()
@@ -645,6 +649,8 @@ data class SetlistSong(
         put("syncedLines", arr)
         put("lyricOffsetSec", lyricOffsetSec.toDouble())
         put("subdivision", subdivision)
+        countIn?.let { put("countIn", it) }
+        if (colorTag.isNotBlank()) put("colorTag", colorTag)
     }
 
     companion object {
@@ -712,7 +718,9 @@ data class SetlistSong(
                 linkedRecordingFileName = obj.optString("linkedRecordingFileName", "").ifBlank { null },
                 syncedLines = synced,
                 lyricOffsetSec = obj.optDouble("lyricOffsetSec", 0.0).toFloat().coerceIn(-10f, 10f),
-                subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4)
+                subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4),
+                countIn = obj.opt("countIn") as? Boolean,
+                colorTag = StageTrackColors.clean(obj.optString("colorTag", ""))
             )
         }
     }

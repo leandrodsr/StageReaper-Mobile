@@ -1568,7 +1568,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             NativeAudioBridge.setBpm(bandUi.bpm)
             NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
             if (forceClickWithVs && !tp.isMetronomePlaying) {
-                if (bandUi.countInEnabled) {
+                if (bandUi.countInActive) {
                     NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
                     tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
                 } else {
@@ -1630,7 +1630,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 // O Count-In só é usado quando não come áudio: se houver som antes de onde a contagem faria o VS
                 // começar, toca-se desde 0 ms e o próprio clique da intro faz a contagem.
                 val atStart = NativeAudioBridge.getVsPositionSec() <= 0.05f
-                var useCountIn = bandUi.countInEnabled
+                var useCountIn = bandUi.countInActive
                 if (useCountIn && atStart && trustedMap != null) {
                     val payload = BeatMapPayload.parse(runCatching { NativeAudioBridge.exportVsBeatMapJson() }.getOrDefault(""))
                     if (payload != null) {
@@ -1676,7 +1676,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         } else if (wantClick) {
             NativeAudioBridge.setBpm(bandUi.bpm)
             NativeAudioBridge.setTimeSignature(bandUi.timeSigNum, bandUi.timeSigDen)
-            if (bandUi.countInEnabled) {
+            if (bandUi.countInActive) {
                 NativeAudioBridge.startCountIn(bars = 1, startVsAfter = false, keepClickAfter = true)
                 tp.countInRemaining = NativeAudioBridge.getCountInBeatsRemaining()
             } else {
@@ -2346,8 +2346,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 if (ui.workspace.bands.isEmpty()) {
                     EmptyWorkspaceWelcome(
                         onCreateFirstBand = { ui.showBandsDialog = true },
-                        onRestoreZipBackup = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        onRestoreJsonBackup = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
+                        onRestoreZipBackup = { if (!ShowMode.blocks("restaurar um backup")) importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        onRestoreJsonBackup = { if (!ShowMode.blocks("restaurar um backup")) importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
                     )
                 } else {
                     when (ui.currentTab) {
@@ -2377,7 +2377,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                             vsVolume = bandUi.vsVolume,
                             vsRouting = bandUi.vsRouting,
                             vsRate = ui.vsRate,
-                            countInEnabled = bandUi.countInEnabled,
+                            countInEnabled = bandUi.countInActive,
                             countInRemaining = tp.countInRemaining,
                             loopEnabled = ui.loopEnabled,
                             loopStartSec = ui.loopStartSec,
@@ -2507,9 +2507,10 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 ui.statusToastBanner = "Vincule um VS ou gravação a esta música para pular pelo toque na letra"
                             },
                             onToggleCountIn = {
-                                val next = !bandUi.countInEnabled
-                                bandUi.countInEnabled = next
-                                updateActiveBandSettings { b -> b.copy(countInEnabled = next) }
+                                if (activeBand != null) {
+                                    updateWorkspace(SongSettings.toggleCountIn(ui.workspace, activeBand.id, activeSong, bandUi.countInEnabled))
+                                    if (bandUi.songCountIn == null) bandUi.countInEnabled = !bandUi.countInEnabled
+                                }
                             },
                             onToggleLoop = {
                                 if (!ui.loopEnabled) {
@@ -2574,7 +2575,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                     ui.statusToastBanner = "VS renomeado para $clean"
                                 }
                             },
-                            onDeleteVsTrack = { track -> ui.pendingConfirm = StageConfirm(
+                            onDeleteVsTrack = { track -> if (!ShowMode.blocks("excluir um VS")) ui.pendingConfirm = StageConfirm(
                                 "Excluir o VS \"${track.title}\"?",
                                 "O arquivo do VS sai do aparelho e as músicas vinculadas a ele ficam sem VS. Não dá para desfazer."
                             ) {
@@ -2619,9 +2620,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                                 }
                             },
                             beatMapReview = beatMapReviewState,
-                            onMapEdit = { edit -> applyMapEdit(edit) },
-                            onSaveBeatMapDownbeat = { sample -> saveBeatMapDownbeat(sample) },
-                            onResetBeatMapToAuto = { resetBeatMapToAuto() }
+                            onMapEdit = { edit -> if (!ShowMode.blocks("mudar o mapa")) applyMapEdit(edit) },
+                            onSaveBeatMapDownbeat = { sample -> if (!ShowMode.blocks("mudar o mapa")) saveBeatMapDownbeat(sample) },
+                            onResetBeatMapToAuto = { if (!ShowMode.blocks("mudar o mapa")) resetBeatMapToAuto() }
                         )
 
                         1 -> MixerTab(
@@ -3040,6 +3041,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         HardwareHudFloating()
 
         PendingConfirmDialog(ui)
+        StageSheetsHost(ui, bandUi, tp, activeBand, activeSong) { updateWorkspace(it) }
         CrashNoticeDialog(ui)
 
         // v7.3: Modo Tela Preta OLED por cima de tudo (transcrição/stems em segundo plano)
@@ -3173,9 +3175,9 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                 ui.showProfileDialog = false
             },
             onExportZip = { exportZipLauncher.launch("StageReaper_Backup_Completo.zip") },
-            onImportZip = { importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+            onImportZip = { if (!ShowMode.blocks("restaurar um backup")) importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
             onExportJson = { exportJsonLauncher.launch("StageReaper_Backup.json") },
-            onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+            onImportJson = { if (!ShowMode.blocks("restaurar um backup")) importJsonLauncher.launch(arrayOf("application/json", "*/*")) },
             onOpenManual = { ui.showManualDialog = true }
         )
     }
@@ -3240,7 +3242,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     syncSpotifyPlaylistToBand(bandId, cleanUrl)
                 }
             },
-            onDeleteBand = { bandId -> ui.pendingConfirm = StageConfirm(
+            onDeleteBand = { bandId -> if (!ShowMode.blocks("remover a banda")) ui.pendingConfirm = StageConfirm(
                 "Remover a banda \"${ui.workspace.bands.firstOrNull { it.id == bandId }?.name ?: ""}\"?",
                 "Setlist, letras e vínculos desta banda saem do app. Faça um Backup .ZIP antes se tiver dúvida."
             ) {
@@ -3307,7 +3309,8 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
             onImportVs = { if (ui.vsImportBusy) ui.statusToastBanner = "Aguarde: um VS ainda está sendo importado." else importVsLauncher.launch(arrayOf("audio/*")) },
             onDismiss = { ui.editingSong = null },
             onDelete = if (ui.isCreatingNewSong) null else {
-                {
+                delSong@{
+                    if (ShowMode.blocks("excluir uma música")) return@delSong
                     val targetId = ui.editingSong!!.id
                     val updatedBands = ui.workspace.bands.map { b ->
                         if (b.id == activeBand.id) {
@@ -3443,6 +3446,9 @@ internal class StageBandUi(activeBand: BandProfile?, activeSong: SetlistSong?, a
     var vsVolume by mutableFloatStateOf(activeBand?.vsVolume ?: 0.85f)
     var vsRouting by mutableIntStateOf(activeBand?.vsRouting ?: NativeAudioBridge.ROUTE_LR)
     var countInEnabled by mutableStateOf(activeBand?.countInEnabled ?: false)
+    // v7.8c: contagem própria da música aberta (null = padrão da banda)
+    var songCountIn by mutableStateOf(activeSong?.countIn)
+    val countInActive: Boolean get() = songCountIn ?: countInEnabled
 }
 
 /** v7.2.3: confirmação única das ações destrutivas. */
