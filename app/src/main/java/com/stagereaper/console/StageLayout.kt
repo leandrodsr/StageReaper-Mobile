@@ -100,7 +100,7 @@ object StageLayout {
         return Studio(side, min(panel, maxPanel), min(edit, maxPanel), stackedPractice = side)
     }
 
-    /** Gravar: em altura compacta o letreiro NO AR some (o visor já mostra REC) e o REC vem antes do visor. */
+    /** Gravar: em altura compacta FONTES e REC vêm antes do visor. */
     fun recordCompact(w: StageWindow): Boolean = w.height == StageSizeClass.COMPACT
 
     /** Vídeo: prévia ao lado dos controles quando há largura (antes: só por estar deitado). */
@@ -163,13 +163,14 @@ object StageLayout {
         val pad = 12
         return when (screen) {
             "gravar" -> {
-                // Cabine: (letreiro 56) + REC 92 + visor 120; com duas colunas a lista vai à direita
+                // v7.8e: tira 28 + cabeçalho fino, visor, FONTES e REC (deitado o visor fica por último)
                 val colW = if (twoPane(w)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
-                var y = c.y + pad + 14
+                val gap = RecBooth.GAP_DP
+                var y = c.y + pad + RecBooth.STRIP_DP + pad + RecBooth.PAD_DP + RecBooth.HEAD_DP + gap
                 val out = ArrayList<Slot>()
-                if (!recordCompact(w)) { out += Slot("letreiro", Rect(c.x + pad, y, colW, 56)); y += 56 + 12 }
-                out += Slot("rec", Rect(c.x + pad, y, colW, 92), StageUi.MAIN_ACTION_MIN_DP); y += 92 + 12
-                if (!recordCompact(w)) { out += Slot("visor", Rect(c.x + pad, y, colW, 120)) }
+                if (!recordCompact(w)) { out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.CLOCK_DP)); y += RecBooth.CLOCK_DP + gap }
+                out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.SOURCES_DP), RecBooth.SOURCES_DP); y += RecBooth.SOURCES_DP + gap
+                out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.REC_DP), StageUi.MAIN_ACTION_MIN_DP)
                 if (twoPane(w)) out += Slot("lista", Rect(c.x + 2 * pad + colW, c.y + pad, colW, 120))
                 out
             }
