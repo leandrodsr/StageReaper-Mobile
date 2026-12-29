@@ -128,7 +128,7 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 - Com o mapa pedindo revisão, **Mapa** fica âmbar com `!` (nunca abre sozinha).
 
 ### Seções da música (v7.8d)
-Só no **Cockpit em pé**: pílulas com as seções da música, a posição em `c. 49.3` (compasso.tempo) e **Próxima seção em N compassos**. Os nomes vêm das linhas `[Refrão]` da letra sincronizada; sem elas, das seções do mapa. Sem mapa nem seções, nada aparece.
+Só no **Cockpit em pé**: pílulas com as seções da música, a posição em `c. 49.3` (compasso.tempo) e **Próxima seção em N compassos**. Os nomes vêm, nesta ordem, das seções que você marcou em **Mapa → Ajustar grade** (v7.8.5-2), das linhas `[Refrão]` da letra sincronizada ou das trocas de compasso do mapa. Sem mapa nem seções, nada aparece.
 
 ### Ao terminar a música (v7.8d)
 Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha já fica salva, mas **o app ainda não carrega a próxima sozinho**: isso depende do aviso de fim de música do motor de áudio, que chega na v7.8b-2.
@@ -178,6 +178,12 @@ Uma grade só, sem pads repetidos: **LOOP 1 | 2 | 4 | 8 comp.** (pelo compasso a
 
 ### Mapa & Grade
 O painel **MAPA DO VS** (detalhes abaixo): resumo, **Ajustar grade** com a onda em 3 bandas, **Cravar Tempo 1 agora**, **◀ 1 tempo / 1 tempo ▶**, **Ajuste fino** em ms, **Andamento Fixo | Mapa Variável**, compasso e **Detalhes técnicos / Candidatos de BPM**.
+
+**Seções (v7.8.5-2)**, no fim do **Ajustar grade**:
+- **+ Seção no c. N** marca o compasso da agulha (ou o primeiro à vista). Toque na seção para dar nome (Intro, Verso, Pré, Refrão, Ponte, Solo, Final ou outro), andar **◀ 1 comp. / 1 comp. ▶** ou **Excluir**. **Desfazer** volta a última mudança.
+- A bandeira verde na onda mostra onde cada seção começa. As mesmas seções aparecem no Cockpit em pé, no card do Setlist e nos saltos de Loops.
+- A seção fica presa ao **áudio**: se você girar ou deslizar a grade, ela acompanha a música e vai para o Tempo 1 mais próximo.
+- Ficam num arquivo próprio, fora do mapa, e entram no **Backup .ZIP**. Backups antigos continuam restaurando normalmente.
 
 ### VS & Spotify
 - **Biblioteca de VS:** o VS vinculado à música vem primeiro e títulos parecidos ganham o selo **Sugestão %**. Toque para tocar no Palco (VS de palco temporário — não altera o Setlist). **Nome** renomeia; **✕** exclui. Vincular: Setlist → Editar → Vincular VS.
@@ -247,11 +253,11 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 - **Tocar numa música** sempre a seleciona para o app inteiro (Palco, Letra, Mapa; o VS só pelo vínculo manual) e você continua no Setlist.
 
 ### Repertório e montagem (v7.8d)
-- **Linha de totais:** quantas músicas, a duração somada dos VS vinculados e **X de Y prontas**. Pronta = tem VS vinculado **por você** e o arquivo está no aparelho; o app só lê o vínculo, nunca cria. Música sem VS fica fora da soma e aparece como "sem duração".
+- **Linha de totais:** quantas músicas, a duração somada dos VS vinculados e **X de Y prontas**. Pronta = tem um VS vinculado **por você**; o app só lê o vínculo, nunca cria. Música sem VS fica fora da soma. (Se o arquivo do VS sumiu do aparelho, quem avisa é o **✓ Show**.)
 - **Nota curta:** no editor, até 60 letras (ex.: `capo 2, entra só voz`). Aparece no card.
 - **Seção atual:** com o VS tocando, o card da música ativa mostra em que seção você está, quando houver mapa ou letra com `[Seção]`.
 - **Mudar a ordem:** lápis → **Ordem, cor e contagem desta música** → **▲ / ▼**.
-- **Desfazer:** depois de excluir ou mover, a barra **Desfazer** fica embaixo por alguns segundos.
+- **Desfazer:** depois de excluir ou mover, a barra **Desfazer** aparece no topo do Setlist, até você usar ou fechar.
 - **Adicionar várias:** a janela **Online** continua aberta depois de cada **+** e marca **✓ Adicionada**; no editor de música nova há **Salvar e nova**. Adicionar não troca a música ativa.
 
 ### Spotify ao rolar a lista (v7.8d, em pé)
@@ -448,6 +454,7 @@ Ficam na barra de prática do Estúdio (o Palco não muda):
 
 ### Edição, letra e cifra
 - **Editar partitura:** toque numa nota e use as setas de batida, Ponto, Tercina, Pausa, Apagar, Desfazer/Refazer; **Concluir edição** grava.
+- **Copiar e colar compasso (v7.8.5-2):** com uma batida escolhida, **Copiar compasso N**; toque no compasso de destino e em **Colar o N aqui** (dá para colar várias vezes). O conteúdo do destino é trocado e o **Desfazer** volta. O app recusa, dizendo o motivo, se a fórmula de compasso, a afinação ou o tipo de pista forem diferentes, ou se o compasso copiado não fecha.
 - **Letra:** distribui sílabas (`can- tar`) a partir da nota tocada, ou usa a letra do Setlist.
 - **Cifra:** a transcrição gera uma cifra sincronizada (troca de acordes por meio-compasso, com o baixo); **Seguir: ON** rola junto com o VS. Toque num acorde para trocá-lo (ex.: `Dsus4`).
 - **Tom e Capo da cifra:** **Tom** sobe ou desce os acordes e **Capo** mostra as formas para tocar com o capotraste naquela casa. A linha **Original × Tom · Capo** fica sempre à vista, e o ajuste é salvo na música e entra no **Backup .ZIP**. Não muda o áudio nem a partitura.
