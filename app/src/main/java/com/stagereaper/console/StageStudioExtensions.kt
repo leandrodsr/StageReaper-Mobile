@@ -1252,6 +1252,7 @@ object StageStudioExtensions {
             if (track.filePath.isBlank()) return
             val f = File(track.filePath)
             if (f.exists()) f.delete()
+            StageAnchorStore.onVsDeleted(track.filePath)
         } catch (_: Exception) {
         }
     }

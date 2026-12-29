@@ -469,6 +469,7 @@ private suspend fun importCompleteWorkspaceZip(
         val rawWs = workspaceJsonRaw
             ?: throw IllegalStateException("Arquivo ZIP inválido: workspace.json não encontrado")
 
+        StageAnchorStore.reload()   // v7.8.5-2: seções nomeadas que vieram em vs_cache
         val restoredWorkspace = StageWorkspace.fromJsonString(rawWs).relinkMissingFiles(context)
 
         val parsedMixer = mixerJsonRaw?.let { raw ->

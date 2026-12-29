@@ -24,7 +24,10 @@ object StageLoopCues {
     val cues = mutableStateOf<List<Double?>>(List(SLOTS) { null })
     private var cuesPath = ""
 
-    fun attach(context: Context) { appContext = context.applicationContext }
+    fun attach(context: Context) {
+        appContext = context.applicationContext
+        StageAnchorStore.attach(context)   // v7.8.5-2: seções nomeadas por áudio
+    }
 
     /** Liga o loop de [bars] compassos no compasso de [posSec]; o mesmo tamanho de novo desliga. */
     fun toggleLoop(g: BeatgridOps.Grid, posSec: Double, bars: Int) {

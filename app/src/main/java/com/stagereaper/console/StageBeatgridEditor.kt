@@ -65,10 +65,15 @@ internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPaylo
     }
     Text("Grade sobre a onda (graves • médios • agudos) — arraste para navegar, toque para ouvir dali",
         color = AccentAmber, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-    WaveGridCanvas(grid, review.filePath, viewStart, span, live.pos, onDrag = { dx -> dragging = true; viewStart -= dx },
+    val anchors = StageAnchorStore.remember(review.filePath)
+    val flags = remember(anchors, grid) { anchors.map { SectionMark(it.name.ifEmpty { "seção" }, grid.secs[grid.barHeads[StageAnchors.headIndex(grid, it.sec)]]) } }
+    WaveGridCanvas(grid, review.filePath, viewStart, span, live.pos, flags, onDrag = { dx -> dragging = true; viewStart -= dx },
         onDragEnd = { dragging = false }, onTap = { t -> NativeAudioBridge.seekVs(t.toFloat()); StageTransportPoller.kick() })
     BeatgridTransport(grid, viewStart, live, onMapEdit)
     BeatgridFine(onNudgeMs)
+    // v7.8.5-2: marca o compasso da agulha, ou o 1º à vista se a agulha estiver fora da página
+    val here = if (live.pos >= viewStart && live.pos <= viewStart + span) live.pos else firstVisibleHead(grid, viewStart)
+    GridSections(grid, review.filePath, here) { t -> if (!live.playing) viewStart = pageStart(grid, t, barSec) }
 }
 
 /** Posição e estado do VS lidos do motor a ~30 Hz enquanto o editor está aberto. */
@@ -112,7 +117,7 @@ private val HIGH_COLOR = Color(0xFF9FDCFF)
 
 @Composable
 private fun WaveGridCanvas(
-    grid: BeatgridOps.Grid, path: String, viewStart: Double, span: Double, pos: Double,
+    grid: BeatgridOps.Grid, path: String, viewStart: Double, span: Double, pos: Double, flags: List<SectionMark>,
     onDrag: (Double) -> Unit, onDragEnd: () -> Unit, onTap: (Double) -> Unit
 ) {
     val wave by WaveBandsCache.current
@@ -136,6 +141,7 @@ private fun WaveGridCanvas(
         if (bands != null) drawBands(bands, viewStart, span) else drawLine(TextSecondary.copy(alpha = 0.3f),
             Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1f)
         drawGrid(grid, viewStart, span, label)
+        drawFlags(flags, viewStart, span, label)
         if (pos >= viewStart && pos <= viewStart + span) {
             val x = ((pos - viewStart) / span * size.width).toFloat()
             drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 3f)
@@ -173,6 +179,17 @@ private fun DrawScope.drawGrid(g: BeatgridOps.Grid, start: Double, span: Double,
         } else {
             drawLine(AccentCyan.copy(alpha = 0.85f), Offset(x, h * 0.12f), Offset(x, h), 2.5f)
         }
+    }
+}
+
+/** Bandeira verde com o nome da seção, embaixo da onda (em cima fica o nº do compasso). */
+private fun DrawScope.drawFlags(flags: List<SectionMark>, start: Double, span: Double, label: Paint) {
+    label.color = AccentGreen.toArgb()
+    for (f in flags) {
+        if (f.sec < start || f.sec > start + span) continue
+        val x = ((f.sec - start) / span * size.width).toFloat()
+        drawLine(AccentGreen, Offset(x, size.height * 0.45f), Offset(x, size.height), 6f)
+        drawContext.canvas.nativeCanvas.drawText(f.name, x + 8f, size.height - 10f, label)
     }
 }
 
