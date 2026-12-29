@@ -103,6 +103,12 @@ Os nomes que você cadastra em **Perfil → Meu Equipamento / Setup** (aparelho,
 
 A linha de hardware tem 3 zonas: **IN** no canto esquerdo, **OUT** e **Tela** no centro e a **temperatura** no canto direito. A faixa do medidor fica logo abaixo. Em pé, a linha da banda, da música, 🎨, do perfil e **Sair** continua acima. Deitado, a mesma linha de identidade (banda, 🎨, perfil, Sair) vem primeiro.
 
+### Modo show (v7.8)
+Trava contra toque acidental durante a apresentação. **Ligar:** Palco → Cockpit → **✓ Show** → **Ligar Modo show**, ou menu do Perfil. **Destravar:** toque 2 vezes no **🔒** do topo (em até 3 s), ou nos mesmos lugares.
+- **Travado:** excluir VS, banda, música, gravação, vídeo, partitura, cifra, pista ou pacote; restaurar backup; mudar o mapa; trocar preset e **Zerar EQ**. O app avisa em vez de executar.
+- **Livre:** Play, Click, TAP, BPM, faders, roteamento, loops, letra e troca de música.
+- Fica salvo: se o app reabrir no meio do show, volta travado.
+
 ### Barra de abas
 Sete abas: **Palco**, **Mixer**, **Setlist**, **Afinador**, **Gravar**, **Vídeo** e **Estúdio**. Com o celular em pé, a barra fica embaixo; com o celular deitado e em tablets, ela vira uma **barra lateral** à esquerda (mais altura útil para palco, mixer e partitura). Em paisagem, as telas se dividem em 2 painéis lado a lado.
 
@@ -142,6 +148,8 @@ O mesmo botão, com a mesma regra, aparece no Cockpit (canto direito da linha do
 A barra do VS é uma onda de barras finas em **azul/ciano**: o trecho já tocado vai do azul escuro ao ciano, o que falta fica em ardósia, e a agulha é branca com halo ciano. Tocando, as barras em volta da agulha pulsam com o som; parado, nada se mexe (sem gasto de bateria).
 
 ### Cockpit: botões e gaveta
+- **♪ Música (v7.8):** ajustes só da música aberta, com **Efetivo × Original** e **↺** para restaurar: BPM (`−1`, `TAP`, `+1`), compasso, Count-in e cor no Setlist. Com mapa confiável no VS, o BPM é sempre o do mapa. Os ajustes vão no backup; o vínculo com o VS não muda por aqui.
+- **✓ Show (v7.8):** **Pronto para o show** confere arquivos, mapas, espaço, bateria, saída Bluetooth e notificações. Só informa, não bloqueia nada.
 - **BPM:** `÷2`, `−1`, `+1`, `×2` (mínimo de 48 dp, sem cortar o dígito). Ajuste manual desliga o Auto-Sync e trava o BPM.
 - **Barra do VS:** nome do VS, posição (arraste para saltar), tempo e **compasso atual `c. X/Y`**.
 - **TAP · CLICK · TOCAR VS:** só **CLICK** e **TOCAR VS** são preenchidos (disparos ao vivo). Eles pulsam no Tempo 1 e vibram firme no toque; um 2º toque em menos de 350 ms é ignorado. **TAP:** 4 toques ou mais definem o BPM.
@@ -190,6 +198,7 @@ Na sub-aba **Mapa & Grade**, o painel **MAPA DO VS** revisa a detecção:
 - **Master Saída:** volume geral.
 - **Backing Track (VS)** com **Canal VS:** `L`, `R`, `L+R`, `Mudo`.
 - **Metrônomo (Click)** com **Canal Click:** `L`, `R`, `L+R`, `Mudo`.
+- **Lista | Blocos (v7.8):** em **Blocos**, Master, VS e Click viram 3 faders grandes lado a lado. Arraste para cima ou para baixo, ou use **−/+** (5% por toque). A escolha fica salva. Os stems do Estúdio têm mixer próprio e não aparecem aqui.
 
 ### Entrada (Gravação & Afinador)
 A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor → Limiter. O medidor **GR** mostra quanto o compressor está reduzindo. As abas **Presets**, **Ganho & EQ** e **Dinâmica n/4** trocam a seção (n = efeitos ligados).
@@ -202,9 +211,11 @@ A cadeia de entrada é: Ganho → EQ de 3 bandas → HPF → Gate → Compressor
 | **Mic do Aparelho** | +3 dB | −3,0 / +1,0 / +2,0 dB | ✓ | ✓ | ✓ | ✓ | Microfone interno do celular |
 | **Bateria Kit** | −2 dB | +2,5 / −2,0 / +3,0 dB | ✓ | ✓ | ✓ | ✓ | Kit de bateria acústica |
 
+**↺ Desfazer (v7.8):** depois de trocar o preset ou de **Zerar EQ**, um toque devolve ganho, EQ e dinâmica exatamente como estavam.
+
 ### Ganho & EQ
-- **Ganho (Trim):** −24 a +24 dB. Ajuste até o medidor ficar no verde/âmbar nos trechos mais fortes.
-- **Grave (100 Hz)**, **Médio (1 kHz)**, **Agudo (8 kHz):** ±15 dB cada. **Zerar EQ** volta tudo a 0.
+- **Ganho (Trim):** −18 a +18 dB. Ajuste até o medidor ficar no verde/âmbar nos trechos mais fortes.
+- **Grave (100 Hz)**, **Médio (1 kHz)**, **Agudo (8 kHz):** ±12 dB cada. **Zerar EQ** volta tudo a 0.
 
 ### Dinâmica & Proteção da Gravação
 - **Corte de Grave (HPF 60 Hz):** remove ronco de palco e vibração de pedestal.

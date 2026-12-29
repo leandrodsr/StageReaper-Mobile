@@ -36,6 +36,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -147,7 +149,7 @@ internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions, modifier: Modifi
     val shape = RoundedCornerShape(50)
     Row(modifier.fillMaxWidth().height(PalcoSpace.HEADER_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.height(PalcoSpace.HEADER_ROW_DP.dp).wrapContentWidth().clip(shape).background(CockpitTone.Card)
+            Modifier.weight(1f).wrapContentWidth(Alignment.Start).height(PalcoSpace.HEADER_ROW_DP.dp).clip(shape).background(CockpitTone.Card)
                 .border(1.dp, CockpitTone.Border, shape).stagePress { open = true }.padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -160,8 +162,23 @@ internal fun AjustesButton(ui: PalcoUiState, act: PalcoActions, modifier: Modifi
             Text(label, color = CockpitTone.Text, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
+        Spacer(Modifier.width(6.dp))
+        CockpitQuickChips(ui.s)
     }
     if (open) AjustesSheet(ui, act) { open = false }
+}
+
+/** v7.8c — à direita do Ajustes, sem gastar altura: ajustes desta música e a conferência antes do show. */
+@Composable
+private fun CockpitQuickChips(s: PalcoSongUi) {
+    val song = s.song
+    if (song != null) {
+        HeaderChip("♪ Música", StageTrackColors.of(song.colorTag) ?: CockpitTone.Text, false,
+            Modifier.semantics { contentDescription = "Ajustes desta música" }) { StageSheets.songId = song.id }
+        Spacer(Modifier.width(6.dp))
+    }
+    if (s.band != null) HeaderChip("✓ Show", CockpitTone.Text, false,
+        Modifier.semantics { contentDescription = "Conferir se está pronto para o show" }) { StageSheets.ready = true }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

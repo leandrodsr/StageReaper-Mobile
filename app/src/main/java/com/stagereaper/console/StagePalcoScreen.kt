@@ -612,7 +612,7 @@ internal fun GravarTab(
                     ConsoleCard {
                         RecordingHeader(
                             file = file, displayTitle = displayTitle, isThisFile = isThisFile, isEditing = isEditingThis,
-                            onToggleEdit = { draft.toggle(file, meta, isEditingThis) }, onDelete = { pendingDelete = file }
+                            onToggleEdit = { draft.toggle(file, meta, isEditingThis) }, onDelete = { if (!ShowMode.blocks("excluir uma gravação")) pendingDelete = file }
                         )
 
                         RecordingBadges(linkedSong, meta, onOpenLinkedSongOnStage) { onPromoteRecordingToVs(file, displayTitle) }

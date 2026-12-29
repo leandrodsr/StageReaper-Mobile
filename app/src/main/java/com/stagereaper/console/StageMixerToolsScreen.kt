@@ -121,65 +121,12 @@ internal fun MixerTab(
     onChangeEq: (Float, Float, Float) -> Unit,
     onChangeDynamics: (Boolean, Boolean, Boolean, Boolean) -> Unit
 ) {
+    val now = MixerSnapshot(activePreset, inputGainDb, eqLowDb, eqMidDb, eqHighDb, hpfEnabled, gateEnabled, compEnabled, limiterEnabled)
     // Etapa 4 (UI): retrato = coluna única; paisagem = Canais VS/Click à esquerda e Entrada/EQ/Presets à direita.
     AdaptivePaneLayout(
         left = {
-            ConsoleCard {
-                Text(
-                    text = "SAÍDA DO APP (CABO Y / FONE)",
-                    color = AccentCyan,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp
-                )
-                Text(
-                    text = "Monitoramento direto feito pela ${hwStatus.outputLabel}. Ajuste aqui o que sai do celular:",
-                    color = TextSecondary,
-                    fontSize = 11.sp
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                MixerSliderRow(
-                    label = "Master Saída",
-                    valueText = "${(masterVolume * 100).toInt()}%",
-                    value = masterVolume,
-                    range = 0f..1.3f,
-                    accent = AccentCyan,
-                    onValueChange = onChangeMasterVolume
-                )
-
-                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
-
-                MixerSliderRow(
-                    label = "Backing Track (VS)",
-                    valueText = "${(vsVolume * 100).toInt()}%",
-                    value = vsVolume,
-                    range = 0f..1.3f,
-                    accent = AccentCyan,
-                    onValueChange = onChangeVsVolume
-                )
-                RoutingSelectorRow(
-                    label = "Canal VS:",
-                    selectedMode = vsRouting,
-                    onSelectMode = onChangeVsRouting
-                )
-
-                HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
-
-                MixerSliderRow(
-                    label = "Metrônomo (Click)",
-                    valueText = "${(clickVolume * 100).toInt()}%",
-                    value = clickVolume,
-                    range = 0f..1.3f,
-                    accent = AccentGreen,
-                    onValueChange = onChangeClickVolume
-                )
-                RoutingSelectorRow(
-                    label = "Canal Click:",
-                    selectedMode = clickRouting,
-                    onSelectMode = onChangeClickRouting
-                )
-            }
+            MixerOutputPane(MixerOutput(hwStatus.outputLabel, masterVolume, vsVolume, vsRouting, clickVolume, clickRouting,
+                onChangeMasterVolume, onChangeVsVolume, onChangeVsRouting, onChangeClickVolume, onChangeClickRouting))
         },
         right = {
             ConsoleCard {
@@ -212,6 +159,7 @@ internal fun MixerTab(
                     )
                 }
 
+                MixerUndoBar(MixerSetters(onSelectPreset, onChangeInputGain, onChangeEq, onChangeDynamics))
                 Spacer(modifier = Modifier.height(10.dp))
 
                 MixerSegmentedTabs(
@@ -253,7 +201,7 @@ internal fun MixerTab(
                                                 MixerPresetTile(
                                                     name = p,
                                                     selected = activePreset == p,
-                                                    onClick = { onSelectPreset(p) },
+                                                    onClick = { MixerUndo.run("Preset", now) { onSelectPreset(p) } },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             }
@@ -276,8 +224,7 @@ internal fun MixerTab(
                                     )
                                     TextButton(
                                         onClick = {
-                                            onChangeInputGain(0f)
-                                            onChangeEq(0f, 0f, 0f)
+                                            MixerUndo.run("Zerar EQ", now) { onChangeInputGain(0f); onChangeEq(0f, 0f, 0f) }
                                         },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
@@ -399,7 +346,7 @@ private fun MixerSegmentedTabs(
         )
         Box(
             modifier = Modifier
-                .offset(x = indicatorX)
+                .graphicsLayer { translationX = indicatorX.toPx() }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .padding(3.dp)
@@ -1197,7 +1144,7 @@ private fun TunerModeToggle(tunerMode: Int, wide: Boolean, onSelectMode: (Int) -
         )
         Box(
             modifier = Modifier
-                .offset(x = indicatorX)
+                .graphicsLayer { translationX = indicatorX.toPx() }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .padding(3.dp)

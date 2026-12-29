@@ -59,6 +59,15 @@ fun Modifier.stagePress(enabled: Boolean = true, haptic: Boolean = true, onClick
         }
 }
 
+/** v7.8c — entrada suave de um bloco (opacidade + 8 dp) só na camada da GPU: não mede nem recompõe durante a animação. */
+@Composable
+fun Modifier.stageEnter(): Modifier {
+    val ms = StageUi.motionMs(180, rememberAnimScale())
+    val p = remember { androidx.compose.animation.core.Animatable(if (ms == 0) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (p.value < 1f) p.animateTo(1f, tween(ms)) }
+    return this.graphicsLayer { alpha = p.value; translationY = (1f - p.value) * 8.dp.toPx() }
+}
+
 /**
  * Chave segmentada com pílula deslizante. [selected] = −1 deixa todas apagadas (ex.: A/B desligado).
  * Segmentos de mesma largura; [enabledAt] desliga segmentos sem sumir com eles.

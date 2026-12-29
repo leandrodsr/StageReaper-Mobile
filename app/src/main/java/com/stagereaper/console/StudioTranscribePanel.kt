@@ -608,7 +608,7 @@ internal fun OptionalModelPack(
         if (installed) {
             Text("Instalado", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.border(1.dp, TextSecondary.copy(alpha = 0.5f), stageShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp))
-            Chip("Apagar", active = false, color = LedRed, onClick = onDelete)
+            Chip("Apagar", active = false, color = LedRed) { if (!ShowMode.blocks("apagar um pacote")) onDelete() }
         } else if (progress == null) {
             Chip("Baixar ${pack.sizeLabel}", active = true, color = AccentCyan, onClick = onDownload)
         }

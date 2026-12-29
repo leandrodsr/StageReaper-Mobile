@@ -57,7 +57,7 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         onTranscribe = { m.showTranscribe = true },
         onExportGp = { m.export("gp", title) },
         onExportMidi = { m.export("mid", title) },
-        onDeleteScore = { m.showDeleteConfirm = true },
+        onDeleteScore = { if (!ShowMode.blocks("remover a partitura")) m.showDeleteConfirm = true },
         onDismiss = { m.showMenu = false },
         onStems = onStems,
         onCalibrate = { m.calibUi.open(env.vsPcmPath, env.activeVsTrack?.beatMapPayload) },
@@ -69,7 +69,7 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         },
         editing = m.editing,
         onEditScore = onEditScore,
-        onRestoreOriginal = if (hasScore && canRestore) ({ m.showRestoreConfirm = true }) else null
+        onRestoreOriginal = if (hasScore && canRestore) ({ if (!ShowMode.blocks("restaurar o original")) m.showRestoreConfirm = true }) else null
     )
 }
 

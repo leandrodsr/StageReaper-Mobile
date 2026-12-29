@@ -139,7 +139,7 @@ fun StageDangerButton(
 ) {
     var ask by remember { mutableStateOf(false) }
     OutlinedButton(
-        onClick = { ask = true },
+        onClick = { if (!ShowMode.blocks("apagar isto")) ask = true },
         modifier = modifier.defaultMinSize(minHeight = StageUi.TOUCH_MIN_DP.dp),
         border = BorderStroke(1.5.dp, LedRed),
         shape = stageShape(10.dp)

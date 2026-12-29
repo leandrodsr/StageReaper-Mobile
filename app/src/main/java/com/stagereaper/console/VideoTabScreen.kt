@@ -1597,7 +1597,7 @@ private fun VideoLibraryLayer(st: VideoTabState, isLandscape: Boolean) {
                 st.renameInputText = item.displayName
             },
             onRequestDelete = { item ->
-                st.deleteTarget = item
+                if (!ShowMode.blocks("excluir um vídeo")) st.deleteTarget = item
             },
             onDismissDrawer = {
                 st.activePlayerVideo = null
@@ -3330,9 +3330,9 @@ private fun EmbeddedStageMiniPlayer(
 private val STUDIO_SIDE_BY_SIDE_MIN_WIDTH = 480.dp
 
 /** Deitado: trilho fixo do REC (Galeria • REC • Câmera) e faixa do painel de controles. */
-private val LANDSCAPE_RAIL_WIDTH = 96.dp
-private val LANDSCAPE_PANEL_MIN = 220.dp
-private val LANDSCAPE_PANEL_MAX = 300.dp
+private val LANDSCAPE_RAIL_WIDTH = StageLayout.VIDEO_RAIL_DP.dp
+private val LANDSCAPE_PANEL_MIN = StageLayout.VIDEO_PANEL_MIN_DP.dp
+private val LANDSCAPE_PANEL_MAX = StageLayout.VIDEO_PANEL_MAX_DP.dp
 
 private data class PreviewGeometry(
     val viewportWidth: Dp,
@@ -3747,7 +3747,7 @@ private fun StagePopoverHost(
 }
 
 /** Retrato: altura reservada para a base (pílula de zoom + REC 88 dp + margens) que nenhum popover cobre. */
-private val PORTRAIT_BOTTOM_RESERVED = 330.dp
+private val PORTRAIT_BOTTOM_RESERVED = StageLayout.VIDEO_BOTTOM_DP.dp
 
 @Composable
 private fun HudTextPill(
