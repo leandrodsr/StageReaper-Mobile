@@ -14,6 +14,15 @@ Ler, nesta ordem:
 3. `MANUAL_STAGEREAPER.md` (raiz)
 4. O último relatório em `docs/` (hoje `docs/AUDIT_V77.md` e `docs/RELEASE_V77.md`)
 
+### 2.1 Semáforo e diário (obrigatório em toda rodada)
+- **Antes de editar código:** ler também o bloco **SEMÁFORO ATUAL**, no topo do `CRONOGRAMA_V7_ESTUDIO.md`, e o último bloco de
+  `docs/VALIDACOES_V7_8.md` (Acertos, Erros, Pendentes reais, Próximo portão).
+- **No último commit de toda rodada:** atualizar o `CRONOGRAMA_V7_ESTUDIO.md`, o `docs/VALIDACOES_V7_8.md` (os 4 grupos) e a
+  tabela medida do dex-guard. Registrar a medida nova nunca autoriza subir teto nem mexer na baseline.
+- **Não abrir etapa nova** enquanto houver bug **P0 ou P1** aberto no portão atual.
+- **Nunca marcar `✅ Validado S25`** sem confirmação explícita do Leandro. CI verde é, no máximo, `🧪 Em PR (aguarda S25)`.
+- Só existem 4 status: `✅ Validado S25`, `🧪 Em PR (aguarda S25)`, `🔧 Bug/ajuste aberto` e `⏳ Bloqueado`.
+
 ## 3. Invioláveis de produto
 - **Vínculo manual Setlist ↔ VS**: nada de auto-link. O VS de uma música só muda quando o usuário vincula.
 - **Não mexer** em C++ (`app/src/main/cpp/*`), modelos/algoritmos de IA e transcrição (ADTOF, Beat This!,
