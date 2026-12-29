@@ -186,8 +186,8 @@ object CifraLayout {
      * mostra "%" (repetição) em vez de "7 Cm · 9 Cm"; a linha e o número do compasso continuam (navegação intacta).
      */
     data class Placed(val col: Int, val name: String, val timeSec: Double, val index: Int, val repeat: Boolean = false)
-    /** [bar]: número do compasso (1 = primeiro do .beatmap) em que a linha começa; 0 = sem compassos. */
-    data class Line(val startSec: Double, val endSec: Double, val text: String, val chords: List<Placed>, val bar: Int = 0)
+    /** [bar]: número do compasso (1 = primeiro do .beatmap) em que a linha começa; 0 = sem compassos. [cols]: colunas da linha inteira. */
+    data class Line(val startSec: Double, val endSec: Double, val text: String, val chords: List<Placed>, val bar: Int = 0, val cols: Int = 0)
 
     private const val CHORD_ONLY_COLS = 32
 
@@ -266,7 +266,8 @@ object CifraLayout {
                 nextFree = col + (if (rep) 1 else name.length) + 1
                 Placed(col, name, t, k, rep)
             }
-            out.add(Line(start, end, text, placed, kotlin.math.floor(pos(start) + 1e-6).toInt() + 1))
+            out.add(Line(start, end, text, placed, kotlin.math.floor(pos(start) + 1e-6).toInt() + 1,
+                (nb * colsPerBar).roundToInt()))
         }
         fun instrumental(from: Double, to: Double) {
             var a = from
@@ -313,7 +314,7 @@ object CifraLayout {
                 val col = maxOf(nextFree, (((t - start) / (end - start)).coerceIn(0.0, 1.0) * width).roundToInt())
                 nextFree = col + name.length + 1
                 Placed(col, name, t, k)
-            }))
+            }, cols = width))
         }
         var t = minOf(chords.first().first, lyrics.firstOrNull()?.first ?: Double.MAX_VALUE)
         for ((i, l) in lyrics.sortedBy { it.first }.withIndex()) {

@@ -415,9 +415,9 @@ private fun AlphaTabScoreViewBody(
                 val view = AlphaTabView(ctx, null)
                 view.setBackgroundColor(bgColor)
                 view.beatCursorFillColor = android.graphics.Color.argb(
-                    220, (cursorColor.red * 255).toInt(), (cursorColor.green * 255).toInt(), (cursorColor.blue * 255).toInt()
+                    255, (cursorColor.red * 255).toInt(), (cursorColor.green * 255).toInt(), (cursorColor.blue * 255).toInt()
                 )
-                view.barCursorFillColor = android.graphics.Color.argb(36, 46, 204, 113)
+                view.barCursorFillColor = ScoreCursorStyle.BAR_FILL
                 view.selectionFillColor = android.graphics.Color.argb(70, 255, 193, 7)
                 frame.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                 frame.addView(frame.freezeView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -426,6 +426,7 @@ private fun AlphaTabScoreViewBody(
                 view.api.renderFinished.on { _ -> frame.post { frame.unfreeze() } }
                 view.api.renderStarted.on { _ -> guard.onRenderStarted(view, frame) }
                 view.api.postRenderFinished.on {
+                    frame.post { ScoreCursorStyle.apply(view) }
                     frame.post { AlphaTabPerf.mark(AlphaTabPerf.RENDERED); rescue.onRendered() }
                     guard.onPostRenderFinished(view, frame) {
                         readyGen++

@@ -89,7 +89,8 @@ internal class StudioEditActions(
     val onLyric: (String) -> Unit,
     val onDistributeLyrics: (String) -> Unit,
     val onCopyBar: () -> Unit,
-    val onPasteBar: () -> Unit
+    val onCopyNote: () -> Unit,
+    val onPaste: () -> Unit
 )
 
 @Composable
@@ -102,8 +103,7 @@ internal fun StudioEditPanel(
     busy: Boolean,
     setlistLyrics: String,
     actions: StudioEditActions,
-    modifier: Modifier = Modifier,
-    barClip: StudioScoreEditorBars.Clip? = null
+    modifier: Modifier = Modifier
 ) {
     var tab by remember(percussion) { mutableStateOf(StudioEditTab.RHYTHM) }
     Column(modifier.fillMaxWidth().background(CardDark).padding(horizontal = 8.dp, vertical = 6.dp),
@@ -151,22 +151,20 @@ internal fun StudioEditPanel(
                 )
             }
         }
-        EditTabContent(tab, info, stringCount, setlistLyrics, actions, busy, barClip)
+        EditTabContent(tab, info, stringCount, setlistLyrics, actions)
     }
 }
 
-/** Miolo do painel: copiar/colar compasso e a aba aberta (ou a dica, sem batida escolhida). */
+/** Miolo do painel: a aba aberta (ou a dica, sem batida escolhida). */
 @Composable
 private fun EditTabContent(
-    tab: StudioEditTab, info: StudioBeatInfo?, stringCount: Int, setlistLyrics: String, actions: StudioEditActions, busy: Boolean,
-    barClip: StudioScoreEditorBars.Clip?
+    tab: StudioEditTab, info: StudioBeatInfo?, stringCount: Int, setlistLyrics: String, actions: StudioEditActions
 ) {
     if (info == null) {
         Text("Modo edição: toque numa batida da partitura para selecioná-la (o VS não pula enquanto edita).",
             color = TextSecondary, fontSize = 12.sp)
         return
     }
-    BarClipRow(info.barNumber, barClip, busy, actions.onCopyBar, actions.onPasteBar)
     when (tab) {
         StudioEditTab.RHYTHM -> RhythmTab(info, actions)
         StudioEditTab.FRETS -> FretboardTab(info, stringCount, actions)
@@ -322,160 +320,6 @@ internal fun StudioTextField(
     )
 }
 
-/**
- * Cifra "acordes sobre a letra" com transposição; linhas de acorde em destaque.
- * v6.4: com [sync] (cifra transcrita) vira o modo Cifra Club — acordes coloridos sobre a letra do Setlist, acorde
- * atual destacado e rolagem automática pelo playhead do VS ([positionSec]); sem [sync], a cifra de texto de sempre.
- */
-@Composable
-internal fun StudioCifraView(
-    lines: List<String>,
-    modifier: Modifier = Modifier,
-    onDelete: () -> Unit,
-    sync: CifraSync? = null,
-    lyrics: List<Triple<Double, Double, String>> = emptyList(),
-    positionSec: Float = 0f,
-    playing: Boolean = false,
-    /** v7.8.5-1: transposição e capo salvos na música; [songKey] = tom escrito no Setlist (pode estar vazio). */
-    tone: CifraTone = CifraTone(),
-    songKey: String? = null,
-    onTone: (CifraTone) -> Unit = {}
-) {
-    var fontSp by remember { mutableStateOf(14) }
-    var preferFlats by remember { mutableStateOf(false) }
-    var follow by remember { mutableStateOf(true) }
-    LaunchedEffect(lines) { preferFlats = lines.any { l -> StudioChordPro.isChordLine(l) && Regex("[A-G]b").containsMatchIn(l) } }
-    Column(modifier.background(BgDark)) {
-        // v6.5: em retrato (tela estreita) os controles vão em duas linhas — Tom/Letra em cima, Seguir/Apagar embaixo
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val narrow = maxWidth < 520.dp
-            val tomLetra: @Composable () -> Unit = {
-                StepperChip(label = "Tom", value = tone.transposeLabel,
-                    onMinus = { onTone(tone.nudgeTranspose(-1)) }, onPlus = { onTone(tone.nudgeTranspose(+1)) })
-                StepperChip(label = "Letra", value = "$fontSp",
-                    onMinus = { fontSp = (fontSp - 1).coerceIn(10, 28) }, onPlus = { fontSp = (fontSp + 1).coerceIn(10, 28) })
-            }
-            val capoSeguirApagar: @Composable () -> Unit = {
-                StepperChip(label = "Capo", value = if (tone.capo == 0) "Sem" else "${tone.capo}",
-                    onMinus = { onTone(tone.nudgeCapo(-1)) }, onPlus = { onTone(tone.nudgeCapo(+1)) })
-                if (sync != null) {
-                    Text(if (follow) "Seguir: ON" else "Seguir: OFF", color = if (follow) AccentGreen else TextSecondary, fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-                        modifier = Modifier.clip(stageShape(8.dp)).clickable { follow = !follow }.padding(6.dp))
-                }
-                Text("Apagar cifra", color = LedRed, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-                    modifier = Modifier.clip(stageShape(8.dp)).clickable(onClick = onDelete).padding(6.dp))
-            }
-            if (narrow) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { tomLetra() }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { capoSeguirApagar() }
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    tomLetra()
-                    Spacer(Modifier.weight(1f))
-                    capoSeguirApagar()
-                }
-            }
-        }
-        CifraToneLine(lines, sync, tone, songKey)
-        if (sync != null && sync.chords.isNotEmpty()) {
-            // V7.5: "Seguir" também com o VS pausado (abre/rola até o compasso da posição atual, não só tocando)
-            CifraClubLines(sync, lyrics, tone.shapeShift, preferFlats, fontSp, positionSec.toDouble(), follow)
-        } else LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-            itemsIndexed(lines) { _, line ->
-                val chordLine = StudioChordPro.isChordLine(line)
-                Text(
-                    if (chordLine) StudioChordPro.transposeLine(line, tone.shapeShift, preferFlats) else line.ifEmpty { " " },
-                    color = if (chordLine) AccentCyan else TextPrimary,
-                    fontWeight = if (chordLine) FontWeight.Bold else FontWeight.Normal,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = fontSp.sp,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip
-                )
-            }
-            item { Spacer(Modifier.height(160.dp)) }
-        }
-    }
-}
-
-/** "Original × Transposição" e capo, sempre à vista: os acordes abaixo são as formas a tocar. */
-@Composable
-private fun CifraToneLine(lines: List<String>, sync: CifraSync?, tone: CifraTone, songKey: String?) {
-    val original = remember(lines, sync, songKey) {
-        CifraTone.originalKey(sync?.chords?.map { it.second }?.ifEmpty { null } ?: CifraTone.chordsOf(lines), songKey)
-    }
-    Text(
-        tone.summary(original), color = if (tone == CifraTone()) TextSecondary else AccentAmber, fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)
-    )
-}
-
-private val CifraChordColor = Color(0xFFFF9800)
-private val CifraNowBg = Color(0xFFFFC107)
-
-/** v6.4: linhas estilo Cifra Club (acordes acima da letra), acorde atual destacado e rolagem automática. */
-@Composable
-private fun CifraClubLines(
-    sync: CifraSync,
-    lyrics: List<Triple<Double, Double, String>>,
-    transpose: Int,
-    preferFlats: Boolean,
-    fontSp: Int,
-    positionSec: Double,
-    follow: Boolean
-) {
-    val spelled = remember(sync) { CifraSpelling.respell(sync) }
-    val flats = remember(spelled) { preferFlats || CifraSpelling.flats(spelled.chords.map { it.second }) }
-    val layout = remember(spelled, lyrics) { CifraLayout.build(spelled, lyrics) }
-    val nowChord = CifraLayout.currentChord(spelled, positionSec)
-    val nowLine = CifraLayout.currentLine(layout, positionSec)
-    val listState = rememberLazyListState()
-    LaunchedEffect(nowLine, follow) {
-        if (follow && layout.isNotEmpty()) listState.animateScrollToItem((nowLine - 1).coerceAtLeast(0))
-    }
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        itemsIndexed(layout) { li, line ->
-            val chordText = buildAnnotatedString {
-                var col = 0
-                for (p in line.chords) {
-                    val name = if (p.repeat) "%" else if (transpose % 12 == 0) p.name else StudioChordPro.transposeChord(p.name, transpose, flats)
-                    if (p.col > col) { append(" ".repeat(p.col - col)); col = p.col }
-                    val now = p.index == nowChord
-                    withStyle(SpanStyle(color = if (now) Color.Black else CifraChordColor, fontWeight = FontWeight.Bold,
-                        background = if (now) CifraNowBg else Color.Transparent)) { append(name) }
-                    append(" ")
-                    col += name.length + 1
-                }
-            }
-            val current = li == nowLine && positionSec > 0.0
-            Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                .background(if (current) Color(0x1AFFC107) else Color.Transparent)) {
-                if (line.chords.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        // v6.5: número do compasso do .beatmap (o destaque segue o tempo real de cada acorde)
-                        if (line.bar > 0) Text("${line.bar}".padStart(3), color = TextSecondary.copy(alpha = 0.6f), fontFamily = FontFamily.Monospace,
-                            fontSize = (fontSp - 4).coerceAtLeast(8).sp, modifier = Modifier.width((fontSp * 2.2f).dp))
-                        Text(chordText, fontFamily = FontFamily.Monospace, fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
-                    }
-                }
-                if (line.text.isNotEmpty()) {
-                    Text(line.text, modifier = Modifier.padding(start = if (line.bar > 0) (fontSp * 2.2f).dp else 0.dp), color = if (current) TextPrimary else TextPrimary.copy(alpha = 0.85f), fontFamily = FontFamily.Monospace,
-                        fontSize = fontSp.sp, softWrap = false, overflow = TextOverflow.Clip)
-                }
-            }
-        }
-        item { Spacer(Modifier.height(200.dp)) }
-    }
-}
-
 /** Menu de ações do Estúdio (importar, buscar, exportar). */
 @Composable
 internal fun StudioActionsMenu(
@@ -487,6 +331,7 @@ internal fun StudioActionsMenu(
     onExportGp: () -> Unit,
     onExportMidi: () -> Unit,
     onDeleteScore: () -> Unit,
+    onDeleteCifra: () -> Unit,
     onDismiss: () -> Unit,
     /** v7.2.1: Mixer de stems (null = música sem VS). */
     onStems: (() -> Unit)? = null,
@@ -525,7 +370,7 @@ internal fun StudioActionsMenu(
                     MenuItem("Exportar MIDI (.mid)") { onDismiss(); onExportMidi() }
                     MenuItem("Remover partitura", danger = true) { onDismiss(); onDeleteScore() }
                 }
-                if (hasCifra && !hasScore) Text("A cifra pode ser apagada na própria tela da cifra.", color = TextSecondary, fontSize = 11.sp)
+                if (hasCifra) MenuItem("Apagar cifra", danger = true) { onDismiss(); onDeleteCifra() }
             }
         }
     }

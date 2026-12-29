@@ -5,14 +5,6 @@ import alphaTab.model.Note
 import alphaTab.model.Score
 import alphaTab.model.Staff
 import alphaTab.model.Voice
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 
 /**
  * v7.8.5-2 — copiar e colar compasso. O recorte guarda os bytes da partitura no momento da cópia e a posição
@@ -26,15 +18,15 @@ internal object StudioScoreEditorBars {
         val barNumber: Int get() = ref.bar + 1
     }
 
-    private fun staffOf(score: Score, ref: StudioEditor.BeatRef): Staff? =
+    internal fun staffOf(score: Score, ref: StudioEditor.BeatRef): Staff? =
         runCatching { score.tracks[ref.track].staves[ref.staff] }.getOrNull()
 
     private fun meterOf(score: Score, bar: Int) =
         score.masterBars[bar].let { it.timeSignatureNumerator.toInt() to it.timeSignatureDenominator.toInt() }
 
-    private fun tuningOf(staff: Staff): List<Int> = (0 until staff.tuning.length.toInt()).map { staff.tuning[it].toInt() }
+    internal fun tuningOf(staff: Staff): List<Int> = (0 until staff.tuning.length.toInt()).map { staff.tuning[it].toInt() }
 
-    private fun notesOf(b: Beat): List<Note> = b.notes.toList()
+    internal fun notesOf(b: Beat): List<Note> = b.notes.toList()
 
     private fun beatsOf(v: Voice): List<Beat> = if (v.isEmpty) emptyList() else v.beats.toList()
 
@@ -117,21 +109,15 @@ internal object StudioScoreEditorBars {
     /** O compasso seguinte só continua ligado se a última batida colada tiver a mesma nota (senão mudaria de altura). */
     private fun cutTiesInto(staff: Staff, bar: Int, voice: Int, last: Beat?) {
         if (bar >= staff.bars.length.toInt()) return
-        val next = staff.bars[bar].voices.toList().getOrNull(voice)?.beats?.toList()?.firstOrNull() ?: return
+        cutTies(staff.bars[bar].voices.toList().getOrNull(voice)?.beats?.toList()?.firstOrNull() ?: return, last)
+    }
+
+    /** Desliga em [next] toda ligadura que não tem a mesma nota em [last]. */
+    internal fun cutTies(next: Beat, last: Beat?) {
         for (n in notesOf(next)) {
             if (!n.isTieDestination) continue
             val same = last != null && notesOf(last).any { it.string == n.string && it.fret == n.fret && it.octave == n.octave && it.tone == n.tone }
             if (!same) { n.isTieDestination = false; n.tieOrigin = null }
         }
-    }
-}
-
-/** Fileira Copiar / Colar compasso no topo do painel de edição. */
-@Composable
-internal fun BarClipRow(barNumber: Int, clip: StudioScoreEditorBars.Clip?, busy: Boolean, onCopy: () -> Unit, onPaste: () -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        TactileButton("Copiar compasso $barNumber", onClick = onCopy, accent = AccentCyan, height = 44.dp, fontSize = 12, enabled = !busy)
-        if (clip != null) TactileButton("Colar o ${clip.barNumber} aqui", onClick = onPaste, accent = AccentGreen, height = 44.dp,
-            fontSize = 12, enabled = !busy && clip.barNumber != barNumber)
     }
 }
