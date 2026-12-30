@@ -2668,7 +2668,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     // Quantos frames 48 kHz do VS avancam por sample de saida (ja inclui a taxa de reproducao)
     const double vsStep = (48000.0 / static_cast<double>(sr)) * static_cast<double>(vsRate);
     const int totalFrames = vsView ? vsView->frames : 0;
-    const double loopEndFrame = static_cast<double>(mVsLoopEndSec.load()) * 48000.0;
+    const double loopEndFrame = stagereaper::vsend::loopEnd(static_cast<double>(mVsLoopEndSec.load()) * 48000.0, totalFrames);
     // v7.2.1 Estúdio: mixer de stems. Fora do Estúdio, sem stems ou com tudo a 100% = VS original (mesmo caminho de antes)
     studio::StemBus* stemBus = studioRt ? &studioRt->stems() : nullptr;
     if (stemBus) stemBus->beginBlock(sr, (vsView && vsView->data) ? totalFrames : -1);

@@ -18,5 +18,11 @@ inline bool isNaturalEnd(bool hasPcm, double runFrames, int totalFrames) {
     return runFrames >= (half < kMinRunFrames ? half : kMinRunFrames);
 }
 
+/** Fim do loop dentro da faixa: com o loop indo até o último quadro, ele volta em vez de a música terminar. */
+inline double loopEnd(double requestedEndFrame, int totalFrames) {
+    const double last = static_cast<double>(totalFrames - 1);
+    return requestedEndFrame > last ? last : requestedEndFrame;
+}
+
 }  // namespace vsend
 }  // namespace stagereaper

@@ -12,6 +12,7 @@ static void rules() {
     CHECK(!isNaturalEnd(false, 480000.0, 480000), "transporte silencioso do Estudio nao conta");
     CHECK(isNaturalEnd(true, 4800.0, 9600), "VS de 0,2 s tocado inteiro conta");
     CHECK(!isNaturalEnd(true, 0.0, 1), "faixa vazia");
+    CHECK(loopEnd(500.0, 1000) == 500.0 && loopEnd(1000.0, 1000) == 999.0, "fim do loop dentro da faixa");
 }
 
 static void syncLinkOn() {
@@ -135,6 +136,20 @@ static void replayAndPause() {
     CHECK(r.eng.getVsNaturalEndCount() == 2, "segundo fim, segundo evento");
 }
 
+/** O loop que vai até o fim da faixa volta ao começo dele em vez de encerrar a música. */
+static void loopToTheVeryEnd() {
+    Rig r;
+    r.loadFlat(2.0);
+    r.eng.setVsLoop(true, 1.0f, 2.0f);
+    r.eng.setVsPlaying(true);
+    r.run(6.5);
+    CHECK(r.eng.isVsPlaying() && r.pos() >= 0.99 && r.pos() <= 2.0, "segue no loop, em %.3f", r.pos());
+    CHECK(r.eng.getVsNaturalEndCount() == 0, "loop nao e fim");
+    r.eng.setVsLoop(false, 0.0f, 0.0f);
+    r.run(1.1);
+    CHECK(!r.eng.isVsPlaying() && r.eng.getVsNaturalEndCount() == 1, "sem o loop, termina uma vez");
+}
+
 /** Leitor concorrente (o poller): contador novo implica VS já parado, e nenhum fim se perde. */
 static void readerNeverSeesHalfAnEnd() {
     Rig r;
@@ -171,6 +186,7 @@ int main() {
     clickSurvivesTheNextSong();
     notAnEnd();
     replayAndPause();
+    loopToTheVeryEnd();
     readerNeverSeesHalfAnEnd();
     return finish("vsend_test (fim natural do VS)");
 }
