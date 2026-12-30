@@ -24,7 +24,9 @@ internal data class TransportFrame(
     val detectedBpm: Float = 0f,
     val detectedBeatCounter: Int = 0,
     /** BPM do motor, lido só com o Auto-Sync ligado (senão 0). */
-    val liveBpm: Float = 0f
+    val liveBpm: Float = 0f,
+    /** Quantas vezes um VS terminou sozinho (contador do motor, v7.8b-2). */
+    val vsEndCount: Int = 0
 ) {
     /** BPM do Auto-Sync quando ele manda no andamento; null = vale o BPM escolhido na tela. */
     val autoSyncBpm: Float? get() = liveBpm.takeIf { autoSync && it in 30f..300f }
@@ -170,7 +172,11 @@ internal class StageTransportLoop(
     private val shutdown: () -> Unit,
     private val nowMs: () -> Long,
     private val keepAwake: (Boolean) -> Unit = {},
-    private val stopClick: () -> Unit = {}
+    private val stopClick: () -> Unit = {},
+    /** O Click para junto no fim natural do VS? Chamado só quando a resposta muda. */
+    private val clickStopsAtEnd: (Boolean) -> Unit = {},
+    /** A música terminou sozinha (nunca em stop, seek, troca de VS ou erro). */
+    private val trackEnded: () -> Unit = {}
 ) {
     var visible: Boolean = true
     var info: () -> StageTransportInfo = { StageTransportInfo() }
@@ -188,6 +194,8 @@ internal class StageTransportLoop(
     private var nextQuery = ""
     private var nextId: String? = null
     private val clickFollow = ClickFollow()
+    private val endWatch = EndOfSongWatch()
+    private var stopsAtEnd: Boolean? = null
 
     /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
     fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
@@ -203,6 +211,8 @@ internal class StageTransportLoop(
         published = null
         last = null
         isDown = false
+        endWatch.reset()
+        stopsAtEnd = null
     }
 
     @Synchronized
@@ -215,6 +225,8 @@ internal class StageTransportLoop(
             // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
             syncSource(it.autoSync, it.vsPlaying)
             onFrame(it)
+            tellEngine(clickFollow.stopsWithVs(i.syncLink))
+            if (endWatch.onFrame(it, i.startPending)) trackEnded()
         }
         keepAwake(StageTransportRules.needsCpu(frame, i))
         if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(frame, i, nextSongId(i)))
@@ -231,6 +243,12 @@ internal class StageTransportLoop(
         if (!clickFollow.onFrame(f.vsPlaying, f.clickPlaying, f.countInRemaining > 0, i.syncLink, i.bandName)) return f
         stopClick()
         return f.copy(clickPlaying = false, beat = 0)
+    }
+
+    private fun tellEngine(stops: Boolean) {
+        if (stops == stopsAtEnd) return
+        stopsAtEnd = stops
+        clickStopsAtEnd(stops)
     }
 
     private fun publishIfChanged(s: StageTransportSnapshot) {

@@ -8,11 +8,14 @@
 #include <string>
 #include <thread>
 #include <vector>
+#ifndef STAGEREAPER_HOST_OBOE   // só os testes do host definem (Oboe simulado)
 #include <oboe/Oboe.h>
+#endif
 #include "SmartBeatFlywheel.hpp"
 #include "CompoundTurnRule.hpp"
 #include "MapClockRule.hpp"
 #include "RecFx.h"
+#include "VsEndRule.hpp"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -133,6 +136,11 @@ public:
     float getVsPositionSec() const;
     float getVsDurationSec() const;
     bool isVsPlaying() const { return mVsPlaying.load(); }
+    // v7.8b-2: quantas vezes um VS chegou sozinho ao fim (nunca em stop, seek, troca ou erro). Só o callback incrementa,
+    // depois de o VS já constar como parado: quem lê o contador ANTES de isVsPlaying() nunca vê os dois desencontrados.
+    uint32_t getVsNaturalEndCount() const { return mVsNaturalEnds.load(std::memory_order_acquire); }
+    // v7.8b-2: o Click para junto no fim natural? O Kotlin (ClickFollow) decide pelo Sync Link; o padrão é parar.
+    void setClickStopsAtVsEnd(bool stops) { mClickStopsAtVsEnd.store(stops, std::memory_order_relaxed); }
     // Há PCM de VS carregado no motor (independe de o beatmap já estar pronto).
     bool hasVsTrack() const { return mVsTotalFrames.load(std::memory_order_acquire) > 0; }
     // Mapa publicado e utilizável (mesmo critério de exportVsBeatMapJson: pelo menos 4 batidas).
@@ -405,6 +413,9 @@ private:
     std::atomic<bool> mVsLoopEnabled{false};
     std::atomic<float> mVsLoopStartSec{0.0f};
     std::atomic<float> mVsLoopEndSec{0.0f};
+    std::atomic<uint32_t> mVsNaturalEnds{0};
+    std::atomic<bool> mClickStopsAtVsEnd{true};
+    double mVsRunFrames = 0.0;   // só o callback: quadros de origem tocados desde o último salto
 
     // Tom de Referência do Afinador & Vinheta Rock
     std::atomic<int> mRefToneSamplesRemaining{0};

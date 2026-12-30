@@ -6,6 +6,7 @@ package com.stagereaper.console
  * bloqueio ou no Estúdio, troca ou exclusão do VS, fim natural e erro. Não olha para a música nem para o Setlist.
  *
  * Quando o VS passa de tocando a parado, o Click para junto se o Sync Link está ligado ou se os dois entraram juntos.
+ * No fim natural quem para o Click é o motor, no mesmo quadro, com esta mesma resposta ([stopsWithVs], v7.8b-2).
  * Exceções: o Sync Link desligado à mão no meio da música, a contagem de uma nova partida e o modo só Click (nenhum VS tocava).
  */
 internal class ClickFollow {
@@ -28,6 +29,9 @@ internal class ClickFollow {
         countWas = countingIn
         return stop
     }
+
+    /** O que o motor faz com o Click no fim natural (v7.8b-2): a mesma decisão que [onFrame] tomaria se o VS parasse agora. */
+    fun stopsWithVs(syncLink: Boolean): Boolean = if (vsWas) link || (started && !unlinked) else syncLink
 
     private fun begin(clickPlaying: Boolean, syncLink: Boolean, bandName: String?) {
         // com o Click já tocando sozinho antes do VS, ele não "entrou junto" (a menos que fosse a contagem)

@@ -2585,6 +2585,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             const double armSeek = gCountInPendingSeek.exchange(-1.0, std::memory_order_acq_rel);
             if (armSeek >= 0.0) {
                 mVsPlayheadFrame.store(armSeek, std::memory_order_relaxed);
+                mVsRunFrames = 0.0;
                 gPendingSeekFrame.store(-1.0, std::memory_order_relaxed);
             }
             const int armVs = gCountInPendingVsPlay.exchange(-1, std::memory_order_acq_rel);
@@ -2597,6 +2598,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         const double pendingSeek = gPendingSeekFrame.exchange(-1.0, std::memory_order_acq_rel);
         if (pendingSeek >= 0.0) {
             mVsPlayheadFrame.store(pendingSeek, std::memory_order_relaxed);
+            mVsRunFrames = 0.0;
         }
         const uint32_t clickReq = gClickRequests.exchange(0, std::memory_order_acq_rel);
         if (clickReq & kClickFullReset) {
@@ -2663,10 +2665,10 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
     const bool studioSynth = studioRt && studioRt->synthActive();
     const float studioVsGain = studioRt ? studioRt->vsGain() : 1.0f;
     const double loopStartFrame = static_cast<double>(mVsLoopStartSec.load()) * 48000.0;
-    const double loopEndFrame = static_cast<double>(mVsLoopEndSec.load()) * 48000.0;
     // Quantos frames 48 kHz do VS avancam por sample de saida (ja inclui a taxa de reproducao)
     const double vsStep = (48000.0 / static_cast<double>(sr)) * static_cast<double>(vsRate);
     const int totalFrames = vsView ? vsView->frames : 0;
+    const double loopEndFrame = stagereaper::vsend::loopEnd(static_cast<double>(mVsLoopEndSec.load()) * 48000.0, totalFrames);
     // v7.2.1 Estúdio: mixer de stems. Fora do Estúdio, sem stems ou com tudo a 100% = VS original (mesmo caminho de antes)
     studio::StemBus* stemBus = studioRt ? &studioRt->stems() : nullptr;
     if (stemBus) stemBus->beginBlock(sr, (vsView && vsView->data) ? totalFrames : -1);
@@ -2779,6 +2781,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                     const double remVsFrames48k = remOutSamples * vsStep;
                     if (remVsFrames48k <= targetFrame0) {
                         playhead = std::max(0.0, targetFrame0 - remVsFrames48k);
+                        mVsRunFrames = 0.0;
                         mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
                         mVsPlaying.store(true, std::memory_order_relaxed);
                     }
@@ -3129,22 +3132,32 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         if (hasVsData && !studioCountIn) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
+                mVsRunFrames = 0.0;
                 mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
                 if (mMetronomePlaying.load()) {
                     alignClickToVsPosition(playhead);
                 }
             }
             if (playhead >= static_cast<double>(totalFrames - 1)) {
-                mVsPlaying.store(false);
+                // Um stop da UI que chegou antes ganha: exchange devolve false e não há fim natural
+                const bool wasPlaying = mVsPlaying.exchange(false);
+                const bool naturalEnd = wasPlaying &&
+                    stagereaper::vsend::isNaturalEnd(vsView->data != nullptr, mVsRunFrames, totalFrames);
+                playhead = 0.0;   // um Play neste mesmo bloco recomeça do início, sem terminar de novo
+                mVsRunFrames = 0.0;
                 mVsPlayheadFrame.store(0.0);
                 mCountInPrerollActive.store(false);
+                mCompoundSectionState.store(0, std::memory_order_relaxed);
                 resetBeatDetector();
-                if (mMetronomePlaying.load()) {
+                // v7.8b-2: com o Sync Link desligado o Click segue sozinho (relógio livre, na mesma fase)
+                if (mClickStopsAtVsEnd.load(std::memory_order_relaxed) && mMetronomePlaying.load()) {
                     mMetronomePlaying.store(false);
                     mCurrentBeat.store(0);
                     mClickBeepRemaining = 0;
                     mTurnEchoIn = 0;
                 }
+                // Por último: quem vê o contador novo já vê o VS (e o Click, se era o caso) parado
+                if (naturalEnd) mVsNaturalEnds.fetch_add(1, std::memory_order_release);
             } else {
                 const size_t ch = static_cast<size_t>(std::max(1, vsView->channels));
                 const int16_t* buf = vsView->data;   // nulo = "VS silencioso" do Estúdio (SYNTH sem VS)
@@ -3218,6 +3231,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 }
 
                 playhead += vsStep;
+                mVsRunFrames += vsStep;
                 mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
             }
         }

@@ -58,6 +58,7 @@ internal fun StageSheetsHost(
         SetlistCommands.edit = { change -> onWorkspace(change(ui.workspace)) }
     }
     DisposableEffect(Unit) { onDispose { SetlistCommands.edit = null } }
+    EndOfSongHost(ui, onWorkspace)
     SectionTracker(tp, activeSong, band?.vsLibrary?.firstOrNull { it.id == activeSong?.vsTrackId }?.takeIf { ui.stageVsOverride == null })
     if (band == null) return
     if (StageSheets.ready) ShowReadySheet(band, ui.recordingsList) { StageSheets.ready = false }

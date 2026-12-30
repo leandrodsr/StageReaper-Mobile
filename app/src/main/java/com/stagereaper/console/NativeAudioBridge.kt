@@ -561,6 +561,18 @@ object NativeAudioBridge {
         return runCatching { nativeIsVsPlaying() }.getOrDefault(false)
     }
 
+    /** v7.8b-2: quantas vezes um VS chegou sozinho ao fim. Ler ANTES de [isVsPlaying] na mesma leitura. */
+    fun getVsNaturalEndCount(): Int {
+        if (!isLoaded) return 0
+        return runCatching { nativeGetVsNaturalEndCount() }.getOrDefault(0)
+    }
+
+    /** v7.8b-2: no fim natural o motor para o Click junto (Sync Link) ou o deixa seguir. Decide o [ClickFollow]. */
+    fun setClickStopsAtVsEnd(stops: Boolean) {
+        if (!isLoaded) return
+        runCatching { nativeSetClickStopsAtVsEnd(stops) }
+    }
+
     fun isVsBeatMapReady(): Boolean {
         if (!isLoaded) return false
         return runCatching { nativeIsVsBeatMapReady() }.getOrDefault(false)
@@ -971,6 +983,8 @@ object NativeAudioBridge {
     private external fun nativeGetVsPositionSec(): Float
     private external fun nativeGetVsDurationSec(): Float
     private external fun nativeIsVsPlaying(): Boolean
+    private external fun nativeGetVsNaturalEndCount(): Int
+    private external fun nativeSetClickStopsAtVsEnd(stops: Boolean)
     private external fun nativeIsVsBeatMapReady(): Boolean
     private external fun nativeIsVsBeatMapAnalysisBusy(): Boolean
     private external fun nativeHasVsTrack(): Boolean

@@ -254,7 +254,7 @@ private fun EndOfSongRow() {
     Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(50)).background(CardElevated)) {
         for (m in EndOfSong.Mode.entries) SegmentCell(m.label, EndOfSong.mode == m, AccentCyan, Modifier.weight(1f)) { EndOfSong.save(context, m) }
     }
-    Text(EndOfSong.PENDING_NOTE, color = TextSecondary, fontSize = 11.sp)
+    Text(EndOfSong.NOTE, color = TextSecondary, fontSize = 11.sp)
 }
 
 @Composable

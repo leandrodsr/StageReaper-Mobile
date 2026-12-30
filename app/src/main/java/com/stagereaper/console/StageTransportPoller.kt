@@ -133,11 +133,15 @@ internal object StageTransportPoller {
         shutdown = { StageAudioService.shutdownService(app) },
         nowMs = SystemClock::uptimeMillis,
         keepAwake = StageAudioService::keepAwake,
-        stopClick = { NativeAudioBridge.setMetronomePlaying(false) }
+        stopClick = { NativeAudioBridge.setMetronomePlaying(false) },
+        clickStopsAtEnd = NativeAudioBridge::setClickStopsAtVsEnd,
+        trackEnded = EndOfSong::dispatch
     )
 
     private fun readEngine(): TransportFrame? {
         if (!NativeAudioBridge.isLoaded) return null
+        // antes de isVsPlaying: o motor só conta o fim depois de o VS já constar como parado
+        val ends = NativeAudioBridge.getVsNaturalEndCount()
         val autoSync = NativeAudioBridge.isAutoSyncBpmEnabled()
         return TransportFrame(
             outputActive = NativeAudioBridge.isOutputStreamActive(),
@@ -154,7 +158,8 @@ internal object StageTransportPoller {
             autoSync = autoSync,
             detectedBpm = NativeAudioBridge.getDetectedBpm(),
             detectedBeatCounter = NativeAudioBridge.getDetectedBeatCounter(),
-            liveBpm = if (autoSync) NativeAudioBridge.getBpm() else 0f
+            liveBpm = if (autoSync) NativeAudioBridge.getBpm() else 0f,
+            vsEndCount = ends
         )
     }
 }
