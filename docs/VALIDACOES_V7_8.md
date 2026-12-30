@@ -148,3 +148,59 @@ Igual à tabela do Bloco 2, porque o código da `main` em `33b210d` é o mesmo d
 
 ### Próximo portão permitido
 Release `V7.8` fechada. Único portão liberado: **Passo 6** (`7.8b-2`, C++), um PR por item.
+
+---
+
+## Bloco 4 — 30/12/2026: Passo 6 (`7.8b-2`, C++) em 3 PRs empilhados
+
+Nada aqui foi testado no aparelho: os testes são JVM, nativos e CI. Base: `fda4053` (tag `V7.8`).
+
+### Acertos (🧪 Em PR, aguarda S25)
+| PR | Branch | O que mudou |
+|---|---|---|
+| 1 (#37) | `claude/v7.8b-2-fim-e-click` | O motor conta o fim natural do VS e o app lê cada fim uma vez. Com o Sync Link desligado o Click continua. `Carregar próxima` funciona |
+| 2 (#38) | `claude/v7.8b-2-fade-2s` | Pausar abaixa só o VS em 2 s; Play no meio volta em 0,15 s; Click seco |
+| 3 | `claude/v7.8b-2-latency-audit-docs` | Auditoria da latência ([`AUDIT_LATENCIA_V78B2.md`](AUDIT_LATENCIA_V78B2.md)) e docs, sem código |
+
+**Escolhas onde o cronograma não detalhava:**
+- O fade vale para **Pausar**. **Parar**, troca de música, seek, fim de gravação e cabo desconectado seguem imediatos.
+- 2º toque durante o fade = Play, sem contagem. A anotação de 25/12 falava em "2º toque corta na hora"; o pedido do Passo 6 pede
+  retomada limpa, e ela venceu. Corte seco: **Parar** na tela de bloqueio.
+- O ganho do fade entra depois do volume do usuário, então também vai para a gravação em andamento.
+- Fade que alcança o fim da faixa é pausa: não carrega a próxima.
+- Click e VS que entraram juntos com o Sync Link desligado (ex.: gravação com Click) continuam parando juntos, como na V7.8.
+- A próxima música não carrega gravando, no Estúdio, no Ajustar grade nem com VS avulso.
+
+### Erros corrigidos no caminho
+- **Loop A–B até o último instante da faixa** encerrava a música em vez de voltar (`AudioEngine.cpp`). Teste: `vsend_test`.
+- **Contagem cancelada pelo botão do Click** ficava devendo o Play: ligar só o Click depois soltava o VS. Teste:
+  `countin_cancel_test`.
+- **Cache de VS vazio** deixava o VS da música anterior carregado. Teste: `VsCacheFileTest`.
+- **Bancada `tools/beatmap-lab/run_all.sh`** não compilava desde a entrada do `StudioSynth.cpp`.
+
+### Só registrado (fora do escopo)
+- `stopTransportIfEnded()`, citada no pedido, não existe no repositório. O papel é do `ClickFollow` com o `StageTransportLoop`.
+- Copiar nota não leva técnicas (bend, slide, ghost), como no Bloco 3.
+
+### Pendentes reais
+- [ ] Testar no S25: fim natural com Sync Link ligado e desligado, `Carregar próxima` (com e sem VS), fade inteiro e interrompido, no
+  alto-falante, no `WZ-BT5.0` e com a tela apagada.
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- `AlphaTabPerf`: log bruto ainda não anexado.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | V7.8 `fda4053` | Passo 6 | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido no PR 2 (Run `52664771775`); o PR 3 não mexe em
+código. PR 1: Run `52663666955`, 556 testes JVM e 15 nativos. PR 2: 563 JVM e 17 nativos (V7.8: 542 e 14).
+
+### Próximo portão permitido
+Validar o APK do PR 3 no S25 → aval do Leandro → merges na ordem PR 1 → PR 2 → PR 3 (Merge commit).

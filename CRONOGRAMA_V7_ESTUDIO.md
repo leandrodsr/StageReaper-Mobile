@@ -1,14 +1,15 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
-## SEMÁFORO ATUAL (29/12/2026)
-- **Commit da `main`:** `33b210d` (PRs #22 a #35 mergeados; Run `52634892270` verde, 542 testes JVM e 14 nativos), mais o PR
-  de fechamento dos docs.
-- **Release pública:** ✅ **V7.8 fechada** em 29/12/2026. A V7.7 continua publicada como fallback.
-- **Etapa aberta agora:** nenhuma. O portão v7.8e foi ✅ validado no S25 pelo Leandro em 29/12/2026 (APK `18161008445`).
+## SEMÁFORO ATUAL (30/12/2026)
+- **Commit da `main`:** `fda4053` (PRs #22 a #36 mergeados; `build.yml` Run `52643009281` verde, 542 testes JVM e 14 nativos;
+  tag `V7.8` no mesmo commit).
+- **Release pública:** ✅ **V7.8 fechada** em 29/12/2026 (`release.yml` Run `52645170922`). A V7.7 continua publicada como fallback.
+- **Etapa aberta agora:** Passo 6 (`7.8b-2`, C++), 🧪 Em PR (aguarda S25): 3 PRs empilhados, detalhados no Passo 6. Sem merge
+  até o Leandro testar o APK final.
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
-- **`MetronomePerf` e `AlphaTabPerf`:** ok no uso do S25, mas log bruto ainda não anexado ao repo para calibrar constantes no
-  `LatencyTuner`.
-- **Próximo portão único liberado:** Passo 6 (`7.8b-2`, C++), um PR por item.
+- **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
+  [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
+- **Próximo portão único liberado:** testar o Passo 6 no S25 e aprovar os merges.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
@@ -22,8 +23,8 @@
 ---
 
 > **Versão atual:** **V7.8**, publicada em 29/12/2026 e validada no Galaxy S25. Fallback: V7.7 (24/12/2026).
-> **Próxima etapa:** Passo 6 (`7.8b-2`, C++).
-> **Revisado em:** 29/12/2026 (PRs #22 a #35 na `main`; portão v7.8e fechado).
+> **Próxima etapa:** validar o Passo 6 (`7.8b-2`, C++) no S25.
+> **Revisado em:** 30/12/2026 (Passo 6 em PR; `main` em `fda4053`).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -198,7 +199,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 - [x] Duração total, "X de Y prontas" (só leitura do vínculo manual), seção atual no card, Undo e modal de adicionar que
   fica aberto.
 - [x] `Ao terminar`: `Parar | Carregar próxima`, com `Parar` de padrão. Só a preferência e o contrato; o disparo
-  automático depende do evento de fim do Passo 6, e a opção avisa isso na tela.
+  automático foi ligado no Passo 6 (PR 1).
 - [x] Pílulas de seção só em pé e no Cockpit (o mini player deitado não tem espaço), `c. XX.X` e **"Próxima seção em N
   compassos"**.
 - [x] **Nota curta por música** na setlist.
@@ -224,13 +225,14 @@ C++, IA ou item novo da 7.9.
 - [x] **PR 4 (#35):** aba Gravar sem rolagem, lista compacta, nome editável; fechamento documental.
 
 ### Passo 6 — 7.8b-2 (**aval para C++**, um PR por item)
-Próximo portão liberado, com a Release V7.8 fechada. Ainda sem código. `MetronomePerf`: ok no uso do S25, mas log bruto ainda
-não anexado ao repo para calibrar constantes no `LatencyTuner`.
-- [ ] `LatencyTuner` em `AudioEngine.cpp:550`: teto de 4 bursts, travado em 2 com monitoração. A latência estimada
-  (`:555-556`) tem de acompanhar o buffer.
-- [ ] Fade de 2 s só do VS, com rampa própria no callback, sem tocar no volume do usuário, restaurada também na contagem
-  e no pré-roll.
-- [ ] Evento de fim natural da música.
+🧪 Em PR (aguarda S25), aval do Leandro em 29/12/2026. PRs empilhados, merge na ordem 1 → 2 → 3 (Merge commit).
+- [x] **PR 1 (#37, `claude/v7.8b-2-fim-e-click`)**: evento de fim natural no motor, lido uma vez por fim; o Click segue vivo quando o
+  Sync Link está desligado; `Ao terminar: Carregar próxima` passa a funcionar (a próxima entra parada em 0:00).
+- [x] **PR 2 (#38, `claude/v7.8b-2-fade-2s`)**: fade de 2 s só do VS ao pausar, com rampa própria no callback, sem tocar no volume do
+  usuário, restaurada também na contagem e no pré-roll. Play no meio do fade retoma; **Parar** continua seco.
+- [x] **PR 3 (`claude/v7.8b-2-latency-audit-docs`)**: auditoria da latência e docs, sem mudança de código.
+- [ ] ⏳ `LatencyTuner` (hoje buffer fixo em `AudioEngine.cpp`, `openOutputStream`): teto de 4 bursts, travado em 2 com
+  monitoração, com a latência estimada acompanhando o buffer. Bloqueado até anexar o log bruto do `MetronomePerf`.
 
 ### Passo 7 — 7.8b-3 (**aval para IA**)
 ⏳ Bloqueado até o reteste a frio de *A Vila*.

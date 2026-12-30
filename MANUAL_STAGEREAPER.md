@@ -130,8 +130,19 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 ### Seções da música (v7.8d)
 Só no **Cockpit em pé**: pílulas com as seções da música, a posição em `c. 49.3` (compasso.tempo) e **Próxima seção em N compassos**. Os nomes vêm, nesta ordem, das seções que você marcou em **Mapa → Ajustar grade** (v7.8.5-2), das linhas `[Refrão]` da letra sincronizada ou das trocas de compasso do mapa. Sem mapa nem seções, nada aparece.
 
-### Ao terminar a música (v7.8d)
-Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha já fica salva, mas **o app ainda não carrega a próxima sozinho**: isso depende do aviso de fim de música do motor de áudio, que chega na v7.8b-2.
+### Ao terminar a música (v7.8b-2)
+Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha fica salva.
+- **Carregar próxima:** quando o VS chega sozinho ao fim, a próxima música do Setlist abre **parada em 0:00**, como se você tocasse nela. A ordem é a mesma do **`►|`** (a busca só conta enquanto estiver ativa).
+- **Próxima sem VS:** a música abre só com o Click e o app avisa. Nenhum vínculo é criado ou trocado.
+- **Não carrega:** se você pausou, parou ou saltou, na última música, gravando, no Estúdio, no **Ajustar grade** nem com um VS avulso.
+- **Click no fim da música:** com o **Link Click** ligado, para junto com o VS. Desligado, o Click continua, e com **Carregar próxima** passa para o BPM da próxima.
+
+### Pausa com fade (v7.8b-2)
+**Pausar** o VS (Palco, mini player, Estúdio ou tela de bloqueio) abaixa a música em **2 segundos**. O volume que você ajustou não muda.
+- **Mudou de ideia?** Toque em Play durante o fade: a música volta de onde está, sem contagem.
+- **Click:** não entra no fade. Com o **Link Click** ligado ele para na hora; desligado, segue tocando.
+- A música fica pausada onde o som acabou, cerca de 2 s depois do toque.
+- **Na hora, sem fade:** **Parar** da tela de bloqueio, trocar de música, saltar durante o fade, parar a gravação, cabo desconectado e o modo só SYNTH sem VS.
 
 ### Anel de BPM
 - Um segmento por tempo do compasso (4 em `4/4`, 7 em `7/8`, 4 em `12/8` sentido em 4).
@@ -597,7 +608,7 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.1**). *
 ## 11.1 Tela de bloqueio e relógio (V7.7)
 Com o app tocando, o card de mídia da tela de bloqueio (e do relógio conectado) mostra o **nome da música**, `170 BPM • Pronto` (ou `Tocando`, `Click`, `Contagem`) e a barra da música. Botões:
 - **`|◄`:** volta ao início (mesma regra do botão do app; nada durante a contagem).
-- **▶ / ❚❚:** toca ou pausa.
+- **▶ / ❚❚:** toca ou pausa (com o fade de 2 s; ver **Pausa com fade**, na seção 4).
 - **`►|`:** carrega a **próxima música** do setlist, **parada**, na ordem da banda. Com uma **busca ativa** na aba Setlist, segue a lista filtrada; apagou a busca ou saiu do Setlist, volta à ordem da banda. Na última música o botão some.
 - **Click:** com o VS tocando, liga ou desliga **só o Click** e a música segue, mesmo com o **Link Click** (Sync Link) ligado. Com tudo parado, faz o mesmo que o botão do app: com o Link Click ligado, inicia o VS e o Click juntos.
 - **Parar:** para o VS e o Click e volta o VS ao início.
