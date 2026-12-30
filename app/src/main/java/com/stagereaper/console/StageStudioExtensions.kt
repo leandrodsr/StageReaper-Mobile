@@ -1171,13 +1171,16 @@ object StageStudioExtensions {
             results
         }
 
+    /** v7.8b-2: arquivo ausente OU vazio (disco cheio, cópia cortada) esvazia o motor; antes o vazio deixava lá o VS anterior. */
+    fun isUsableVsCache(file: File): Boolean = file.isFile && file.length() >= 4L
+
     suspend fun loadCachedVsToEngine(track: VsTrackItem?): Boolean = withContext(Dispatchers.IO) {
         if (track == null || track.filePath.isBlank()) {
             NativeAudioBridge.unloadVsTrack()
             return@withContext false
         }
         val file = File(track.filePath)
-        if (!file.exists()) {
+        if (!isUsableVsCache(file)) {
             NativeAudioBridge.unloadVsTrack()
             return@withContext false
         }
