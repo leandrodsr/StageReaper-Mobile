@@ -1700,7 +1700,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         }
         tp.countInRemaining = 0
         if (action == ClickToggle.Action.START_WITH_VS) {
-            startVsWithOptionalCountIn()
+            if (!VsFade.resume(tp, syncLink = true)) startVsWithOptionalCountIn()
             return
         }
         if (action == ClickToggle.Action.CLICK_ON) {
@@ -1711,7 +1711,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         NativeAudioBridge.setMetronomePlaying(action.clickOn)
         if (action == ClickToggle.Action.CLICK_AND_VS_OFF) {
             tp.isVsPlaying = false
-            NativeAudioBridge.setVsPlaying(false)
+            PauseFade.pauseVs(ui)
         }
     }
 
@@ -1729,12 +1729,12 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
         tp.countInRemaining = 0
         if (tp.isVsPlaying) {
             tp.isVsPlaying = false
-            NativeAudioBridge.setVsPlaying(false)
+            PauseFade.pauseVs(ui)
             if (bandUi.syncLinkEnabled && tp.isMetronomePlaying) {
                 tp.isMetronomePlaying = false
                 NativeAudioBridge.setMetronomePlaying(false)
             }
-        } else if (hasStageAudio) {
+        } else if (hasStageAudio && !VsFade.resume(tp, bandUi.syncLinkEnabled)) {
             startVsWithOptionalCountIn()
         }
     }

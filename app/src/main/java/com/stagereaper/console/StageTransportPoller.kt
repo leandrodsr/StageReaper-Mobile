@@ -159,7 +159,8 @@ internal object StageTransportPoller {
             detectedBpm = NativeAudioBridge.getDetectedBpm(),
             detectedBeatCounter = NativeAudioBridge.getDetectedBeatCounter(),
             liveBpm = if (autoSync) NativeAudioBridge.getBpm() else 0f,
-            vsEndCount = ends
+            vsEndCount = ends,
+            vsFading = NativeAudioBridge.isVsFading()
         )
     }
 }

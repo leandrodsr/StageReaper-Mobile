@@ -50,7 +50,9 @@ internal object StageSheets {
 internal fun StageSheetsHost(
     ui: StageAppUi, bandUi: StageBandUi, tp: StageTransportUi, band: BandProfile?, activeSong: SetlistSong?, onWorkspace: (StageWorkspace) -> Unit
 ) {
+    val fades = ui.workspace.pauseFade
     SideEffect {
+        PauseFade.modes = fades
         bandUi.songCountIn = activeSong?.countIn
         val loaded = StageVsIdentity.loaded(ui.stageVsOverride, activeSong, band)
         StageVsIdentity.mismatch = StageVsIdentity.mismatchText(activeSong, loaded)
@@ -110,6 +112,7 @@ private fun SongSettingsSheet(
             BpmBlock(song, band, onChange)
             MeterBlock(song, band, onChange)
             CountInBlock(song, bandCountIn, onChange)
+            PauseFadeSongBlock(song, onChange)
             ColorBlock(song, onChange)
             OrderBlock(song, band)
         }

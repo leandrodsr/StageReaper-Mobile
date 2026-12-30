@@ -16,6 +16,7 @@
 #include "MapClockRule.hpp"
 #include "RecFx.h"
 #include "VsEndRule.hpp"
+#include "VsFade.hpp"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -125,6 +126,14 @@ public:
     void loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, int numFrames, int channels);
     void unloadVsTrack();
     void setVsPlaying(bool playing);
+    // v7.8b-2: pausa com fade (só o VS; o Click não entra). Durante o fade isVsPlaying() já é false, porque para o
+    // resto do app o VS está pausado; setVsPlaying(true) desfaz e setVsPlaying(false) corta na hora.
+    void pauseVsWithFade();
+    /** Duração do próximo fade, 0..4000 ms (padrão 500; 0 = corte com micro-rampa de 5 ms). */
+    void setPauseFadeMs(int ms) { mVsFade.setDurationMs(ms); }
+    /** Play no meio do fade: o ganho volta de onde está. false = não havia fade (o Play é uma partida normal). */
+    bool resumeVsFromFade();
+    bool isVsFading() const { return mVsFade.active() && mVsPlaying.load(); }
     void seekVs(float positionSec);
     void setVsVolume(float volume);
     void setVsRouting(int mode);
@@ -135,7 +144,8 @@ public:
     bool isStudioSilentTransport() const;
     float getVsPositionSec() const;
     float getVsDurationSec() const;
-    bool isVsPlaying() const { return mVsPlaying.load(); }
+    // O fade é lido ANTES: ele só some depois de o VS constar como parado, então o fim do fade nunca pisca "tocando".
+    bool isVsPlaying() const { return !mVsFade.active() && mVsPlaying.load(); }
     // v7.8b-2: quantas vezes um VS chegou sozinho ao fim (nunca em stop, seek, troca ou erro). Só o callback incrementa,
     // depois de o VS já constar como parado: quem lê o contador ANTES de isVsPlaying() nunca vê os dois desencontrados.
     uint32_t getVsNaturalEndCount() const { return mVsNaturalEnds.load(std::memory_order_acquire); }
@@ -415,6 +425,12 @@ private:
     std::atomic<float> mVsLoopEndSec{0.0f};
     std::atomic<uint32_t> mVsNaturalEnds{0};
     std::atomic<bool> mClickStopsAtVsEnd{true};
+    stagereaper::VsFade mVsFade;
+    // Só o callback: última amostra do VS que saiu, se ele soava na amostra anterior e se saltou no meio de um fade
+    stagereaper::CutTail mVsTail;
+    float mVsLastL = 0.0f, mVsLastR = 0.0f;
+    bool mVsSounding = false;
+    bool mVsJumped = false;
     double mVsRunFrames = 0.0;   // só o callback: quadros de origem tocados desde o último salto
 
     // Tom de Referência do Afinador & Vinheta Rock

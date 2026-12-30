@@ -1784,6 +1784,9 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
 
 void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
+    // v7.8b-2: ligar ou desligar o Click encerra a contagem inteira. Sem isto, uma contagem cancelada ficava devendo o Play do VS
+    // e ligar só o Click depois soltava a música sozinha.
+    if (!playing || !wasPlaying) mStartVsAfterCountIn.store(false);
     if (playing && !wasPlaying) {
         mCountInBeatsRemaining.store(0);
         mCountInPrerollActive.store(false);
@@ -1834,6 +1837,7 @@ void AudioEngine::startCountIn(int bars, bool startVsAfter, bool keepClickAfter)
     gCountInBeatFrames48k.store(beatFrames48k, std::memory_order_relaxed);
     gCountInFollowsVsRate.store(followVs, std::memory_order_relaxed);
 
+    if (mVsFade.active()) setVsPlaying(false);   // contar por cima de um fade: o VS cala e parte com ganho cheio
     mStartVsAfterCountIn.store(startVsAfter);
     mKeepClickAfterCountIn.store(keepClickAfter);
     mCurrentBeat.store(0);
@@ -2061,6 +2065,7 @@ void AudioEngine::loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, in
 
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
+    mVsFade.cancel();
     mVsPlayheadFrame.store(0.0);
     gPendingSeekFrame.store(0.0, std::memory_order_release);
     mCountInPrerollActive.store(false);
@@ -2107,6 +2112,7 @@ void AudioEngine::loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, in
 void AudioEngine::unloadVsTrack() {
     std::lock_guard<std::mutex> lock(mVsLock);
     mVsPlaying.store(false);
+    mVsFade.cancel();
     mVsPlayheadFrame.store(0.0);
     gPendingSeekFrame.store(0.0, std::memory_order_release);
     mCountInPrerollActive.store(false);
@@ -2126,7 +2132,9 @@ void AudioEngine::unloadVsTrack() {
 }
 
 void AudioEngine::setVsPlaying(bool playing) {
+    if (playing) mVsFade.cancel();   // antes: o callback não pode mais encerrar o VS que vai (ou continua) tocando
     bool wasPlaying = mVsPlaying.exchange(playing);
+    if (!playing) mVsFade.cancel();  // depois: corta na hora, sem o ganho voltar a subir
     if (playing && !wasPlaying) {
         requestGridReanchor();
         resetBeatDetector();
@@ -2156,7 +2164,22 @@ void AudioEngine::setVsPlaying(bool playing) {
     }
 }
 
+void AudioEngine::pauseVsWithFade() {
+    // Contagem em curso ou saída fechada (ninguém rodaria o fade): para na hora, como sempre
+    if (!mVsPlaying.load() || mCountInBeatsRemaining.load() > 0 || !isOutputStreamActive()) {
+        setVsPlaying(false);
+        return;
+    }
+    mVsFade.request();
+}
+
+bool AudioEngine::resumeVsFromFade() {
+    return mVsFade.cancel() && mVsPlaying.load();
+}
+
 void AudioEngine::seekVs(float positionSec) {
+    // Durante o fade o VS já conta como pausado: a barra e o |◄ só posicionam, sem tocar o trecho novo
+    if (mVsFade.active()) setVsPlaying(false);
     double targetFrame = std::max(0.0, static_cast<double>(positionSec) * 48000.0);
     gPendingSeekFrame.store(targetFrame, std::memory_order_release);
     // Reinicio de transporte: a grade manual volta a ser "BPM travado ancorado no Tempo 1"
@@ -2211,6 +2234,7 @@ bool AudioEngine::setStudioSilentTransport(float durationSec) {
     }
     if (current && !current->data) {
         mVsPlaying.store(false);
+        mVsFade.cancel();
         mVsPlayheadFrame.store(0.0);
         gPendingSeekFrame.store(0.0, std::memory_order_release);
         mVsTotalFrames.store(0, std::memory_order_release);
@@ -2588,6 +2612,9 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 mVsRunFrames = 0.0;
                 gPendingSeekFrame.store(-1.0, std::memory_order_relaxed);
             }
+            // Contagem e pré-roll nunca herdam o ganho de um fade
+            if (mVsFade.engaged()) mVsJumped = true;
+            mVsFade.restore();
             const int armVs = gCountInPendingVsPlay.exchange(-1, std::memory_order_acq_rel);
             if (armVs == 1) mVsPlaying.store(true, std::memory_order_relaxed);
             else if (armVs == 0) mVsPlaying.store(false, std::memory_order_relaxed);
@@ -2598,6 +2625,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         const double pendingSeek = gPendingSeekFrame.exchange(-1.0, std::memory_order_acq_rel);
         if (pendingSeek >= 0.0) {
             mVsPlayheadFrame.store(pendingSeek, std::memory_order_relaxed);
+            if (mVsFade.engaged()) mVsJumped = true;
             mVsRunFrames = 0.0;
         }
         const uint32_t clickReq = gClickRequests.exchange(0, std::memory_order_acq_rel);
@@ -3121,6 +3149,27 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             }
         }
 
+        // Rota do VS na saída e no barramento da gravação
+        auto routeVs = [&](float sL, float sR) {
+            if (vsRoute == ROUTE_L) {
+                float monoVs = 0.5f * (sL + sR);
+                mixL += monoVs;
+                isolatedVsL = monoVs;
+            } else if (vsRoute == ROUTE_R) {
+                float monoVs = 0.5f * (sL + sR);
+                mixR += monoVs;
+                isolatedVsR = monoVs;
+            } else if (vsRoute == ROUTE_LR) {
+                mixL += sL;
+                mixR += sR;
+                isolatedVsL = sL;
+                isolatedVsR = sR;
+            } else {
+                isolatedVsL = sL;
+                isolatedVsR = sR;
+            }
+        };
+        bool vsSounding = false;
         const bool hasVsData = vsView && mVsPlaying.load(std::memory_order_relaxed) && totalFrames > 0;
         // v7.2.2 Estúdio: count-in — o VS fica parado no ponto de Play enquanto só o clique toca
         float studioClick = 0.0f;
@@ -3132,6 +3181,7 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
         if (hasVsData && !studioCountIn) {
             if (loopOn && loopEndFrame > loopStartFrame && playhead >= loopEndFrame) {
                 playhead = loopStartFrame;
+                if (mVsFade.engaged()) mVsJumped = true;
                 mVsRunFrames = 0.0;
                 mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
                 if (mMetronomePlaying.load()) {
@@ -3141,7 +3191,8 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
             if (playhead >= static_cast<double>(totalFrames - 1)) {
                 // Um stop da UI que chegou antes ganha: exchange devolve false e não há fim natural
                 const bool wasPlaying = mVsPlaying.exchange(false);
-                const bool naturalEnd = wasPlaying &&
+                const bool pausing = mVsFade.cancel();   // fade alcançou o fim da faixa: foi pausa, não fim de música
+                const bool naturalEnd = wasPlaying && !pausing &&
                     stagereaper::vsend::isNaturalEnd(vsView->data != nullptr, mVsRunFrames, totalFrames);
                 playhead = 0.0;   // um Play neste mesmo bloco recomeça do início, sem terminar de novo
                 mVsRunFrames = 0.0;
@@ -3212,29 +3263,45 @@ void AudioEngine::renderOutputFrames(float* outStereo, int32_t numFrames) {
                 float sL = playL * vsVol;
                 float sR = playR * vsVol;
 
-                if (vsRoute == ROUTE_L) {
-                    float monoVs = 0.5f * (sL + sR);
-                    mixL += monoVs;
-                    isolatedVsL = monoVs;
-                } else if (vsRoute == ROUTE_R) {
-                    float monoVs = 0.5f * (sL + sR);
-                    mixR += monoVs;
-                    isolatedVsR = monoVs;
-                } else if (vsRoute == ROUTE_LR) {
-                    mixL += sL;
-                    mixR += sR;
-                    isolatedVsL = sL;
-                    isolatedVsR = sR;
-                } else {
-                    isolatedVsL = sL;
-                    isolatedVsR = sR;
+                if (mVsFade.engaged()) {
+                    bool finished = false;
+                    const float fade = mVsFade.next(static_cast<double>(sr), finished);
+                    sL *= fade;
+                    sR *= fade;
+                    if (finished) {
+                        // Fim do fade: pausa aqui mesmo. O Click não é tocado: com o Sync Link desligado ele segue
+                        mVsPlaying.store(false);
+                        mCountInPrerollActive.store(false);
+                        resetBeatDetector();
+                        mVsFade.closed();
+                    }
                 }
+                if (mVsJumped && mVsSounding) mVsTail.start(mVsLastL - sL, mVsLastR - sR, static_cast<double>(sr));
+                mVsJumped = false;
+                if (mVsTail.active()) mVsTail.add(sL, sR);
+                mVsLastL = sL;
+                mVsLastR = sR;
+                vsSounding = true;
+                routeVs(sL, sR);
 
                 playhead += vsStep;
                 mVsRunFrames += vsStep;
                 mVsPlayheadFrame.store(playhead, std::memory_order_relaxed);
             }
         }
+
+        if (!vsSounding) {
+            // O VS calou nesta amostra: se foi no meio de um fade, emenda; a próxima partida sai sempre com ganho cheio
+            if (mVsSounding && (mVsJumped || mVsFade.engaged())) mVsTail.start(mVsLastL, mVsLastR, static_cast<double>(sr));
+            mVsJumped = false;
+            mVsFade.restore();
+            if (mVsTail.active()) {
+                float tL = 0.0f, tR = 0.0f;
+                mVsTail.add(tL, tR);
+                routeVs(tL, tR);
+            }
+        }
+        mVsSounding = vsSounding;
 
         if (monitorOn) {
             float monL = 0.0f, monR = 0.0f;

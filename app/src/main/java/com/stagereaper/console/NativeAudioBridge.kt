@@ -477,6 +477,26 @@ object NativeAudioBridge {
         runCatching { nativeSetVsPlaying(playing) }
     }
 
+    /**
+     * v7.8b-2: pausa com fade só no VS, na duração de [setPauseFadeMs]. [isVsPlaying] já responde false; [setVsPlaying] (true ou false) e [seekVs]
+     * cancelam o fade na hora. Sem VS tocando, na contagem ou com a saída fechada é um stop comum.
+     */
+    fun pauseVsWithFade() {
+        if (!isLoaded) return
+        runCatching { nativePauseVsWithFade() }
+    }
+
+    /** Duração do próximo fade, 0..4000 ms; 0 = corte com micro-rampa anti-estalo. Quem decide é o [PauseFade]. */
+    fun setPauseFadeMs(ms: Int) {
+        if (!isLoaded) return
+        runCatching { nativeSetPauseFadeMs(ms) }
+    }
+
+    /** Desfaz um fade em andamento (o ganho volta em 0,15 s). false = não havia fade: a partida é a normal. */
+    fun resumeVsFromFade(): Boolean = isLoaded && runCatching { nativeResumeVsFromFade() }.getOrDefault(false)
+
+    fun isVsFading(): Boolean = isLoaded && runCatching { nativeIsVsFading() }.getOrDefault(false)
+
     fun seekVs(positionSec: Float) {
         if (!isLoaded) return
         runCatching { nativeSeekVs(maxOf(0f, positionSec)) }
@@ -975,6 +995,10 @@ object NativeAudioBridge {
     private external fun nativeLoadVsTrack(pcmData: ShortArray, numFrames: Int, channels: Int)
     private external fun nativeUnloadVsTrack()
     private external fun nativeSetVsPlaying(playing: Boolean)
+    private external fun nativePauseVsWithFade()
+    private external fun nativeSetPauseFadeMs(ms: Int)
+    private external fun nativeResumeVsFromFade(): Boolean
+    private external fun nativeIsVsFading(): Boolean
     private external fun nativeSeekVs(positionSec: Float)
     private external fun nativeSetVsVolume(volume: Float)
     private external fun nativeSetVsRouting(mode: Int)

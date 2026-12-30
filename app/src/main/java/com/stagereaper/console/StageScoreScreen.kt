@@ -525,7 +525,8 @@ private fun AlphaTabScoreViewBody(
                 val lat = NativeAudioBridge.getAudioClockInfo().outputLatencyMs.toDouble()
                 outLatencyMs = if (lat.isFinite()) lat.coerceIn(0.0, 500.0) else 0.0
             }
-            val playing = NativeAudioBridge.isVsPlaying()
+            // no fade da pausa o VS ainda anda: o cursor segue com ele até calar
+            val playing = NativeAudioBridge.isVsPlaying() || NativeAudioBridge.isVsFading()
             // v7.5: sem os degraus do bloco do callback (o cursor tremia até 1 bloco); deriva zero (preso ao motor)
             val rawMs = smoother.update(NativeAudioBridge.getVsPositionSec().toDouble() * 1000.0, frameNs, playing,
                 currentSpeed.coerceIn(0.25, 2.0))
