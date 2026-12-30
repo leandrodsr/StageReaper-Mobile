@@ -605,6 +605,22 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(
     return getEngine().isVsPlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
+// v7.8b-2: fim natural da música (contador) e se o Click para junto
+JNIEXPORT jint JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsNaturalEndCount(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return static_cast<jint>(getEngine().getVsNaturalEndCount());
+}
+
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetClickStopsAtVsEnd(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jboolean stops) {
+    getEngine().setClickStopsAtVsEnd(stops == JNI_TRUE);
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsBeatMapReady(
         JNIEnv* /*env*/,
