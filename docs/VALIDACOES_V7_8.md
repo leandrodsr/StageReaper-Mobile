@@ -204,3 +204,51 @@ código. PR 1: Run `52663666955`, 556 testes JVM e 15 nativos. PR 2: 563 JVM e 1
 
 ### Próximo portão permitido
 Validar o APK do PR 3 no S25 → aval do Leandro → merges na ordem PR 1 → PR 2 → PR 3 (Merge commit).
+
+---
+
+## Bloco 5 — 30/12/2026: Passo 6 validado no S25 e chave de fade no #38
+
+O Leandro testou no S25 o APK `18207305029` (Run `52666424122`) e confirmou os 7 itens do roteiro do Bloco 4. Antes dos merges, pediu
+trocar o fade fixo de 2 s por uma chave configurável. A chave ainda **não** foi testada no aparelho.
+
+### Acertos
+| Item | PR | Status |
+|---|---|---|
+| Fim natural, Click com Sync Link ligado e desligado, `Carregar próxima` com e sem VS | #37 | ✅ Validado S25 |
+| Fade fixo de 2 s, Play no meio, seek e troca de música, no alto-falante, no `WZ-BT5.0` e com a tela apagada | #38, até `a86a0b9` | ✅ Validado S25 |
+| Auditoria da latência e docs | #39 | ✅ Validado S25 |
+| **Fade ao pausar** configurável: `0 s`, `0,5 s` (padrão), `1 s`, `2 s`, em Ajustes no Palco (Palco e Estúdio) e por música | #38, `444ed91` e `d31b1e7` | 🧪 Em PR (aguarda S25) |
+
+**Como ficou a chave:**
+- Precedência numa função só (`PauseFade.effectiveMs`): música, modo ativo, `500 ms`. Fora do Estúdio vale o modo Palco.
+- Motor: `0..4000 ms`. A duração vai dentro do estado atômico do fade, então mudar a configuração no meio só vale no próximo.
+- Curva em S (cosseno), a mesma em todas as durações. `0 s` é essa curva em 5 ms. Play no meio volta em 0,15 s.
+- Guardada no workspace e na música (pelo id), então vai no Backup `.ZIP`. Backup antigo cai em `0,5 s` e `Padrão`.
+- VS avulso usa o modo, não o ajuste da música aberta.
+- **Decisão de 30/12:** 2º toque retoma a música. Substitui a nota de 25/12 ("2º toque corta na hora").
+- Pausar gravando leva o fade para a gravação; a folha de Ajustes avisa.
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. Nenhum bug novo do app nesta rodada.
+
+### Pendentes reais
+- [ ] Testar no S25 a chave **Fade ao pausar**: as 4 durações no Palco e no Estúdio, por música, gravando e no `WZ-BT5.0`.
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- `AlphaTabPerf`: log bruto ainda não anexado.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | V7.8 `fda4053` | #38 com a chave | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido no #38 (Run `52829909684`): 571 testes JVM e 17 nativos.
+
+### Próximo portão permitido
+Testar a chave no APK do #39 → aval do Leandro → merges #37 → #38 → #39 (Merge commit, sem Squash).

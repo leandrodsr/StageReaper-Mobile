@@ -12,7 +12,7 @@ Ler, nesta ordem:
 1. `README.md`
 2. `CRONOGRAMA_V7_ESTUDIO.md` (raiz — grafia exata)
 3. `MANUAL_STAGEREAPER.md` (raiz)
-4. O último relatório em `docs/` (hoje `docs/AUDIT_V77.md` e `docs/RELEASE_V77.md`)
+4. O último relatório em `docs/` (hoje `docs/AUDIT_LATENCIA_V78B2.md` e `docs/RELEASE_V78.md`)
 
 ### 2.1 Semáforo e diário (obrigatório em toda rodada)
 - **Antes de editar código:** ler também o bloco **SEMÁFORO ATUAL**, no topo do `CRONOGRAMA_V7_ESTUDIO.md`, e o último bloco de
@@ -22,6 +22,16 @@ Ler, nesta ordem:
 - **Não abrir etapa nova** enquanto houver bug **P0 ou P1** aberto no portão atual.
 - **Nunca marcar `✅ Validado S25`** sem confirmação explícita do Leandro. CI verde é, no máximo, `🧪 Em PR (aguarda S25)`.
 - Só existem 4 status: `✅ Validado S25`, `🧪 Em PR (aguarda S25)`, `🔧 Bug/ajuste aberto` e `⏳ Bloqueado`.
+
+### 2.2 Documentos vivos e históricos (regra permanente, 30/12/2026)
+- **Por padrão, no último commit de TODA rodada/PR**, atualizar **TODOS os documentos vivos**: `CLAUDE.md`,
+  `CRONOGRAMA_V7_ESTUDIO.md`, `docs/VALIDACOES_V7_8.md`, `MANUAL_STAGEREAPER.md`, `README.md` e qualquer doc técnico ou de
+  auditoria ativo da rodada (hoje `docs/AUDIT_LATENCIA_V78B2.md`). Eles têm de refletir estado real, commits, dex-guard,
+  pendências e próximo portão, e concordar entre si.
+- Em PRs empilhados, a atualização completa fica no último PR da pilha.
+- **NUNCA** reescrever docs históricos/congelados: `docs/RELEASE_V77.md`, `docs/RELEASE_V78.md`, `docs/AUDIT_V77.md` e
+  `docs/HISTORICO_V7_0_A_V7_6.md`.
+- **NUNCA** marcar `✅ Validado S25` sem confirmação explícita do usuário.
 
 ## 3. Invioláveis de produto
 - **Vínculo manual Setlist ↔ VS**: nada de auto-link. O VS de uma música só muda quando o usuário vincula.
@@ -59,7 +69,7 @@ Estes tetos são **mais rígidos** que `tools/ci/dex_baseline.txt` e valem mesmo
 ## 7. Git, tags e Releases
 - Sem merge, tag ou Release sem confirmação explícita do usuário na rodada. Nunca force-push; nunca reescrever
   commit já enviado (usar commit de correção).
-- Tags: `V` maiúsculo + `X.Y`, igual a `stagereaper.versionName` em `gradle.properties`. Existem `V7.0`…`V7.4` e `V7.7`.
+- Tags: `V` maiúsculo + `X.Y`, igual a `stagereaper.versionName` em `gradle.properties`. Existem `V7.0`…`V7.4`, `V7.7` e `V7.8`.
   `V7.5` (`8054799`) foi concluída sem Release própria e não terá tag retroativa; `V7.6` nunca foi versão pública.
   Assets: `models-vN` / `soundfonts-vN`.
 - Commits com trailers `Co-Authored-By` e `Claude-Session`.

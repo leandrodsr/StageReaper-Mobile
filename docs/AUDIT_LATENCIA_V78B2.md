@@ -1,6 +1,6 @@
 # Auditoria de latência da saída (v7.8b-2)
 
-30/12/2026, só leitura de código. **Nenhuma constante, offset ou linha de áudio mudou.** O repositório não tem log bruto do
+30/12/2026, só leitura de código, no PR #39. Item `LatencyTuner` do Passo 6: ⏳ Bloqueado até o log chegar. **Nenhuma constante, offset ou linha de áudio mudou.** O repositório não tem log bruto do
 `MetronomePerf`, então nenhum valor abaixo é medida do S25. "`LatencyTuner`" ainda é só um item do cronograma: não existe no código.
 
 ## O que o motor faz hoje
@@ -12,6 +12,9 @@
 | Latência real | `serviceStreamClocks` (`calculateLatencyMillis`) | Alimenta o cursor da partitura (`StageScoreScreen.kt`) |
 | Ajuste do músico | `mRecLatencyTrimMs` e atraso visual do Estúdio | Manuais. Não há offset por rota no código |
 | Medição | `MetronomePerf.kt` | Uma linha a cada 2 s, só com o Click tocando, fora do callback |
+
+O **Fade ao pausar** (#38) não muda nada disto: é um ganho aplicado ao VS dentro do bloco, não mexe em buffer, latência estimada nem
+offsets. Se ele estiver ativo durante a coleta, não afeta os campos do `MetronomePerf`.
 
 ## Por que não calibrar agora
 - Aumentar o buffer só se justifica se houver **xruns** no uso real. Sem o log não dá para saber se eles existem, em qual rota e se
