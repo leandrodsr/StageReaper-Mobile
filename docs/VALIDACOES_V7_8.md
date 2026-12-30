@@ -113,3 +113,38 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou.
 
 ### Próximo portão permitido
 Validar o APK do PR #35 no S25 → merge dos 4 PRs com aval → Release `V7.8` → Passo 6 (`7.8b-2`, C++, com aval).
+
+---
+
+## Bloco 3 — 29/12/2026: v7.8 validada no S25 e fechada
+
+O Leandro testou no S25 o APK `18161008445` (Run `52558407881`) e confirmou os 8 itens do roteiro da v7.8e e os testes finos
+pendentes dos PRs #22 a #31. Depois aprovou os merges.
+
+### Acertos (✅ Validado S25)
+- **PRs #22 a #31:** todos os testes finos listados como pendentes no Bloco 1.
+- **PRs #32 a #35 (v7.8e):** E1 a E11 passam de 🧪 para ✅, junto com os testes somados no Bloco 2 (Click com VS avulso, Cifra,
+  Partitura, copiar e colar, Gravar) e os três bugs corrigidos na aba Gravar.
+
+| PR | Merge na `main` |
+|---|---|
+| #32 | `769fa10` |
+| #33 | `5fe80ad` |
+| #34 | `e7e2d42` |
+| #35 | `33b210d` |
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. Continuam só registrados, sem correção:
+- No fim natural da música o motor C++ para o Click mesmo com o Sync Link desligado. Cabe no Passo 6.
+- Copiar nota não leva técnicas (bend, slide, ghost). Copiar compasso leva tudo.
+
+### Pendentes reais
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Bloqueia só o Passo 7 (`7.8b-3`, ONNX).
+- `MetronomePerf` e `AlphaTabPerf`: ok no uso do S25, mas log bruto ainda não anexado ao repo para calibrar constantes no
+  `LatencyTuner`. Nenhum número foi registrado como coletado.
+
+### Dex-guard
+Igual à tabela do Bloco 2, porque o código da `main` em `33b210d` é o mesmo do PR #35. Nenhum teto subiu; dívida 24 de 27.
+
+### Próximo portão permitido
+Release `V7.8` fechada. Único portão liberado: **Passo 6** (`7.8b-2`, C++), um PR por item.
