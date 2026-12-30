@@ -1,15 +1,15 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 ## SEMÁFORO ATUAL (30/12/2026)
-- **Commit da `main`:** `fda4053` (PRs #22 a #36 mergeados; `build.yml` Run `52643009281` verde, 542 testes JVM e 14 nativos;
-  tag `V7.8` no mesmo commit).
+- **Commit da `main`:** `04e75b1` (merge do #39; PRs #22 a #39 na `main`; `build.yml` Run `52837473034` verde, 571 testes JVM e
+  17 nativos), mais o PR de fechamento dos docs. A tag `V7.8` continua em `fda4053`.
 - **Release pública:** ✅ **V7.8 fechada** em 29/12/2026 (`release.yml` Run `52645170922`). A V7.7 continua publicada como fallback.
-- **Etapa aberta agora:** Passo 6 (`7.8b-2`, C++), 3 PRs empilhados (#37, #38, #39), sem merge. O Leandro validou o roteiro de 7
-  itens no S25 em 30/12/2026 (APK `18207305029`). Falta só a chave **Fade ao pausar** (#38): 🧪 Em PR (aguarda S25).
+- **Etapa aberta agora:** nenhuma. O Passo 6 (`7.8b-2`, C++) foi ✅ validado no S25 pelo Leandro em 30/12/2026 (APKs `18207305029` e
+  `18275775561`) e está na `main`, ainda sem Release própria.
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão único liberado:** testar a chave de fade no S25 e aprovar os merges #37 → #38 → #39.
+- **Próximo portão livre:** Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB). A parte de build nativo pede aval na rodada.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
@@ -23,8 +23,8 @@
 ---
 
 > **Versão atual:** **V7.8**, publicada em 29/12/2026 e validada no Galaxy S25. Fallback: V7.7 (24/12/2026).
-> **Próxima etapa:** validar o Passo 6 (`7.8b-2`, C++) no S25.
-> **Revisado em:** 30/12/2026 (Passo 6 em PR; `main` em `fda4053`).
+> **Próxima etapa:** Passo 8 (`7.8b-4`, `targetSdk 35` e páginas de 16 KB). O Passo 7 segue ⏳ Bloqueado.
+> **Revisado em:** 30/12/2026 (Passo 6 fechado; `main` em `04e75b1`).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -106,6 +106,15 @@ Medidas do CI: `main` em `541d1c4` verde (Run `52516108518`, 447 testes JVM e 14
 `VideoTabScreen` 85/4241, `StageReaperApp` 136/8033, `PalcoTab` 146/2955, `StudioTranscribeDialog$3$1` 129/7948,
 `StudioTranscriber$run$2` 73/11762, dívida 25/27.
 
+### Passo 6 na `main` (PRs #37 a #39): validado no S25
+O Leandro confirmou em 30/12/2026, com os APKs `18207305029` (7 itens do roteiro) e `18275775561` (chave de fade).
+
+| PR | Etapa | Merge | Status |
+|---|---|---|---|
+| #37 | 7.8b-2, fim natural e Click | `6f1fcc5` (30/12/2026) | ✅ Validado S25 |
+| #38 | 7.8b-2, Fade ao pausar | `477591a` (30/12/2026) | ✅ Validado S25 |
+| #39 | 7.8b-2, auditoria de latência e docs | `04e75b1` (30/12/2026) | ✅ Validado S25 |
+
 ### Decisão futura
 - [ ] **AudioFocus:** o app não pede foco de áudio em nenhum ponto. Fora da v7.8a-1. Diretriz inicial: no palco,
   notificação ou alerta de outro app **não pode pausar nem abaixar o VS automaticamente**.
@@ -135,7 +144,8 @@ Medidas do CI: `main` em `541d1c4` verde (Run `52516108518`, 447 testes JVM e 14
 2. **Fade ao pausar configurável:** `0 s | 0,5 s | 1 s | 2 s`, padrão `0,5 s`, dentro de **Ajustes** no Palco (uma linha para o Palco,
    outra para o Estúdio) e por música em **♪ Música**. Precedência: música, modo, `0,5 s`. `0 s` usa micro-rampa anti-estalo.
 3. **Pausar gravando:** o fade também entra na gravação.
-4. **Documentos vivos** atualizados por padrão no último commit de toda rodada (`CLAUDE.md`, 2.2).
+4. **Documentos vivos em 2 tempos** (`CLAUDE.md`, 2.2): só semáforo e diário enquanto o PR aguarda o S25; todos eles depois do
+   alvará e do merge.
 
 ---
 
@@ -155,7 +165,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 | 7 | 7.8b-3 | A/B do `onnxruntime` | **IA, aval** |
 | 8 | 7.8b-4 | `targetSdk 35`; páginas de 16 KB | 16 KB: **build nativo, aval** |
 | 9 | 7.8.5-2 | Grid tool; copiar/colar compasso | Não |
-| 10 | 7.9 | ZIP de stems, PDF, pedal, mix do Palco, XR12, Amazfit, mixdown | Não |
+| 10 | 7.9 | ZIP de stems, PDF, pedal, mix do Palco, XR12, Amazfit, mixdown; ideia futura: fade automático por marcador | Não |
 
 ### Passo 1 — 7.8a (fundação)
 - [x] **7.8a-1 — concluída e validada no S25** (PR #22, merge `33ea11f` em 28/12/2026, Run `52366805839`; dex-guard:
@@ -234,14 +244,14 @@ C++, IA ou item novo da 7.9.
 - [x] **PR 4 (#35):** aba Gravar sem rolagem, lista compacta, nome editável; fechamento documental.
 
 ### Passo 6 — 7.8b-2 (**aval para C++**, um PR por item)
-Aval do Leandro em 29/12/2026. PRs empilhados, ainda fora da `main`, merge na ordem 1 → 2 → 3 (Merge commit).
-- [x] ✅ Validado S25 — **PR 1 (#37, `claude/v7.8b-2-fim-e-click`)**: evento de fim natural no motor, lido uma vez por fim; o Click segue vivo quando o
+✅ Validado S25 em 30/12/2026 e na `main` em `04e75b1`. Fica aberto só o `LatencyTuner`.
+- [x] ✅ Validado S25 — **PR 1 (#37, merge `6f1fcc5`)**: evento de fim natural no motor, lido uma vez por fim; o Click segue vivo quando o
   Sync Link está desligado; `Ao terminar: Carregar próxima` passa a funcionar (a próxima entra parada em 0:00).
-- [x] 🧪 Em PR (aguarda S25) — **PR 2 (#38, `claude/v7.8b-2-fade-2s`)**: fade configurável só do VS ao pausar (`0 s | 0,5 s | 1 s |
+- [x] ✅ Validado S25 — **PR 2 (#38, merge `477591a`)**: fade configurável só do VS ao pausar (`0 s | 0,5 s | 1 s |
   2 s`, padrão `0,5 s`, em **Ajustes** no Palco por modo e por música), com rampa própria no callback, sem tocar no volume do
   usuário, restaurada também na contagem e no pré-roll. Play no meio do fade retoma; **Parar** continua seco. Pausar gravando
-  leva o fade para a gravação. A versão fixa de 2 s passou no S25 (APK `18207305029`); a chave ainda não foi testada.
-- [x] ✅ Validado S25 — **PR 3 (`claude/v7.8b-2-latency-audit-docs`)**: auditoria da latência e docs, sem mudança de código.
+  leva o fade para a gravação. Validado com o APK `18275775561`.
+- [x] ✅ Validado S25 — **PR 3 (#39, merge `04e75b1`)**: auditoria da latência e docs, sem mudança de código.
 - [ ] ⏳ `LatencyTuner` (hoje buffer fixo em `AudioEngine.cpp`, `openOutputStream`): teto de 4 bursts, travado em 2 com
   monitoração, com a latência estimada acompanhando o buffer. Bloqueado até anexar o log bruto do `MetronomePerf`.
 
@@ -254,6 +264,7 @@ Aval do Leandro em 29/12/2026. PRs empilhados, ainda fora da `main`, merge na or
 - As threads do XNNPACK já foram ajustadas na V7.5 (`StudioOnnx.kt:293-303`). **NNAPI** e **QNN** ficam fora.
 
 ### Passo 8 — 7.8b-4 (plataforma)
+Próximo portão livre. Ainda sem código.
 - [ ] `targetSdk 35`, em PR próprio: edge-to-edge obrigatório (`themes.xml:5-6`, insets e os `Dialog`), warnings com
   `-Werror`.
 - [ ] **Páginas de 16 KB.** Medido no APK V7.7: o `onnxruntime` 1.22.0 **já está alinhado**. Falham **4 libs**:

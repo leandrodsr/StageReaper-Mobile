@@ -24,11 +24,14 @@ Ler, nesta ordem:
 - Só existem 4 status: `✅ Validado S25`, `🧪 Em PR (aguarda S25)`, `🔧 Bug/ajuste aberto` e `⏳ Bloqueado`.
 
 ### 2.2 Documentos vivos e históricos (regra permanente, 30/12/2026)
-- **Por padrão, no último commit de TODA rodada/PR**, atualizar **TODOS os documentos vivos**: `CLAUDE.md`,
-  `CRONOGRAMA_V7_ESTUDIO.md`, `docs/VALIDACOES_V7_8.md`, `MANUAL_STAGEREAPER.md`, `README.md` e qualquer doc técnico ou de
-  auditoria ativo da rodada (hoje `docs/AUDIT_LATENCIA_V78B2.md`). Eles têm de refletir estado real, commits, dex-guard,
-  pendências e próximo portão, e concordar entre si.
-- Em PRs empilhados, a atualização completa fica no último PR da pilha.
+Atualização em **2 tempos**:
+1. **Enquanto o PR aguarda teste no S25:** mexer só no mínimo, o **SEMÁFORO ATUAL** do `CRONOGRAMA_V7_ESTUDIO.md` e o
+   `docs/VALIDACOES_V7_8.md` (com a tabela do dex-guard).
+2. **Depois do alvará de ok do usuário no S25 e do merge na `main`:** por padrão, sem precisar pedir, atualizar **TODOS os
+   documentos vivos** num PR curto só de docs: `CLAUDE.md`, `CRONOGRAMA_V7_ESTUDIO.md`, `docs/VALIDACOES_V7_8.md`,
+   `MANUAL_STAGEREAPER.md`, `README.md` e qualquer doc técnico ou de auditoria ativo (hoje `docs/AUDIT_LATENCIA_V78B2.md`).
+   Eles têm de refletir estado real, commits, dex-guard, pendências e próximo portão, e concordar entre si. O merge desse PR
+   também pede aval.
 - **NUNCA** reescrever docs históricos/congelados: `docs/RELEASE_V77.md`, `docs/RELEASE_V78.md`, `docs/AUDIT_V77.md` e
   `docs/HISTORICO_V7_0_A_V7_6.md`.
 - **NUNCA** marcar `✅ Validado S25` sem confirmação explícita do usuário.
