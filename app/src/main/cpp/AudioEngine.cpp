@@ -1784,6 +1784,9 @@ void AudioEngine::alignClickToVsPosition(double vsFrame48k) {
 
 void AudioEngine::setMetronomePlaying(bool playing) {
     bool wasPlaying = mMetronomePlaying.exchange(playing);
+    // v7.8b-2: ligar ou desligar o Click encerra a contagem inteira. Sem isto, uma contagem cancelada ficava devendo o Play do VS
+    // e ligar só o Click depois soltava a música sozinha.
+    if (!playing || !wasPlaying) mStartVsAfterCountIn.store(false);
     if (playing && !wasPlaying) {
         mCountInBeatsRemaining.store(0);
         mCountInPrerollActive.store(false);
