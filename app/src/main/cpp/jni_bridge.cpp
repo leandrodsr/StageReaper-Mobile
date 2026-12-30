@@ -605,6 +605,28 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(
     return getEngine().isVsPlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
+// v7.8b-2: pausa com fade de 2 s do VS
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativePauseVsWithFade(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    getEngine().pauseVsWithFade();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeResumeVsFromFade(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return getEngine().resumeVsFromFade() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsFading(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/) {
+    return getEngine().isVsFading() ? JNI_TRUE : JNI_FALSE;
+}
+
 // v7.8b-2: fim natural da música (contador) e se o Click para junto
 JNIEXPORT jint JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativeGetVsNaturalEndCount(

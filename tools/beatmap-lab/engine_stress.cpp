@@ -46,7 +46,7 @@ int main() {
     const auto t0 = std::chrono::steady_clock::now();
     int ops = 0;
     while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(8)) {
-        switch (rng() % 32) {
+        switch (rng() % 34) {
             case 0: eng.loadVsTrack(pcm.data(), static_cast<int>(pcm.size() / 2) - static_cast<int>(rng() % 1000), 2); break;
             case 1: eng.setVsPlaying(rng() % 2); break;
             case 2: eng.seekVs(static_cast<float>(rng() % 10)); break;
@@ -80,6 +80,8 @@ int main() {
             case 28: eng.setInputMonitorEnabled(rng() % 2); eng.setInputMonitorVolume(0.8f); break;
             case 29: eng.unloadVsTrack(); break;
             case 31: eng.setClickStopsAtVsEnd(rng() % 2); (void)eng.getVsNaturalEndCount(); break;
+            case 32: eng.pauseVsWithFade(); (void)eng.isVsFading(); break;
+            case 33: (void)eng.resumeVsFromFade(); break;
             case 30: eng.setClickRouting(static_cast<int>(rng() % 4)); eng.setVsRouting(static_cast<int>(rng() % 4)); break;
         }
         ops++;
