@@ -80,7 +80,7 @@ int main() {
             case 28: eng.setInputMonitorEnabled(rng() % 2); eng.setInputMonitorVolume(0.8f); break;
             case 29: eng.unloadVsTrack(); break;
             case 31: eng.setClickStopsAtVsEnd(rng() % 2); (void)eng.getVsNaturalEndCount(); break;
-            case 32: eng.pauseVsWithFade(); (void)eng.isVsFading(); break;
+            case 32: eng.setPauseFadeMs(static_cast<int>(rng() % 5000) - 500); eng.pauseVsWithFade(); (void)eng.isVsFading(); break;
             case 33: (void)eng.resumeVsFromFade(); break;
             case 30: eng.setClickRouting(static_cast<int>(rng() % 4)); eng.setVsRouting(static_cast<int>(rng() % 4)); break;
         }

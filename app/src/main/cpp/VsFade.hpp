@@ -1,5 +1,5 @@
 #pragma once
-// v7.8b-2 — fade de 2 s do VS ao pausar. Ganho próprio, multiplicado no callback: o volume do usuário nunca é tocado.
+// v7.8b-2 — fade configurável do VS ao pausar (0 a 4 s). Ganho próprio, multiplicado no callback: o volume do usuário nunca é tocado.
 //
 // Um único estado atômico decide entre "cancelar" (tela) e "terminar" (áudio), então um Play no último instante do fade nunca
 // se perde e um Stop nunca deixa o ganho preso. O lado do áudio não espera, não aloca e não trava; quem espera é a tela, só
@@ -14,14 +14,20 @@ namespace stagereaper {
 
 class VsFade {
 public:
-    static constexpr double kOutSec = 2.0;    // pausa: 1 → 0
+    static constexpr int kDefaultMs = 500;    // pausa: 1 → 0
+    static constexpr int kMaxMs = 4000;
+    static constexpr int kCutMs = 5;          // 0 = corte seco, mas com esta micro-rampa para não estalar
     static constexpr double kInSec = 0.15;    // Play no meio do fade: volta do ganho atual até 1
 
     // ---- tela (qualquer thread menos a do áudio) ----
-    /** Começa o fade. false = já havia um. */
+    /** Duração do PRÓXIMO fade (0..4000 ms). O que já está em curso segue com a dele. */
+    void setDurationMs(int ms) { mNextMs.store(std::clamp(ms, 0, kMaxMs), std::memory_order_relaxed); }
+
+    /** Começa o fade. false = já havia um. A duração vai DENTRO do estado: é a trava do valor, sem segunda variável. */
     bool request() {
         int idle = kIdle;
-        return mState.compare_exchange_strong(idle, kFading, std::memory_order_acq_rel);
+        const int ms = std::max(kCutMs, mNextMs.load(std::memory_order_relaxed));
+        return mState.compare_exchange_strong(idle, ms, std::memory_order_acq_rel);
     }
 
     /** Cancela o fade em andamento. true = cancelou a tempo e o VS segue tocando; false = não havia fade ou ele acabou. */
@@ -29,7 +35,7 @@ public:
         for (;;) {
             int s = mState.load(std::memory_order_acquire);
             if (s == kIdle) return false;
-            if (s == kFading && mState.compare_exchange_weak(s, kIdle, std::memory_order_acq_rel)) return true;
+            if (s > kIdle && mState.compare_exchange_weak(s, kIdle, std::memory_order_acq_rel)) return true;
             if (s == kClosing) std::this_thread::yield();
         }
     }
@@ -38,14 +44,14 @@ public:
 
     // ---- callback de áudio ----
     /** Há ganho a aplicar (descendo ou voltando)? Fora disso o caminho do VS é o de sempre, bit a bit. */
-    bool engaged() const { return mPos < 1.0 || mState.load(std::memory_order_relaxed) == kFading; }
+    bool engaged() const { return mPos < 1.0 || mState.load(std::memory_order_relaxed) > kIdle; }
 
     /** Ganho desta amostra. [finished] = chegou a zero: quem chama para o VS e avisa com [closed]. */
     float next(double sampleRate, bool& finished) {
         finished = false;
-        if (mState.load(std::memory_order_acquire) == kFading) {
-            mPos = std::max(0.0, mPos - 1.0 / (kOutSec * sampleRate));
-            int fading = kFading;
+        int fading = mState.load(std::memory_order_acquire);   // > 0 = descendo, e o valor é a duração em ms (nunca zero)
+        if (fading > kIdle) {
+            mPos = std::max(0.0, mPos - 1000.0 / (fading * sampleRate));
             // perder esta troca = a tela cancelou agora: a próxima amostra já sobe
             if (mPos <= 0.0) finished = mState.compare_exchange_strong(fading, kClosing, std::memory_order_acq_rel);
         } else {
@@ -67,9 +73,9 @@ public:
 
 private:
     static constexpr int kIdle = 0;
-    static constexpr int kFading = 1;
-    static constexpr int kClosing = 2;
-    std::atomic<int> mState{kIdle};
+    static constexpr int kClosing = -1;
+    std::atomic<int> mState{kIdle};   // > 0 = descendo em tantos ms
+    std::atomic<int> mNextMs{kDefaultMs};
     double mPos = 1.0;   // só o callback
 };
 

@@ -126,9 +126,11 @@ public:
     void loadVsTrackOwned(std::shared_ptr<std::vector<int16_t>> pcm, int numFrames, int channels);
     void unloadVsTrack();
     void setVsPlaying(bool playing);
-    // v7.8b-2: pausa com fade de 2 s (só o VS; o Click não entra). Durante o fade isVsPlaying() já é false, porque para o
+    // v7.8b-2: pausa com fade (só o VS; o Click não entra). Durante o fade isVsPlaying() já é false, porque para o
     // resto do app o VS está pausado; setVsPlaying(true) desfaz e setVsPlaying(false) corta na hora.
     void pauseVsWithFade();
+    /** Duração do próximo fade, 0..4000 ms (padrão 500; 0 = corte com micro-rampa de 5 ms). */
+    void setPauseFadeMs(int ms) { mVsFade.setDurationMs(ms); }
     /** Play no meio do fade: o ganho volta de onde está. false = não havia fade (o Play é uma partida normal). */
     bool resumeVsFromFade();
     bool isVsFading() const { return mVsFade.active() && mVsPlaying.load(); }

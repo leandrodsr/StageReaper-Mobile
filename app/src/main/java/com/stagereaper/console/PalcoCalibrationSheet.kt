@@ -211,6 +211,7 @@ internal fun PalcoCalibrationSheet(m: MetronomeUi, ma: MetronomeActions, v: Palc
     }
     SheetBlock("CLICK & COMPASSO") { ClickBlock(m, ma, v, va, open) { open = CalibMenu.toggle(open, it) } }
     SheetBlock("AO TERMINAR A MÚSICA") { EndOfSongRow() }
+    SheetBlock("FADE AO PAUSAR") { PauseFadeRows() }
     SheetBlock("ANDAMENTO / AUTO-SYNC") { SyncBlock(m, ma, open) { open = CalibMenu.toggle(open, it) } }
 }
 
@@ -239,7 +240,7 @@ private fun SegmentRow(label: String, modes: IntArray, selected: Int, accent: Co
 }
 
 @Composable
-private fun SegmentCell(text: String, on: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
+internal fun SegmentCell(text: String, on: Boolean, accent: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.fillMaxWidth().fillMaxHeight().clip(RoundedCornerShape(50)).background(if (on) accent else Color.Transparent)
