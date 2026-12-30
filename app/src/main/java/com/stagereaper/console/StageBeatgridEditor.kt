@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -53,6 +54,10 @@ internal fun StageBeatgridEditor(review: BeatMapReviewUiState, map: BeatMapPaylo
         return
     }
     val live = rememberLivePlayhead()
+    DisposableEffect(Unit) {
+        EndOfSong.gridOpen = true
+        onDispose { EndOfSong.gridOpen = false }
+    }
     val barSec = remember(grid) { barSecOf(grid) }
     val span = barSec * 2.3
     var viewStart by remember(review.filePath) { mutableDoubleStateOf(grid.secs[grid.barHeads[0]] - barSec * 0.15) }
