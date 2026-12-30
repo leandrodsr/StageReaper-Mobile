@@ -130,8 +130,24 @@ O Palco tem a sua própria barra de sub-abas, no mesmo desenho da barra do app: 
 ### Seções da música (v7.8d)
 Só no **Cockpit em pé**: pílulas com as seções da música, a posição em `c. 49.3` (compasso.tempo) e **Próxima seção em N compassos**. Os nomes vêm, nesta ordem, das seções que você marcou em **Mapa → Ajustar grade** (v7.8.5-2), das linhas `[Refrão]` da letra sincronizada ou das trocas de compasso do mapa. Sem mapa nem seções, nada aparece.
 
-### Ao terminar a música (v7.8d)
-Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha já fica salva, mas **o app ainda não carrega a próxima sozinho**: isso depende do aviso de fim de música do motor de áudio, que chega na v7.8b-2.
+### Ao terminar a música (v7.8b-2)
+Em **Ajustes** do Cockpit: **Parar** (padrão) ou **Carregar próxima**. A escolha fica salva.
+- **Carregar próxima:** quando o VS chega sozinho ao fim, a próxima música do Setlist abre **parada em 0:00**, como se você tocasse nela. A ordem é a mesma do **`►|`** (a busca só conta enquanto estiver ativa).
+- **Próxima sem VS:** a música abre só com o Click e o app avisa. Nenhum vínculo é criado ou trocado.
+- **Não carrega:** se você pausou, parou ou saltou, na última música, gravando, no Estúdio, no **Ajustar grade** nem com um VS avulso.
+- **Click no fim da música:** com o **Link Click** ligado, para junto com o VS. Desligado, o Click continua, e com **Carregar próxima** passa para o BPM da próxima.
+
+### Fade ao pausar (v7.8b-2)
+Ao **Pausar** (Palco, mini player, Estúdio ou tela de bloqueio), o VS abaixa aos poucos em vez de cortar. O volume que você ajustou não muda.
+- **Onde escolher:** Palco → Cockpit → **Ajustes** → **FADE AO PAUSAR**. Há uma linha para o **Palco** e outra para o **Estúdio**: `0 s`, `0,5 s` (padrão), `1 s` ou `2 s`. Nas outras abas vale a do Palco.
+- **Só para uma música:** Palco → **♪ Música** → **Fade ao pausar**. A escolha vale nos dois modos; **Padrão** volta a seguir os Ajustes. Com um VS avulso, vale o modo.
+- **`0 s`:** corte seco, com uma micro-rampa de 5 milésimos de segundo só para não estalar.
+- **2º toque durante o fade:** a música volta suave de onde está, sem contagem.
+- **Click:** não entra no fade. Com o **Link Click** (Sync Link) ligado ele para na hora; desligado, segue tocando.
+- **Gravando:** se você pausar no meio de uma gravação, o fade também entra nela.
+- **Mudou a duração durante um fade?** Vale a partir da próxima pausa. A música fica pausada onde o som acabou.
+- **Na hora, sem fade:** **Parar** da tela de bloqueio, trocar de música, saltar durante o fade, parar a gravação, cabo desconectado e o SYNTH sem VS.
+- As escolhas entram no **Backup .ZIP**. Um backup antigo volta com `0,5 s` e **Padrão**.
 
 ### Anel de BPM
 - Um segmento por tempo do compasso (4 em `4/4`, 7 em `7/8`, 4 em `12/8` sentido em 4).
@@ -154,7 +170,7 @@ O mesmo botão, com a mesma regra, aparece no Cockpit (canto direito da linha do
 A barra do VS é uma onda de barras finas em **azul/ciano**: o trecho já tocado vai do azul escuro ao ciano, o que falta fica em ardósia, e a agulha é branca com halo ciano. Tocando, as barras em volta da agulha pulsam com o som; parado, nada se mexe (sem gasto de bateria).
 
 ### Cockpit: botões e gaveta
-- **♪ Música (v7.8):** ajustes só da música aberta, com **Efetivo × Original** e **↺** para restaurar: BPM (`−1`, `TAP`, `+1`), compasso, Count-in e cor no Setlist. Com mapa confiável no VS, o BPM é sempre o do mapa. Os ajustes vão no backup; o vínculo com o VS não muda por aqui.
+- **♪ Música (v7.8):** ajustes só da música aberta, com **Efetivo × Original** e **↺** para restaurar: BPM (`−1`, `TAP`, `+1`), compasso, Count-in, **Fade ao pausar** e cor no Setlist. Com mapa confiável no VS, o BPM é sempre o do mapa. Os ajustes vão no backup; o vínculo com o VS não muda por aqui.
 - **✓ Show (v7.8):** **Pronto para o show** confere arquivos, mapas, espaço, bateria, saída Bluetooth e notificações. Só informa, não bloqueia nada.
 - **BPM:** `÷2`, `−1`, `+1`, `×2` (mínimo de 48 dp, sem cortar o dígito). Ajuste manual desliga o Auto-Sync e trava o BPM.
 - **Barra do VS:** nome do VS, posição (arraste para saltar), tempo e **compasso atual `c. X/Y`**.
@@ -597,7 +613,7 @@ O card **Versão Instalada** (Perfil) mostra a versão do app (ex.: **v7.1**). *
 ## 11.1 Tela de bloqueio e relógio (V7.7)
 Com o app tocando, o card de mídia da tela de bloqueio (e do relógio conectado) mostra o **nome da música**, `170 BPM • Pronto` (ou `Tocando`, `Click`, `Contagem`) e a barra da música. Botões:
 - **`|◄`:** volta ao início (mesma regra do botão do app; nada durante a contagem).
-- **▶ / ❚❚:** toca ou pausa.
+- **▶ / ❚❚:** toca ou pausa, com o fade escolhido em **Ajustes** (ver **Fade ao pausar**, na seção 4).
 - **`►|`:** carrega a **próxima música** do setlist, **parada**, na ordem da banda. Com uma **busca ativa** na aba Setlist, segue a lista filtrada; apagou a busca ou saiu do Setlist, volta à ordem da banda. Na última música o botão some.
 - **Click:** com o VS tocando, liga ou desliga **só o Click** e a música segue, mesmo com o **Link Click** (Sync Link) ligado. Com tudo parado, faz o mesmo que o botão do app: com o Link Click ligado, inicia o VS e o Click juntos.
 - **Parar:** para o VS e o Click e volta o VS ao início.
