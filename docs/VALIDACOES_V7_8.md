@@ -252,3 +252,41 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido no #38 (Run `528299096
 
 ### Próximo portão permitido
 Testar a chave no APK do #39 → aval do Leandro → merges #37 → #38 → #39 (Merge commit, sem Squash).
+
+---
+
+## Bloco 6 — 30/12/2026: Passo 6 fechado na `main`
+
+O Leandro testou no S25 o APK `18275775561` (Run `52831656347`) e confirmou tudo: fade no Palco, no Estúdio e por música, 2º toque
+retomando, Gravar, VS avulso, troca de duração durante o fade e `WZ-BT5.0` com a tela apagada. Depois aprovou os merges.
+
+### Acertos (✅ Validado S25)
+| Item | PR | Merge na `main` |
+|---|---|---|
+| Fim natural, Click com Sync Link ligado e desligado, `Carregar próxima` | #37 | `6f1fcc5` |
+| **Fade ao pausar** configurável (passa de 🧪 para ✅) | #38 | `477591a` |
+| Auditoria da latência e docs | #39 | `04e75b1` |
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. Nenhum erro novo no aparelho.
+
+### Pendentes reais
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`.
+- `AlphaTabPerf`: log bruto ainda não anexado.
+- O Passo 6 está na `main`, mas não na Release pública: a V7.8 publicada é de `fda4053`.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | V7.8 `fda4053` | `main` `04e75b1` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido na `main` (Run `52837473034`): 571 testes JVM e 17 nativos.
+
+### Próximo portão permitido
+Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB), em rodada própria.

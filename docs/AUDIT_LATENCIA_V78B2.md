@@ -1,7 +1,7 @@
 # Auditoria de latência da saída (v7.8b-2)
 
-30/12/2026, só leitura de código, no PR #39. Item `LatencyTuner` do Passo 6: ⏳ Bloqueado até o log chegar. **Nenhuma constante, offset ou linha de áudio mudou.** O repositório não tem log bruto do
-`MetronomePerf`, então nenhum valor abaixo é medida do S25. "`LatencyTuner`" ainda é só um item do cronograma: não existe no código.
+30/12/2026, só leitura de código (PR #39, na `main` em `04e75b1`). O Passo 6 fechou sem o `LatencyTuner`, que segue ⏳ Bloqueado
+até o log chegar. **Nenhuma constante, offset ou linha de áudio mudou.** O repositório não tem log bruto do `MetronomePerf`, então nenhum valor abaixo é medida do S25. "`LatencyTuner`" ainda é só um item do cronograma: não existe no código.
 
 ## O que o motor faz hoje
 | Ponto | Onde | Situação |
