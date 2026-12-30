@@ -26,7 +26,9 @@ internal data class TransportFrame(
     /** BPM do motor, lido só com o Auto-Sync ligado (senão 0). */
     val liveBpm: Float = 0f,
     /** Quantas vezes um VS terminou sozinho (contador do motor, v7.8b-2). */
-    val vsEndCount: Int = 0
+    val vsEndCount: Int = 0,
+    /** Pausa com fade de 2 s em andamento ([vsPlaying] já é false, mas ainda sai som; v7.8b-2). */
+    val vsFading: Boolean = false
 ) {
     /** BPM do Auto-Sync quando ele manda no andamento; null = vale o BPM escolhido na tela. */
     val autoSyncBpm: Float? get() = liveBpm.takeIf { autoSync && it in 30f..300f }
@@ -82,9 +84,9 @@ internal object StageTransportRules {
 
     fun isActive(f: TransportFrame, i: StageTransportInfo): Boolean = needsCpu(f, i) || (f.autoSync && f.inputActive)
 
-    /** Tocando, contando, prestes a tocar ou gravando: a CPU não pode dormir (StageWakeKeeper). */
+    /** Tocando, no fade da pausa, contando, prestes a tocar ou gravando: a CPU não pode dormir (StageWakeKeeper). */
     fun needsCpu(f: TransportFrame, i: StageTransportInfo): Boolean =
-        f.vsPlaying || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording || i.recPlaybackPlaying
+        f.vsPlaying || f.vsFading || f.clickPlaying || f.countInRemaining > 0 || i.startPending || i.isRecording || i.recPlaybackPlaying
 
     /**
      * Intervalo até a próxima leitura; null = 0 Hz (dorme até o próximo [StageTransportPoller.kick]).
@@ -196,6 +198,7 @@ internal class StageTransportLoop(
     private val clickFollow = ClickFollow()
     private val endWatch = EndOfSongWatch()
     private var stopsAtEnd: Boolean? = null
+    private var fadeFromSec: Float? = null
 
     /** Um comando acabou de acontecer: segue lendo por [StageTransportRules.SETTLE_MS] mesmo sem nada tocando. */
     fun wake() { settleUntilMs = nowMs() + StageTransportRules.SETTLE_MS }
@@ -223,13 +226,13 @@ internal class StageTransportLoop(
             val it = followVs(read, i)
             frame = it
             // v7.5: com VS tocando o Auto-Sync segue o MAPA (microfone fora); sem VS ouve a entrada ao vivo
-            syncSource(it.autoSync, it.vsPlaying)
+            syncSource(it.autoSync, it.vsPlaying || it.vsFading)
             onFrame(it)
             tellEngine(clickFollow.stopsWithVs(i.syncLink))
             if (endWatch.onFrame(it, i.startPending)) trackEnded()
         }
         keepAwake(StageTransportRules.needsCpu(frame, i))
-        if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(frame, i, nextSongId(i)))
+        if (StageTransportRules.keepAlive(frame, i)) publishIfChanged(StageTransportRules.snapshot(holdPosition(frame), i, nextSongId(i)))
         else if (!isDown) {
             isDown = true
             published = null
@@ -243,6 +246,16 @@ internal class StageTransportLoop(
         if (!clickFollow.onFrame(f.vsPlaying, f.clickPlaying, f.countInRemaining > 0, i.syncLink, i.bandName)) return f
         stopClick()
         return f.copy(clickPlaying = false, beat = 0)
+    }
+
+    /** O bloqueio já mostra "pausado": durante o fade a posição fica parada nele e, no fim, sai uma vez a definitiva. */
+    private fun holdPosition(f: TransportFrame): TransportFrame {
+        if (!f.vsFading) {
+            fadeFromSec = null
+            return f
+        }
+        val from = fadeFromSec ?: f.vsPosSec.also { fadeFromSec = it }
+        return f.copy(vsPosSec = from)
     }
 
     private fun tellEngine(stops: Boolean) {
