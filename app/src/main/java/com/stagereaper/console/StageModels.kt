@@ -593,7 +593,9 @@ data class SetlistSong(
     /** v7.8c: id de [StageTrackColors.SONG]; vazio = sem cor. */
     val colorTag: String = "",
     /** v7.8d-1: lembrete curto do músico ("capo 2", "entra no refrão"); vazio = sem nota. */
-    val note: String = ""
+    val note: String = "",
+    /** v7.8b-2: fade ao pausar só desta música, em ms ([PauseFade.OPTIONS]); null = Padrão (vale o do modo). */
+    val pauseFadeMs: Int? = null
 ) {
     val hasManualVsLink: Boolean
         get() = !vsTrackId.isNullOrBlank()
@@ -654,6 +656,7 @@ data class SetlistSong(
         countIn?.let { put("countIn", it) }
         if (colorTag.isNotBlank()) put("colorTag", colorTag)
         if (note.isNotBlank()) put("note", note)
+        pauseFadeMs?.let { put("pauseFadeMs", it) }
     }
 
     companion object {
@@ -724,7 +727,8 @@ data class SetlistSong(
                 subdivision = obj.optInt("subdivision", 1).coerceIn(1, 4),
                 countIn = obj.opt("countIn") as? Boolean,
                 colorTag = StageTrackColors.clean(obj.optString("colorTag", "")),
-                note = SetlistPlan.cleanNote(obj.optString("note", ""))
+                note = SetlistPlan.cleanNote(obj.optString("note", "")),
+                pauseFadeMs = PauseFade.clean(obj.opt("pauseFadeMs"))
             )
         }
     }
@@ -872,7 +876,9 @@ data class StageWorkspace(
     val activeBandId: String = "",
     val activeSongId: String? = null,
     val recordingsMeta: List<RecordingMetadata> = emptyList(),
-    val mixerState: MixerState = MixerState()
+    val mixerState: MixerState = MixerState(),
+    /** v7.8b-2: fade ao pausar no Palco e no Estúdio. */
+    val pauseFade: PauseFadeModes = PauseFadeModes()
 ) {
     fun linkVsTrackManually(bandId: String, songId: String, vsTrackId: String?): StageWorkspace {
         return copy(
@@ -886,6 +892,7 @@ data class StageWorkspace(
         put("version", 12)
         put("profile", profile.toJson())
         put("mixerState", mixerState.toJson())
+        put("pauseFade", pauseFade.toJson())
         val bArr = JSONArray()
         bands.forEach { bArr.put(it.toJson()) }
         put("bands", bArr)
@@ -996,7 +1003,8 @@ data class StageWorkspace(
                     activeBandId = validActiveId,
                     activeSongId = obj.optString("activeSongId", "").ifBlank { null },
                     recordingsMeta = rList,
-                    mixerState = mixerState
+                    mixerState = mixerState,
+                    pauseFade = PauseFadeModes.fromJson(obj.optJSONObject("pauseFade"))
                 )
             } catch (_: Exception) {
                 createEmpty()

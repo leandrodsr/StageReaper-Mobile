@@ -27,7 +27,7 @@ internal data class TransportFrame(
     val liveBpm: Float = 0f,
     /** Quantas vezes um VS terminou sozinho (contador do motor, v7.8b-2). */
     val vsEndCount: Int = 0,
-    /** Pausa com fade de 2 s em andamento ([vsPlaying] já é false, mas ainda sai som; v7.8b-2). */
+    /** Pausa com fade em andamento ([vsPlaying] já é false, mas ainda sai som; v7.8b-2). */
     val vsFading: Boolean = false
 ) {
     /** BPM do Auto-Sync quando ele manda no andamento; null = vale o BPM escolhido na tela. */

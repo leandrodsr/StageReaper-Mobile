@@ -1,7 +1,7 @@
 package com.stagereaper.console
 
 /**
- * v7.8b-2 — Play no meio do fade de 2 s da pausa: a música volta de onde está, sem contagem e sem esperar o mapa. O Click, que
+ * v7.8b-2 — Play no meio do fade da pausa: a música volta de onde está, sem contagem e sem esperar o mapa. O Click, que
  * parou seco junto com a pausa, religa alinhado ao mapa quando o Sync Link está ligado (desligado, ele nem tinha parado).
  */
 internal object VsFade {

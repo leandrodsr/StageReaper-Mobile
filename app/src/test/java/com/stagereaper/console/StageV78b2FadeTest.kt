@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** v7.8b-2 — fade de 2 s da pausa, do lado do app: laço acordado, posição publicada, Auto-Sync e Play no meio. */
+/** v7.8b-2 — fade da pausa, do lado do app: laço acordado, posição publicada, Auto-Sync e Play no meio. */
 class StageV78b2FadeTest {
     private class Rig(link: Boolean = true) {
         var now = 0L
