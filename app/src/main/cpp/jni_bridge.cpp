@@ -605,7 +605,16 @@ Java_com_stagereaper_console_NativeAudioBridge_nativeIsVsPlaying(
     return getEngine().isVsPlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
-// v7.8b-2: pausa com fade de 2 s do VS
+// v7.8b-2: duração do fade da pausa (0..4000 ms)
+JNIEXPORT void JNICALL
+Java_com_stagereaper_console_NativeAudioBridge_nativeSetPauseFadeMs(
+        JNIEnv* /*env*/,
+        jobject /*thiz*/,
+        jint ms) {
+    getEngine().setPauseFadeMs(static_cast<int>(ms));
+}
+
+// v7.8b-2: pausa com fade do VS
 JNIEXPORT void JNICALL
 Java_com_stagereaper_console_NativeAudioBridge_nativePauseVsWithFade(
         JNIEnv* /*env*/,

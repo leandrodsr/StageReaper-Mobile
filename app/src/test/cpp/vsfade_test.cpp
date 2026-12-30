@@ -1,4 +1,4 @@
-// v7.8b-2 — fade de 2 s do VS ao pausar, no motor real: rampa, interrupções, Click e contagem.
+// v7.8b-2 — fade configurável do VS ao pausar, no motor real: duração, rampa, interrupções, Click e contagem.
 #include "engine_host.h"
 #include <atomic>
 #include <thread>
@@ -14,6 +14,11 @@ static float maxStep(const std::vector<float>& v, size_t from = 1) {
 constexpr float FULL = 0.5f;       // VS constante de 16384 com volume 1
 constexpr float SMOOTH = 0.0030f;  // teto de um passo: a emenda de 5 ms anda 0,5/240 por amostra
 
+/** Os testes de interrupção usam o fade longo: sobra tempo para mexer no meio. */
+struct Rig2s : Rig {
+    Rig2s() { eng.setPauseFadeMs(2000); }
+};
+
 static void start(Rig& r, double sec = 20.0, double at = 1.0) {
     r.loadFlat(sec);
     r.eng.setVsPlaying(true);
@@ -21,30 +26,79 @@ static void start(Rig& r, double sec = 20.0, double at = 1.0) {
     r.clear();
 }
 
-static void rampDown() {
+/** [ms] pedido, [realMs] = o que o motor faz (clamp, e 5 ms no lugar do corte seco). ms < 0 aqui = nem configurar. */
+static void rampDown(int ms, int realMs) {
     Rig r;
+    if (ms != INT32_MIN) r.eng.setPauseFadeMs(ms);
     start(r);
-    const double p0 = r.pos();
+    const double p0 = r.pos(), sec = realMs / 1000.0;
+    const size_t n = static_cast<size_t>(sec * SR);
     r.eng.pauseVsWithFade();
-    CHECK(!r.eng.isVsPlaying() && r.eng.isVsFading(), "para o app o VS ja esta pausado");
-    r.run(2.5);
-    CHECK(std::fabs(r.vs.front() - FULL) < 0.001f, "comeca no volume em que estava");
-    CHECK(std::fabs(r.vs[48000] - FULL * 0.5f) < 0.005f, "metade em 1 s: %.3f", r.vs[48000]);
-    for (size_t i = 1; i < r.vs.size(); ++i) if (r.vs[i] > r.vs[i - 1] + 1e-6f) { CHECK(false, "subiu na amostra %zu", i); break; }
-    CHECK(maxStep(r.vs) < 0.0001f, "rampa sem degrau: %.6f", maxStep(r.vs));
-    CHECK(r.vs[95000] > 0.0f && peak(r.vs, 96010) == 0.0f, "2 s exatos e silencio absoluto depois (sem DC)");
-    CHECK(!r.eng.isVsFading() && !r.eng.isVsPlaying(), "terminou pausado");
-    CHECK(std::fabs(r.pos() - p0 - 2.0) < 0.01, "fica onde o som acabou: %.3f", r.pos() - p0);
-    CHECK(r.eng.getVsNaturalEndCount() == 0, "pausa nao e fim de musica");
+    CHECK(!r.eng.isVsPlaying() && r.eng.isVsFading(), "%d: para o app o VS ja esta pausado", ms);
+    r.run(sec + 0.5);
+    CHECK(std::fabs(r.vs.front() - FULL) < 0.001f, "%d: comeca no volume em que estava", ms);
+    CHECK(std::fabs(r.vs[n / 2] - FULL * 0.5f) < 0.005f, "%d: metade no meio: %.3f", ms, r.vs[n / 2]);
+    CHECK(r.vs[n * 3 / 4] > FULL * 0.13f && r.vs[n * 9 / 10] > FULL * 0.02f, "%d: ainda ha cauda perto do fim", ms);
+    for (size_t i = 1; i < r.vs.size(); ++i) if (r.vs[i] > r.vs[i - 1] + 1e-6f) { CHECK(false, "%d: subiu na amostra %zu", ms, i); break; }
+    // a curva em S nunca anda mais que pi/2 do passo médio
+    CHECK(maxStep(r.vs) < FULL * 1.6f / n, "%d: rampa sem degrau: %.6f", ms, maxStep(r.vs));
+    CHECK(r.vs[n - n / 50 - 2] > 0.0f && peak(r.vs, n + 10) == 0.0f, "%d: duracao exata e silencio absoluto depois (sem DC)", ms);
+    CHECK(!r.eng.isVsFading() && !r.eng.isVsPlaying(), "%d: terminou pausado", ms);
+    CHECK(std::fabs(r.pos() - p0 - sec) < 0.01, "%d: fica onde o som acabou: %.3f", ms, r.pos() - p0);
+    CHECK(r.eng.getVsNaturalEndCount() == 0, "%d: pausa nao e fim de musica", ms);
     r.clear();
     r.eng.setVsPlaying(true);
     r.run(0.1);
-    CHECK(peak(r.vs) > FULL - 0.001f && std::fabs(r.vs.front() - FULL) < 0.001f, "o proximo Play sai com ganho cheio");
+    CHECK(peak(r.vs) > FULL - 0.001f && std::fabs(r.vs.front() - FULL) < 0.001f, "%d: o proximo Play sai com ganho cheio", ms);
+}
+
+static void durations() {
+    rampDown(INT32_MIN, 500);   // padrão, sem ninguém configurar
+    rampDown(0, 5);             // corte seco com micro-rampa
+    rampDown(1, 5);
+    rampDown(500, 500);
+    rampDown(1000, 1000);
+    rampDown(2000, 2000);
+    rampDown(-300, 5);          // fora da faixa
+    rampDown(999999, 4000);
+}
+
+/** Mudar a configuração com o fade andando não mexe nele; vale do próximo em diante. */
+static void changingTheDurationMidFade() {
+    for (const int next : {0, 500, 4000}) {
+        Rig2s r;
+        start(r);
+        r.eng.pauseVsWithFade();
+        r.run(0.7);
+        r.eng.setPauseFadeMs(next);
+        r.run(1.8);
+        CHECK(maxStep(r.vs) < 0.0001f, "para %d ms: sem salto: %.6f", next, maxStep(r.vs));
+        CHECK(r.vs[95000] > 0.0f && peak(r.vs, 96010) == 0.0f && !r.eng.isVsFading(), "para %d ms: este fade segue com 2 s", next);
+        r.clear();
+        r.eng.setVsPlaying(true);
+        r.run(0.2);
+        const size_t from = r.vs.size();
+        r.eng.pauseVsWithFade();
+        r.run(4.3);
+        const size_t n = static_cast<size_t>(std::max(5, next)) * SR / 1000;
+        CHECK(r.vs[from + n - n / 50 - 2] > 0.0f && peak(r.vs, from + n + 10) == 0.0f, "o proximo ja usa %d ms", next);
+    }
+    // pausa longa, Play e pausa seca antes de o ganho voltar: a nova duração parte do ganho atual
+    Rig2s r;
+    start(r);
+    r.eng.pauseVsWithFade();
+    r.run(1.0);
+    CHECK(r.eng.resumeVsFromFade(), "voltou");
+    r.run(0.02);
+    r.eng.setPauseFadeMs(0);
+    r.eng.pauseVsWithFade();
+    r.run(0.3);
+    CHECK(maxStep(r.vs) < FULL * 1.6f / 240 && !r.eng.isVsPlaying() && r.vs.back() == 0.0f, "corte seco na subida sem estalo: %.5f", maxStep(r.vs));
 }
 
 static void playInTheMiddle() {
     for (const bool viaResume : {true, false}) {
-        Rig r;
+        Rig2s r;
         start(r);
         r.eng.pauseVsWithFade();
         r.run(1.2);
@@ -66,7 +120,7 @@ static void playInTheMiddle() {
         r.run(2.2);
         CHECK(maxStep(r.vs) < 0.0002f && !r.eng.isVsPlaying() && r.vs.back() == 0.0f, "vai e volta sem degrau");
     }
-    Rig idle;
+    Rig2s idle;
     start(idle);
     idle.eng.setVsPlaying(false);
     idle.run(0.1);
@@ -77,7 +131,7 @@ static void playInTheMiddle() {
 
 static void cutsAndJumps() {
     {   // Parar no meio: corta já, com a emenda de 5 ms
-        Rig r;
+        Rig2s r;
         start(r);
         r.eng.pauseVsWithFade();
         r.run(0.6);
@@ -92,7 +146,7 @@ static void cutsAndJumps() {
         CHECK(std::fabs(r.vs.front() - FULL) < 0.001f, "ganho restaurado depois do corte");
     }
     {   // seek no meio: posiciona pausado
-        Rig r;
+        Rig2s r;
         start(r);
         r.eng.pauseVsWithFade();
         r.run(0.6);
@@ -102,7 +156,7 @@ static void cutsAndJumps() {
         CHECK(maxStep(r.vs) < SMOOTH && r.vs.back() == 0.0f, "seek sem estalo: %.5f", maxStep(r.vs));
     }
     {   // seek + Play no mesmo bloco, em outra altura da onda: emenda e sobe
-        Rig r;
+        Rig2s r;
         r.loadGen(20.0, [](int i) { return static_cast<int16_t>(i < 480000 ? 16384 : -16384); });
         r.eng.setVsPlaying(true);
         r.run(1.0);
@@ -116,7 +170,7 @@ static void cutsAndJumps() {
         CHECK(r.eng.isVsPlaying() && std::fabs(r.vs.back() + FULL) < 0.001f, "toca cheio no trecho novo: %.3f", r.vs.back());
     }
     {   // loop durante o fade: o ganho não recomeça na volta
-        Rig r;
+        Rig2s r;
         r.loadGen(20.0, [](int i) { return static_cast<int16_t>(i < 72000 ? 16384 : -16384); });
         r.eng.setVsLoop(true, 1.0f, 2.0f);
         r.eng.setVsPlaying(true);
@@ -132,7 +186,7 @@ static void cutsAndJumps() {
         CHECK(r.pos() >= 1.0 && r.pos() <= 2.0, "dentro do loop: %.2f", r.pos());
     }
     {   // fade que alcança o fim da faixa: pausa em 0:00, sem evento
-        Rig r;
+        Rig2s r;
         start(r, 3.0, 2.0);
         r.eng.pauseVsWithFade();
         r.run(2.5);
@@ -144,7 +198,7 @@ static void cutsAndJumps() {
         CHECK(r.eng.getVsNaturalEndCount() == 1, "tocando inteira de novo, o fim conta");
     }
     {   // troca de VS no meio
-        Rig r;
+        Rig2s r;
         start(r);
         r.eng.pauseVsWithFade();
         r.run(0.5);
@@ -160,7 +214,7 @@ static void cutsAndJumps() {
 
 /** O Click nunca passa pelo fade: mesmo volume e mesma cadência do começo ao fim. */
 static void onlyTheVsFades() {
-    Rig a;
+    Rig2s a;
     a.eng.setManualBpm(120.0f);
     a.loadFlat(20.0);
     a.eng.setMetronomePlaying(true);
@@ -182,7 +236,7 @@ static void onlyTheVsFades() {
 }
 
 static void countInAndPreRoll() {
-    Rig r;
+    Rig2s r;
     start(r);
     r.eng.setManualBpm(120.0f);
     r.eng.pauseVsWithFade();
@@ -207,7 +261,7 @@ static void countInAndPreRoll() {
 
 /** Play, Parar e seek disparados bem em cima do fim do fade: o último comando sempre vale. */
 static void lastCommandWinsAtTheEdge() {
-    Rig r;
+    Rig2s r;
     r.loadFlat(30.0);
     int lostPlay = 0, lostStop = 0;
     std::atomic<bool> stop{false};
@@ -240,11 +294,12 @@ static void lastCommandWinsAtTheEdge() {
 }
 
 int main() {
-    rampDown();
+    durations();
+    changingTheDurationMidFade();
     playInTheMiddle();
     cutsAndJumps();
     onlyTheVsFades();
     countInAndPreRoll();
     lastCommandWinsAtTheEdge();
-    return finish("vsfade_test (fade de 2 s do VS)");
+    return finish("vsfade_test (fade configuravel do VS)");
 }
