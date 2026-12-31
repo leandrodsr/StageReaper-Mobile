@@ -180,7 +180,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.media:media:1.7.0")
-    implementation("com.google.oboe:oboe:1.8.1")
+    // v7.8b-4: 1.8.1 → 1.9.3, a primeira com liboboe.so em páginas de 16 KB
+    implementation("com.google.oboe:oboe:1.9.3")
 
     // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
     // v7.4: 1.6.3 → 1.8.4 (última estável compilada com Kotlin 2.2 — a 1.9.0 exige Kotlin 2.4/AGP 9, migração à parte).
