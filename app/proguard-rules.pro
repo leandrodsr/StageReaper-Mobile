@@ -16,7 +16,7 @@
 -keep class net.alphatab.** { *; }
 -dontwarn net.alphatab.**
 
-# Oboe é só nativo (prefab); CameraX e Compose trazem as próprias regras de consumidor.
+# Oboe é só nativo (prefab); o Compose traz as próprias regras de consumidor.
 
 # Enums gravados por nome (SharedPreferences, JSON do workspace e do .beatmap): valueOf/values por reflexão.
 -keepclassmembers enum com.stagereaper.console.** {
