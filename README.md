@@ -2,10 +2,11 @@
 
 App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o Galaxy S25 e afins (`arm64-v8a`).
 
-**Versão atual: [V7.8](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.8)**, publicada em 29/12/2026 e validada no
-Galaxy S25. Versão anterior, mantida como fallback: [V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7).
-A `main` já traz o Passo 6 (`7.8b-2`, C++: fim natural, Fade ao pausar e `Carregar próxima`; PRs #37 a #39, merge `04e75b1`),
-validado no S25 em 30/12/2026 e ainda sem Release própria. Próximo portão: Passo 8 (`7.8b-4`, `targetSdk 35` e páginas de 16 KB).
+**Versão atual: [V7.8.1](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.8.1)** (`versionCode` 70801), publicada em 31/12/2026 na `main` em
+`35c95ef` e validada no Galaxy S25. Leva ao público o Passo 6 (`7.8b-2`, C++: fim natural, Fade ao pausar e `Carregar próxima`).
+Versões anteriores, mantidas como fallback: [V7.8](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.8) e
+[V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7).
+Próximo portão: Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`).
 
 | Documento | Para quê |
 |---|---|
@@ -13,6 +14,7 @@ validado no S25 em 30/12/2026 e ainda sem Release própria. Próximo portão: Pa
 | [`MANUAL_STAGEREAPER.md`](MANUAL_STAGEREAPER.md) | Manual do usuário (também vai dentro do APK) |
 | [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md) | Diário da v7.8: acertos, erros, testes pendentes e próximo portão |
 | [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) | Auditoria da latência de saída e o log que falta coletar |
+| [`docs/RELEASE_V781.md`](docs/RELEASE_V781.md) | Notas da V7.8.1 |
 | [`docs/RELEASE_V78.md`](docs/RELEASE_V78.md) | Notas da V7.8 |
 | [`docs/RELEASE_V77.md`](docs/RELEASE_V77.md) | Notas da V7.7 |
 | [`docs/AUDIT_V77.md`](docs/AUDIT_V77.md) | Auditoria técnica de fechamento da V7.7 |
@@ -49,15 +51,17 @@ validado no S25 em 30/12/2026 e ainda sem Release própria. Próximo portão: Pa
   numa branch. Ele compila, roda os testes e o dex-guard e publica o artefato `StageReaper-S25-APK`, que dura 2 dias.
 - O repositório não traz o Gradle Wrapper. Para compilar localmente (JDK 17, NDK e CMake instalados), siga os mesmos passos
   do CI: `gradle wrapper --gradle-version 8.13` e depois `./gradlew assembleDebug testDebugUnitTest`.
-- Fechamento da V7.7: 406 testes JVM e 14 nativos verdes. Fechamento da V7.8: 542 JVM e 14 nativos. Passo 6, na `main`: 571 JVM
+- Fechamento da V7.7: 406 testes JVM e 14 nativos verdes. Fechamento da V7.8: 542 JVM e 14 nativos. V7.8.1: 571 JVM
   e 17 nativos.
 - **Dex-guard** (`tools/ci/dex_guard.py` e `tools/ci/dex_baseline.txt`): todo método com até 120 registradores e 3500
   instruções, salvo a dívida congelada de 27 métodos, que não pode crescer. Os tetos de trabalho estão no `CLAUDE.md`.
 
 ## Versões e publicação
 - A versão fica em um só lugar: `stagereaper.versionName` em `gradle.properties`. O Gradle gera `versionName`,
-  `versionCode` (maior × 100 + menor) e `BuildConfig.VERSION_NAME`.
-- **X.0** só para marcos finais aprovados; as demais rodadas usam .1, .2, .3… Rodadas internas não viram tag.
+  `versionCode` e `BuildConfig.VERSION_NAME`.
+- `versionCode` = maior × 10000 + menor × 100 + patch (7.8.1 = 70801, 7.9 = 70900). Aceita `X.Y` (patch 0) e `X.Y.Z`, com menor e
+  patch de 0 a 99. Até a V7.8 era maior × 100 + menor (708).
+- **X.0** só para marcos finais aprovados; as demais rodadas usam .1, .2, .3… e `X.Y.Z` para um ponto de retorno entre elas. Rodadas internas não viram tag.
 - O workflow [`release.yml`](.github/workflows/release.yml) cria a tag `V<versão>` e anexa o APK do mesmo build. Versões
   X.0 exigem `marco_final`; um Release existente só é substituído com `sobrescrever`.
 

@@ -2,7 +2,7 @@
 
 > Metrônomo, player de VS, mixer de entrada, afinador, gravador WAV, câmera de palco e um Estúdio offline de partitura, TAB, cifra e transcrição num só aplicativo Android. Este manual também está embutido no app (Perfil → **Manual Oficial do StageReaper**) e funciona sem internet.
 
-Versão do manual: 7.7 (app V7.7 — 24/12/2026: onda azul/ciano, botão `|◄` voltar ao início, mini player novo, Setlist compacto com Spotify `Só sel. | Prévia | App`, Afinador sem cortes em pé e deitado, controles na tela de bloqueio), com os ajustes da v7.8a na tela de bloqueio. O manual embutido no app é este mesmo texto. Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
+Versão do manual: 7.8.1 (app V7.8.1 — 31/12/2026: **Carregar próxima** no fim da música e **Fade ao pausar** configurável, sobre as novidades da V7.8). O manual embutido no app é este mesmo texto. Os números de desempenho citados foram medidos num celular de referência (Galaxy S25); o app funciona em qualquer celular ou tablet Android 64-bit.
 
 ---
 
