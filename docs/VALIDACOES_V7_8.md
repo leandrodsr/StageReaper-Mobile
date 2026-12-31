@@ -384,7 +384,8 @@ alphaTab 1.8.4 não mudaram.
 |---|---|---|
 | `libstagereaper_audio.so` em 16 KB (flags de link; NDK r26.1 mantido, nenhum `.cpp`/`.h` tocado) | #43 | 🧪 Em PR (aguarda S25) |
 | Oboe 1.8.1 → 1.9.3 e CameraX 1.3.4 → 1.4.2, as versões que trazem as libs em 16 KB | #43 | 🧪 Em PR (aguarda S25) |
-| `build.yml` confere `zipalign -P 16`, ELF LOAD e GNU_RELRO de toda `.so` (`tools/ci/check_16kb.py`) | #43 | 🧪 Em PR (aguarda S25) |
+| alphaSkia-android 3.4.135 → 3.5.147, com aval do Leandro; alphaTab segue 1.8.4 | #43 | 🧪 Em PR (aguarda S25) |
+| `build.yml` confere `zipalign -P 16`, ELF LOAD e GNU_RELRO de toda `.so`, sem exceções (`tools/ci/check_16kb.py`) | #43 | 🧪 Em PR (aguarda S25) |
 | `compileSdk 36`, `targetSdk 36` (era 34) e plataforma 36 nos workflows; AGP 8.9.1 mantido | #44 | 🧪 Em PR (aguarda S25) |
 | Ponta a ponta: barra de cima, cápsula do monitor e 13 diálogos largos (`StageEdgeToEdge.kt`) | #44 | 🧪 Em PR (aguarda S25) |
 | Voltar: opt-out do predictive back; teclado com `adjustPan` | #44 | 🧪 Em PR (aguarda S25) |
@@ -398,16 +399,16 @@ alphaTab 1.8.4 não mudaram.
 | `libsurface_util_jni.so` | CameraX 1.4.2 (lib nova) | 16 KB | ok | ok |
 | `libonnxruntime.so` e `libonnxruntime4j_jni.so` | ONNX 1.22.0 | já era 16 KB | ok | ok |
 | `libc++_shared.so` | NDK r26.1 | já era 16 KB | ok | ok |
-| `libalphaskiajni.so` | alphaSkia 3.4.135 | **4 KB** | **falha** | ok |
+| `libalphaskiajni.so` | alphaSkia 3.5.147 (só a parte nativa) | 4 KB → 16 KB | ok | ok |
 
 ### Erros
-- 🔧 `libalphaskiajni.so` (alphaSkia 3.4.135) continua em 4 KB: única exceção no CI. O Google Play recusa atualizações assim a partir de
-  01/02/2027. A saída mais curta é a `alphaSkia-android` 3.5.147, sem trocar o alphaTab; pede aval.
 - 🔧 Predictive back desligado no manifesto: os menus suspensos do Compose 1.6 só fecham pela tecla Voltar. Sai quando o Compose subir.
 
 ### Pendentes reais
 - [ ] Teste no S25 do APK do #44 e aval do merge dos dois PRs (primeiro o #43).
-- [ ] Aval (ou não) da `alphaSkia-android` 3.5.147.
+- `VideoRecorderManager.kt` é o único arquivo que usa CameraX e ninguém o chama: a aba Vídeo usa Camera2 (`StageVideoEngine.kt`). Tirar os
+  dois elimina 2 das 8 libs. As duas passam na regra do RELRO por não terem dado gravável depois dele, mas o fim do RELRO passa do fim do
+  LOAD, e a regra escrita do guia pede os dois iguais. Só reportado; pede aval.
 - Para publicar no Google Play ainda faltam, fora do Passo 8: AAB, a atualização por dentro do app (`REQUEST_INSTALL_PACKAGES`) e o Token
   de leitura embutido no APK.
 - ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
@@ -415,7 +416,7 @@ alphaTab 1.8.4 não mudaram.
 - `AlphaTabPerf`: log bruto ainda não anexado.
 
 ### Dex-guard (registradores/instruções, CI)
-| Método | `main` `1641308` | #44 `d36379f` | Teto de trabalho |
+| Método | `main` `1641308` | #44 `c9d3252` | Teto de trabalho |
 |---|---|---|---|
 | `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
 | `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
@@ -424,8 +425,8 @@ alphaTab 1.8.4 não mudaram.
 | `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
 | Dívida conhecida | 24 | 24 | 27 |
 
-Nenhum teto subiu e `dex_baseline.txt` não mudou. #43 no Run `53003769254` (571 testes JVM e 17 nativos); #44 no Run `53005149955`
-(576 JVM e 17 nativos, APK `18347785227`).
+Nenhum teto subiu e `dex_baseline.txt` não mudou. #43 (`8cf5355`) no Run `53010276739` (571 testes JVM e 17 nativos); #44
+(`c9d3252`) no Run `53011754286` (576 JVM e 17 nativos, APK `18349817534`).
 
 ### Próximo portão permitido
 Teste no S25 → aval → merge do #43 e do #44 → docs vivos.

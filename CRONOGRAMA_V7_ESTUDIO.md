@@ -14,8 +14,8 @@
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
 - **Próximo portão:** o Leandro testar o APK do #44 no S25 e dar o aval do merge.
-- **Falta para 16 KB em todas as libs:** `libalphaskiajni.so`. A `alphaSkia-android` 3.5.147 já vem em 16 KB e dispensa trocar o alphaTab
-  1.8.4; pede aval do Leandro. Até lá é a única exceção da checagem do `build.yml`.
+- **16 KB:** as 8 libs do APK passam no CI, sem exceções. A `libalphaskiajni.so` veio da `alphaSkia-android` 3.5.147; o alphaTab segue na
+  1.8.4 e o `onnxruntime` na 1.22.0.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
