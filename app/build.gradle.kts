@@ -201,7 +201,8 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
-    val cameraxVersion = "1.3.4"
+    // v7.8b-4: 1.3.4 → 1.4.2; a libimage_processing_util_jni.so só vem em páginas de 16 KB a partir da 1.4
+    val cameraxVersion = "1.4.2"
     implementation("androidx.camera:camera-core:$cameraxVersion")
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
