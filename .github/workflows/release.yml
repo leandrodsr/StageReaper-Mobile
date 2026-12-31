@@ -54,7 +54,7 @@ jobs:
       - name: Install Android NDK and CMake
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
       # v7.1 (Frente 2): chave FIXA de assinatura (Secrets). Sem ela o Release NÃO é publicado: cada runner geraria
       # uma chave de debug nova e o Android recusaria a atualização ("App não instalado").
       - name: Chave de assinatura (Secrets)

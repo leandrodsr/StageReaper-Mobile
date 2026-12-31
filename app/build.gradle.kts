@@ -18,12 +18,12 @@ val appVersionCode: Int = appVersionName.split(".").let { p ->
 
 android {
     namespace = "com.stagereaper.console"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.stagereaper.console"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 36
         // v6.1: versão única em gradle.properties (stagereaper.versionName), lida também pelo workflow de Release.
         // Regra: X.0 só para marcos finais aprovados; rodadas de correção usam .1, .2, .3…
         // versionCode = maior×10000 + menor×100 + patch (7.8.1 → 70801, 7.9 → 70900, 8.0 → 80000): sempre crescente.
@@ -187,8 +187,8 @@ dependencies {
     // v7.4: 1.6.3 → 1.8.4 (última estável compilada com Kotlin 2.2 — a 1.9.0 exige Kotlin 2.4/AGP 9, migração à parte).
     // A 1.8 corrigiu na origem a corrida do cursor (internalCursorUpdateBeat) que o ScoreRenderGate contorna.
     implementation("net.alphatab:alphaTab:1.8.4")
-    // O alphaTab 1.8.4 traz androidx.core 1.17 (exige compileSdk 36); ele só usa `androidx.core.view.children` (antigo),
-    // então o core fica na 1.16.0 — a mesma que o alphaTab 1.6.3 trazia — até a migração para o SDK 36.
+    // O alphaTab 1.8.4 traz androidx.core 1.17; ele só usa `androidx.core.view.children` (antigo), então o core fica na
+    // 1.16.0 — a mesma que o alphaTab 1.6.3 trazia. v7.8b-4: o compileSdk 36 já aceitaria a 1.17, mas subir não é preciso.
     constraints {
         implementation("androidx.core:core:1.16.0") { version { strictly("1.16.0") } }
         implementation("androidx.core:core-ktx:1.16.0") { version { strictly("1.16.0") } }

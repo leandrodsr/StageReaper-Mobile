@@ -25,7 +25,7 @@ jobs:
       - name: Install Android NDK and CMake
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-36" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
 
       # v7.1: mesma chave fixa do Release (quando os Secrets existem — PRs de fork compilam com chave temporária)
       - name: Chave de assinatura (Secrets, opcional)
