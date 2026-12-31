@@ -1,15 +1,19 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
-## SEMÁFORO ATUAL (30/12/2026)
-- **Commit da `main`:** `04e75b1` (merge do #39; PRs #22 a #39 na `main`; `build.yml` Run `52837473034` verde, 571 testes JVM e
-  17 nativos), mais o PR de fechamento dos docs. A tag `V7.8` continua em `fda4053`.
+## SEMÁFORO ATUAL (31/12/2026)
+- **Commit da `main`:** `a2feef3` (merge do #40; PRs #22 a #40 na `main`; `build.yml` Run `52839595558` verde, 571 testes JVM e
+  17 nativos). A tag `V7.8` continua em `fda4053`.
 - **Release pública:** ✅ **V7.8 fechada** em 29/12/2026 (`release.yml` Run `52645170922`). A V7.7 continua publicada como fallback.
-- **Etapa aberta agora:** nenhuma. O Passo 6 (`7.8b-2`, C++) foi ✅ validado no S25 pelo Leandro em 30/12/2026 (APKs `18207305029` e
-  `18275775561`) e está na `main`, ainda sem Release própria.
+- **Etapa aberta agora:** 🧪 Em PR (aguarda S25): **V7.8.1** no PR #41, ponto de retorno antes do Passo 8. Leva ao público o Passo 6
+  (`7.8b-2`, C++), já ✅ validado no S25 em 30/12/2026. O PR só muda a versão (`7.8.1`, `versionCode` 70801), a fórmula e os docs.
+  Falta o aval do Leandro para o merge e o `release.yml`.
+- **Fórmula do `versionCode`:** maior × 10000 + menor × 100 + patch, com `X.Y` valendo patch 0 (7.9 = 70900). Até a V7.8 era
+  maior × 100 + menor (708).
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão livre:** Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB). A parte de build nativo pede aval na rodada.
+- **Próximo portão:** publicar a V7.8.1. Depois, Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB); a parte de build nativo pede
+  aval na rodada.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
