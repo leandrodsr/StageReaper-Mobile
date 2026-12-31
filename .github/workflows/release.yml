@@ -28,7 +28,7 @@ jobs:
         run: |
           VER=$(grep -E '^stagereaper.versionName=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
           echo "Versão: $VER"
-          [[ "$VER" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "stagereaper.versionName inválido: $VER"; exit 1; }
+          [[ "$VER" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]?)){1,2}$ ]] || { echo "stagereaper.versionName inválido: $VER"; exit 1; }
           if [[ "$VER" == *.0 && "${{ github.event.inputs.marco_final }}" != "true" ]]; then
             echo "Versões X.0 são reservadas para marcos finais aprovados (marque marco_final)."; exit 1
           fi

@@ -290,3 +290,44 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido na `main` (Run `528374
 
 ### Próximo portão permitido
 Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB), em rodada própria.
+
+---
+
+## Bloco 7 — 31/12/2026: V7.8.1 em PR (#41)
+
+Ponto de retorno público antes do Passo 8. O código do app é o da `main` em `a2feef3`, já validado no S25; o PR só muda a versão, a
+fórmula do `versionCode`, a validação do `release.yml` e os docs. O APK com a numeração nova ainda **não** foi instalado no aparelho.
+
+### Acertos
+| Item | Commit | Status |
+|---|---|---|
+| Fórmula maior × 10000 + menor × 100 + patch, aceitando `X.Y` e `X.Y.Z` (menor e patch de 0 a 99) | `5e14544` | 🧪 Em PR (aguarda S25) |
+| `versionName` 7.8.1, `versionCode` 70801 (a V7.8 é 708) | `f2b157c` | 🧪 Em PR (aguarda S25) |
+
+Conferido no Gradle e na expressão do `release.yml`, com 15 versões: 7.8.1 = 70801, 7.9 = 70900, 7.10 = 71000 e 8.0 = 80000; `7`,
+`7.100`, `7.8.100`, `7.08` e `7.8.1.1` são recusadas nos dois.
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. A fórmula antiga recusava `X.Y.Z` e o build falharia com `7.8.1`; corrigido neste PR.
+
+### Pendentes reais
+- [ ] Aval do Leandro para o merge do #41 e o `release.yml` da V7.8.1.
+- [ ] No S25: atualizar da V7.8 para a V7.8.1 pelo Perfil, sem desinstalar.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`.
+- `AlphaTabPerf`: log bruto ainda não anexado.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | V7.8 `fda4053` | V7.8.1 `f2b157c` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido no #41 (Run `52974901104`): 571 testes JVM e 17 nativos.
+
+### Próximo portão permitido
+Aval do Leandro → merge do #41 → `release.yml` (V7.8.1) → docs vivos → Passo 8 (`7.8b-4`), em rodada própria.

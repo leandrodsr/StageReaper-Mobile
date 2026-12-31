@@ -10,8 +10,10 @@ plugins {
 
 val appVersionName: String = providers.gradleProperty("stagereaper.versionName").get()
 val appVersionCode: Int = appVersionName.split(".").let { p ->
-    require(p.size == 2 && p.all { it.toIntOrNull() != null }) { "stagereaper.versionName deve ser X.Y (ex.: 6.1)" }
-    p[0].toInt() * 100 + p[1].toInt()
+    require(Regex("(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]?)){1,2}").matches(appVersionName)) {
+        "stagereaper.versionName deve ser X.Y ou X.Y.Z, com Y e Z de 0 a 99 (ex.: 7.9 ou 7.8.1)"
+    }
+    p[0].toInt() * 10000 + p[1].toInt() * 100 + (p.getOrNull(2)?.toInt() ?: 0)
 }
 
 android {
@@ -24,7 +26,8 @@ android {
         targetSdk = 34
         // v6.1: versão única em gradle.properties (stagereaper.versionName), lida também pelo workflow de Release.
         // Regra: X.0 só para marcos finais aprovados; rodadas de correção usam .1, .2, .3…
-        // versionCode = maior×100 + menor (6.1 → 601, 6.2 → 602, 7.0 → 700): sempre crescente e acima do antigo 7.
+        // versionCode = maior×10000 + menor×100 + patch (7.8.1 → 70801, 7.9 → 70900, 8.0 → 80000): sempre crescente.
+        // Até a V7.8 era maior×100 + menor (7.8 → 708); a fórmula nova fica acima de todos os códigos já publicados.
         versionName = appVersionName
         versionCode = appVersionCode
         // v6.2: Token de leitura dos Releases (segredo RELEASE_READ_TOKEN no CI). Vazio em builds locais; o Token
