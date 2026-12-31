@@ -50,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -168,7 +167,7 @@ internal fun StudioTranscribeDialog(
         else -> null
     }
 
-    Dialog(onDismissRequest = { if (!state.running) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    StageDialog(onDismissRequest = { if (!state.running) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle),
             modifier = Modifier.padding(14.dp).fillMaxWidth().heightIn(max = 720.dp)

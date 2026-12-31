@@ -54,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 // ======================================================================================================
@@ -364,7 +363,7 @@ internal fun StudioCentralDialog(ui: StudioCentralUi, act: StudioCentralActions)
     var board by remember(ui.audioMode) { mutableStateOf(boards.first()) }
     if (board !in boards) board = boards.first()
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
-    Dialog(onDismissRequest = act.onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    StageDialog(onDismissRequest = act.onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle),
             modifier = Modifier.fillMaxWidth(0.95f).widthIn(max = 620.dp).heightIn(max = maxH)
@@ -551,7 +550,7 @@ internal fun StudioSoundFontBankDialog(
     onDismiss: () -> Unit
 ) {
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    StageDialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             color = CardDark, shape = stageShape(18.dp), border = BorderStroke(1.dp, BorderSubtle),
             modifier = Modifier.fillMaxWidth(0.95f).widthIn(max = 620.dp).heightIn(max = maxH)

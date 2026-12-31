@@ -302,7 +302,7 @@ fun HardwareHudFloating() {
     val y by HudPlacement.y.collectAsState()
     var detailed by remember { mutableStateOf(false) }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().stageSafePadding()) {
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         HudCapsuleBody(sample, detailed, Modifier

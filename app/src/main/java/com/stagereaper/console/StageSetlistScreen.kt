@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import java.io.File
@@ -253,7 +252,7 @@ internal fun QuickOnlineSongDialog(
     var results by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
     var added by remember { mutableStateOf<List<LyricSearchCandidate>>(emptyList()) }
 
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
@@ -430,7 +429,7 @@ internal fun SongEditorDialog(
         }
     }
 
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
@@ -684,7 +683,7 @@ internal fun BandsManagerDialog(
         }
     }
 
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
