@@ -192,6 +192,9 @@ dependencies {
     constraints {
         implementation("androidx.core:core:1.16.0") { version { strictly("1.16.0") } }
         implementation("androidx.core:core-ktx:1.16.0") { version { strictly("1.16.0") } }
+        // v7.8b-4: só a parte nativa do alphaSkia, 3.4.135 → 3.5.147, que traz a libalphaskiajni.so em páginas de 16 KB. As classes
+        // Java e as funções JNI são as mesmas; o alphaTab continua na 1.8.4. Apagar quando o alphaTab trouxer a 3.5 ou mais nova.
+        implementation("net.alphatab:alphaSkia-android:3.5.147") { version { strictly("3.5.147") } }
     }
     testImplementation("junit:junit:4.13.2")
     // v6.6: org.json real nos testes JVM (o android.jar só tem stubs) — cadeia da transcrição lê o .beatmap
