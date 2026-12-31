@@ -7,8 +7,7 @@ Para cada lib/<abi>/*.so confere três coisas:
      Android, "Check the RELRO security flag"). Senão o linker deixaria esse dado só para leitura e o app cairia com SIGSEGV;
   3. ZIP: a .so está sem compressão e começa em múltiplo de 16 KB dentro do APK (igual ao `zipalign -c -P 16 4`).
 
-`--allow-elf nome.so` libera SÓ as conferências 1 e 2, e só da lib citada. Se ela passar a cumprir a regra ou sair do APK,
-o script falha de propósito: a exceção é temporária e tem de ser apagada do workflow.
+Não há lista de exceções: qualquer lib fora da regra faz o script falhar.
 """
 import argparse
 import re
@@ -46,7 +45,9 @@ def check_elf(so):
         elif any(flags & PF_W and v < page_end and v + m > end for _, _, v, m, _, flags in loads):
             text, relro_ok = f"dado gravável após 0x{end:x}", False
         else:
-            text = f"0x{end:x}, sem dado depois"
+            # sem dado gravável depois: mostra também onde acaba o LOAD do RELRO, para conferir no log
+            load_end = next((v + m for _, _, v, m, _, _ in loads if v <= vaddr < v + m), 0)
+            text = f"sem dado depois (RELRO 0x{end:x}, LOAD 0x{load_end:x})"
     return min(h[4] for h in loads), load_ok, text, relro_ok
 
 
@@ -60,7 +61,6 @@ def data_offset(apk, info):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("apk")
-    ap.add_argument("--allow-elf", action="append", default=[], metavar="LIB.so")
     args = ap.parse_args()
 
     errors, seen = [], set()
@@ -80,23 +80,20 @@ def main():
             stored = info.compress_type == zipfile.ZIP_STORED
             offset = data_offset(raw, info)
             zip_ok = stored and offset % PAGE == 0
-            elf_ok, allowed = load_ok and relro_ok, lib in args.allow_elf
+            elf_ok = load_ok and relro_ok
             if not zip_ok:
                 errors.append(f"{lib}: {'fora do limite de 16 KB no APK' if stored else 'comprimida no APK'}")
-            if not elf_ok and not allowed:
+            if not elf_ok:
                 errors.append(f"{lib}: ELF fora de 16 KB (LOAD 0x{align:x}, RELRO {relro})")
-            if elf_ok and allowed:
-                errors.append(f"{lib}: já cumpre 16 KB; tire o --allow-elf do workflow")
-            result = "❌ falha" if not zip_ok or not (elf_ok or allowed) else "✅ ok" if elf_ok else "⚠️ exceção temporária"
+            result = "✅ ok" if zip_ok and elf_ok else "❌ falha"
             print(f"| `{lib}` | {info.file_size} | 0x{align:x} {'✅' if load_ok else '❌'} | {relro} {'✅' if relro_ok else '❌'} "
                   f"| {'0x%x' % offset if stored else 'comprimida'} {'✅' if zip_ok else '❌'} | {result} |")
     if not seen:
         errors.append("nenhuma .so encontrada no APK")
-    errors += [f"{lib}: está no --allow-elf mas não está no APK; tire do workflow" for lib in args.allow_elf if lib not in seen]
     print()
     for e in errors:
         print(f"::error::16 KB: {e}")
-    print(f"16 KB: {len(seen)} libs, {len(errors)} erro(s), {len(args.allow_elf)} exceção(ões)")
+    print(f"16 KB: {len(seen)} libs, {len(errors)} erro(s)")
     return 1 if errors else 0
 
 

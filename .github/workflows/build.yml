@@ -93,8 +93,7 @@ jobs:
 
       - name: Páginas de 16 KB (zipalign + ELF)
         # v7.8b-4: exigência do Google Play a partir de 01/02/2027. Vale para toda .so do debug e do release.
-        # EXCEÇÃO TEMPORÁRIA: libalphaskiajni.so (alphaSkia 3.4.135, trazida pelo alphaTab 1.8.4) ainda vem em 4 KB. Trocar o
-        # alphaTab pede aval. Quando ela for resolvida, o script falha até esta exceção ser apagada.
+        # Sem exceções: uma única lib fora do padrão derruba o build.
         shell: bash
         run: |
           set -euo pipefail
@@ -102,7 +101,7 @@ jobs:
           for APK in app/build/outputs/apk/debug/app-debug.apk $(ls app/build/outputs/apk/release/*.apk | head -1); do
             $ZIPALIGN -c -P 16 -v 4 "$APK" > /tmp/zipalign.txt || { cat /tmp/zipalign.txt; echo "::error::zipalign -P 16 falhou em $APK"; exit 1; }
             grep "\.so" /tmp/zipalign.txt; tail -1 /tmp/zipalign.txt
-            python3 tools/ci/check_16kb.py "$APK" --allow-elf libalphaskiajni.so | tee -a $GITHUB_STEP_SUMMARY
+            python3 tools/ci/check_16kb.py "$APK" | tee -a $GITHUB_STEP_SUMMARY
           done
 
       - name: Release minificado (R8) — classes JNI/ONNX/alphaTab preservadas
