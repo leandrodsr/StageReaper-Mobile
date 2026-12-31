@@ -58,7 +58,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -120,7 +119,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -2158,7 +2156,7 @@ fun StageReaperApp(onExitApp: () -> Unit, startupCrash: StageCrashGuard.CrashInf
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(CardDark)
-                        .statusBarsPadding()
+                        .stageTopBarInsets()
                 ) {
                     // v7.3: Estúdio em modo foco — as 3 barras globais viram uma linha fina (botão para abrir as completas)
                     if (studioFocus) {
@@ -3836,7 +3834,7 @@ private fun UpdateAvailableDialog(
     onOpenReleasePage: () -> Unit,
     onStartDownload: () -> Unit
 ) {
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
@@ -3978,7 +3976,7 @@ private fun ProfileAndBackupDialog(
         }
     }
 
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
@@ -4374,7 +4372,7 @@ private fun HardwareStatusDialog(
         else -> "Mudo"
     }
 
-    Dialog(
+    StageDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {

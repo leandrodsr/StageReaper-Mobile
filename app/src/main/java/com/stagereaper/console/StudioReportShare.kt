@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import java.text.SimpleDateFormat
@@ -189,7 +188,7 @@ private fun ReportButtons(r: TxReport) {
 /** Menu ⋯ → "Ver relatório da transcrição". */
 @Composable
 internal fun StudioReportDialog(c: StudioReportController) {
-    Dialog(onDismissRequest = { c.close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    StageDialog(onDismissRequest = { c.close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle),
             modifier = Modifier.padding(14.dp).fillMaxWidth().heightIn(max = 720.dp)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

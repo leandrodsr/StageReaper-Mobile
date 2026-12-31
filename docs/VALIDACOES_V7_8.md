@@ -371,3 +371,60 @@ OK com dívida 24/27, 571 testes JVM e 17 nativos.
 
 ### Próximo portão permitido
 Passo 8 (`7.8b-4`: páginas de 16 KB e `targetSdk 36`), em rodada própria.
+
+---
+
+## Bloco 9 — 31/12/2026: Passo 8 em PR (#43 e #44)
+
+Páginas de 16 KB e `targetSdk 36`, em 2 PRs empilhados e sem merge. Nada foi testado no S25 ainda. Versão, `onnxruntime` 1.22.0 e
+alphaTab 1.8.4 não mudaram.
+
+### Acertos
+| Item | PR | Status |
+|---|---|---|
+| `libstagereaper_audio.so` em 16 KB (flags de link; NDK r26.1 mantido, nenhum `.cpp`/`.h` tocado) | #43 | 🧪 Em PR (aguarda S25) |
+| Oboe 1.8.1 → 1.9.3, a primeira com a lib em 16 KB | #43 | 🧪 Em PR (aguarda S25) |
+| alphaSkia-android 3.4.135 → 3.5.147, com aval do Leandro; alphaTab segue 1.8.4 | #43 | 🧪 Em PR (aguarda S25) |
+| CameraX e `VideoRecorderManager.kt` removidos, com aval do Leandro: código morto, a aba Vídeo usa Camera2 | #43 | 🧪 Em PR (aguarda S25) |
+| `build.yml` confere `zipalign -P 16`, ELF LOAD e GNU_RELRO (regra literal do guia) e exige exatamente as 6 libs (`tools/ci/check_16kb.py`) | #43 | 🧪 Em PR (aguarda S25) |
+| `compileSdk 36`, `targetSdk 36` (era 34) e plataforma 36 nos workflows; AGP 8.9.1 mantido | #44 | 🧪 Em PR (aguarda S25) |
+| Ponta a ponta: barra de cima, cápsula do monitor e 13 diálogos largos (`StageEdgeToEdge.kt`) | #44 | 🧪 Em PR (aguarda S25) |
+| Voltar: opt-out do predictive back; teclado com `adjustPan` | #44 | 🧪 Em PR (aguarda S25) |
+
+#### Libs arm64-v8a (LOAD antes na V7.8.1 → agora, medido no CI)
+| `.so` | Origem | LOAD | GNU_RELRO agora | ZIP 16 KB |
+|---|---|---|---|---|
+| `libstagereaper_audio.so` | nossa | 4 KB → 16 KB | ok | ok |
+| `liboboe.so` | Oboe 1.9.3 | 4 KB → 16 KB | ok | ok |
+| `libonnxruntime.so` e `libonnxruntime4j_jni.so` | ONNX 1.22.0 | já era 16 KB | ok | ok |
+| `libc++_shared.so` | NDK r26.1 | já era 16 KB | ok | ok |
+| `libalphaskiajni.so` | alphaSkia 3.5.147 (só a parte nativa) | 4 KB → 16 KB | ok | ok |
+
+A `libimage_processing_util_jni.so` (CameraX) estava na V7.8.1 e saiu do APK. APK de teste: 62.992.647 bytes (V7.8.1: 64.763.940).
+
+### Erros
+- 🔧 Predictive back desligado no manifesto: os menus suspensos do Compose 1.6 só fecham pela tecla Voltar. Sai quando o Compose subir.
+
+### Pendentes reais
+- [ ] Teste no S25 do APK do #44 e aval do merge dos dois PRs (primeiro o #43).
+- Para publicar no Google Play ainda faltam, fora do Passo 8: AAB, a atualização por dentro do app (`REQUEST_INSTALL_PACKAGES`) e o Token
+  de leitura embutido no APK.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`. A coleta agora deve usar o APK com o Oboe 1.9.3.
+- `AlphaTabPerf`: log bruto ainda não anexado.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | `main` `1641308` | #44 `29b368b` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. #43 (`7373f13`) no Run `53020313046` (571 testes JVM e 17 nativos); #44
+(`29b368b`) no Run `53021625729` (576 JVM e 17 nativos, APK `18352544258`).
+
+### Próximo portão permitido
+Teste no S25 → aval → merge do #43 e do #44 → docs vivos.

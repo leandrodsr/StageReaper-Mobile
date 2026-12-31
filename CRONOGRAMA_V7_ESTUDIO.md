@@ -1,18 +1,21 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 ## SEMÁFORO ATUAL (31/12/2026)
-- **Commit da `main`:** `35c95ef` (merge do #41; PRs #22 a #41 na `main`; `build.yml` Run `52980742551` verde, 571 testes JVM e
-  17 nativos), mais o PR de fechamento dos docs.
+- **Commit da `main`:** `1641308` (merge do #42; PRs #22 a #42 na `main`; `build.yml` Run `52991552697` verde, 571 testes JVM e
+  17 nativos).
 - **Release pública:** ✅ Validado S25: **V7.8.1**, publicada em 31/12/2026 (tag em `35c95ef`, `versionCode` 70801, `release.yml` Run
   `52983179432`). APK de 64.763.940 bytes, SHA-256 `127a34c6ab6279e755d6d2002fbba2e6bdf2129064e00ed377f6f795eb7c8aac`.
   A V7.8 (`fda4053`) e a V7.7 (`2e117a2`) continuam publicadas como fallback.
-- **Etapa aberta agora:** nenhuma. O Leandro atualizou da V7.8 para a V7.8.1 no S25 sem desinstalar, em 31/12/2026.
+- **Etapa aberta agora:** 🧪 Em PR (aguarda S25): Passo 8 (`7.8b-4`), em 2 PRs empilhados e sem merge: #43 (páginas de 16 KB, base `main`
+  em `1641308`) e #44 (`compileSdk`/`targetSdk 36`, base #43). A versão continua 7.8.1 (70801).
 - **Fórmula do `versionCode`:** maior × 10000 + menor × 100 + patch, com `X.Y` valendo patch 0 (7.9 = 70900). Até a V7.8 era
   maior × 100 + menor (708).
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão livre:** Passo 8 (`7.8b-4`: páginas de 16 KB e `targetSdk 36`). A parte de build nativo pede aval na rodada.
+- **Próximo portão:** o Leandro testar o APK do #44 no S25 e dar o aval do merge.
+- **16 KB:** as 6 libs do APK passam no CI, sem exceção nem ressalva. A CameraX, código morto, saiu com as 2 libs dela. A `libalphaskiajni.so` veio da `alphaSkia-android` 3.5.147; o alphaTab segue na
+  1.8.4 e o `onnxruntime` na 1.22.0.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
