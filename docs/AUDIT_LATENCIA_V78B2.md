@@ -3,6 +3,10 @@
 30/12/2026, só leitura de código (PR #39, na `main` em `04e75b1`). O Passo 6 fechou, e saiu na V7.8.1, sem o
 `LatencyTuner`, que segue ⏳ Bloqueado até o log chegar. **Nenhuma constante, offset ou linha de áudio mudou.** O repositório não tem log bruto do `MetronomePerf`, então nenhum valor abaixo é medida do S25. "`LatencyTuner`" ainda é só um item do cronograma: não existe no código.
 
+**Atualização de 31/12/2026:** o Passo 8 levou o Oboe de 1.8.1 para **1.9.3** (`main` em `2e4dabc`), sem mudar nenhum `.cpp` ou `.h`. A
+tabela abaixo continua valendo. O Leandro testou o áudio no S25, também no Bluetooth `WZ-BT5.0`, mas o log bruto ainda não foi anexado. A
+coleta tem de ser feita com um APK da `main` atual, porque a V7.8.1 publicada ainda usa o Oboe 1.8.1.
+
 ## O que o motor faz hoje
 | Ponto | Onde | Situação |
 |---|---|---|
