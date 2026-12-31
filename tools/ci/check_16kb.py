@@ -3,11 +3,12 @@
 
 Para cada lib/<abi>/*.so confere três coisas:
   1. ELF: todo segmento LOAD com p_align >= 2**14 e p_offset ≡ p_vaddr (mod p_align);
-  2. RELRO: o GNU_RELRO termina em múltiplo de 16 KB, ou não sobra dado gravável na última página de 16 KB dele (guia oficial do
-     Android, "Check the RELRO security flag"). Senão o linker deixaria esse dado só para leitura e o app cairia com SIGSEGV;
+  2. RELRO: regra literal do guia oficial do Android ("Check the RELRO security flag"): o GNU_RELRO termina em múltiplo de 16 KB
+     ou exatamente no fim do LOAD que o contém. Além dela, nenhum outro LOAD gravável pode dividir a última página de 16 KB;
   3. ZIP: a .so está sem compressão e começa em múltiplo de 16 KB dentro do APK (igual ao `zipalign -c -P 16 4`).
 
-Não há lista de exceções: qualquer lib fora da regra faz o script falhar.
+Não há lista de exceções. `--libs a.so,b.so` diz exatamente quais libs o APK tem de trazer: lib faltando ou lib nova também falha,
+para que toda dependência nativa nova passe por revisão.
 """
 import argparse
 import re
@@ -40,14 +41,14 @@ def check_elf(so):
     for _, _, vaddr, memsz, _, _ in (h for h in headers if h[0] == PT_GNU_RELRO):
         end = vaddr + memsz
         page_end = -(-end // PAGE) * PAGE
+        load_end = next((v + m for _, _, v, m, _, _ in loads if v <= vaddr < v + m), 0)
+        shared = any(flags & PF_W and v < page_end and v + m > end for _, _, v, m, _, flags in loads)
         if end % PAGE == 0:
             text = "fim em 16 KB"
-        elif any(flags & PF_W and v < page_end and v + m > end for _, _, v, m, _, flags in loads):
-            text, relro_ok = f"dado gravável após 0x{end:x}", False
+        elif end == load_end and not shared:
+            text = "fim do LOAD"
         else:
-            # sem dado gravável depois: mostra também onde acaba o LOAD do RELRO, para conferir no log
-            load_end = next((v + m for _, _, v, m, _, _ in loads if v <= vaddr < v + m), 0)
-            text = f"sem dado depois (RELRO 0x{end:x}, LOAD 0x{load_end:x})"
+            text, relro_ok = f"RELRO 0x{end:x}, LOAD 0x{load_end:x}{', dado gravável depois' if shared else ''}", False
     return min(h[4] for h in loads), load_ok, text, relro_ok
 
 
@@ -61,7 +62,9 @@ def data_offset(apk, info):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("apk")
+    ap.add_argument("--libs", required=True, help="nomes das .so esperadas, separados por vírgula")
     args = ap.parse_args()
+    expected = set(args.libs.split(","))
 
     errors, seen = [], set()
     print(f"### Páginas de 16 KB: {args.apk}\n")
@@ -88,12 +91,12 @@ def main():
             result = "✅ ok" if zip_ok and elf_ok else "❌ falha"
             print(f"| `{lib}` | {info.file_size} | 0x{align:x} {'✅' if load_ok else '❌'} | {relro} {'✅' if relro_ok else '❌'} "
                   f"| {'0x%x' % offset if stored else 'comprimida'} {'✅' if zip_ok else '❌'} | {result} |")
-    if not seen:
-        errors.append("nenhuma .so encontrada no APK")
+    errors += [f"{lib}: esperada e não está no APK" for lib in sorted(expected - seen)]
+    errors += [f"{lib}: lib nativa nova, fora da lista do workflow" for lib in sorted(seen - expected)]
     print()
     for e in errors:
         print(f"::error::16 KB: {e}")
-    print(f"16 KB: {len(seen)} libs, {len(errors)} erro(s)")
+    print(f"16 KB: {len(seen)} de {len(expected)} libs, {len(errors)} erro(s)")
     return 1 if errors else 0
 
 
