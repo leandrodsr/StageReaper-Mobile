@@ -91,6 +91,20 @@ jobs:
           unzip -l $APK | grep "assets/models/basic_pitch_nmp.onnx"
           unzip -l $APK | grep "lib/arm64-v8a/libonnxruntime.so"
 
+      - name: Páginas de 16 KB (zipalign + ELF)
+        # v7.8b-4: exigência do Google Play a partir de 01/02/2027. Vale para toda .so do debug e do release.
+        # Sem exceções: lib fora do padrão, lib faltando ou lib nova derruba o build.
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIPALIGN=$(ls $ANDROID_HOME/build-tools/*/zipalign | sort -V | tail -1)
+          LIBS=libstagereaper_audio.so,liboboe.so,libc++_shared.so,libonnxruntime.so,libonnxruntime4j_jni.so,libalphaskiajni.so
+          for APK in app/build/outputs/apk/debug/app-debug.apk $(ls app/build/outputs/apk/release/*.apk | head -1); do
+            $ZIPALIGN -c -P 16 -v 4 "$APK" > /tmp/zipalign.txt || { cat /tmp/zipalign.txt; echo "::error::zipalign -P 16 falhou em $APK"; exit 1; }
+            grep "\.so" /tmp/zipalign.txt; tail -1 /tmp/zipalign.txt
+            python3 tools/ci/check_16kb.py "$APK" --libs "$LIBS" | tee -a $GITHUB_STEP_SUMMARY
+          done
+
       - name: Release minificado (R8) — classes JNI/ONNX/alphaTab preservadas
         run: |
           REL=$(ls app/build/outputs/apk/release/*.apk | head -1)

@@ -24,6 +24,11 @@ target_include_directories(stagereaper_audio SYSTEM PRIVATE ${CMAKE_CURRENT_SOUR
 # v7.0 (7.5): avisos ligados e tratados como erro nas fontes do app (terceiros entram como SYSTEM e ficam de fora)
 target_compile_options(stagereaper_audio PRIVATE -Wall -Wextra -Werror)
 
+# v7.8b-4: páginas de 16 KB (exigência do Google Play). O NDK r26 ainda alinha em 4 KB; a partir do r28 isto é o padrão.
+target_link_options(stagereaper_audio PRIVATE
+        "-Wl,-z,max-page-size=16384"
+        "-Wl,-z,common-page-size=16384")
+
 target_link_libraries(
         stagereaper_audio
         oboe::oboe

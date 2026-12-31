@@ -180,7 +180,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.media:media:1.7.0")
-    implementation("com.google.oboe:oboe:1.8.1")
+    // v7.8b-4: 1.8.1 → 1.9.3, a primeira com liboboe.so em páginas de 16 KB
+    implementation("com.google.oboe:oboe:1.9.3")
 
     // v7.0 Estúdio: partitura/tablatura (MPL-2.0). Só desenha e recebe a posição do motor Oboe (modo External Media).
     // v7.4: 1.6.3 → 1.8.4 (última estável compilada com Kotlin 2.2 — a 1.9.0 exige Kotlin 2.4/AGP 9, migração à parte).
@@ -191,6 +192,9 @@ dependencies {
     constraints {
         implementation("androidx.core:core:1.16.0") { version { strictly("1.16.0") } }
         implementation("androidx.core:core-ktx:1.16.0") { version { strictly("1.16.0") } }
+        // v7.8b-4: só a parte nativa do alphaSkia, 3.4.135 → 3.5.147, que traz a libalphaskiajni.so em páginas de 16 KB. As classes
+        // Java e as funções JNI são as mesmas; o alphaTab continua na 1.8.4. Apagar quando o alphaTab trouxer a 3.5 ou mais nova.
+        implementation("net.alphatab:alphaSkia-android:3.5.147") { version { strictly("3.5.147") } }
     }
     testImplementation("junit:junit:4.13.2")
     // v6.6: org.json real nos testes JVM (o android.jar só tem stubs) — cadeia da transcrição lê o .beatmap
@@ -198,14 +202,6 @@ dependencies {
 
     // v7.4 Estúdio: ONNX Runtime (MIT) — Basic Pitch embutido + separador neural opcional (XNNPACK/NNAPI)
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
-
-    // CameraX para gravação de vídeo sincronizada com o áudio da mesa (XR12 / Momix)
-    val cameraxVersion = "1.3.4"
-    implementation("androidx.camera:camera-core:$cameraxVersion")
-    implementation("androidx.camera:camera-camera2:$cameraxVersion")
-    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
-    implementation("androidx.camera:camera-video:$cameraxVersion")
-    implementation("androidx.camera:camera-view:$cameraxVersion")
 }
 
 // v6.6: números da cadeia da transcrição × gabaritos (TranscriptionChainTest) no log do CI
