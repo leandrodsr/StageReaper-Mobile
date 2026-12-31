@@ -3,7 +3,8 @@
 
 Para cada lib/<abi>/*.so confere três coisas:
   1. ELF: todo segmento LOAD com p_align >= 2**14 e p_offset ≡ p_vaddr (mod p_align);
-  2. RELRO: o GNU_RELRO termina em múltiplo de 16 KB ou ocupa o LOAD inteiro (regra do guia oficial do Android);
+  2. RELRO: o GNU_RELRO termina em múltiplo de 16 KB, ou não sobra dado gravável na última página de 16 KB dele (guia oficial do
+     Android, "Check the RELRO security flag"). Senão o linker deixaria esse dado só para leitura e o app cairia com SIGSEGV;
   3. ZIP: a .so está sem compressão e começa em múltiplo de 16 KB dentro do APK (igual ao `zipalign -c -P 16 4`).
 
 `--allow-elf nome.so` libera SÓ as conferências 1 e 2, e só da lib citada. Se ela passar a cumprir a regra ou sair do APK,
@@ -16,7 +17,7 @@ import sys
 import zipfile
 
 PAGE = 1 << 14
-PT_LOAD, PT_GNU_RELRO = 1, 0x6474E552
+PT_LOAD, PT_GNU_RELRO, PF_W = 1, 0x6474E552, 2
 
 
 def program_headers(so):
@@ -25,8 +26,8 @@ def program_headers(so):
     phoff = struct.unpack_from("<Q", so, 0x20)[0]
     size, count = struct.unpack_from("<HH", so, 0x36)
     for i in range(count):
-        kind, _, off, vaddr, _, _, memsz, align = struct.unpack_from("<IIQQQQQQ", so, phoff + i * size)
-        yield kind, off, vaddr, memsz, align
+        kind, flags, off, vaddr, _, _, memsz, align = struct.unpack_from("<IIQQQQQQ", so, phoff + i * size)
+        yield kind, off, vaddr, memsz, align, flags
 
 
 def check_elf(so):
@@ -35,17 +36,17 @@ def check_elf(so):
     loads = [h for h in headers if h[0] == PT_LOAD]
     if not loads:
         raise ValueError("ELF sem segmento LOAD")
-    load_ok = all(a >= PAGE and (off - vaddr) % a == 0 for _, off, vaddr, _, a in loads)
+    load_ok = all(a >= PAGE and (off - vaddr) % a == 0 for _, off, vaddr, _, a, _ in loads)
     text, relro_ok = "sem RELRO", True
-    for _, _, vaddr, memsz, _ in (h for h in headers if h[0] == PT_GNU_RELRO):
+    for _, _, vaddr, memsz, _, _ in (h for h in headers if h[0] == PT_GNU_RELRO):
         end = vaddr + memsz
-        whole = any(v == vaddr and v + m == end for _, _, v, m, _ in loads)
+        page_end = -(-end // PAGE) * PAGE
         if end % PAGE == 0:
             text = "fim em 16 KB"
-        elif whole:
-            text = "LOAD inteiro"
+        elif any(flags & PF_W and v < page_end and v + m > end for _, _, v, m, _, flags in loads):
+            text, relro_ok = f"dado gravável após 0x{end:x}", False
         else:
-            text, relro_ok = f"fim em 0x{end:x}", False
+            text = f"0x{end:x}, sem dado depois"
     return min(h[4] for h in loads), load_ok, text, relro_ok
 
 
