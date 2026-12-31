@@ -331,3 +331,43 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. Medido no #41 (Run `529749011
 
 ### Próximo portão permitido
 Aval do Leandro → merge do #41 → `release.yml` (V7.8.1) → docs vivos → Passo 8 (`7.8b-4`), em rodada própria.
+
+---
+
+## Bloco 8 — 31/12/2026: V7.8.1 publicada e validada no S25
+
+O Leandro aprovou o merge do #41 e a Release. Depois atualizou o S25 por cima da V7.8, sem desinstalar: o app mostrou 7.8.1, o Setlist
+continuou intacto e o play/pause com fade funcionou. As notas já estão na Release.
+
+### Acertos (✅ Validado S25)
+| Item | Onde |
+|---|---|
+| Fórmula nova do `versionCode` e versão 7.8.1 (passa de 🧪 para ✅) | #41, merge `35c95ef` |
+| Release V7.8.1, com tag em `35c95ef` | `release.yml` Run `52983179432` |
+
+APK oficial: 64.763.940 bytes, `versionCode` 70801, assinado com a chave fixa, SHA-256
+`127a34c6ab6279e755d6d2002fbba2e6bdf2129064e00ed377f6f795eb7c8aac` (igual ao `.sha256` publicado).
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. Nenhum erro novo no aparelho.
+
+### Pendentes reais
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`.
+- `AlphaTabPerf`: log bruto ainda não anexado.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | V7.8 `fda4053` | V7.8.1 | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Métodos medidos no #41 (Run `52974901104`); na `main` (Run `52980742551`), dex-guard
+OK com dívida 24/27, 571 testes JVM e 17 nativos.
+
+### Próximo portão permitido
+Passo 8 (`7.8b-4`: páginas de 16 KB e `targetSdk 36`), em rodada própria.

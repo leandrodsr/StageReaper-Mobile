@@ -12,7 +12,7 @@ Ler, nesta ordem:
 1. `README.md`
 2. `CRONOGRAMA_V7_ESTUDIO.md` (raiz — grafia exata)
 3. `MANUAL_STAGEREAPER.md` (raiz)
-4. O último relatório em `docs/` (hoje `docs/AUDIT_LATENCIA_V78B2.md` e `docs/RELEASE_V78.md`)
+4. O último relatório em `docs/` (hoje `docs/AUDIT_LATENCIA_V78B2.md` e `docs/RELEASE_V781.md`)
 
 ### 2.1 Semáforo e diário (obrigatório em toda rodada)
 - **Antes de editar código:** ler também o bloco **SEMÁFORO ATUAL**, no topo do `CRONOGRAMA_V7_ESTUDIO.md`, e o último bloco de
@@ -72,7 +72,8 @@ Estes tetos são **mais rígidos** que `tools/ci/dex_baseline.txt` e valem mesmo
 ## 7. Git, tags e Releases
 - Sem merge, tag ou Release sem confirmação explícita do usuário na rodada. Nunca force-push; nunca reescrever
   commit já enviado (usar commit de correção).
-- Tags: `V` maiúsculo + `X.Y`, igual a `stagereaper.versionName` em `gradle.properties`. Existem `V7.0`…`V7.4`, `V7.7` e `V7.8`.
+- Tags: `V` maiúsculo + `X.Y` ou `X.Y.Z`, igual a `stagereaper.versionName` em `gradle.properties`. Existem `V7.0`…`V7.4`, `V7.7`,
+  `V7.8` e `V7.8.1`. `versionCode` = maior × 10000 + menor × 100 + patch (7.8.1 = 70801); nunca voltar à fórmula antiga.
   `V7.5` (`8054799`) foi concluída sem Release própria e não terá tag retroativa; `V7.6` nunca foi versão pública.
   Assets: `models-vN` / `soundfonts-vN`.
 - Commits com trailers `Co-Authored-By` e `Claude-Session`.

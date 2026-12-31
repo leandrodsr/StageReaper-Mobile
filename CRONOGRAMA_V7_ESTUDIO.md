@@ -1,19 +1,18 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 ## SEMÁFORO ATUAL (31/12/2026)
-- **Commit da `main`:** `a2feef3` (merge do #40; PRs #22 a #40 na `main`; `build.yml` Run `52839595558` verde, 571 testes JVM e
-  17 nativos). A tag `V7.8` continua em `fda4053`.
-- **Release pública:** ✅ **V7.8 fechada** em 29/12/2026 (`release.yml` Run `52645170922`). A V7.7 continua publicada como fallback.
-- **Etapa aberta agora:** 🧪 Em PR (aguarda S25): **V7.8.1** no PR #41, ponto de retorno antes do Passo 8. Leva ao público o Passo 6
-  (`7.8b-2`, C++), já ✅ validado no S25 em 30/12/2026. O PR só muda a versão (`7.8.1`, `versionCode` 70801), a fórmula e os docs.
-  Falta o aval do Leandro para o merge e o `release.yml`.
+- **Commit da `main`:** `35c95ef` (merge do #41; PRs #22 a #41 na `main`; `build.yml` Run `52980742551` verde, 571 testes JVM e
+  17 nativos), mais o PR de fechamento dos docs.
+- **Release pública:** ✅ Validado S25: **V7.8.1**, publicada em 31/12/2026 (tag em `35c95ef`, `versionCode` 70801, `release.yml` Run
+  `52983179432`). APK de 64.763.940 bytes, SHA-256 `127a34c6ab6279e755d6d2002fbba2e6bdf2129064e00ed377f6f795eb7c8aac`.
+  A V7.8 (`fda4053`) e a V7.7 (`2e117a2`) continuam publicadas como fallback.
+- **Etapa aberta agora:** nenhuma. O Leandro atualizou da V7.8 para a V7.8.1 no S25 sem desinstalar, em 31/12/2026.
 - **Fórmula do `versionCode`:** maior × 10000 + menor × 100 + patch, com `X.Y` valendo patch 0 (7.9 = 70900). Até a V7.8 era
   maior × 100 + menor (708).
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão:** publicar a V7.8.1. Depois, Passo 8 (`7.8b-4`: `targetSdk 35` e páginas de 16 KB); a parte de build nativo pede
-  aval na rodada.
+- **Próximo portão livre:** Passo 8 (`7.8b-4`: páginas de 16 KB e `targetSdk 36`). A parte de build nativo pede aval na rodada.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
@@ -26,16 +25,16 @@
 
 ---
 
-> **Versão atual:** **V7.8**, publicada em 29/12/2026 e validada no Galaxy S25. Fallback: V7.7 (24/12/2026).
-> **Próxima etapa:** Passo 8 (`7.8b-4`, `targetSdk 35` e páginas de 16 KB). O Passo 7 segue ⏳ Bloqueado.
-> **Revisado em:** 30/12/2026 (Passo 6 fechado; `main` em `04e75b1`).
+> **Versão atual:** **V7.8.1**, publicada em 31/12/2026 e validada no Galaxy S25. Fallback: V7.8 (29/12/2026) e V7.7 (24/12/2026).
+> **Próxima etapa:** Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`). O Passo 7 segue ⏳ Bloqueado.
+> **Revisado em:** 31/12/2026 (V7.8.1 publicada; `main` em `35c95ef`).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
 
 ## VERSÕES CONCLUÍDAS (TABELA OFICIAL)
 
-Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026.
+Datas no horário de Brasília. Tag e Release conferidas no GitHub em 31/12/2026.
 
 | Versão | Commit | Data | Situação | O que entrou |
 |---|---|---|---|---|
@@ -48,11 +47,13 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 25/12/2026
 | V7.6 | — | — | **Nunca foi versão pública** | Só rodadas internas v7.6 a v7.6.8, publicadas na V7.4 |
 | V7.7 | `2e117a2` | 24/12/2026 | Tag e Release (Run `51653137963`) | Polimento de UI, `\|◄` unificado, MediaSession, telemetria |
 | V7.8 | tag `V7.8` | 29/12/2026 | Tag e Release | Transporte fora da UI, Setlist e Mixer de palco, Cifra e Partitura novas, Gravar sem rolagem, editor de compasso, PDF e TalkBack |
+| V7.8.1 | `35c95ef` | 31/12/2026 | Tag e Release (Run `52983179432`) | Passo 6: fim natural, `Carregar próxima`, Fade ao pausar; `versionCode` com patch |
 
 - **Duas "7.5" diferentes:** a `v7.5` minúscula (13/12, com v7.5.1 e v7.5.2) é rodada interna do PR #20 e saiu na V7.4. A
   `V7.5` maiúscula é o Palco em Cockpit; chegou ao público dentro da V7.7. **Não terá tag retroativa.**
 - **V7.7:** código validado no S25 em `fc03ceb` (Run `51641763970`, APK `17790179953`), merge em `5724cd1` e tag em
   `2e117a2`, que só acrescenta documentação. Notas em `docs/RELEASE_V77.md`, auditoria em `docs/AUDIT_V77.md`.
+- **V7.8.1:** ponto de retorno antes do Passo 8. Mesmo código de app validado no Passo 6; notas em `docs/RELEASE_V781.md`.
 
 ---
 
@@ -119,6 +120,8 @@ O Leandro confirmou em 30/12/2026, com os APKs `18207305029` (7 itens do roteiro
 | #38 | 7.8b-2, Fade ao pausar | `477591a` (30/12/2026) | ✅ Validado S25 |
 | #39 | 7.8b-2, auditoria de latência e docs | `04e75b1` (30/12/2026) | ✅ Validado S25 |
 
+Publicado na V7.8.1 (PR #41, merge `35c95ef`, 31/12/2026).
+
 ### Decisão futura
 - [ ] **AudioFocus:** o app não pede foco de áudio em nenhum ponto. Fora da v7.8a-1. Diretriz inicial: no palco,
   notificação ou alerta de outro app **não pode pausar nem abaixar o VS automaticamente**.
@@ -167,7 +170,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 | 5 | 7.8.5-1 | Restaurar Original da IA, capo, tom salvo | Não |
 | 6 | 7.8b-2 | `LatencyTuner`, fade configurável ao pausar, evento de fim da música | **C++, aval** |
 | 7 | 7.8b-3 | A/B do `onnxruntime` | **IA, aval** |
-| 8 | 7.8b-4 | `targetSdk 35`; páginas de 16 KB | 16 KB: **build nativo, aval** |
+| 8 | 7.8b-4 | Páginas de 16 KB; `targetSdk 36` | 16 KB: **build nativo, aval** |
 | 9 | 7.8.5-2 | Grid tool; copiar/colar compasso | Não |
 | 10 | 7.9 | ZIP de stems, PDF, pedal, mix do Palco, XR12, Amazfit, mixdown; ideia futura: fade automático por marcador | Não |
 
@@ -269,7 +272,8 @@ C++, IA ou item novo da 7.9.
 
 ### Passo 8 — 7.8b-4 (plataforma)
 Próximo portão livre. Ainda sem código.
-- [ ] `targetSdk 35`, em PR próprio: edge-to-edge obrigatório (`themes.xml:5-6`, insets e os `Dialog`), warnings com
+- [ ] `targetSdk 36` (alvo definido pelo Leandro em 31/12/2026; antes era 35), em PR próprio: pede `compileSdk 36` e a plataforma 36
+  nos workflows, hoje em 35. Soma as mudanças do Android 15 e do 16: edge-to-edge obrigatório (`themes.xml:5-6`, insets e os `Dialog`), warnings com
   `-Werror`.
 - [ ] **Páginas de 16 KB.** Medido no APK V7.7: o `onnxruntime` 1.22.0 **já está alinhado**. Falham **4 libs**:
   `libstagereaper_audio.so` (flags de link no CMake), `liboboe.so` (Oboe 1.8.1; a 1.9.3 já vem em 16 KB),
