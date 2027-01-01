@@ -153,7 +153,7 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
     // v7.8e: em pé, abrir gaveta ou a barra de copiar não muda a escala (senão a partitura redesenhava a cada toque)
     val tallest = remember(side) { intArrayOf(0) }
     if (heightDp > tallest[0] || side) tallest[0] = heightDp
-    val scale = StudioReading.scale(horizontal, tallest[0], if (side) 100 else m.session.scoreZoom)
+    val scale = StudioReading.scale(horizontal, tallest[0], if (side) m.session.scoreZoomSide else m.session.scoreZoom)
     val speed = m.effectiveRate.toDouble()
     AlphaTabScoreView(
         modifier = Modifier.fillMaxSize(),
@@ -174,13 +174,14 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
 
 /** V7.7: faixa do título (retrato e paisagem) — título completo + ⋮; "✓ Concluir" quando está editando. */
 @Composable
-internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score, trailing: @Composable () -> Unit = {}) {
+internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     StudioTitleStrip(
         title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, score.artist),
         editing = m.editing,
         onDoneEditing = { m.toggleEditFromMenu() },
         onOpenMenu = { m.showMenu = true },
-        trailing = trailing
+        modifier = modifier,
+        trailing = { TempPill(onlyWarm = true); trailing() }
     )
 }
 

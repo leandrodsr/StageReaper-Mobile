@@ -5,6 +5,7 @@ import alphaTab.model.Score
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,10 @@ import androidx.compose.ui.unit.sp
 internal object StudioReading {
     val STAVES = listOf(StudioViewMode.BOTH, StudioViewMode.TAB, StudioViewMode.SCORE)
     val ZOOMS = listOf(80, 100, 125, 150)
+
+    /** Explica o botão Página / Linha na hora do toque. */
+    fun scrollHint(continuous: Boolean): String =
+        if (continuous) "Linha: a partitura corre para o lado, um sistema por vez" else "Página: a partitura inteira, rolando para baixo"
 
     fun zoom(current: Int, delta: Int): Int = ZOOMS[(ZOOMS.indexOf(current).coerceAtLeast(0) + delta).coerceIn(ZOOMS.indices)]
 
@@ -109,10 +114,10 @@ private fun StaveSwitch(m: StudioSongModel, score: Score, modifier: Modifier, he
 }
 
 @Composable
-private fun ReadChip(text: String, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ReadChip(text: String, description: String, enabled: Boolean = true, heightDp: Int = 34, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.height(34.dp).clip(stageShape(8.dp)).background(BgDark).border(1.dp, BorderSubtle, stageShape(8.dp))
+        modifier = Modifier.height(heightDp.dp).clip(stageShape(8.dp)).background(BgDark).border(1.dp, BorderSubtle, stageShape(8.dp))
             .semantics { contentDescription = description }.stagePress { if (enabled) onClick() }.padding(horizontal = 9.dp)
     ) {
         Text(text, color = if (enabled) TextPrimary else TextSecondary.copy(alpha = 0.4f), fontSize = 12.sp,
@@ -133,17 +138,26 @@ internal fun StudioPortraitReadTools(m: StudioSongModel, score: Score) {
         val label = if (s.scoreContinuous) "↔ Linha" else "▤ Página"
         ReadChip(label, "Rolagem da partitura: $label. Toque para trocar.") {
             s.scoreContinuous = !s.scoreContinuous
+            Toast.makeText(m.context, StudioReading.scrollHint(s.scoreContinuous), Toast.LENGTH_SHORT).show()
             StudioPrefs.setScoreContinuous(m.context, s.scoreContinuous)
         }
-        ReadChip("A−", "Diminuir a partitura ($zoom%)", zoom > StudioReading.ZOOMS.first()) { s.scoreZoom = StudioReading.zoom(zoom, -1) }
-        ReadChip("A+", "Aumentar a partitura ($zoom%)", zoom < StudioReading.ZOOMS.last()) { s.scoreZoom = StudioReading.zoom(zoom, +1) }
+        ZoomChips(zoom, 34) { s.scoreZoom = it }
     }
 }
 
-/** Deitado, na faixa do título: Pauta/TAB e o ◫ que recolhe a coluna da direita. */
+@Composable
+private fun ZoomChips(zoom: Int, heightDp: Int, onChange: (Int) -> Unit) {
+    ReadChip("A−", "Diminuir a partitura ($zoom%)", zoom > StudioReading.ZOOMS.first(), heightDp) { onChange(StudioReading.zoom(zoom, -1)) }
+    ReadChip("A+", "Aumentar a partitura ($zoom%)", zoom < StudioReading.ZOOMS.last(), heightDp) { onChange(StudioReading.zoom(zoom, +1)) }
+}
+
+/** Deitado, na faixa do título: Pauta/TAB, A− / A+ e o ◫ que recolhe a coluna da direita. */
 @Composable
 internal fun StudioSideReadTools(m: StudioSongModel, env: StudioEnv, score: Score) {
-    if (!m.showCifra) StaveSwitch(m, score, Modifier.width(204.dp), 28)
+    if (!m.showCifra) {
+        StaveSwitch(m, score, Modifier.width(190.dp), 28)
+        ZoomChips(m.session.scoreZoomSide, 28) { m.session.scoreZoomSide = it }
+    }
     if (!m.editing) StudioPanelToggle(m, env)
 }
 
