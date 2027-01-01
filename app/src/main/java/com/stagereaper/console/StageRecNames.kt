@@ -108,6 +108,9 @@ internal object RecBooth {
     const val PAD_DP = 10
     const val GAP_DP = 8
 
+    /** Parado, o relógio mostra zero: o tempo da gravação anterior não é o da próxima. */
+    fun shownSec(recording: Boolean, elapsedSec: Int): Int = if (recording) elapsedSec else 0
+
     fun freeLabel(bytes: Long): String {
         val gb = bytes / 1_000_000_000.0
         return if (gb >= 1.0) String.format(Locale.forLanguageTag("pt-BR"), "%.1f GB livres", gb) else "${bytes / 1_000_000} MB livres"

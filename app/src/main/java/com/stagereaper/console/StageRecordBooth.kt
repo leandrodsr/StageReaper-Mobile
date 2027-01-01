@@ -89,6 +89,7 @@ internal fun RecordingBoothCard(
     onToggleRecord: () -> Unit
 ) {
     val compact = StageLayout.recordCompact(LocalStageWindow.current)
+    val shownSec = RecBooth.shownSec(isRecording, recElapsedSec)
     val badge = "$inputLabel • ${if (recStereo) "ESTÉREO" else "MONO"}"
     Surface(
         shape = stageShape(14.dp), color = CardDark, modifier = Modifier.fillMaxWidth(),
@@ -96,10 +97,10 @@ internal fun RecordingBoothCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(RecBooth.PAD_DP.dp), verticalArrangement = Arrangement.spacedBy(RecBooth.GAP_DP.dp)) {
             RecHeaderLine(isRecording, recElapsedSec, activeSongTitle)
-            if (!compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
+            if (!compact) StudioClockDisplay(shownSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
             RecSourcesRow(sources, isRecording, onToggleIncludeInput, onToggleIncludeVs, onToggleIncludeClick)
             RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
-            if (compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
+            if (compact) StudioClockDisplay(shownSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
             RecordFormatBlock(isRecording, recStereo, onToggleStereo)
         }
     }

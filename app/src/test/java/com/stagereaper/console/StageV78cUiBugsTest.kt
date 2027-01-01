@@ -29,4 +29,10 @@ class StageV78cUiBugsTest {
         assertEquals(listOf(270, 0, 90, 180), listOf(0, 90, 180, 270).map { StageCameraMath.uprightDegrees(270, it, true) })
         assertEquals(listOf(0, 90, 180, 270, 0), listOf(0, 1, 2, 3, null).map { StageCameraMath.displayDegrees(it) })
     }
+
+    /** O relógio ficava em 00:00:13 com "Pronto para gravar". */
+    @Test fun recordingClockIsZeroWhenStopped() {
+        assertEquals(0, RecBooth.shownSec(recording = false, elapsedSec = 13))
+        assertEquals(13, RecBooth.shownSec(recording = true, elapsedSec = 13))
+    }
 }
