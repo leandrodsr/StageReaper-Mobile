@@ -134,6 +134,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1296,6 +1297,7 @@ private fun VideoLockButton(st: VideoTabState) {
 private fun VideoViewfinder(
     st: VideoTabState, videoController: StageVideoController, currentLensObj: CameraLensDescriptor, geo: PreviewGeometry
 ) {
+    val view = LocalView.current
     Box(
         modifier = Modifier
             .requiredSize(width = geo.contentWidth, height = geo.contentHeight)
@@ -1322,7 +1324,7 @@ private fun VideoViewfinder(
                     if (st.viewfinderBoxSize.width > 0 && st.viewfinderBoxSize.height > 0) {
                         val nx = tapOffset.x / st.viewfinderBoxSize.width.toFloat()
                         val ny = tapOffset.y / st.viewfinderBoxSize.height.toFloat()
-                        if (videoController.triggerTapToFocus(nx, ny, lockAfterFocus = false)) {
+                        if (videoController.triggerTapToFocus(nx, ny, StageCameraMath.displayDegrees(view.display?.rotation))) {
                             st.focusTapOffset = tapOffset
                         }
                     }
