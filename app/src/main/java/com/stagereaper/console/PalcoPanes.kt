@@ -6,6 +6,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
@@ -80,15 +81,19 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
         }
     }
     confirmSwap?.let { t -> VsSwapDialog(t.title, { confirmSwap = null }) { confirmSwap = null; va.onSelect(t); onOpenCockpit() } }
+    val list = rememberLazyListState()
     LazyColumn(
-        modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier.fillMaxSize().scrollHint(list, 14.dp), state = list,
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = VsPaneSpec.padDp(wide).dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(VsPaneSpec.gapDp(wide).dp)
     ) {
         item(key = "vs-header") {
-            MixerPanel {
-                VsPaneHeader(v, va)
+            val content: @Composable () -> Unit = {
+                VsPaneHeader(v, va, wide)
                 if (sorted.isEmpty()) Text("Nenhum áudio importado ainda. Toque em + Importar.", color = TextSecondary, fontSize = 12.sp)
             }
+            // v7.8c-ui: deitado o título não precisa de caixa própria (os 28 dp de margem dela valem meia música)
+            if (wide) Column { content() } else MixerPanel { content() }
         }
         items(sorted, key = { it.id }) { track ->
             VsLibraryRow(track, track.id == v.track?.id, suggestionPct(track, s.song), renaming == track.id, if (wide) 1 else 2, va,
@@ -102,6 +107,18 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
 internal fun vsOptionsLabel(routing: Int, rate: Float): String =
     "${routeShortLabel(routing)} • " + String.format(Locale.US, "%.2fx", rate).replace(".00x", ".0x")
 
+/** v7.8c-ui — medidas da sub-aba VS: deitado, 2 músicas inteiras entre o título e o mini player (testado na JVM). */
+internal object VsPaneSpec {
+    fun padDp(wide: Boolean): Int = if (wide) 4 else 8
+    fun gapDp(wide: Boolean): Int = if (wide) 5 else 8
+    fun headerDp(wide: Boolean): Int = if (wide) 34 else 40
+    fun cardPadDp(wide: Boolean): Int = if (wide) 3 else 8
+    /** Título 14 sp + 2 linhas de 10 sp, ou os botões de 44 dp: o maior. */
+    fun cardDp(wide: Boolean): Int = 2 * cardPadDp(wide) + 46
+
+    fun wholeCards(heightDp: Float): Int = ((heightDp - padDp(true) - headerDp(true)) / (gapDp(true) + cardDp(true))).toInt()
+}
+
 /** Título da biblioteca com a contagem sempre visível (em pé e deitado). */
 internal fun vsLibraryTitle(linkedRecording: Boolean, count: Int): String =
     if (linkedRecording) "GRAVAÇÃO VINCULADA NO PALCO" else "BIBLIOTECA DE VS ($count)"
@@ -110,14 +127,14 @@ internal const val VS_LINK_HINT = "Vincular: Setlist → Editar → Vincular VS"
 
 /** Uma linha: BIBLIOTECA DE VS (N) · ⓘ · + Importar (Saída VS e Velocidade agora ficam em Ajustes no Cockpit). */
 @Composable
-private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions) {
+private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
     var help by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(vsLibraryTitle(v.track == null && v.hasAudio, v.library.size), color = AccentCyan, fontSize = 13.sp,
             fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
         if (v.library.isNotEmpty()) HelpDot(help) { help = !help }
         Spacer(Modifier.weight(1f))
-        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 40.dp)
+        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = VsPaneSpec.headerDp(wide).dp)
     }
     if (help || v.library.isEmpty()) Text(VS_LINK_HINT, color = TextSecondary, fontSize = 11.sp)
 }
@@ -154,7 +171,8 @@ private fun VsLibraryRow(
 ) {
     Column(
         Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(if (current) AccentGreen.copy(alpha = 0.14f) else BgDark)
-            .border(1.dp, if (current) AccentGreen else BorderSubtle, stageShape(10.dp)).padding(8.dp),
+            .border(1.dp, if (current) AccentGreen else BorderSubtle, stageShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = VsPaneSpec.cardPadDp(lines == 1).dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -169,14 +187,14 @@ private fun VsLibraryRow(
 private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, lines: Int, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(track.title, color = if (current) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            Text(track.title, color = if (current) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp,
                 maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (suggestion > 0) BadgePill(text = "Sugestão $suggestion%", color = AccentCyan)
         }
         Text("${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}", color = TextSecondary, fontSize = 10.sp,
-            style = TabularNums)
+            lineHeight = 13.sp, maxLines = 1, style = TabularNums)
         val mapLine = rememberVsMapLine(track)
-        Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, style = TabularNums, maxLines = 1)
+        Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, lineHeight = 13.sp, style = TabularNums, maxLines = 1)
     }
 }
 

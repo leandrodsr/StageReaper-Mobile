@@ -614,11 +614,14 @@ internal fun AdaptivePaneLayout(
                     .padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val leftScroll = rememberScrollState()
+                val rightScroll = rememberScrollState()
                 Column(
                     modifier = Modifier
                         .weight(leftWeight)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
+                        .scrollHint(leftScroll)
+                        .verticalScroll(leftScroll)
                         .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     content = left
@@ -627,7 +630,8 @@ internal fun AdaptivePaneLayout(
                     modifier = Modifier
                         .weight(rightWeight)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
+                        .scrollHint(rightScroll)
+                        .verticalScroll(rightScroll)
                         .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     content = right

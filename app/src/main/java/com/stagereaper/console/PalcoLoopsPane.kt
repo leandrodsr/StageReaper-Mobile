@@ -65,7 +65,7 @@ internal fun PalcoLoopsPane(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
         if (wide) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoopGroup(AccentGreen, Modifier) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
-                LoopGroup(AccentCyan, Modifier.weight(1f)) { JumpPills(grid, review.filePath, va) }
+                LoopGroup(AccentCyan, Modifier.weight(1f, fill = false)) { JumpPills(grid, review.filePath, va) }
             }
         } else {
             LoopGroup(AccentGreen, Modifier.fillMaxWidth(), scroll = true) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
