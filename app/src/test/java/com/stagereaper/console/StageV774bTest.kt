@@ -9,18 +9,19 @@ import org.junit.Test
 class StageV774bTest {
     @Test
     fun compactArcShowsSpacedLabelsWithoutCollisionsOrTouchingTheTicks() {
-        assertEquals(listOf(-50, -25, 0, 25, 50), TunerSpec.arcLabelCents(true))
+        // v7.8c-ui: sem o "0" embaixo do ponteiro em repouso
+        assertEquals(listOf(-50, -25, 25, 50), TunerSpec.arcLabelCents(true))
         // raio real deitado: altura 96 dp − pivô 14 − margem 4 = 78 dp (e telas mais apertadas/folgadas)
         for (r in listOf(60f, 78f, 96f, 120f)) {
             val ls = TunerSpec.labelLayout(r, compact = true)
-            assertEquals(listOf("-50", "-25", "0", "+25", "+50"), ls.map { it.text })
+            assertEquals(listOf("-50", "-25", "+25", "+50"), ls.map { it.text })
             assertTrue("$r dp: rótulos encostando", TunerSpec.noCollision(ls))
             assertTrue("$r dp: rótulo raspando nos traços", ls.all { TunerSpec.clearOfTicks(it, r, compact = true) })
             assertTrue("$r dp: acima da linha do pivô", ls.all { it.y + it.h / 2f < 0f })
             assertTrue(ls.all { it.fontDp in 8f..10f })
             assertFalse("sem ♭/♯ no compacto", TunerSpec.showFlatSharp(r, compact = true))
         }
-        // de pé: a cada 10 só sem colisão; se não couber, os 5 espaçados — nunca "-20100+1020"
+        // de pé: a cada 10 só sem colisão; se não couber, os 4 espaçados — nunca "-20100+1020"
         for (r in listOf(100f, 107f, 130f, 160f)) {
             val ls = TunerSpec.labelLayout(r, compact = false)
             assertTrue("$r dp", TunerSpec.noCollision(ls))

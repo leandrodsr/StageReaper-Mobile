@@ -49,6 +49,13 @@ internal object FaderBlocks {
     const val BLOCK_DP = 104
     const val STEP_DP = 44
     const val GAP_DP = 6
+    /** v7.8c-ui: deitado o bloco encolhe para −/+ e o roteamento subirem; o arrasto é relativo à altura e continua igual. */
+    const val BLOCK_LANDSCAPE_DP = 84
+    fun blockDp(twoColumns: Boolean): Int = if (twoColumns) BLOCK_LANDSCAPE_DP else BLOCK_DP
+
+    /** Master acima de 100%: 1 = ganho extra (âmbar), 2 = risco de distorcer a saída (vermelho), 0 = normal. */
+    fun boost(value: Float): Int = Math.round(value * 100).let { if (it <= 100) 0 else if (it < 120) 1 else 2 }
+    fun boostColor(value: Float): Color? = when (boost(value)) { 0 -> null; 1 -> AccentAmber; else -> AccentRed }
 
     /** O que precisa caber na primeira tela em "Blocos": margem, linha do título, blocos e −/+ (roteamento rola). */
     fun firstScreenDp(): Int = 12 + 14 + STEP_DP + 8 + BLOCK_DP + GAP_DP + STEP_DP
@@ -73,7 +80,7 @@ internal object FaderBlocks {
         context.getSharedPreferences(ShowMode.PREFS, Context.MODE_PRIVATE).edit().putInt(KEY, view).apply()
 }
 
-internal class FaderBlock(val label: String, val spoken: String, val value: Float, val color: Color, val onChange: (Float) -> Unit)
+internal class FaderBlock(val label: String, val spoken: String, val value: Float, val color: Color, val onChange: (Float) -> Unit, val alert: Color? = null)
 
 /** Volumes e canais da saída do app, com os comandos de sempre. */
 internal class MixerOutput(
@@ -100,7 +107,7 @@ internal fun MixerOutputPane(o: MixerOutput) {
 private fun BlocksView(o: MixerOutput) {
     StageBlockFaderGrid(
         listOf(
-            FaderBlock("Master", "Master da saída", o.master, StageTrackColors.MASTER, o.onMaster),
+            FaderBlock("Master", "Master da saída", o.master, StageTrackColors.MASTER, o.onMaster, FaderBlocks.boostColor(o.master)),
             FaderBlock("VS", "Volume do VS", o.vs, StageTrackColors.VS, o.onVs),
             FaderBlock("Click", "Volume do Click", o.click, StageTrackColors.CLICK, o.onClick)
         ),
@@ -115,7 +122,8 @@ private fun ListView(o: MixerOutput) {
     Text("Monitoramento direto feito pela ${o.destination}. Ajuste aqui o que sai do celular:", color = TextSecondary, fontSize = 11.sp,
         modifier = Modifier.padding(bottom = 10.dp))
     val range = 0f..FaderBlocks.MAX
-    MixerSliderRow("Master Saída", FaderBlocks.percent(o.master), o.master, range, AccentCyan, o.onMaster)
+    val boost = FaderBlocks.boostColor(o.master)
+    MixerSliderRow("Master Saída", FaderBlocks.percent(o.master) + if (boost != null) " ▲" else "", o.master, range, boost ?: AccentCyan, o.onMaster)
     HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
     MixerSliderRow("Backing Track (VS)", FaderBlocks.percent(o.vs), o.vs, range, AccentCyan, o.onVs)
     RoutingSelectorRow("Canal VS:", o.vsRoute, o.onVsRoute)
@@ -144,11 +152,12 @@ internal fun StageBlockFaderGrid(blocks: List<FaderBlock>, modifier: Modifier = 
 private fun FaderTile(b: FaderBlock) {
     val value by rememberUpdatedState(b.value)
     val change by rememberUpdatedState(b.onChange)
+    val edge = b.alert ?: b.color.copy(alpha = 0.45f)
     Column(
-        Modifier.fillMaxWidth().height(FaderBlocks.BLOCK_DP.dp).clip(stageShape(14.dp)).background(BgDark)
-            .border(1.dp, b.color.copy(alpha = 0.45f), stageShape(14.dp))
+        Modifier.fillMaxWidth().height(FaderBlocks.blockDp(LocalPaneTwoColumns.current).dp).clip(stageShape(14.dp)).background(BgDark)
+            .border(1.dp, edge, stageShape(14.dp))
             .semantics {
-                contentDescription = b.spoken
+                contentDescription = b.spoken + if (b.alert != null) ", acima de 100%" else ""
                 progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..FaderBlocks.MAX)
                 setProgress { change(FaderBlocks.clamp(it)); true }
             }
@@ -164,7 +173,7 @@ private fun FaderTile(b: FaderBlock) {
         // v7.8e: nome e valor num cabeçalho próprio; a barra só existe abaixo dele, em qualquer tamanho de letra
         Column(Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 4.dp)) {
             Text(b.label, color = TextPrimary, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(FaderBlocks.percent(b.value), color = TextPrimary, fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Black,
+            Text(FaderBlocks.percent(b.value) + if (b.alert != null) " ▲" else "", color = b.alert ?: TextPrimary, fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Black,
                 maxLines = 1, style = TabularNums)
         }
         Box(Modifier.fillMaxWidth().weight(1f).drawBehind {
