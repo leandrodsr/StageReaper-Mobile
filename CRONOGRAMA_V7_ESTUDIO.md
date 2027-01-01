@@ -1,7 +1,7 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
-## SEMÁFORO ATUAL (31/12/2026)
-- **Commit da `main`:** `2e4dabc` (merge do #44; PRs #22 a #44 na `main`; `build.yml` Run `53056614677` verde, 576 testes JVM e
+## SEMÁFORO ATUAL (31/12/2026, noite)
+- **Commit da `main`:** `9218eed` (merge do #45, só docs; PRs #22 a #45 na `main`; `build.yml` Run `53060285514` verde, 576 testes JVM e
   17 nativos).
 - **Release pública:** ✅ Validado S25: **V7.8.1**, publicada em 31/12/2026 (tag em `35c95ef`, `versionCode` 70801, `release.yml` Run
   `52983179432`). APK de 64.763.940 bytes, SHA-256 `127a34c6ab6279e755d6d2002fbba2e6bdf2129064e00ed377f6f795eb7c8aac`.
@@ -13,8 +13,9 @@
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`, agora a coletar com o Oboe 1.9.3. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão:** PR dedicado de polimento de paisagem/UI (`v7.8c-ui`), em rodada própria. 🔧 Lista no Bloco 10 de
-  [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md); nada dela bloqueia o uso.
+- **Portão atual:** 🧪 Em PR (aguarda S25): `v7.8c-ui`, polimento de paisagem, câmera e alinhamentos, branch `claude/v7.8c-ui`. `build.yml`
+  Run `53066167825` verde (591 testes JVM, 17 nativos, 16 KB 6/6), APK `18372550147`. O merge espera o teste e o aval do Leandro. O que mudou
+  está no Bloco 11 de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 - **Planejados depois:** Passo 10 (`7.9`) e o preparo para o Google Play.
 - **Plataforma:** `compileSdk` e `targetSdk 36`; 6/6 libs em 16 KB, sem ressalva; Oboe 1.9.3; alphaTab 1.8.4 com
   `alphaSkia-android` 3.5.147; `onnxruntime` 1.22.0; vídeo só com Camera2.

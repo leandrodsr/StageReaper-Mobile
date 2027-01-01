@@ -496,3 +496,48 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. `main` depois do #43: Run `53
 
 ### Próximo portão permitido
 PR dedicado `v7.8c-ui`, em rodada própria.
+
+---
+
+## Bloco 11 — 31/12/2026: `v7.8c-ui` em PR (aguarda S25)
+
+Polimento visual da lista do Bloco 10, a partir de `9218eed`. Tudo aqui é 🧪: passou na JVM e no CI, e ninguém viu ainda no aparelho.
+
+### Acertos (🧪 Em PR, aguarda S25)
+| Área | O que mudou |
+|---|---|
+| Vídeo deitado | Quadro inteiro na proporção do arquivo; controles translúcidos por cima; zoom sem cantoneiras; coluna Galeria/REC/Inverter à direita; selo `1080p•60p•HEVC` também em pé; olho = modo imersivo, com volta ao sair da aba |
+| Barra lateral | A letra se ajusta à largura livre e "Afinador" cabe; a barra continua com 84 dp |
+| Cabeçalho | Deitado, 1 linha de 40 dp; Gravar passa a ter o mesmo cabeçalho; avatar sem nome em pé e deitado |
+| Palco | Em pé, o anel cede altura aos faders; `c. X/Y` só no anel; mais conteúdo deitado em Letra, Mapa e VS; pílula de Loops no tamanho do texto |
+| Mixer | Blocos de 84 dp deitado, ENTRADA em 1 linha, indicador de rolagem e aviso âmbar/vermelho do Master acima de 100% |
+| Gravar | Legenda do nível visível deitado, título com linha própria em pé e música na lista quando o vínculo já existe |
+| Afinador | Sem "0" e sem "CENTS" no arco, `♭`/`♯` longe do aro, leitura numa linha em pé, "Cromático / Cordas" completo deitado |
+| Estúdio | Faixa do título na tela toda com `⋮` no canto, `A−`/`A+` deitado, folga na divisória, °C só a partir de 40 |
+| Setlist | Auditado no código: herda o cabeçalho fino, busca e teclado não mudaram |
+
+### Erros
+- 🧪 Corrigido: tocar para focar no Vídeo deitado mirava outro ponto da cena (`StageVideoEngine.kt`, `f1e14b9`).
+- 🧪 Corrigido: cronômetro do Gravar parado em `00:00:13` (`StageRecordBooth.kt`, `beb5c95`).
+- Nenhum P0 ou P1 aberto conhecido.
+
+### Pendentes reais
+- Teste no S25, em pé e deitado, com atenção ao Vídeo nos dois lados da paisagem e na câmera frontal.
+- `c. 26 • ♪ 27` no Estúdio é intencional: `c.` é o compasso do VS e `♪` o número desenhado na pauta, que conta a anacruse como compasso 1.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila* (Passo 7) e `LatencyTuner` (log bruto do `MetronomePerf`).
+- 🔧 Predictive back desligado até o Compose subir.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | Antes, `9218eed` | `v7.8c-ui` `16d78b9` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4214 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Run `53066167825`.
+
+### Próximo portão permitido
+Teste do `v7.8c-ui` no S25 e aval do merge. Depois, os docs vivos (CLAUDE.md 2.2).
