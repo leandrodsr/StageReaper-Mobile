@@ -40,7 +40,12 @@ Atualização em **2 tempos**:
 - **Vínculo manual Setlist ↔ VS**: nada de auto-link. O VS de uma música só muda quando o usuário vincula.
 - **Não mexer** em C++ (`app/src/main/cpp/*`), modelos/algoritmos de IA e transcrição (ADTOF, Beat This!,
   MuScriptor, Demucs, PESTO, RMVPE, `SmartBeatFlywheel`, `VsStretcher`…), versão do `onnxruntime-android` ou do
-  `alphaTab` **sem aval explícito** na rodada.
+  `alphaTab` **sem aval explícito** na rodada. Hoje: `onnxruntime` 1.22.0, alphaTab 1.8.4 com a parte nativa `alphaSkia-android` fixada
+  em 3.5.147, e Oboe 1.9.3.
+- **Vídeo só com Camera2** (`StageVideoEngine.kt`).
+- **`targetSdk 36` (ponta a ponta obrigatório):** diálogo com `usePlatformDefaultWidth = false` usa `StageDialog`
+  (`StageEdgeToEdge.kt`), senão o fim fica cortado. O predictive back fica desligado no manifesto enquanto o Compose for o 1.6: os menus
+  suspensos dele só fecham pela tecla Voltar.
 - Nenhum áudio protegido por direitos no repositório.
 
 ## 4. Dex-guard (tetos de TRABALHO — nunca subir)
@@ -81,6 +86,8 @@ Estes tetos são **mais rígidos** que `tools/ci/dex_baseline.txt` e valem mesmo
 ## 8. Testes e CI
 - Nativos (host): `for t in app/src/test/cpp/*_test.cpp; do g++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp -isystem app/src/main/cpp/third_party "$t" -o /tmp/t && /tmp/t; done`
 - Motor (host, `tools/beatmap-lab`): `engine_sim.cpp`; estresse com ASan e TSan (`tsan.supp`).
+- **16 KB:** o `build.yml` roda `zipalign -P 16` e `tools/ci/check_16kb.py` no debug e no release, sem exceções, e exige exatamente as 6
+  `.so` da lista `LIBS`. Lib nativa nova derruba o build até ser revista e entrar na lista; nunca afrouxar a regra.
 - JVM e dex-guard só no CI: dispatch de `.github/workflows/build.yml` na branch; o artefato é `StageReaper-S25-APK`.
 
 ## 9. Relatório obrigatório ao final de toda entrega (7 tópicos)

@@ -428,3 +428,71 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. #43 (`7373f13`) no Run `53020
 
 ### Próximo portão permitido
 Teste no S25 → aval → merge do #43 e do #44 → docs vivos.
+
+---
+
+## Bloco 10 — 31/12/2026: Passo 8 validado no S25 e na `main`
+
+O Leandro testou o APK `18352544258` no S25, aprovou a parte funcional e o ponta a ponta e deu o aval do merge. Tudo o que estava 🧪 no
+Bloco 9 passa para ✅.
+
+### Acertos (✅ Validado S25)
+| Item | PR |
+|---|---|
+| Áudio com o Oboe 1.9.3, também no Bluetooth `WZ-BT5.0`; WAV gravado com a tela apagada | #43 |
+| MP4 pela Camera2, câmeras frontal e traseira, já sem a CameraX e o `VideoRecorderManager.kt` | #43 |
+| Partitura com `alphaSkia-android` 3.5.147 (alphaTab 1.8.4): zoom e rotação | #43 |
+| Transcrição no aparelho com `onnxruntime` 1.22.0 | #43 |
+| `targetSdk 36` e `compileSdk 36`: ponta a ponta, teclado com `adjustPan`, gesto Voltar e tela de bloqueio | #44 |
+
+Merges: #43 em `7b2ed89` e #44 em `2e4dabc`. As 6 libs estão em 16 KB sem ressalva (LOAD, RELRO e `zipalign`). Isso é medido no CI: o S25
+usa páginas de 4 KB.
+
+### Erros
+Nenhum P0 ou P1 aberto conhecido. Os achados visuais do teste não bloqueiam o uso e ficam para o PR dedicado `v7.8c-ui`.
+
+#### 🔧 Pendências visuais de paisagem/UI (nada corrigido ainda)
+- [ ] **Aba Vídeo em paisagem (prioridade):**
+  - tela fatiada em 5 colunas, com um painel escuro vazio;
+  - preview 16:9 cortado para ~1:1, com ~44% de perda lateral;
+  - cantoneiras cinzas só em paisagem, coladas no zoom;
+  - selo de formato inconsistente: `1080p•60p` em pé e `1080p•60p•HEVC` deitado.
+- [ ] **Barra lateral esquerda em paisagem:** corta o "r" final de "Afinador" ("Afinado") em todas as abas.
+- [ ] **Cabeçalho duplo em paisagem:** ocupa altura demais e muda de tela para tela (Gravar sem a linha 1; Estúdio sem temperatura e
+  IN/OUT). Causa cortes em:
+  - Letra: a 3ª linha fica atrás do mini player;
+  - Mixer: botões `−`/`+` e ENTRADA cortados;
+  - Mapa: apertado;
+  - VS: só 1 item visível.
+- [ ] **Palco → Cockpit em retrato:** bolinhas de Vol. Click e Vol. VS cortadas na barra inferior.
+- [ ] **Estúdio em paisagem:** `A−`/`A+` ausentes, `⋮` solto no meio da tela e contador `c. 26 • ♪ 27` diferente do compasso 27
+  destacado.
+- [ ] **Gravar:** timer em `00:00:13` com "Pronto para gravar"; em paisagem, a legenda `-60` / `S25 • ESTÉREO` / `0 dB` aparece cortada.
+- [ ] **Afinador (Canvas):** "0" sobre a risca verde, "CENTS" atravessado pela agulha e, em retrato, `♭`/`#` colados ao arco inferior.
+- [ ] **Loops em paisagem:** pílula `~ c. 1` esticada demais.
+
+#### Dívida conhecida
+- 🔧 Predictive back desligado no manifesto até o Compose subir (Bloco 9).
+
+### Pendentes reais
+- ⏳ **Bloqueado:** reteste a frio de *A Vila*, em Personalizado. Trava só o Passo 7 (`7.8b-3`, ONNX).
+- ⏳ **Bloqueado:** `LatencyTuner`, até anexar o log bruto do `MetronomePerf`, agora com o Oboe 1.9.3.
+- `AlphaTabPerf`: log bruto ainda não anexado.
+- Planejados, sem código: `v7.8c-ui` (lista acima), Passo 10 (`7.9`) e o preparo para o Google Play (AAB, tirar o Token embutido e separar o
+  atualizador interno).
+
+### Dex-guard (registradores/instruções, CI)
+| Método | Antes, `1641308` | `main` `2e4dabc` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4241 | 85/4241 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. `main` depois do #43: Run `53055557122` (571 testes JVM e 17 nativos). Depois do #44: Run
+`53056614677` (576 JVM e 17 nativos).
+
+### Próximo portão permitido
+PR dedicado `v7.8c-ui`, em rodada própria.

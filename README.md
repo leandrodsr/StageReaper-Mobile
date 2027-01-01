@@ -6,7 +6,8 @@ App Android de palco e estudo (Kotlin/Jetpack Compose + motor C++ Oboe) para o G
 `35c95ef` e validada no Galaxy S25. Leva ao público o Passo 6 (`7.8b-2`, C++: fim natural, Fade ao pausar e `Carregar próxima`).
 Versões anteriores, mantidas como fallback: [V7.8](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.8) e
 [V7.7](https://github.com/leandrodsr/StageReaper-Mobile/releases/tag/V7.7).
-Próximo portão: Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`).
+Na `main`, depois da V7.8.1 e ainda sem Release: Passo 8 (`7.8b-4`), com páginas de 16 KB e `targetSdk 36`, validado no Galaxy S25.
+Próximo portão: PR de polimento de paisagem/UI (`v7.8c-ui`).
 
 | Documento | Para quê |
 |---|---|
@@ -39,8 +40,9 @@ Próximo portão: Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`).
 - UI em Kotlin/Jetpack Compose. Motor nativo C++ (Oboe, 48 kHz float) para VS, Click, entrada, gravação e sintetizador
   do Estúdio (TinySoundFont).
 - ONNX Runtime `1.22.0` (CPU/XNNPACK, NNAPI opcional) para separação de stems e transcrição.
-- alphaTab `1.8.4` (view nativa, sem WebView) para partitura e TAB.
-- `minSdk 29`, `targetSdk 34`, `compileSdk 35`, só `arm64-v8a`.
+- alphaTab `1.8.4` (view nativa, sem WebView) para partitura e TAB, com `alphaSkia-android` `3.5.147`.
+- Oboe `1.9.3`. Vídeo com Camera2.
+- `minSdk 29`, `targetSdk 36`, `compileSdk 36`, só `arm64-v8a`. As 6 bibliotecas nativas usam páginas de 16 KB, conferidas no CI.
 - **Perfis de desempenho:** Leve (< 6 GB de RAM), Equilibrado (6–8 GB) e Estúdio HD (> 8 GB), detectados na primeira
   abertura e trocáveis no Perfil.
 - **Diagnóstico no logcat:** `MetronomePerf` (Click tocando) e `AlphaTabPerf` (carga da partitura). O Perfil também tem
@@ -52,7 +54,7 @@ Próximo portão: Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`).
 - O repositório não traz o Gradle Wrapper. Para compilar localmente (JDK 17, NDK e CMake instalados), siga os mesmos passos
   do CI: `gradle wrapper --gradle-version 8.13` e depois `./gradlew assembleDebug testDebugUnitTest`.
 - Fechamento da V7.7: 406 testes JVM e 14 nativos verdes. Fechamento da V7.8: 542 JVM e 14 nativos. V7.8.1: 571 JVM
-  e 17 nativos.
+  e 17 nativos. Passo 8: 576 JVM e 17 nativos.
 - **Dex-guard** (`tools/ci/dex_guard.py` e `tools/ci/dex_baseline.txt`): todo método com até 120 registradores e 3500
   instruções, salvo a dívida congelada de 27 métodos, que não pode crescer. Os tetos de trabalho estão no `CLAUDE.md`.
 

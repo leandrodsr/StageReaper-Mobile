@@ -1,21 +1,23 @@
 # CRONOGRAMA V7 — STAGEREAPER
 
 ## SEMÁFORO ATUAL (31/12/2026)
-- **Commit da `main`:** `1641308` (merge do #42; PRs #22 a #42 na `main`; `build.yml` Run `52991552697` verde, 571 testes JVM e
+- **Commit da `main`:** `2e4dabc` (merge do #44; PRs #22 a #44 na `main`; `build.yml` Run `53056614677` verde, 576 testes JVM e
   17 nativos).
 - **Release pública:** ✅ Validado S25: **V7.8.1**, publicada em 31/12/2026 (tag em `35c95ef`, `versionCode` 70801, `release.yml` Run
   `52983179432`). APK de 64.763.940 bytes, SHA-256 `127a34c6ab6279e755d6d2002fbba2e6bdf2129064e00ed377f6f795eb7c8aac`.
   A V7.8 (`fda4053`) e a V7.7 (`2e117a2`) continuam publicadas como fallback.
-- **Etapa aberta agora:** 🧪 Em PR (aguarda S25): Passo 8 (`7.8b-4`), em 2 PRs empilhados e sem merge: #43 (páginas de 16 KB, base `main`
-  em `1641308`) e #44 (`compileSdk`/`targetSdk 36`, base #43). A versão continua 7.8.1 (70801).
+- **Última etapa fechada:** ✅ Validado S25: Passo 8 (`7.8b-4`), #43 (merge `7b2ed89`) e #44 (merge `2e4dabc`), com o APK
+  `18352544258`. Ainda sem Release: a versão continua 7.8.1 (70801).
 - **Fórmula do `versionCode`:** maior × 10000 + menor × 100 + patch, com `X.Y` valendo patch 0 (7.9 = 70900). Até a V7.8 era
   maior × 100 + menor (708).
 - **Bloqueio físico (só no S25):** ⏳ reteste a frio de *A Vila*. Trava só o Passo 7 (`7.8b-3`, ONNX).
-- **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`. Só auditado, nenhuma constante mudou:
+- **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`, agora a coletar com o Oboe 1.9.3. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
-- **Próximo portão:** o Leandro testar o APK do #44 no S25 e dar o aval do merge.
-- **16 KB:** as 6 libs do APK passam no CI, sem exceção nem ressalva. A CameraX, código morto, saiu com as 2 libs dela. A `libalphaskiajni.so` veio da `alphaSkia-android` 3.5.147; o alphaTab segue na
-  1.8.4 e o `onnxruntime` na 1.22.0.
+- **Próximo portão:** PR dedicado de polimento de paisagem/UI (`v7.8c-ui`), em rodada própria. 🔧 Lista no Bloco 10 de
+  [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md); nada dela bloqueia o uso.
+- **Planejados depois:** Passo 10 (`7.9`) e o preparo para o Google Play.
+- **Plataforma:** `compileSdk` e `targetSdk 36`; 6/6 libs em 16 KB, sem ressalva; Oboe 1.9.3; alphaTab 1.8.4 com
+  `alphaSkia-android` 3.5.147; `onnxruntime` 1.22.0; vídeo só com Camera2.
 - **Bugs P0/P1 abertos:** nenhum conhecido. Detalhes no último bloco de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 
 ### Status usados aqui (só estes 4)
@@ -29,8 +31,8 @@
 ---
 
 > **Versão atual:** **V7.8.1**, publicada em 31/12/2026 e validada no Galaxy S25. Fallback: V7.8 (29/12/2026) e V7.7 (24/12/2026).
-> **Próxima etapa:** Passo 8 (`7.8b-4`, páginas de 16 KB e `targetSdk 36`). O Passo 7 segue ⏳ Bloqueado.
-> **Revisado em:** 31/12/2026 (V7.8.1 publicada; `main` em `35c95ef`).
+> **Próxima etapa:** polimento de paisagem/UI (`v7.8c-ui`). O Passo 7 segue ⏳ Bloqueado.
+> **Revisado em:** 31/12/2026 (Passo 8 fechado; `main` em `2e4dabc`).
 > **Histórico completo** (etapas, bancadas, medições, descartes): `docs/HISTORICO_V7_0_A_V7_6.md`.
 
 ---
@@ -68,6 +70,7 @@ Datas no horário de Brasília. Tag e Release conferidas no GitHub em 31/12/2026
 - [ ] Log `MetronomePerf` (Click no alto-falante e no Bluetooth `WZ-BT5.0`) e log `AlphaTabPerf` (entrar no Estúdio duas
   vezes): ok no uso do S25, mas log bruto ainda não anexado ao repo para calibrar constantes no `LatencyTuner` (passo 6).
 - [ ] ⏳ Reteste a frio de *A Vila*, em Personalizado: bloqueia só o Passo 7 (`7.8b-3`, ONNX).
+- [ ] 🔧 Pendências visuais de paisagem/UI achadas no teste do Passo 8: lista completa no Bloco 10 de `docs/VALIDACOES_V7_8.md`.
 - [x] Rolagem do Setlist com o Spotify em **Prévia**, testada no S25: ao rolar a lista, o mini player fica lá em cima e
   some da tela; é preciso rolar de volta para ver ou pausar. O tamanho do card está bom. Apareceu também um corte à
   esquerda no título (`nger Zone - From "Top Gun"`). Correção na 7.8d-1 (passo 4).
@@ -125,6 +128,16 @@ O Leandro confirmou em 30/12/2026, com os APKs `18207305029` (7 itens do roteiro
 
 Publicado na V7.8.1 (PR #41, merge `35c95ef`, 31/12/2026).
 
+### Passo 8 na `main` (PRs #43 e #44): validado no S25
+O Leandro confirmou em 31/12/2026, com o APK `18352544258`.
+
+| PR | Etapa | Merge | Status |
+|---|---|---|---|
+| #43 | 7.8b-4, páginas de 16 KB | `7b2ed89` (31/12/2026) | ✅ Validado S25 |
+| #44 | 7.8b-4, `compileSdk` e `targetSdk 36` | `2e4dabc` (31/12/2026) | ✅ Validado S25 |
+
+Na `main`, ainda sem Release.
+
 ### Decisão futura
 - [ ] **AudioFocus:** o app não pede foco de áudio em nenhum ponto. Fora da v7.8a-1. Diretriz inicial: no palco,
   notificação ou alerta de outro app **não pode pausar nem abaixar o VS automaticamente**.
@@ -174,6 +187,7 @@ Uma etapa por vez, sem misturar arquivos. Passos marcados com **aval** só come�
 | 6 | 7.8b-2 | `LatencyTuner`, fade configurável ao pausar, evento de fim da música | **C++, aval** |
 | 7 | 7.8b-3 | A/B do `onnxruntime` | **IA, aval** |
 | 8 | 7.8b-4 | Páginas de 16 KB; `targetSdk 36` | 16 KB: **build nativo, aval** |
+| 8.1 | v7.8c-ui | Polimento de paisagem/UI | Não |
 | 9 | 7.8.5-2 | Grid tool; copiar/colar compasso | Não |
 | 10 | 7.9 | ZIP de stems, PDF, pedal, mix do Palco, XR12, Amazfit, mixdown; ideia futura: fade automático por marcador | Não |
 
@@ -274,14 +288,22 @@ C++, IA ou item novo da 7.9.
 - As threads do XNNPACK já foram ajustadas na V7.5 (`StudioOnnx.kt:293-303`). **NNAPI** e **QNN** ficam fora.
 
 ### Passo 8 — 7.8b-4 (plataforma)
-Próximo portão livre. Ainda sem código.
-- [ ] `targetSdk 36` (alvo definido pelo Leandro em 31/12/2026; antes era 35), em PR próprio: pede `compileSdk 36` e a plataforma 36
-  nos workflows, hoje em 35. Soma as mudanças do Android 15 e do 16: edge-to-edge obrigatório (`themes.xml:5-6`, insets e os `Dialog`), warnings com
-  `-Werror`.
-- [ ] **Páginas de 16 KB.** Medido no APK V7.7: o `onnxruntime` 1.22.0 **já está alinhado**. Falham **4 libs**:
-  `libstagereaper_audio.so` (flags de link no CMake), `liboboe.so` (Oboe 1.8.1; a 1.9.3 já vem em 16 KB),
-  `libalphaskiajni.so` (vem do alphaTab 1.8.4) e `libimage_processing_util_jni.so` (CameraX 1.3.4). É exigência do Google
-  Play a partir de 01/02/2027; não bloqueia a distribuição por Release nem o S25, que usa páginas de 4 KB.
+✅ Validado S25 em 31/12/2026 (APK `18352544258`) e na `main` em `2e4dabc`.
+- [x] ✅ Validado S25 — **PR 1 (#43, merge `7b2ed89`)**: páginas de 16 KB. `libstagereaper_audio.so` por flags de link no CMake, Oboe
+  1.9.3 e `alphaSkia-android` 3.5.147 (alphaTab segue na 1.8.4, `onnxruntime` na 1.22.0). `VideoRecorderManager.kt` e a CameraX, que
+  só ele usava, foram removidos: código morto, o vídeo é Camera2. O `build.yml` exige as 6 libs em 16 KB, sem exceções.
+- [x] ✅ Validado S25 — **PR 2 (#44, merge `2e4dabc`)**: `compileSdk` e `targetSdk 36`, ponta a ponta (`StageEdgeToEdge.kt`), teclado com
+  `adjustPan` e predictive back desligado até o Compose subir.
+- O S25 usa páginas de 4 KB: o teste nele prova que nada quebrou. O alinhamento em 16 KB é medido no CI.
+
+### Passo 8.1 — v7.8c-ui (polimento de paisagem/UI)
+🔧 Planejado, sem código. PR dedicado, prioridade para a aba Vídeo em paisagem. Itens no Bloco 10 de `docs/VALIDACOES_V7_8.md`.
+
+### Preparo para o Google Play
+Planejado, sem data e sem código. Páginas de 16 KB e `targetSdk 36` já estão prontos.
+- [ ] Gerar AAB.
+- [ ] Remover o Token de leitura embutido no build.
+- [ ] Separar o atualizador interno (`REQUEST_INSTALL_PACKAGES`) da versão da loja.
 
 ### Passo 9 — 7.8.5-2 (Estúdio)
 ✅ Validado S25, na `main` (PR #30, merge `9d2d69c`):
@@ -304,8 +326,8 @@ Próximo portão livre. Ainda sem código.
 Separação de guitarra solo vs base · Click `0.5x` · exportação em MP3 · Cast · `.beatmap` v6.
 
 ### Adiados
-- **alphaTab 1.9:** exige migração de toolchain (Kotlin 2.4, `compileSdk 36`) e soma ~6,5 MB. É também o caminho para o
-  alphaSkia em 16 KB, então o passo 8 só fecha a 4ª lib quando ela entrar.
+- **alphaTab 1.9:** exige migração de toolchain (Kotlin 2.4, `compileSdk 36`) e soma ~6,5 MB. O `compileSdk 36` já está
+  pronto, e os 16 KB não dependem mais dela: a `alphaSkia-android` 3.5.147 entrou sozinha no Passo 8.
 - **Cifra por Chroma**, **guias de voz**, **Cut Regions** e **`Tocar seguida`** (depende do evento de fim e de uma carga de
   VS mais leve).
 - **Backlog sem data:** timbre do Click (pede C++) e teleprompter/HDMI.
