@@ -100,13 +100,16 @@ internal object RecLinks {
 /** v7.8e — textos e regras da cabine (aba Gravar). */
 internal object RecBooth {
     /** Alturas usadas na tela e conferidas em [StageLayout.essentials]. */
-    const val STRIP_DP = 28
-    const val HEAD_DP = 20
+    private const val HEAD_DP = 20
+    private const val SONG_LINE_DP = 18
     const val SOURCES_DP = 44
     const val REC_DP = 76
     const val CLOCK_DP = 100
     const val PAD_DP = 10
     const val GAP_DP = 8
+
+    /** v7.8c-ui: em pé a música ganha a linha de baixo inteira; deitado falta altura e fica tudo numa linha. */
+    fun headDp(compact: Boolean): Int = if (compact) HEAD_DP else HEAD_DP + SONG_LINE_DP
 
     /** Parado, o relógio mostra zero: o tempo da gravação anterior não é o da próxima. */
     fun shownSec(recording: Boolean, elapsedSec: Int): Int = if (recording) elapsedSec else 0
@@ -129,6 +132,12 @@ internal object RecBooth {
     }
 
     fun showsReverb(mode: Int): Boolean = mode == StageRecPrefs.MODE_MIXED
+
+    /** A música vinculada na frente dos detalhes, só quando o nome da gravação ainda não a diz. */
+    fun withSong(details: String, title: String, song: String?): String {
+        val name = song?.trim().orEmpty()
+        return if (name.isEmpty() || title.contains(name, ignoreCase = true)) details else "♫ $name · $details"
+    }
 
     /** "03:21 · 36,5 MB", com a data na frente quando o nome não a traz. */
     fun details(title: String, fileName: String, durationMs: Int, bytes: Long): String {

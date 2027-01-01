@@ -694,7 +694,6 @@ class StageV75Test {
         assertEquals("BIBLIOTECA DE VS (6)", vsLibraryTitle(false, 6))
         assertEquals("GRAVAÇÃO VINCULADA NO PALCO", vsLibraryTitle(true, 0))
         assertTrue(VS_LINK_HINT.startsWith("Vincular"))
-        assertTrue(HeaderMenus.PROFILE_NAME_MAX_DP in 80..140)
     }
 
     // ---------- Ajustes em sheet, biblioteca de VS e topo por aba ----------
@@ -722,12 +721,9 @@ class StageV75Test {
     }
 
     @Test
-    fun recordAndVideoTabsHideTheGlobalHeader() {
-        assertFalse(shouldShowGlobalHeader(FocusTabs.GRAVAR))
+    fun onlyTheVideoTabHidesTheGlobalHeader() {
         assertFalse(shouldShowGlobalHeader(FocusTabs.VIDEO))
         assertTrue(shouldShowGlobalHeader(null))
-        assertEquals("IN: OFF", gravarInLabel("Mic interno", false))
-        assertTrue(gravarInLabel("Samsung S25", true).startsWith("IN: "))
     }
 
     // ---------- Auditoria, Lote 1 ----------

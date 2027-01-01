@@ -87,8 +87,6 @@ internal fun GravarTab(
     onOpenLinkedSongOnStage: (String) -> Unit,
     onDeleteRecording: (File) -> Unit
 ) {
-    // V7.5: Gravar usa só a barra inferior; IN, medidor com CLIP e °C ficam na tira de 1 linha abaixo
-    HideGlobalHeaderWhileShown(FocusTabs.GRAVAR)
     val list = remember { RecListState() }
     val stage = StageVsIdentity.stage
     RecListEffects(list, onPlaybackStateChanged)
@@ -97,7 +95,6 @@ internal fun GravarTab(
     // paisagem → gravador à esquerda e lista de gravações à direita
     AdaptivePaneLayout(
         left = {
-            GravarStatusStrip(hwStatus.inputLabel, inputEnabled, isInStreamActive)
             RecordingBoothCard(
                 inputLabel = hwStatus.inputLabel, inputEnabled = inputEnabled, isInStreamActive = isInStreamActive,
                 inputLevelDb = inputLevelDb, isRecording = isRecording, recElapsedSec = recElapsedSec,
@@ -218,7 +215,8 @@ private fun RecordingItem(file: File, metas: List<RecordingMetadata>, bandSongs:
         Column(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
             val songId = RecLinks.songIdOf(file.name, meta, bandSongs)
             val linked = bandSongs.firstOrNull { it.id == songId }
-            RecordingLine(file, title, RecBooth.details(title, file.name, estimatedMs, file.length()), s, estimatedMs) {
+            val details = RecBooth.withSong(RecBooth.details(title, file.name, estimatedMs, file.length()), title, linked?.title ?: meta?.linkedSongTitle)
+            RecordingLine(file, title, details, s, estimatedMs) {
                 RecordingMenu(file, title, linked, act, onEdit = { s.draft.toggle(file, title, meta, songId, editing) }, onDelete = { s.pendingDelete = file })
             }
             if (editing) RecordingEditPanel(file, s.draft, bandSongs, act.onSave)

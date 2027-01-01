@@ -160,7 +160,8 @@ import kotlinx.coroutines.launch
 
 private val VidBgDark = Color(0xFF0A0F14)
 private val VidCardDark = Color(0xE6111921)
-private val VidHudPill = Color(0xCC0D141B)
+/** v7.8c-ui: pílulas translúcidas por cima da imagem, iguais em pé e deitado. */
+private val VidHudPill = Color.Black.copy(alpha = 0.45f)
 // Etapa 5: mesma identidade visual das abas Palco/Mixer/Setlist (paleta compartilhada).
 private val VidBorder: Color get() = BorderSubtle
 private val VidCyan: Color get() = AccentCyan
@@ -685,11 +686,7 @@ fun VideoTabScreen(
 
     val videoFormatToggle: @Composable () -> Unit = {
         SubmenuTogglePill(
-            label = if (isLandscape) {
-                "${selectedResolution.shortBadge}•${selectedFps}p•$activeCodecLabel"
-            } else {
-                "${selectedResolution.shortBadge}•${selectedFps}p"
-            },
+            label = "${selectedResolution.shortBadge}•${selectedFps}p•$activeCodecLabel",
             closeLabel = "Fechar Vídeo",
             open = st.openSubmenu == ActiveVideoSubmenu.VIDEO,
             enabled = !st.isRecording,
@@ -816,11 +813,11 @@ fun VideoTabScreen(
         // Altura total capturada aqui: dentro das Columns o receptor implícito do BoxWithConstraints não é acessível
         val popoverMaxHeight = (maxHeight - PORTRAIT_BOTTOM_RESERVED).coerceAtLeast(120.dp)
 
-        // 1. PREVIEW EDGE-TO-EDGE (estilo câmera nativa): ocupa toda a largura em pé e toda a altura
-        // útil deitado, em modo "preencher" (corte central só na visualização; o arquivo grava o quadro
-        // inteiro). Fica sempre no mesmo ponto da árvore: girar só reposiciona, sem recriar a SurfaceView.
+        // 1. PREVIEW: em pé preenche a aba (corte só na visualização); deitado mostra o quadro inteiro, na proporção
+        // do arquivo gravado. Fica sempre no mesmo ponto da árvore: girar só reposiciona, sem recriar a SurfaceView.
         Box(
             modifier = Modifier
+                .offset(geo.x, geo.y)
                 .size(width = geo.viewportWidth, height = geo.viewportHeight)
                 .clipToBounds(),
             contentAlignment = Alignment.Center
@@ -836,8 +833,7 @@ fun VideoTabScreen(
                     isRecording = st.isRecording,
                     tallyStyleMode = st.tallyStyleMode,
                     isClipping = isAudioClipping,
-                    tallyAlpha = tallyAlpha,
-                    idleCorners = geo.sideBySide
+                    tallyAlpha = tallyAlpha
                 )
             }
 
@@ -865,7 +861,7 @@ fun VideoTabScreen(
         // 5. HUD ESTILO CÂMERA NATIVA
         //    Em pé: topo em 1 linha + VU fino + gaveta compacta de Palco (popovers descem dali);
         //    base limpa em 2 linhas (zoom • Galeria/REC/Câmera).
-        //    Deitado: 2 colunas completas — imagem à esquerda; painel rolável + trilho fixo do REC à direita.
+        //    Deitado: as mesmas peças por cima da imagem; Galeria/REC/Inverter flutuam à direita.
         if (hudVisible) {
             val slots = VideoHudSlots(
                 format = videoFormatToggle, lock = lockScreenButton, hide = hideHudButton, tools = stageToolsDrawer, submenus = submenuPanels,
@@ -1556,6 +1552,8 @@ private fun VideoTouchLockOverlay(st: VideoTabState) {
 
 @Composable
 private fun BoxScope.VideoShowHudButton(st: VideoTabState) {
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    StageImmersiveEffect(StageImmersive.wanted(st.hideHud, landscape), LocalContext.current.findActivity()) { st.hideHud = false }
     if (st.hideHud && !st.stageDimmerMode && !st.showLibraryDrawer) {
         Surface(
             color = VidHudPill,
@@ -1704,32 +1702,18 @@ private class VideoHudSlots(
 /** Leituras do visor já calculadas para o topo do HUD. */
 private class VideoVu(val norm: Float, val clipping: Boolean, val note: String?, val lowStorage: Boolean, val estMb: Int)
 
-/** Deitado: painel rolável de controles + trilho fixo do REC. */
+/** Deitado: tudo translúcido por cima da imagem — topo em 1 linha + VU, popover à esquerda e coluna do REC à direita. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry, tallyAlpha: Float, vu: VideoVu, slots: VideoHudSlots) {
     Column(
         modifier = Modifier
             .align(Alignment.TopStart)
-            .offset(x = geo.viewportWidth)
-            .width(geo.panelWidth)
-            .fillMaxHeight()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0E161D), Color(0xFF080C10))
-                )
-            )
-            .drawBehind {
-                drawLine(
-                    color = VidSubmenuBorder,
-                    start = Offset(0f, 0f),
-                    end = Offset(0f, size.height),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .offset(x = geo.x)
+            .width(geo.topWidth)
+            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)))
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -1749,6 +1733,7 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             )
             slots.lock()
             slots.hide()
+            slots.tools()
         }
 
         ThinVuMeter(
@@ -1756,23 +1741,23 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             liveInputDb = st.liveInputDb,
             isClipping = vu.clipping,
             note = vu.note,
-            noteIsWarning = vu.lowStorage
+            noteIsWarning = vu.lowStorage,
+            noteMax = 300.dp
         )
 
-        // Gaveta compacta de Palco (1 linha) logo abaixo do VU; popovers descem abaixo dela.
-        slots.tools()
-
-        StagePopoverHost(scrollable = false) { slots.submenus() }
+        StagePopoverHost(
+            modifier = Modifier.widthIn(max = 380.dp).heightIn(max = (geo.viewportHeight - LANDSCAPE_TOP_RESERVED).coerceAtLeast(120.dp))
+        ) { slots.submenus() }
     }
 
-    // Trilho fixo: Galeria • REC • Trocar Câmera sempre visíveis
     Column(
         modifier = Modifier
             .align(Alignment.CenterEnd)
-            .width(geo.railWidth)
+            .width(LANDSCAPE_RAIL_WIDTH)
             .fillMaxHeight()
-            .background(Color(0xFF05080B))
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black.copy(alpha = 0.45f)),
         verticalArrangement = Arrangement.SpaceEvenly,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -1806,7 +1791,7 @@ private fun BoxScope.VideoHudPortrait(st: VideoTabState, popoverMaxHeight: Dp, t
                 isRecording = st.isRecording,
                 elapsedSec = st.elapsedSec,
                 autoStopMinutes = st.autoStopMinutes,
-                estMb = vu.estMb
+                estMb = 0
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1825,11 +1810,19 @@ private fun BoxScope.VideoHudPortrait(st: VideoTabState, popoverMaxHeight: Dp, t
             liveInputDb = st.liveInputDb,
             isClipping = vu.clipping,
             note = vu.note,
-            noteIsWarning = vu.lowStorage
+            noteIsWarning = vu.lowStorage,
+            noteMax = 170.dp
         )
 
-        // Gaveta compacta de Palco: 1 linha discreta de ícones de 34 dp
-        slots.tools()
+        // Gaveta compacta de Palco: 1 linha discreta de ícones de 34 dp; gravando, o tamanho estimado fica à direita
+        // (no relógio, ele empurrava o cadeado e o olho para fora quando o chip mostra também o codec)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            slots.tools()
+            Spacer(Modifier.weight(1f))
+            if (st.isRecording && vu.estMb > 0) {
+                Text("~${vu.estMb} MB", color = VidTextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
+            }
+        }
 
         // Popovers descem daqui com altura limitada: nunca alcançam o zoom nem o REC
         StagePopoverHost(
@@ -3331,70 +3324,51 @@ private fun EmbeddedStageMiniPlayer(
 /** Deitado: abaixo desta largura o celular continua com o HUD empilhado. */
 private val STUDIO_SIDE_BY_SIDE_MIN_WIDTH = 480.dp
 
-/** Deitado: trilho fixo do REC (Galeria • REC • Câmera) e faixa do painel de controles. */
+/** Deitado: coluna flutuante (Galeria • REC • Câmera) e o topo que o popover nunca cobre. */
 private val LANDSCAPE_RAIL_WIDTH = StageLayout.VIDEO_RAIL_DP.dp
-private val LANDSCAPE_PANEL_MIN = StageLayout.VIDEO_PANEL_MIN_DP.dp
-private val LANDSCAPE_PANEL_MAX = StageLayout.VIDEO_PANEL_MAX_DP.dp
+private val LANDSCAPE_TOP_RESERVED = StageLayout.VIDEO_TOP_DP.dp
 
 private data class PreviewGeometry(
+    val x: Dp,
+    val y: Dp,
     val viewportWidth: Dp,
     val viewportHeight: Dp,
     val contentWidth: Dp,
     val contentHeight: Dp,
-    val panelWidth: Dp,
-    val railWidth: Dp,
+    /** Deitado: largura da faixa de cima, até a coluna do REC. */
+    val topWidth: Dp,
     val sideBySide: Boolean
 )
 
 /**
- * Área visível do preview (viewport) e tamanho real da imagem em modo "preencher" (cobre a viewport
- * inteira mantendo a proporção do sensor; o excesso fica fora da área visível).
- * Em pé: viewport = aba inteira. Deitado: viewport = coluna esquerda (altura útil total).
+ * Em pé: viewport = aba inteira e a imagem "preenche" (o excesso fica fora da área visível).
+ * Deitado: a imagem inteira, sem corte, na proporção do arquivo ([StageLayout.videoImage]).
  */
-private fun computePreviewGeometry(
-    maxW: Dp,
-    maxH: Dp,
-    sideBySide: Boolean,
-    ratio: Float
-): PreviewGeometry {
-    val safeRatio = if (ratio.isFinite() && ratio > 0.1f) ratio else 16f / 9f
-    val rail = if (sideBySide) LANDSCAPE_RAIL_WIDTH else 0.dp
-    val panel = if (sideBySide) (maxW * 0.30f).coerceIn(LANDSCAPE_PANEL_MIN, LANDSCAPE_PANEL_MAX) else 0.dp
-    val viewportW = (maxW - rail - panel).coerceAtLeast(120.dp)
-    val viewportH = maxH.coerceAtLeast(120.dp)
-    val viewportRatio = viewportW / viewportH
-    val contentW: Dp
-    val contentH: Dp
-    if (viewportRatio > safeRatio) {
-        contentW = viewportW
-        contentH = viewportW / safeRatio
-    } else {
-        contentH = viewportH
-        contentW = viewportH * safeRatio
+private fun computePreviewGeometry(maxW: Dp, maxH: Dp, sideBySide: Boolean, ratio: Float): PreviewGeometry {
+    if (sideBySide) {
+        val im = StageLayout.videoImage(maxW.value, maxH.value, ratio)
+        return PreviewGeometry(im.x.dp, im.y.dp, im.w.dp, im.h.dp, im.w.dp, im.h.dp, im.topW.dp, true)
     }
-    return PreviewGeometry(
-        viewportWidth = viewportW,
-        viewportHeight = viewportH,
-        contentWidth = contentW,
-        contentHeight = contentH,
-        panelWidth = panel,
-        railWidth = rail,
-        sideBySide = sideBySide
-    )
+    val safeRatio = if (ratio.isFinite() && ratio > 0.1f) ratio else 16f / 9f
+    val viewportW = maxW.coerceAtLeast(120.dp)
+    val viewportH = maxH.coerceAtLeast(120.dp)
+    val wide = viewportW / viewportH > safeRatio
+    val contentW = if (wide) viewportW else viewportH * safeRatio
+    val contentH = if (wide) viewportW / safeRatio else viewportH
+    return PreviewGeometry(0.dp, 0.dp, viewportW, viewportH, contentW, contentH, viewportW, false)
 }
 
-/** Borda REC pulsando em vermelho, Cantos REC, aviso âmbar de clip e cantoneiras discretas. */
+/** Borda REC pulsando em vermelho, Cantos REC, e aviso âmbar de clip (parado não desenha nada). */
 @Composable
 private fun StudioTallyOverlay(
     isRecording: Boolean,
     tallyStyleMode: Int,
     isClipping: Boolean,
-    tallyAlpha: Float,
-    idleCorners: Boolean
+    tallyAlpha: Float
 ) {
     val recBorder = isRecording && tallyStyleMode == 0
     val recCorners = isRecording && tallyStyleMode == 1
-    if (!recBorder && !recCorners && !isClipping && !idleCorners) return
+    if (!recBorder && !recCorners && !isClipping) return
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (recBorder || isClipping) {
             val strokePx = 3.dp.toPx()
@@ -3406,14 +3380,11 @@ private fun StudioTallyOverlay(
                 style = Stroke(width = strokePx)
             )
         }
-        if (recCorners || idleCorners) {
+        if (recCorners) {
             val margin = 12.dp.toPx()
             val len = 22.dp.toPx()
-            val stroke = if (recCorners) 3.5.dp.toPx() else 2.dp.toPx()
-            val cornerColor = when {
-                recCorners -> VidRed.copy(alpha = tallyAlpha)
-                else -> Color.White.copy(alpha = 0.55f)
-            }
+            val stroke = 3.5.dp.toPx()
+            val cornerColor = VidRed.copy(alpha = tallyAlpha)
             val w = size.width
             val h = size.height
             fun corner(x: Float, y: Float, dx: Float, dy: Float) {
@@ -3435,7 +3406,8 @@ private fun ThinVuMeter(
     liveInputDb: Float,
     isClipping: Boolean,
     note: String?,
-    noteIsWarning: Boolean
+    noteIsWarning: Boolean,
+    noteMax: Dp
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -3489,7 +3461,7 @@ private fun ThinVuMeter(
                 fontWeight = if (noteIsWarning) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 110.dp)
+                modifier = Modifier.widthIn(max = noteMax)
             )
         }
     }
@@ -3732,16 +3704,13 @@ private fun SyncDotsBadge(includeInput: Boolean, includeVs: Boolean, includeClic
 @Composable
 private fun StagePopoverHost(
     modifier: Modifier = Modifier,
-    scrollable: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    // Deitado o painel lateral já rola: aqui não pode haver um segundo scroll vertical aninhado.
-    val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Column(
         modifier = modifier
             .fillMaxWidth()
             .pointerInput(Unit) { detectTapGestures { } }
-            .then(scrollModifier),
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         content()

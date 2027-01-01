@@ -19,7 +19,8 @@ object StageLayout {
     const val NAV_RAIL_DP = 84
     const val BOTTOM_BAR_DP = 80
     const val HEADER_DP = 112
-    const val HEADER_COMPACT_DP = 56
+    /** v7.8c-ui: cabeçalho deitado numa linha só. */
+    const val HEADER_COMPACT_DP = 40
     const val TWO_PANE_MIN_DP = 600
     const val MIN_SCORE_WIDTH_DP = 300
     const val MIN_SCORE_HEIGHT_DP = 200
@@ -47,10 +48,16 @@ object StageLayout {
     fun railItemMinDp(fontScale: Float): Int =
         maxOf(RAIL_ITEM_MIN_DP, kotlin.math.ceil(18f + 4f + 11f * 1.3f * fontScale.coerceAtLeast(1f) + 8f).toInt())
 
+    /** v7.8c-ui: letra dos rótulos da barra lateral: a maior (até 11 sp) em que o nome mais longo cabe inteiro em [availableDp]. */
+    fun railLabelSp(availableDp: Float, longest: Int, fontScale: Float): Float =
+        (availableDp / (longest.coerceAtLeast(1) * 0.58f * fontScale.coerceAtLeast(0.5f))).coerceIn(7f, 11f)
+
     // ---------------- v7.8c: medidas do Vídeo (a tela usa estas mesmas constantes) ----------------
     const val VIDEO_RAIL_DP = 96
-    const val VIDEO_PANEL_MIN_DP = 220
-    const val VIDEO_PANEL_MAX_DP = 300
+    /** Deitado: faixa de cima (chips + VU) e pílula de zoom por cima da imagem. */
+    const val VIDEO_TOP_DP = 76
+    const val VIDEO_ZOOM_W_DP = 260
+    const val VIDEO_ZOOM_H_DP = 42
     /** Em pé: faixa de controles na base; os popovers só usam o que sobra acima dela. */
     const val VIDEO_BOTTOM_DP = 330
 
@@ -163,10 +170,10 @@ object StageLayout {
         val pad = 12
         return when (screen) {
             "gravar" -> {
-                // v7.8e: tira 28 + cabeçalho fino, visor, FONTES e REC (deitado o visor fica por último)
+                // v7.8e: cabeçalho fino, visor, FONTES e REC (deitado o visor fica por último)
                 val colW = if (twoPane(w)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
                 val gap = RecBooth.GAP_DP
-                var y = c.y + pad + RecBooth.STRIP_DP + pad + RecBooth.PAD_DP + RecBooth.HEAD_DP + gap
+                var y = c.y + pad + RecBooth.PAD_DP + RecBooth.headDp(recordCompact(w)) + gap
                 val out = ArrayList<Slot>()
                 if (!recordCompact(w)) { out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.CLOCK_DP)); y += RecBooth.CLOCK_DP + gap }
                 out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.SOURCES_DP), RecBooth.SOURCES_DP); y += RecBooth.SOURCES_DP + gap
@@ -259,7 +266,7 @@ object StageLayout {
         return out
     }
 
-    /** Vídeo: a aba esconde o topo global; lado a lado = visor · trilho · painel, em pé = visor acima dos controles. */
+    /** Vídeo: a aba esconde o topo global; deitado = controles por cima da imagem inteira, em pé = visor acima dos controles. */
     fun videoArea(w: StageWindow): Rect {
         val c = content(w)
         val top = if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP
@@ -271,10 +278,31 @@ object StageLayout {
         if (!videoSideBySide(w)) return listOf(
             Slot("visor", Rect(a.x, a.y, a.w, a.h - VIDEO_BOTTOM_DP)), Slot("controles", Rect(a.x, a.bottom - VIDEO_BOTTOM_DP, a.w, VIDEO_BOTTOM_DP))
         )
-        val panel = (a.w * 0.30f).toInt().coerceIn(VIDEO_PANEL_MIN_DP, VIDEO_PANEL_MAX_DP)
-        val view = a.w - VIDEO_RAIL_DP - panel
-        return listOf(Slot("visor", Rect(a.x, a.y, view, a.h)), Slot("trilho", Rect(a.x + view, a.y, VIDEO_RAIL_DP, a.h)),
-            Slot("painel", Rect(a.right - panel, a.y, panel, a.h)))
+        val im = videoImage(a.w.toFloat(), a.h.toFloat(), 16f / 9f)
+        val x = a.x + im.x.toInt()
+        val y = a.y + im.y.toInt()
+        return listOf(
+            Slot("visor", Rect(x, y, im.w.toInt(), im.h.toInt())),
+            Slot("topo", Rect(x, a.y, im.topW.toInt(), VIDEO_TOP_DP)),
+            Slot("zoom", Rect(x + ((im.w - VIDEO_ZOOM_W_DP) / 2).toInt(), y + im.h.toInt() - VIDEO_ZOOM_H_DP, VIDEO_ZOOM_W_DP, VIDEO_ZOOM_H_DP)),
+            Slot("trilho", Rect(a.right - VIDEO_RAIL_DP, a.y, VIDEO_RAIL_DP, a.h))
+        )
+    }
+
+    /** Imagem do Vídeo deitado: canto, tamanho e largura livre no topo (antes da coluna do REC). */
+    class VideoImage(val x: Float, val y: Float, val w: Float, val h: Float, val topW: Float)
+
+    /**
+     * v7.8c-ui: o quadro inteiro, na proporção do arquivo, o maior que couber. A sobra lateral vai primeiro para a direita,
+     * onde flutua a coluna do REC (assim ela cobre o mínimo da imagem); sobrando mais que isso, a imagem centraliza.
+     */
+    fun videoImage(maxW: Float, maxH: Float, ratio: Float): VideoImage {
+        val r = if (ratio.isFinite() && ratio > 0.1f) ratio else 16f / 9f
+        val w = min(maxW, maxH * r)
+        val h = w / r
+        val spare = maxW - w
+        val x = min(spare / 2f, max(0f, spare - VIDEO_RAIL_DP))
+        return VideoImage(x, (maxH - h) / 2f, w, h, min(w, maxW - VIDEO_RAIL_DP - x))
     }
 
     /** Problemas de encaixe (vazio = ok): fora da área útil, sobreposição entre peças, alvo de toque pequeno. */
@@ -294,7 +322,7 @@ object StageLayout {
         }
         // play/ações ficam DENTRO do seu painel no Estúdio (não contam como sobreposição com o painel)
         val independent = slots.filterNot { screen == "estudio" && it.id in setOf("play", "categorias") ||
-            screen == "dialogo" && it.id == "acao" }
+            screen == "dialogo" && it.id == "acao" || screen == "video" && w.landscape && it.id == "visor" }
         for (i in independent.indices) for (j in i + 1 until independent.size)
             if (independent[i].rect.overlaps(independent[j].rect)) out += "${independent[i].id} × ${independent[j].id}: sobrepostos"
         if (screen == "estudio") {

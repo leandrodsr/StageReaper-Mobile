@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,11 +95,11 @@ internal fun RecordingBoothCard(
         border = BorderStroke(if (isRecording) 2.dp else 1.dp, if (isRecording) AccentRed else BorderSubtle)
     ) {
         Column(Modifier.fillMaxWidth().padding(RecBooth.PAD_DP.dp), verticalArrangement = Arrangement.spacedBy(RecBooth.GAP_DP.dp)) {
-            RecHeaderLine(isRecording, recElapsedSec, activeSongTitle)
+            RecHeaderLine(isRecording, recElapsedSec, activeSongTitle, compact)
             if (!compact) StudioClockDisplay(shownSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
             RecSourcesRow(sources, isRecording, onToggleIncludeInput, onToggleIncludeVs, onToggleIncludeClick)
             RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
-            if (compact) StudioClockDisplay(shownSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
+            if (compact) StudioClockDisplay(shownSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge, compact = true)
             RecordFormatBlock(isRecording, recStereo, onToggleStereo)
         }
     }
@@ -108,17 +107,22 @@ internal fun RecordingBoothCard(
 
 /** "● Pronto para gravar · 48,2 GB livres · YMCA"; gravando, o ponto fica vermelho e pisca. */
 @Composable
-private fun RecHeaderLine(isRecording: Boolean, elapsedSec: Int, song: String?) {
+private fun RecHeaderLine(isRecording: Boolean, elapsedSec: Int, song: String?, compact: Boolean) {
     val context = LocalContext.current
     // o espaço muda devagar: relê ao começar/parar e a cada 15 s de gravação
     val free = remember(isRecording, elapsedSec / 15) { (context.getExternalFilesDir(null) ?: context.filesDir).usableSpace }
     val low = RecBooth.lowSpace(free)
     val dot = if (isRecording) AccentRed.copy(alpha = if (elapsedSec % 2 == 0) 1f else 0.45f) else if (low) AccentAmber else AccentGreen
-    Row(Modifier.fillMaxWidth().height(RecBooth.HEAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(7.dp))
-        Text(RecBooth.header(isRecording, free, song), color = if (isRecording) AccentRed else if (low) AccentAmber else TextPrimary, fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val color = if (isRecording) AccentRed else if (low) AccentAmber else TextPrimary
+    Column(Modifier.fillMaxWidth().height(RecBooth.headDp(compact).dp), verticalArrangement = Arrangement.SpaceEvenly) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(7.dp))
+            Text(RecBooth.header(isRecording, free, if (compact) song else null), color = color, fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!compact) Text(song?.trim()?.ifEmpty { null } ?: "Nenhuma música no Palco", color = TextSecondary, fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
     }
 }
 
@@ -144,7 +148,8 @@ private fun StudioClockDisplay(
     isRecording: Boolean,
     inputLevelDb: Float,
     signalLive: Boolean,
-    badgeText: String
+    badgeText: String,
+    compact: Boolean = false
 ) {
     val hours = recElapsedSec / 3600
     val mins = (recElapsedSec % 3600) / 60
@@ -172,22 +177,22 @@ private fun StudioClockDisplay(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(stageShape(12.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF05080A), Color(0xFF0A0F12))))
-            .border(1.dp, BorderSubtle, stageShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        StudioClockDigits(clock, clockColor)
-        Spacer(modifier = Modifier.height(3.dp))
+    val panel = Modifier.fillMaxWidth().clip(stageShape(12.dp))
+        .background(Brush.verticalGradient(listOf(Color(0xFF05080A), Color(0xFF0A0F12))))
+        .border(1.dp, BorderSubtle, stageShape(12.dp))
+        .padding(horizontal = 12.dp, vertical = 7.dp)
+    val scale: @Composable () -> Unit = {
         StudioLevelLabels(signalLive, inputLevelDb)
-        Spacer(modifier = Modifier.height(4.dp))
         LedVuBar(level = level, peak = if (signalLive) peak else 0f)
-        Spacer(modifier = Modifier.height(4.dp))
         StudioScaleLabels(badgeText, isRecording)
+    }
+    // v7.8c-ui: deitado, relógio à esquerda e régua à direita: metade da altura, e a legenda não fica mais abaixo da dobra
+    if (compact) Row(panel, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        StudioClockDigits(clock, clockColor, 24)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) { scale() }
+    } else Column(panel, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        StudioClockDigits(clock, clockColor, 38)
+        scale()
     }
 }
 
@@ -199,7 +204,7 @@ private fun StudioLevelLabels(signalLive: Boolean, inputLevelDb: Float) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        // sem sinal o rótulo some: o "IN: OFF" da tira de cima já diz isso
+        // sem sinal o rótulo some: o "IN: OFF" do cabeçalho já diz isso
         if (signalLive) Text(
             text = String.format(Locale.US, "%.1f dB", inputLevelDb),
             color = when {
@@ -237,14 +242,14 @@ private fun StudioScaleLabels(badgeText: String, isRecording: Boolean) {
 }
 
 @Composable
-private fun StudioClockDigits(clock: String, clockColor: Color) {
+private fun StudioClockDigits(clock: String, clockColor: Color, sizeSp: Int) {
     Box(contentAlignment = Alignment.Center) {
         Text(
             text = "88:88:88",
             color = clockColor.copy(alpha = 0.07f),
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 38.sp,
+            fontSize = sizeSp.sp,
             maxLines = 1
         )
         Text(
@@ -252,7 +257,7 @@ private fun StudioClockDigits(clock: String, clockColor: Color) {
             color = clockColor,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 38.sp,
+            fontSize = sizeSp.sp,
             maxLines = 1,
             modifier = Modifier.drawBehind {
                 drawRect(
@@ -512,21 +517,3 @@ private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit
         }
     }
 }
-
-/** V7.5 — tira de 1 linha do Gravar (o topo global some nesta aba): IN, medidor com CLIP retido e °C. */
-@Composable
-internal fun GravarStatusStrip(inputLabel: String, inputEnabled: Boolean, isInStreamActive: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(gravarInLabel(inputLabel, inputEnabled), color = if (inputEnabled) AccentCyan else AccentAmber, fontSize = 11.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
-        InputSignalPeakMeter(inputEnabled, isInStreamActive, Modifier.weight(1f), compact = true)
-        TempPill()
-    }
-}
-
-/** "IN: USB Momix" / "IN: OFF" (nunca gravar com a entrada desligada sem ver). */
-internal fun gravarInLabel(inputLabel: String, inputEnabled: Boolean): String =
-    if (!inputEnabled) "IN: OFF" else "IN: " + StageRegistry.shortName(inputLabel)

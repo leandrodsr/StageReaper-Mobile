@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -75,6 +76,8 @@ fun rememberStageWindow(): StageWindow {
     return StageWindow.of(c.screenWidthDp, c.screenHeightDp, c.orientation == Configuration.ORIENTATION_LANDSCAPE)
 }
 
+private const val RAIL_SIDE_PAD_DP = 2
+
 /**
  * Barra lateral (NavigationRail) das 7 abas — paisagem e telas largas; respeita câmera frontal e barras do sistema.
  * v7.3: ocupa a altura inteira da tela e divide a altura pelas 7 abas (ícone + nome), sem rolagem — no S25 deitado
@@ -82,6 +85,11 @@ fun rememberStageWindow(): StageWindow {
  */
 @Composable
 internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab: (Int) -> Unit) {
+    // v7.8c-ui: no modo imersivo do Vídeo sobra só a margem da câmera (o Scaffold conta com a barra para descontá-la)
+    if (StageImmersive.on) {
+        Spacer(Modifier.fillMaxHeight().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)))
+        return
+    }
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxHeight()
@@ -96,11 +104,13 @@ internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab:
         val itemDp = StageLayout.railItemDp(maxHeight.value.toInt() - StageLayout.RAIL_BOTTOM_GAP_DP, labels.size)
         val minItem = StageLayout.railItemMinDp(fontScale)
         val fits = itemDp >= minItem
+        // a margem da câmera come parte dos 84 dp: a letra encolhe o necessário para "Afinador" sair inteiro
+        val labelSp = StageLayout.railLabelSp(maxWidth.value - 2 * RAIL_SIDE_PAD_DP, labels.maxOf { it.length }, fontScale)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (fits) Modifier else Modifier.verticalScroll(rememberScrollState()))
-                .padding(top = StageLayout.RAIL_PAD_DP.dp, bottom = (StageLayout.RAIL_PAD_DP + StageLayout.RAIL_BOTTOM_GAP_DP).dp, start = 4.dp, end = 4.dp),
+                .padding(top = StageLayout.RAIL_PAD_DP.dp, bottom = (StageLayout.RAIL_PAD_DP + StageLayout.RAIL_BOTTOM_GAP_DP).dp, start = RAIL_SIDE_PAD_DP.dp, end = RAIL_SIDE_PAD_DP.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             labels.forEachIndexed { idx, label ->
@@ -118,7 +128,7 @@ internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab:
                     verticalArrangement = Arrangement.Center
                 ) {
                     StageTabIcon(idx, tint, selected, Modifier.size(18.dp))
-                    Text(label, color = tint, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                    Text(label, color = tint, fontSize = labelSp.sp, letterSpacing = (-0.1).sp, maxLines = 1, softWrap = false,
                         textAlign = TextAlign.Center, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                 }
             }
