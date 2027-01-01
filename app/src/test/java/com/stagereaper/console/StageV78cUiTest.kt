@@ -1,0 +1,128 @@
+package com.stagereaper.console
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** v7.8c-ui — polimento de paisagem, câmera e alinhamentos. */
+class StageV78cUiTest {
+    private val side = StageWindow.of(780, 360)
+    private val upright = StageWindow.of(360, 780)
+
+    // ---------------- Vídeo ----------------
+
+    @Test fun landscapePreviewShowsTheWholeFrame() {
+        for ((w, h) in listOf(648f to 336f, 690f to 336f, 748f to 360f, 900f to 388f, 560f to 500f)) for (r in listOf(16f / 9f, 4f / 3f)) {
+            val im = StageLayout.videoImage(w, h, r)
+            assertEquals("$w×$h", r, im.w / im.h, 1e-3f)
+            assertTrue(im.w <= w + 0.01f && im.h <= h + 0.01f)
+            assertTrue("maior possível", im.w >= w - 0.01f || im.h >= h - 0.01f)
+            assertTrue(im.x >= 0f && im.x + im.w <= w + 0.01f)
+            assertTrue("topo não passa por baixo da coluna do REC", im.x + im.topW <= w - StageLayout.VIDEO_RAIL_DP + 0.01f)
+        }
+        // S25 deitado: antes o visor tinha ~332 dp (≈ 1:1); agora o quadro 16:9 inteiro
+        assertTrue(StageLayout.videoImage(648f, 336f, 16f / 9f).w > 590f)
+        assertEquals(16f / 9f, StageLayout.videoImage(648f, 336f, Float.NaN).let { it.w / it.h }, 1e-3f)
+    }
+
+    @Test fun videoOverlaysNeverCoverEachOther() {
+        for (w in listOf(side, StageWindow.of(915, 412), StageWindow.of(1280, 800)))
+            assertEquals(emptyList<String>(), StageLayout.problems("video", w))
+        assertEquals(listOf("visor", "topo", "zoom", "trilho"), StageLayout.essentials("video", side).map { it.id })
+    }
+
+    @Test fun immersiveOnlySidewaysWithTheHudHidden() {
+        assertTrue(StageImmersive.wanted(hudHidden = true, landscape = true))
+        assertFalse(StageImmersive.wanted(hudHidden = true, landscape = false))
+        assertFalse(StageImmersive.wanted(hudHidden = false, landscape = true))
+        StageImmersive.enter(null)
+        assertTrue(StageImmersive.on)
+        StageImmersive.leave(null)
+        assertFalse(StageImmersive.on)
+    }
+
+    // ---------------- rail e cabeçalho ----------------
+
+    @Test fun railLabelFitsNextToTheCameraCutout() {
+        val longest = STAGE_TAB_LABELS.maxOf { it.length }
+        for (cutout in listOf(0, 32, 36)) {
+            val room = StageLayout.NAV_RAIL_DP - cutout - 4f
+            val sp = StageLayout.railLabelSp(room, longest, 1f)
+            assertTrue("$cutout: $sp", sp in 9f..11f)
+            assertTrue(longest * 0.58f * sp <= room + 0.01f)
+        }
+        assertEquals(84, StageLayout.NAV_RAIL_DP)
+    }
+
+    @Test fun landscapeHeaderIsOneThinRow() {
+        assertTrue(HeaderMenus.SINGLE_ROW_DP in 40..44)
+        assertTrue(HeaderMenus.singleRow(648f))
+        assertFalse(HeaderMenus.singleRow(360f))
+        assertTrue(StageLayout.content(side).h >= 296)
+    }
+
+    // ---------------- Palco ----------------
+
+    @Test fun portraitRingYieldsHeightToTheFaders() {
+        val rest = PalcoSpace.portraitCockpitDp() - PalcoSpace.PORTRAIT_RING_MAX_DP
+        for (marks in listOf(0, 4)) for (h in listOf(430f, 460f, 476f, 520f)) {
+            val base = StageSections.ringMaxDp(marks)
+            val ring = PalcoSpace.portraitRingDp(h, base)
+            val pills = PalcoSpace.PORTRAIT_RING_MAX_DP - base
+            if (ring > PalcoSpace.PORTRAIT_RING_MIN_DP) assertTrue("$h/$marks", rest + pills + ring <= h)
+            assertTrue(ring <= base)
+        }
+        assertEquals(PalcoSpace.PORTRAIT_RING_MAX_DP, PalcoSpace.portraitRingDp(600f, PalcoSpace.PORTRAIT_RING_MAX_DP), 0f)
+        assertEquals(PalcoSpace.PORTRAIT_RING_MIN_DP, PalcoSpace.portraitRingDp(300f, PalcoSpace.PORTRAIT_RING_MAX_DP), 0f)
+    }
+
+    @Test fun twoWholeVsCardsAboveTheMiniPlayer() {
+        val pane = StageLayout.content(side).h - StageSubNavSpec.DENSE_BAR_HEIGHT_DP - MiniPlayerSpec.LANDSCAPE_DP - 6f
+        assertTrue("$pane dp", VsPaneSpec.wholeCards(pane) >= 2)
+    }
+
+    @Test fun scrollThumbOnlyWhenThereIsMoreToSee() {
+        assertNull(ScrollHint.thumb(300f, 0, 0))
+        assertNull(ScrollHint.thumb(300f, 0, Int.MAX_VALUE))
+        val (top, h) = ScrollHint.thumb(300f, 100, 100)!!
+        assertEquals(225f, h, 1e-3f)
+        assertEquals(300f, top + h, 1e-3f)
+    }
+
+    // ---------------- Mixer, Gravar, Afinador, Estúdio ----------------
+
+    @Test fun masterAboveOneHundredWarns() {
+        assertEquals(listOf(0, 0, 1, 1, 2, 2), listOf(0.8f, 1f, 1.05f, 1.15f, 1.2f, 1.3f).map { FaderBlocks.boost(it) })
+        assertNull(FaderBlocks.boostColor(1f))
+        assertTrue(FaderBlocks.blockDp(true) < FaderBlocks.blockDp(false))
+    }
+
+    @Test fun savedListShowsTheSongOnlyWhenTheNameDoesNot() {
+        assertEquals("♫ YMCA · 03:21", RecBooth.withSong("03:21", "Take bom", " YMCA "))
+        assertEquals("03:21", RecBooth.withSong("03:21", "Thriller — ymca (29/12 11h30)", "YMCA"))
+        assertEquals("03:21", RecBooth.withSong("03:21", "Take bom", null))
+        assertTrue(RecBooth.headDp(compact = false) > RecBooth.headDp(compact = true))
+        assertEquals(emptyList<String>(), StageLayout.problems("gravar", upright) + StageLayout.problems("gravar", side))
+    }
+
+    @Test fun tunerKeepsTheFullModeNameSideways() {
+        assertEquals("Cromático / Cordas", TunerSpec.modeLabel(0, 141f))
+        assertTrue(TunerSpec.modeTight(141f))
+        assertFalse(TunerSpec.modeTight(200f))
+        assertEquals("Crom./Cordas", TunerSpec.modeLabel(0, 130f))
+        for (compact in listOf(true, false)) assertFalse(0 in TunerSpec.arcLabelCents(compact))
+        // ♭/♯ inteiros na cunha abaixo do ponteiro em ±50 (15° sobre a base)
+        val r = 107f - TunerSpec.TICK_INSET_DP
+        val wedge = Math.tan(Math.toRadians(15.0)) * 107f * TunerSpec.ACCIDENTAL_X
+        assertTrue(TunerSpec.ACCIDENTAL_BASE_DP + 0.7f * TunerSpec.ACCIDENTAL_DP <= wedge + 1.0)
+        assertTrue(107f * TunerSpec.ACCIDENTAL_X + TunerSpec.ACCIDENTAL_DP / 2f < r - 25f)
+    }
+
+    @Test fun studioSideColumnFitsUnderTheFullWidthTitle() {
+        assertTrue(StudioHeaderSpec.sidePanelDp() + StudioHeaderSpec.TITLE_STRIP_DP <= side.heightDp - StageLayout.STATUS_DP)
+        assertTrue(StudioReading.scrollHint(true).startsWith("Linha"))
+        assertTrue(StudioReading.scrollHint(false).startsWith("Página"))
+    }
+}
