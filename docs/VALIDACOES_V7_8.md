@@ -585,3 +585,50 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. Run `53313704229`.
 
 ### Próximo portão permitido
 Novo teste do `v7.8c-ui` no S25 e aval do merge. Depois, os docs vivos (CLAUDE.md 2.2).
+
+---
+
+## Bloco 13 — 02/01/2027: `v7.8c-ui`, 3ª rodada, estilo câmera do S25 (aguarda S25)
+
+O Leandro testou o APK `18471722969` e disse que os bugs melhoraram muito, com estes funcionando: Canal Click alinhado, linha de 100%, fundo
+do topo legível ao sol, REC fora da imagem, título do Gravar inteiro e vínculo da gravação. Pediu um visual mais limpo. Onde este bloco
+difere do Bloco 12, vale este. Tudo abaixo é 🧪: passou na JVM e no CI, e ninguém viu ainda no aparelho.
+
+### Acertos (🧪 Em PR, aguarda S25)
+| Área | O que mudou |
+|---|---|
+| REC (`ebf3892`) | Um botão só em Gravar e Vídeo: anel gelo, núcleo vermelho que vira quadrado, toque elástico e halo contínuo; no Gravar o halo segue o som. Sem moldura vermelha no card nem na tela |
+| Vídeo (`c7206ab`) | Topo sem caixas, em pé numa faixa preta fora da imagem; gaveta "::" com Áudio/Mix, Filme/Codec, Timer, Nível e Palco; marcador só gravando; deck com miniatura, cadeado, REC, olho e inverter; zoom fosco com indicador que desliza; nível verde em 0° |
+| Gravar (`2f1d607`) | Visor com estado, música, relógio, LEDs com pico e onda; "NÍVEL DO MIX" sem a entrada; formato em 1 linha e Reverb/Sala atrás do FX; deitado a cabine não rola; lista com hora e fontes de cada take |
+| Mixer (`73379ef`) | "↺ Desfazer" na linha do preset; 4 presets inteiros em pé; Canal VS e Canal Click sem rolar deitado |
+| Estúdio (`f93cac5`) | Deitado abre em Página com 2 pautas inteiras (4 a 6 compassos nos casos medidos); chave com nome, Página ou Tira, em pé e deitado |
+
+### Erros
+- 🧪 Corrigidos (`c7206ab`): faltava "dB" no "-∞" do Vídeo; título da música cortado em pé.
+- O `◫` do Estúdio não trocava a leitura: escondia a coluna da direita. Isso foi para o menu ⋮ ("Esconder os controles").
+
+### Pendentes reais
+- Teste final no S25: Vídeo gravando, Gravar, Mixer, Estúdio, Palco, Setlist e Afinador.
+- Em pé, o deck do Vídeo fica sobre a base da imagem, quase opaco: fora dela, a imagem teria só ~282 dp de largura.
+- "NÍVEL DO MIX" é lido do arquivo do VS no ponto tocado, com o volume do VS; não inclui o Click. O motor não informa o nível de saída, e o
+  C++ está travado.
+- Puro/Mixado só age na entrada: uma gravação só de VS não leva a etiqueta "Mix". Gravações antigas mostram só ST ou MN.
+- Player do Spotify: a página real ainda precisa ser vista no S25.
+- 🔧 Fader do Palco vai até 100% e o do Mixer até 130%: igualar fica para depois da V7.8.2.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila* (Passo 7) e `LatencyTuner` (log bruto do `MetronomePerf`).
+- 🔧 Predictive back desligado até o Compose subir.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | Antes, `a057f7b` | Agora, `f93cac5` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4214 | 85/4214 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 23 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Run `53321448189`.
+
+### Próximo portão permitido
+Teste final do `v7.8c-ui` no S25 e aval do merge. Depois, os docs vivos (CLAUDE.md 2.2).

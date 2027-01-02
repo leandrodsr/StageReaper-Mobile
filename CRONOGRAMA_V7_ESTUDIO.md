@@ -14,9 +14,10 @@
 - **`LatencyTuner`:** ⏳ Bloqueado por falta do log bruto do `MetronomePerf`, agora a coletar com o Oboe 1.9.3. Só auditado, nenhuma constante mudou:
   [`docs/AUDIT_LATENCIA_V78B2.md`](docs/AUDIT_LATENCIA_V78B2.md) diz o que coletar.
 - **Portão atual:** 🧪 Em PR (aguarda S25): `v7.8c-ui`, polimento de paisagem, câmera e alinhamentos, PR #46, branch
-  `claude/v7.8c-ui`. A 1ª rodada foi testada no S25 em 02/01 e devolvida com correções; a 2ª está em `a057f7b`, `build.yml` Run
-  `53313704229` verde (608 testes JVM, 17 nativos, 16 KB 6/6), APK `18471722969`. O merge espera o novo teste e o aval do Leandro. O que
-  mudou está nos Blocos 11 e 12 de [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
+  `claude/v7.8c-ui`. O Leandro testou a 2ª rodada em 02/01 (APK `18471722969`) e pediu a 3ª: Gravar e Vídeo no estilo da câmera do
+  S25, Mixer sem cortes e 2 pautas no Estúdio deitado. Ela está em `f93cac5`, `build.yml` Run `53321448189` verde (631 testes JVM,
+  17 nativos, 16 KB 6/6), APK `18476300314`. O merge espera o teste final no S25 e o aval. O que mudou está nos Blocos 11 a 13 de
+  [`docs/VALIDACOES_V7_8.md`](docs/VALIDACOES_V7_8.md).
 - **Planejados depois:** Passo 10 (`7.9`) e o preparo para o Google Play.
 - **Plataforma:** `compileSdk` e `targetSdk 36`; 6/6 libs em 16 KB, sem ressalva; Oboe 1.9.3; alphaTab 1.8.4 com
   `alphaSkia-android` 3.5.147; `onnxruntime` 1.22.0; vídeo só com Camera2.
