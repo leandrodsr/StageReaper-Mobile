@@ -113,6 +113,14 @@ class StageV78cUiTest {
         assertTrue(FaderBlocks.blockDp(true) < FaderBlocks.blockDp(false))
     }
 
+    /** S25: 545 dp úteis em pé (os 4 presets inteiros) e 289 deitado (Canal VS e Canal Click sem rolar). */
+    @Test fun mixerFitsWithoutCuts() {
+        assertTrue("em pé ${MixerFit.portraitDp()}", MixerFit.portraitDp() <= 545)
+        assertTrue("deitado ${FaderBlocks.firstScreenDp(true)}", FaderBlocks.firstScreenDp(true) + MixerFit.PANE_PAD_DP <= 289)
+        assertTrue("sobra barra no bloco baixo", FaderBlocks.blockDp(true) - (5 + 16 + 3) >= 36)
+        assertTrue("↺ Desfazer cabe na linha do preset", 26 <= MixerFit.PRESET_LINE_DP)
+    }
+
     @Test fun savedListShowsTheSongOnlyWhenTheNameDoesNot() {
         assertEquals("♫ YMCA · 03:21", RecBooth.withSong("03:21", "Take bom", " YMCA "))
         assertEquals("03:21", RecBooth.withSong("03:21", "Thriller — ymca (29/12 11h30)", "YMCA"))

@@ -824,8 +824,13 @@ internal object RoutingRow {
 
 /** v7.8c-ui: "Canal VS" e "Canal Click" alinhados; antes a largura do rótulo empurrava só o "Mudo" do Click para a 2ª linha. */
 @Composable
-internal fun RoutingSelectorRow(label: String, selectedMode: Int, onSelectMode: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+internal fun RoutingSelectorRow(label: String, selectedMode: Int, onSelectMode: (Int) -> Unit) =
+    RoutingSelectorRow(label, selectedMode, RoutingRow.BUTTON_DP + 6, onSelectMode)
+
+/** [rowDp] = altura da linha inteira; o botão fica com 3 dp de folga em cima e embaixo. */
+@Composable
+internal fun RoutingSelectorRow(label: String, selectedMode: Int, rowDp: Int, onSelectMode: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(rowDp.dp).padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(RoutingRow.GAP_DP.dp)) {
         Text(label, color = TextSecondary, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, softWrap = false,
             modifier = Modifier.widthIn(min = RoutingRow.LABEL_DP.dp))
@@ -838,7 +843,7 @@ internal fun RoutingSelectorRow(label: String, selectedMode: Int, onSelectMode: 
 private fun RoutingButton(text: String, on: Boolean, mute: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val accent = if (mute) AccentRed else AccentCyan
     val shape = stageShape(8.dp)
-    Box(modifier.height(RoutingRow.BUTTON_DP.dp).clip(shape).background(if (on) accent else CardElevated)
+    Box(modifier.fillMaxHeight().clip(shape).background(if (on) accent else CardElevated)
         .border(1.dp, if (on) accent else BorderSubtle, shape).stagePress(onClick = onClick), contentAlignment = Alignment.Center) {
         Text(text, color = if (on) Color.Black else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 15.sp,
             maxLines = 1, softWrap = false)

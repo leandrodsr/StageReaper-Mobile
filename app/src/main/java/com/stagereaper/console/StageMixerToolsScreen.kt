@@ -131,42 +131,12 @@ internal fun MixerTab(
                 onChangeMasterVolume, onChangeVsVolume, onChangeVsRouting, onChangeClickVolume, onChangeClickRouting))
         },
         right = {
-            ConsoleCard {
+            MixerCard {
                 // Etapa 5.2: abas segmentadas com indicador deslizante (sempre uma seção aberta).
                 var openInputSection by remember { mutableIntStateOf(0) }
                 val activeDynamicsCount = listOf(hpfEnabled, gateEnabled, compEnabled, limiterEnabled).count { it }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "ENTRADA",
-                            color = AccentCyan,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Preset: $activePreset",
-                            color = AccentGreen,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    BadgePill(
-                        text = String.format(Locale.US, "GR: %.1f dB", compGrDb),
-                        color = if (compGrDb < -0.5f) AccentAmber else TextSecondary
-                    )
-                }
-
-                MixerUndoBar(MixerSetters(onSelectPreset, onChangeInputGain, onChangeEq, onChangeDynamics))
-                Spacer(modifier = Modifier.height(10.dp))
+                MixerInputHead(activePreset, compGrDb, MixerSetters(onSelectPreset, onChangeInputGain, onChangeEq, onChangeDynamics))
 
                 MixerSegmentedTabs(
                     labels = listOf("Presets", "Ganho & EQ", "Dinâmica $activeDynamicsCount/4"),
@@ -175,7 +145,7 @@ internal fun MixerTab(
                     onSelect = { openInputSection = it }
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(MixerFit.GAP_DP.dp))
 
                 AnimatedContent(
                     targetState = openInputSection,
@@ -339,7 +309,7 @@ private fun MixerSegmentedTabs(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(MixerFit.TABS_DP.dp)
             .clip(stageShape(10.dp))
             .background(CardElevated)
             .border(1.dp, BorderSubtle, stageShape(10.dp))
@@ -423,7 +393,7 @@ private fun MixerPresetTile(
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,
         modifier = modifier
-            .height(48.dp)
+            .height(MixerFit.TILE_DP.dp)
             .pressScale(interaction, 0.95f)
     ) {
         Row(

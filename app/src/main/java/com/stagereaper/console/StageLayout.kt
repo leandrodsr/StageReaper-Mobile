@@ -229,7 +229,7 @@ object StageLayout {
             }
             "mixer_blocos" -> {
                 val colW = if (adaptive(w, c)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
-                listOf(Slot("blocos", Rect(c.x + pad, c.y, colW, FaderBlocks.firstScreenDp())))
+                listOf(Slot("blocos", Rect(c.x + pad, c.y, colW, FaderBlocks.firstScreenDp(adaptive(w, c)))))
             }
             "setlist" -> setlistSlots(w, c)
             "afinador" -> {
