@@ -176,9 +176,8 @@ private val VidAmber: Color get() = AccentAmber
 private val VidTextPrimary: Color get() = TextPrimary
 private val VidTextSecondary: Color get() = TextSecondary
 
-// Etapa 5: submenus de alto contraste (fundo fosco escuro + borda definida).
+// Etapa 5: submenus de alto contraste (fundo fosco escuro).
 private val VidSubmenuBg = Color(0xE60D1418)
-private val VidSubmenuBorder = Color(0xFF3B5263)
 
 private enum class FramingGuideMode(val label: String) {
     NONE("Sem Guia"),
