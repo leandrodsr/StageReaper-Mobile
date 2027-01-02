@@ -110,7 +110,7 @@ object StageLayout {
         return Studio(side, min(panel, maxPanel), min(edit, maxPanel), stackedPractice = side)
     }
 
-    /** Gravar: em altura compacta FONTES e REC vêm antes do visor. */
+    /** Gravar: em altura compacta o visor fica ao lado do relógio e o rótulo ao lado do REC (a ordem é a mesma). */
     fun recordCompact(w: StageWindow): Boolean = w.height == StageSizeClass.COMPACT
 
     /** Vídeo: prévia ao lado dos controles quando há largura (antes: só por estar deitado). */
@@ -154,10 +154,10 @@ object StageLayout {
     }
 
     /** Área útil abaixo do cabeçalho, fora da barra de abas e das margens do sistema. [focus] = Estúdio em modo foco. */
-    fun content(w: StageWindow, focus: Boolean = false): Rect {
+    fun content(w: StageWindow, focus: Boolean = false, oneRowHeader: Boolean = false): Rect {
         val header = when {
             focus -> FOCUS_BAR_DP
-            headerReserveCompact(w) -> HEADER_COMPACT_DP
+            oneRowHeader || headerReserveCompact(w) -> HEADER_COMPACT_DP
             else -> HEADER_DP
         }
         val top = (if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP) + header
@@ -173,15 +173,19 @@ object StageLayout {
         val pad = 12
         return when (screen) {
             "gravar" -> {
-                // v7.8e: cabeçalho fino, visor, FONTES e REC (deitado o visor fica por último)
+                // v7.8c-ui: a mesma ordem nos dois modos: cabeçalho fino, relógio + medidor, FONTES, REC e formato
+                val compact = recordCompact(w)
+                val c = content(w, oneRowHeader = true)
                 val colW = if (twoPane(w)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
-                val gap = RecBooth.GAP_DP
-                var y = c.y + pad + RecBooth.PAD_DP + RecBooth.headDp(recordCompact(w)) + gap
+                val gap = RecBooth.gapDp(compact)
+                var y = c.y + pad + RecBooth.PAD_DP + RecBooth.headDp(compact) + gap
                 val out = ArrayList<Slot>()
-                if (!recordCompact(w)) { out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.CLOCK_DP)); y += RecBooth.CLOCK_DP + gap }
+                out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.clockDp(compact))); y += RecBooth.clockDp(compact) + gap
                 out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.SOURCES_DP), RecBooth.SOURCES_DP); y += RecBooth.SOURCES_DP + gap
-                out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.REC_DP), StageUi.MAIN_ACTION_MIN_DP)
+                out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.recDp(compact)), StageUi.MAIN_ACTION_MIN_DP); y += RecBooth.recDp(compact) + gap
+                out += Slot("formato", Rect(c.x + pad, y, colW, RecBooth.FORMAT_DP)); y += RecBooth.FORMAT_DP + RecBooth.PAD_DP
                 if (twoPane(w)) out += Slot("lista", Rect(c.x + 2 * pad + colW, c.y + pad, colW, 120))
+                else if (w.heightDp >= 760) out += Slot("lista", Rect(c.x + pad, y + pad, colW, RecBooth.LIST_PEEK_DP))
                 out
             }
             "estudio" -> {
@@ -314,6 +318,7 @@ object StageLayout {
             "dialogo" -> Rect(0, 0, w.widthDp, w.heightDp)
             "estudio" -> content(w, focus = true)
             "video" -> videoArea(w)
+            "gravar" -> content(w, oneRowHeader = true)
             else -> content(w)
         }
         val slots = essentials(screen, w)

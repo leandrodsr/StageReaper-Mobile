@@ -2,10 +2,14 @@ package com.stagereaper.console
 
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -13,11 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +91,7 @@ internal fun RecordFormatBlock(isRecording: Boolean, stereo: Boolean, onStereo: 
     var mode by remember { mutableIntStateOf(initial.mode) }
     var mix by remember { mutableFloatStateOf(initial.reverbMix) }
     var room by remember { mutableFloatStateOf(initial.roomSize) }
+    var help by remember { mutableStateOf(false) }
     fun commit() = StageRecPrefs.save(context, StageRecPrefs.Settings(mode, mix, room))
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,19 +102,34 @@ internal fun RecordFormatBlock(isRecording: Boolean, stereo: Boolean, onStereo: 
                 accent = AccentAmber, height = 40.dp, fontSize = 11, enabledAt = { !isRecording })
         }
         if (RecBooth.showsReverb(mode)) {
-            Text("EQ e dinâmica do Mixer + Reverb/Sala + Limiter −1 dB, só no arquivo (WAV e vídeo); o fone não muda.",
-                color = TextSecondary, fontSize = 11.sp)
-            RecReverbKnob("Reverb", mix, !isRecording, { mix = it }) { commit() }
-            RecReverbKnob("Sala", room, !isRecording, { room = it }) { commit() }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RecReverbKnob("Reverb", mix, !isRecording, { mix = it }, Modifier.weight(1f)) { commit() }
+                MixedHelpButton { help = !help }
+            }
+            RecReverbKnob("Sala", room, !isRecording, { room = it }, Modifier.padding(end = MIXED_HELP_DP.dp)) { commit() }
+            if (help) Text(RecBooth.MIXED_HELP, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
         }
     }
 }
 
+private const val MIXED_HELP_DP = 40
+
 @Composable
-private fun RecReverbKnob(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun MixedHelpButton(onClick: () -> Unit) {
+    Box(Modifier.size(MIXED_HELP_DP.dp).clip(CircleShape).stagePress(onClick = onClick)
+        .semantics { contentDescription = "O que entra no Áudio Mixado" }, contentAlignment = Alignment.Center) {
+        Text("ⓘ", color = TextSecondary, fontSize = 16.sp, lineHeight = 20.sp)
+    }
+}
+
+@Composable
+private fun RecReverbKnob(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit, modifier: Modifier, onDone: () -> Unit) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text("$label ${String.format(Locale.US, "%.0f%%", value * 100)}", color = TextPrimary, fontSize = 12.sp, modifier = Modifier.width(96.dp))
         Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, enabled = enabled,
-            colors = SliderDefaults.colors(thumbColor = AccentAmber, activeTrackColor = AccentAmber), modifier = Modifier.weight(1f))
+            // gravando, o controle trava mas continua na cor do app (o cinza padrão do sistema destoava)
+            colors = SliderDefaults.colors(thumbColor = AccentAmber, activeTrackColor = AccentAmber, inactiveTrackColor = BorderSubtle,
+                disabledThumbColor = AccentAmber.copy(alpha = 0.55f), disabledActiveTrackColor = AccentAmber.copy(alpha = 0.45f),
+                disabledInactiveTrackColor = BorderSubtle), modifier = Modifier.weight(1f))
     }
 }

@@ -106,10 +106,18 @@ internal object RecBooth {
     const val HEAD_LINE_SP = 16
     const val SONG_LINE_SP = 17
     const val SOURCES_DP = 44
+    /** Anel do REC; em pé o rótulo fica embaixo dele, deitado ao lado. */
     const val REC_DP = 76
-    const val CLOCK_DP = 100
+    const val FORMAT_DP = 40
     const val PAD_DP = 10
-    const val GAP_DP = 8
+    const val LABEL_LINE_SP = 20
+    const val HINT_LINE_SP = 15
+    /** "Gravações salvas" e o começo da 1ª gravação visíveis sem rolar, em pé. */
+    const val LIST_PEEK_DP = 72
+    fun gapDp(compact: Boolean): Int = if (compact) 6 else 8
+    fun clockDp(compact: Boolean): Int = if (compact) 58 else 104
+    fun ringDp(compact: Boolean): Int = if (compact) 68 else REC_DP
+    fun recDp(compact: Boolean): Int = if (compact) ringDp(true) else REC_DP + LABEL_LINE_SP + HINT_LINE_SP
 
     /** v7.8c-ui: em pé a música ganha a linha de baixo inteira; deitado falta altura e fica tudo numa linha. */
     fun headDp(compact: Boolean): Int = if (compact) HEAD_DP else HEAD_DP + SONG_LINE_DP
@@ -133,6 +141,12 @@ internal object RecBooth {
         vs && !vsLoaded -> "VS ligado, mas nenhum VS carregado: ele não vai sair na gravação."
         else -> null
     }
+
+    /** Linha embaixo do rótulo do REC (o lugar dela é fixo: nada se mexe ao começar a gravar). */
+    fun recHint(recording: Boolean, sourceInput: Boolean, inputOn: Boolean): String =
+        if (!recording && sourceInput && !inputOn) "O REC liga a entrada" else ""
+
+    const val MIXED_HELP = "EQ e dinâmica do Mixer + Reverb/Sala + Limiter −1 dB, só no arquivo (WAV e vídeo); o fone não muda."
 
     fun showsReverb(mode: Int): Boolean = mode == StageRecPrefs.MODE_MIXED
 

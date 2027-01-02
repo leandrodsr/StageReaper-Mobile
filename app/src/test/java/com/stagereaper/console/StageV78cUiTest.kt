@@ -103,8 +103,42 @@ class StageV78cUiTest {
         assertEquals("♫ YMCA · 03:21", RecBooth.withSong("03:21", "Take bom", " YMCA "))
         assertEquals("03:21", RecBooth.withSong("03:21", "Thriller — ymca (29/12 11h30)", "YMCA"))
         assertEquals("03:21", RecBooth.withSong("03:21", "Take bom", null))
-        assertTrue(RecBooth.headDp(compact = false) > RecBooth.headDp(compact = true))
         assertEquals(emptyList<String>(), StageLayout.problems("gravar", upright) + StageLayout.problems("gravar", side))
+    }
+
+    /** Mesma ordem em pé e deitado, tudo na primeira tela (com a altura real das linhas) e "Gravações salvas" à vista em pé. */
+    @Test fun boothHasOneOrderInBothModes() {
+        for (w in listOf(upright, side)) {
+            val s = StageLayout.essentials("gravar", w)
+            assertEquals(listOf("visor", "fontes", "rec", "formato", "lista"), s.map { it.id })
+            assertTrue(s.take(4).zipWithNext().all { (a, b) -> a.rect.bottom < b.rect.y })
+        }
+        for (c in listOf(true, false)) {
+            assertTrue(RecBooth.recDp(c) >= RecBooth.ringDp(c))
+            val rows = 13 + 12 + 13
+            val digits = if (c) 0f else 38 * 1.15f
+            assertTrue("relógio e régua cabem no visor", digits + rows + 2 * 7 <= RecBooth.clockDp(c).toFloat())
+        }
+        assertTrue(RecBooth.LABEL_LINE_SP + RecBooth.HINT_LINE_SP + RecBooth.REC_DP <= RecBooth.recDp(compact = false))
+    }
+
+    @Test fun recordTabShowsOneMeterAndOneHeaderRow() {
+        assertFalse(HeaderMenus.showsMeter(FocusTabs.GRAVAR))
+        assertTrue(HeaderMenus.showsMeter(null))
+        assertTrue(shouldShowGlobalHeader(FocusTabs.GRAVAR))
+        assertEquals(StageLayout.HEADER_DP - 40, StageLayout.content(upright, oneRowHeader = true).h - StageLayout.content(upright).h)
+        assertEquals("Ligar entrada", HeaderMenus.inputAction(false))
+    }
+
+    @Test fun recHintOnlyWhenTheRecWillTurnTheInputOn() {
+        assertEquals("O REC liga a entrada", RecBooth.recHint(recording = false, sourceInput = true, inputOn = false))
+        assertEquals("", RecBooth.recHint(recording = true, sourceInput = true, inputOn = true))
+        assertEquals("", RecBooth.recHint(recording = false, sourceInput = false, inputOn = false))
+        assertEquals("", RecBooth.recHint(recording = false, sourceInput = true, inputOn = true))
+    }
+
+    @Test fun sourcesUseTheColorsOfTheApp() {
+        assertEquals(3, setOf(StageTrackColors.VS, StageTrackColors.CLICK, StageTrackColors.INPUT).size)
     }
 
     @Test fun tunerKeepsTheFullModeNameSideways() {

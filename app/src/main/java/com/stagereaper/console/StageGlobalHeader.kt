@@ -90,6 +90,8 @@ private val HeaderBg: Color get() = BgDark
  *  2. régua de áudio: IN (submenu) · medidor de entrada esticado + dB + CLIP · OUT curto (roteamento).
  * Deitado (v7.8c-ui), as mesmas peças na mesma ordem numa linha só de 40 dp: banda · IN · medidor · OUT · °C · Perfil · Tela · Sair.
  * A paleta 🎨 saiu da linha: fica no menu do Perfil, junto de Perfil/Backup.
+ * No Gravar ([FocusTabs.GRAVAR]) o medidor da cabine já mostra a entrada: o topo não repete o medidor e, em pé, fica só a
+ * linha 1 (40 dp); ligar a entrada e a saída passam para o menu do avatar.
  */
 @Composable
 internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
@@ -98,11 +100,18 @@ internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
     // os efeitos acima continuam rodando com o topo escondido (Vídeo usa só a barra de abas)
     if (!shouldShowGlobalHeader(StageRegistry.focusTab.value)) return
     BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
+        val meter = HeaderMenus.showsMeter(StageRegistry.focusTab.value)
         if (HeaderMenus.singleRow(maxWidth.value)) {
-            HeaderSingleRow(io, id)
+            HeaderSingleRow(io, id, meter)
             return@BoxWithConstraints
         }
         val bandMax = maxWidth / 2 - 40.dp
+        if (!meter) {
+            Box(Modifier.fillMaxWidth().height(HeaderMenus.SINGLE_ROW_DP.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                HeaderTopRow(io, id, bandMax, audioInMenu = true)
+            }
+            return@BoxWithConstraints
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             HeaderTopRow(io, id, bandMax)
             HeaderAudioRuler(io)
@@ -136,21 +145,21 @@ internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
 
 /** Linha 1: banda à esquerda, temperatura exatamente no centro, Perfil · Tela · Sair na direita. */
 @Composable
-private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, bandMax: Dp) {
+private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, bandMax: Dp, audioInMenu: Boolean = false) {
     // °C dentro do grupo da direita, colado à esquerda do Perfil (acompanha o tamanho do nome)
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         // a banda fica com o que sobrar à esquerda: o chip do Modo show não empurra Perfil · Tela · Sair para fora
         Box(Modifier.weight(1f)) { BandBlock(id, Modifier.widthIn(max = bandMax)) }
-        HeaderActions(io, id)
+        HeaderActions(io, id, audioInMenu)
     }
 }
 
 /** °C · Perfil · Tela · Sair: o mesmo grupo, na mesma ordem, em pé e deitado. */
 @Composable
-private fun HeaderActions(io: HeaderIo, id: HeaderIdentity) {
+private fun HeaderActions(io: HeaderIo, id: HeaderIdentity, audioInMenu: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         TempPill()
-        ProfileMenuChip(id)
+        ProfileMenuChip(id, if (audioInMenu) io else null)
         ShowModeChip()
         ScreenToggleChip(io)
         ExitChip(id.onExit)
@@ -159,14 +168,14 @@ private fun HeaderActions(io: HeaderIo, id: HeaderIdentity) {
 
 /** Deitado: tudo em [HeaderMenus.SINGLE_ROW_DP]. Banda e medidor dividem a sobra, então o chip do Modo show não corta ninguém. */
 @Composable
-private fun HeaderSingleRow(io: HeaderIo, id: HeaderIdentity) {
+private fun HeaderSingleRow(io: HeaderIo, id: HeaderIdentity, meter: Boolean) {
     Row(
         Modifier.fillMaxWidth().height(HeaderMenus.SINGLE_ROW_DP.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(Modifier.weight(1f)) { BandBlock(id, Modifier) }
         InMenuChip(io)
-        InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1.2f), barHeight = 12.dp, compact = true)
+        if (meter) InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1.2f), barHeight = 12.dp, compact = true)
         OutChip(io)
         HeaderActions(io, id)
     }
@@ -199,10 +208,11 @@ private fun BadgeImage(image: ImageBitmap?, initials: String, color: Color, size
     }
 }
 
-/** Perfil: foto/iniciais, igual em pé e deitado (o nome está no menu). Toque abre o menu do usuário. */
+/** Perfil: foto/iniciais, igual em pé e deitado (o nome está no menu). Toque abre o menu do usuário; [audio] = entrada e saída nele. */
 @Composable
-private fun ProfileMenuChip(id: HeaderIdentity) {
+private fun ProfileMenuChip(id: HeaderIdentity, audio: HeaderIo?) {
     var open by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -213,7 +223,9 @@ private fun ProfileMenuChip(id: HeaderIdentity) {
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             ProfileMenu(id) { open = false }
+            if (audio != null) AudioMenu(audio, { open = false; sheet = true }) { open = false }
         }
+        if (sheet && audio != null) IoRoutingSheet(audio) { sheet = false }
     }
 }
 
@@ -224,6 +236,15 @@ private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
         MenuAction(HeaderMenus.PROFILE_BACKUP, AccentCyan) { onClose(); id.onOpenProfile() }
         MenuAction(ShowMode.menuLabel(ShowMode.on), AccentAmber) { onClose(); ShowMode.set(!ShowMode.on) }
         MenuAction(HeaderMenus.SKINS, AccentAmber) { onClose(); id.onOpenSkins() }
+    }
+}
+
+/** Entrada e saída dentro do menu do avatar (Gravar em pé, onde a régua de áudio não aparece). */
+@Composable
+private fun AudioMenu(io: HeaderIo, onOutput: () -> Unit, onClose: () -> Unit) {
+    MenuPanel("ÁUDIO", "Entrada: " + io.hw.inputLabel) {
+        MenuAction(HeaderMenus.inputAction(io.inputEnabled), if (io.inputEnabled) AccentRed else AccentGreen) { onClose(); io.onToggleInput() }
+        MenuAction("Saída e canais (OUT)", AccentCyan, onOutput)
     }
 }
 
@@ -271,6 +292,10 @@ internal object HeaderMenus {
     const val SINGLE_ROW_DP = StageLayout.HEADER_COMPACT_DP
     const val SINGLE_ROW_MIN_WIDTH_DP = 560f
     fun singleRow(widthDp: Float): Boolean = widthDp >= SINGLE_ROW_MIN_WIDTH_DP
+
+    /** No Gravar o medidor é o da cabine (um só na tela). */
+    fun showsMeter(tab: String?): Boolean = tab != FocusTabs.GRAVAR
+    fun inputAction(enabled: Boolean): String = if (enabled) "Desligar entrada" else "Ligar entrada"
 
     fun screenLabel(on: Boolean, auto: Boolean = false): String = when {
         on -> "Tela ON"
@@ -325,7 +350,7 @@ private fun InMenuChip(io: HeaderIo) {
             Modifier.widthIn(max = HeaderMenus.IN_MAX_DP.dp)) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             MenuPanel("ENTRADA", "Fonte: " + io.hw.inputLabel) {
-                MenuAction(if (io.inputEnabled) "Desligar entrada" else "Ligar entrada", if (io.inputEnabled) AccentRed else AccentGreen) {
+                MenuAction(HeaderMenus.inputAction(io.inputEnabled), if (io.inputEnabled) AccentRed else AccentGreen) {
                     open = false; io.onToggleInput()
                 }
                 MenuAction("Hardware e latência", AccentCyan) { open = false; io.onOpenHardware() }
@@ -535,9 +560,19 @@ private fun IoSheetActions(io: HeaderIo, onDismiss: () -> Unit) {
     }
 }
 
-/** Abas com cabeçalho próprio: o Vídeo tem °C e VU com CLIP por cima da imagem, e o topo global some. */
+/** Abas que mudam o topo: o Vídeo tem °C e VU próprios (o topo some); no Gravar ele fica numa linha só, sem medidor. */
 internal object FocusTabs {
     const val VIDEO = "video"
+    const val GRAVAR = "gravar"
+}
+
+@Composable
+internal fun FocusTabWhileShown(tab: String) {
+    DisposableEffect(tab) {
+        StageRegistry.focusTab.value = tab
+        // na troca de aba a nova pode entrar antes desta sair: só limpa o que é seu
+        onDispose { if (StageRegistry.focusTab.value == tab) StageRegistry.focusTab.value = null }
+    }
 }
 
 internal fun shouldShowGlobalHeader(tab: String?): Boolean = tab != FocusTabs.VIDEO

@@ -89,6 +89,7 @@ internal fun GravarTab(
 ) {
     val list = remember { RecListState() }
     val stage = StageVsIdentity.stage
+    FocusTabWhileShown(FocusTabs.GRAVAR)
     RecListEffects(list, onPlaybackStateChanged)
     val actions = RecListActions(onSaveRecordingMeta, onPromoteRecordingToVs, onOpenLinkedSongOnStage, onDeleteRecording)
     list.pendingDelete?.let { RecDeleteDialog(it, list, recordingsMeta, onDeleteRecording) }
@@ -239,9 +240,9 @@ private fun RecordingLine(file: File, title: String, details: String, s: RecList
                 tint = if (on) AccentAmber else AccentGreen, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).clickable { s.open(file) }.padding(horizontal = 4.dp, vertical = 4.dp)) {
-            Text(title, color = if (s.isOn(file)) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+            Text(title, color = if (s.isOn(file)) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
-            Text(details, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(details, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         menu()
     }
