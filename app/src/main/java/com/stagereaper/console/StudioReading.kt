@@ -5,6 +5,7 @@ import alphaTab.model.Score
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,12 @@ import androidx.compose.ui.unit.sp
 internal object StudioReading {
     val STAVES = listOf(StudioViewMode.BOTH, StudioViewMode.TAB, StudioViewMode.SCORE)
     val ZOOMS = listOf(80, 100, 125, 150)
+
+    fun scrollLabel(continuous: Boolean): String = if (continuous) "↔ Tira" else "▤ Página"
+
+    /** Explica o botão Página / Tira na hora do toque. */
+    fun scrollHint(continuous: Boolean): String =
+        if (continuous) "Tira: a partitura corre para o lado, um sistema por vez" else "Página: a partitura inteira, rolando para baixo"
 
     fun zoom(current: Int, delta: Int): Int = ZOOMS[(ZOOMS.indexOf(current).coerceAtLeast(0) + delta).coerceIn(ZOOMS.indices)]
 
@@ -109,10 +116,10 @@ private fun StaveSwitch(m: StudioSongModel, score: Score, modifier: Modifier, he
 }
 
 @Composable
-private fun ReadChip(text: String, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+private fun ReadChip(text: String, description: String, enabled: Boolean = true, heightDp: Int = 34, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.height(34.dp).clip(stageShape(8.dp)).background(BgDark).border(1.dp, BorderSubtle, stageShape(8.dp))
+        modifier = Modifier.height(heightDp.dp).clip(stageShape(8.dp)).background(BgDark).border(1.dp, BorderSubtle, stageShape(8.dp))
             .semantics { contentDescription = description }.stagePress { if (enabled) onClick() }.padding(horizontal = 9.dp)
     ) {
         Text(text, color = if (enabled) TextPrimary else TextSecondary.copy(alpha = 0.4f), fontSize = 12.sp,
@@ -130,34 +137,46 @@ internal fun StudioPortraitReadTools(m: StudioSongModel, score: Score) {
         horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
     ) {
         StaveSwitch(m, score, Modifier.weight(1f), 34)
-        val label = if (s.scoreContinuous) "↔ Linha" else "▤ Página"
-        ReadChip(label, "Rolagem da partitura: $label. Toque para trocar.") {
-            s.scoreContinuous = !s.scoreContinuous
-            StudioPrefs.setScoreContinuous(m.context, s.scoreContinuous)
-        }
-        ReadChip("A−", "Diminuir a partitura ($zoom%)", zoom > StudioReading.ZOOMS.first()) { s.scoreZoom = StudioReading.zoom(zoom, -1) }
-        ReadChip("A+", "Aumentar a partitura ($zoom%)", zoom < StudioReading.ZOOMS.last()) { s.scoreZoom = StudioReading.zoom(zoom, +1) }
+        ScrollChip(m, side = false, 34)
+        ZoomChips(zoom, 34) { s.scoreZoom = it }
     }
 }
 
-/** Deitado, na faixa do título: Pauta/TAB e o ◫ que recolhe a coluna da direita. */
+/** "▤ Página" / "↔ Tira": a mesma chave em pé e deitado, com a escolha guardada para cada posição. */
+@Composable
+private fun ScrollChip(m: StudioSongModel, side: Boolean, heightDp: Int) {
+    val s = m.session
+    val strip = s.scoreStrip(side)
+    val label = StudioReading.scrollLabel(strip)
+    ReadChip(label, "Rolagem da partitura: $label. Toque para trocar.", heightDp = heightDp) {
+        s.setScoreStrip(m.context, side, !strip)
+        Toast.makeText(m.context, StudioReading.scrollHint(!strip), Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun ZoomChips(zoom: Int, heightDp: Int, onChange: (Int) -> Unit) {
+    ReadChip("A−", "Diminuir a partitura ($zoom%)", zoom > StudioReading.ZOOMS.first(), heightDp) { onChange(StudioReading.zoom(zoom, -1)) }
+    ReadChip("A+", "Aumentar a partitura ($zoom%)", zoom < StudioReading.ZOOMS.last(), heightDp) { onChange(StudioReading.zoom(zoom, +1)) }
+}
+
+/** Deitado, na faixa do título: Pauta/TAB, A− / A+ e Página/Tira; com a coluna recolhida, também o Play e "Controles". */
 @Composable
 internal fun StudioSideReadTools(m: StudioSongModel, env: StudioEnv, score: Score) {
-    if (!m.showCifra) StaveSwitch(m, score, Modifier.width(204.dp), 28)
+    if (!m.showCifra) {
+        StaveSwitch(m, score, Modifier.width(190.dp), 28)
+        ZoomChips(m.session.scoreZoomSide, 28) { m.session.scoreZoomSide = it }
+        ScrollChip(m, side = true, 28)
+    }
     if (!m.editing) StudioPanelToggle(m, env)
 }
 
-/** ◫ recolhe/mostra os controles deitado; recolhidos, o Play continua à mão aqui. */
+/** Coluna recolhida pelo menu ⋮ ("Esconder os controles"): o Play continua à mão aqui, e "Controles" a traz de volta. */
 @Composable
 internal fun StudioPanelToggle(m: StudioSongModel, env: StudioEnv) {
-    val hidden = m.session.panelHidden
-    if (hidden) StudioPlayButton(env.isVsPlaying, env.hasStageAudio || m.silentActive, 30) { m.playPause(env) }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.height(30.dp).width(38.dp).clip(stageShape(8.dp)).background(if (hidden) AccentCyan else BgDark)
-            .semantics { contentDescription = if (hidden) "Mostrar os controles" else "Esconder os controles para ler" }
-            .stagePress { m.session.panelHidden = !hidden }
-    ) { Text("◫", color = if (hidden) Color.Black else TextPrimary, fontSize = 17.sp, maxLines = 1) }
+    if (!m.session.panelHidden) return
+    StudioPlayButton(env.isVsPlaying, env.hasStageAudio || m.silentActive, 30) { m.playPause(env) }
+    ReadChip("Controles", "Mostrar os controles", heightDp = 28) { m.session.panelHidden = false }
 }
 
 // ---------------- Copiar | Colar | Desfazer ----------------

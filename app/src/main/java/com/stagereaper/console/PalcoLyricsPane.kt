@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -114,7 +115,7 @@ private class LyricLines(val texts: List<String>, val times: List<Float>?)
  * cantado vai para o meio da tela a cada troca; arrastar pausa 3 s. Toque num verso salta o VS.
  */
 @Composable
-internal fun PalcoLyricsPane(ui: PalcoUiState, act: PalcoActions, modifier: Modifier) {
+internal fun PalcoLyricsPane(ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier) {
     val song = ui.s.song
     if (song == null) {
         Column(modifier.padding(10.dp)) {
@@ -127,12 +128,12 @@ internal fun PalcoLyricsPane(ui: PalcoUiState, act: PalcoActions, modifier: Modi
     var auto by remember { mutableStateOf(LyricsFollowPrefs.isOn(context)) }
     val lines = remember(song.id, song.syncedLines, song.lyricsAndChords) { lyricLinesOf(song) }
     val active = activeLine(ui, lines)
-    Column(modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LyricsHeader(song, MiniPlayerSpec.title(ui.v.title, song.title), auto) { auto = !auto; LyricsFollowPrefs.set(context, auto) }
+    Column(modifier.padding(start = 10.dp, end = 10.dp, top = if (wide) 2.dp else 6.dp), verticalArrangement = Arrangement.spacedBy(if (wide) 2.dp else 6.dp)) {
+        LyricsHeader(song, MiniPlayerSpec.title(ui.v.title, song.title), auto, wide) { auto = !auto; LyricsFollowPrefs.set(context, auto) }
         if (lines.texts.isEmpty()) {
             LyricsEmpty(ui.s.onGoToSetlist)
         } else {
-            LyricsList(lines, active, auto, ui, act, Modifier.weight(1f))
+            LyricsList(lines, active, auto, ui, act, wide, Modifier.weight(1f))
         }
     }
 }
@@ -156,27 +157,36 @@ private fun activeLine(ui: PalcoUiState, lines: LyricLines): Int {
 }
 
 @Composable
-private fun LyricsHeader(song: SetlistSong, title: String, auto: Boolean, onToggle: () -> Unit) {
+private fun LyricsHeader(song: SetlistSong, title: String, auto: Boolean, wide: Boolean, onToggle: () -> Unit) {
+    val sections = remember(song.lyricsAndChords) { StageParsers.extractSections(song.lyricsAndChords).map { it.label } }
     // V7.5: o mesmo título do Cockpit e do Mini Player (VS vinculado; sem VS, o nome do Setlist)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1,
+        Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        TactileButton(LyricsFollowPrefs.label(auto), onClick = onToggle, active = auto, accent = AccentCyan, fontSize = 12, height = 40.dp)
+        // v7.8c-ui: deitado as seções sobem para esta linha; a altura que elas ocupavam vira mais versos na tela
+        // (e só reservam lugar quando existem: sem seções o título usa a linha inteira)
+        if (LyricsHeaderSpec.sectionsInRow(wide, sections.size)) Box(Modifier.weight(1f)) { LyricSections(sections) }
+        TactileButton(LyricsFollowPrefs.label(auto), onClick = onToggle, active = auto, accent = AccentCyan, fontSize = 12, height = if (wide) 34.dp else 40.dp)
     }
-    LyricSections(song)
+    if (!wide) LyricSections(sections)
+}
+
+internal object LyricsHeaderSpec {
+    fun sectionsInRow(wide: Boolean, count: Int): Boolean = wide && count > 0
 }
 
 @Composable
-private fun LyricSections(song: SetlistSong) {
-    val sections = remember(song.lyricsAndChords) { StageParsers.extractSections(song.lyricsAndChords) }
+private fun LyricSections(sections: List<String>) {
     if (sections.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        sections.forEach { sec -> BadgePill(text = sec.label, color = AccentCyan) }
+        sections.forEach { BadgePill(text = it, color = AccentCyan) }
     }
 }
 
 @Composable
-private fun LyricsList(lines: LyricLines, active: Int, auto: Boolean, ui: PalcoUiState, act: PalcoActions, modifier: Modifier) {
+private fun LyricsList(
+    lines: LyricLines, active: Int, auto: Boolean, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier
+) {
     val state = rememberLazyListState()
     val gate = remember { AutoScrollGate() }
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -192,9 +202,9 @@ private fun LyricsList(lines: LyricLines, active: Int, auto: Boolean, ui: PalcoU
         val visible = state.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
         state.animateScrollToItem(LyricsFollow.centerTarget(active, visible))
     }
-    LazyColumn(state = state, modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    LazyColumn(state = state, modifier = modifier.fillMaxSize().scrollHint(state, 22.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
         itemsIndexed(lines.texts) { idx, text ->
-            LyricRow(text, lines.times?.getOrNull(idx), idx == active) { jumpTo(idx, lines, ui, act) }
+            LyricRow(text, lines.times?.getOrNull(idx), idx == active, if (wide) 4 else 7) { jumpTo(idx, lines, ui, act) }
         }
     }
 }
@@ -223,12 +233,12 @@ private fun jumpTo(idx: Int, lines: LyricLines, ui: PalcoUiState, act: PalcoActi
 }
 
 @Composable
-private fun LyricRow(text: String, timeSec: Float?, current: Boolean, onClick: () -> Unit) {
+private fun LyricRow(text: String, timeSec: Float?, current: Boolean, padV: Int, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(stageShape(8.dp))
             .background(if (current) AccentGreen.copy(alpha = 0.16f) else BgDark)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp)
+            .clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = padV.dp)
     ) {
         Text(text, color = if (current) AccentGreen else TextPrimary.copy(alpha = 0.88f),
             fontWeight = if (current) FontWeight.ExtraBold else FontWeight.Normal, fontSize = if (current) 20.sp else 16.sp,

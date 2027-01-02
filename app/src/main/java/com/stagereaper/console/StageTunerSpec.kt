@@ -87,11 +87,17 @@ internal object TunerSpec {
     /** Toggle: "Cromático / Cordas" só se couber com folga; senão "Crom./Cordas" e, no limite, "Cordas". */
     const val MODE_FONT_SP = 12
     const val MODE_PAD_DP = 8
-    /** Largura estimada de um rótulo bold (≈ 0,62 em por caractere) + padding dos dois lados + 3 dp da pílula. */
-    fun labelWidthDp(text: String, fontSp: Int = MODE_FONT_SP): Float = text.length * 0.62f * fontSp + 2 * MODE_PAD_DP + 6f
+    /** Largura de um rótulo bold (0,55 em por caractere; "Cromático / Cordas" medido no S25: 0,523) + padding dos dois lados + 3 dp da pílula. */
+    fun labelWidthDp(text: String, fontSp: Int = MODE_FONT_SP, padDp: Int = MODE_PAD_DP): Float = text.length * 0.55f * fontSp + 2 * padDp + 6f
+
+    /** v7.8c-ui: no S25 deitado (~130 dp por lado) o nome completo cabe com letra de 11 sp e margem de 4 dp. */
+    const val MODE_TIGHT_FONT_SP = 11
+    const val MODE_TIGHT_PAD_DP = 4
+    fun modeTight(segmentWidthDp: Float): Boolean =
+        labelWidthDp(MODES[0]) > segmentWidthDp && labelWidthDp(MODES[0], MODE_TIGHT_FONT_SP, MODE_TIGHT_PAD_DP) <= segmentWidthDp
 
     fun modeLabel(idx: Int, segmentWidthDp: Float): String {
-        if (idx != 0) return MODES[idx]
+        if (idx != 0 || modeTight(segmentWidthDp)) return MODES[idx]
         return listOf(MODES[0], "Crom./Cordas", "Cordas").firstOrNull { labelWidthDp(it) <= segmentWidthDp } ?: "Cordas"
     }
 
@@ -101,7 +107,8 @@ internal object TunerSpec {
 
     data class ArcLabel(val cents: Int, val text: String, val x: Float, val y: Float, val w: Float, val h: Float, val fontDp: Float)
 
-    fun arcLabelCents(compact: Boolean): List<Int> = if (compact) listOf(-50, -25, 0, 25, 50) else (-50..50 step 10).toList()
+    /** v7.8c-ui: sem o "0": o ponteiro em repouso e a risca verde passavam por cima dele, e a própria risca já marca o centro. */
+    fun arcLabelCents(compact: Boolean): List<Int> = if (compact) listOf(-50, -25, 25, 50) else (-50..50 step 10).filter { it != 0 }
 
     /**
      * Rótulos do arco em dp relativos ao pivô (x direita, y para baixo; caixa centrada em x,y). O recuo radial soma a
@@ -144,6 +151,13 @@ internal object TunerSpec {
         } }
     }
 
-    /** ♭ / ♯ e "CENTS": só com o arco grande (no compacto, ou raio < 100 dp, ficam de fora). */
-    fun showFlatSharp(radiusDp: Float, compact: Boolean): Boolean = !compact && radiusDp >= 100f
+    /**
+     * v7.8c-ui: ♭ / ♯ embaixo da linha de base, sob as pontas do arco: lá não passam o ponteiro, os números nem os traços, e
+     * por isso aparecem nos dois modos e sempre com contraste cheio. A letra cabe nos [PIVOT_SPACE_DP] sob a base.
+     */
+    const val PIVOT_SPACE_DP = 14f
+    const val ACCIDENTAL_X = 0.80f
+    const val ACCIDENTAL_DP = 14f
+    /** Linha de escrita: quanto abaixo da base (a letra sobe ~0,75 da altura). */
+    const val ACCIDENTAL_DROP_DP = 13f
 }

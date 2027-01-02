@@ -8,20 +8,25 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -87,32 +92,69 @@ internal fun GravarTab(
     onOpenLinkedSongOnStage: (String) -> Unit,
     onDeleteRecording: (File) -> Unit
 ) {
-    // V7.5: Gravar usa só a barra inferior; IN, medidor com CLIP e °C ficam na tira de 1 linha abaixo
-    HideGlobalHeaderWhileShown(FocusTabs.GRAVAR)
     val list = remember { RecListState() }
     val stage = StageVsIdentity.stage
+    FocusTabWhileShown(FocusTabs.GRAVAR)
     RecListEffects(list, onPlaybackStateChanged)
     val actions = RecListActions(onSaveRecordingMeta, onPromoteRecordingToVs, onOpenLinkedSongOnStage, onDeleteRecording)
     list.pendingDelete?.let { RecDeleteDialog(it, list, recordingsMeta, onDeleteRecording) }
-    // paisagem → gravador à esquerda e lista de gravações à direita
-    AdaptivePaneLayout(
-        left = {
-            GravarStatusStrip(hwStatus.inputLabel, inputEnabled, isInStreamActive)
+    val format = rememberRecFormat()
+    val sources = RecSources(recIncludeInput, recIncludeVs, recIncludeClick, stage.audioLoaded)
+    val takes = rememberTakes(recordings)
+    // paisagem → gravador fixo à esquerda e lista de gravações à direita
+    RecPanes(
+        booth = {
             RecordingBoothCard(
                 inputLabel = hwStatus.inputLabel, inputEnabled = inputEnabled, isInStreamActive = isInStreamActive,
                 inputLevelDb = inputLevelDb, isRecording = isRecording, recElapsedSec = recElapsedSec,
-                sources = RecSources(recIncludeInput, recIncludeVs, recIncludeClick, stage.audioLoaded),
-                recStereo = recStereo, activeSongTitle = stage.songTitle,
+                sources = sources, recStereo = recStereo, stage = stage, format = format,
                 onToggleIncludeInput = onToggleIncludeInput, onToggleIncludeVs = onToggleIncludeVs,
-                onToggleIncludeClick = onToggleIncludeClick, onToggleStereo = onToggleStereo, onToggleRecord = onToggleRecord
+                onToggleIncludeClick = onToggleIncludeClick, onToggleStereo = onToggleStereo,
+                onToggleRecord = {
+                    if (!isRecording) RecTakes.begin(RecTakes.tag(sources, recStereo, format.mixed), recordings.map { it.name })
+                    onToggleRecord()
+                }
             )
         },
-        right = {
-            Text("Gravações salvas (${recordings.size})", color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        saved = {
+            if (recIncludeVs && StageLayout.recordCompact(LocalStageWindow.current)) VsMismatchNotice()
+            Text("Gravações salvas (${recordings.size})", color = RecPalette.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 18.sp)
             if (recordings.isEmpty()) ConsoleCard { Text("Nenhuma gravação salva ainda.", color = TextSecondary, fontSize = 13.sp) }
-            else recordings.forEach { file -> RecordingItem(file, recordingsMeta, bandSongs, list, actions) }
+            else recordings.forEach { file -> RecordingItem(file, recordingsMeta, bandSongs, list, takes[file.name], actions) }
         }
     )
+}
+
+/** Deitado no celular a cabine cabe inteira e não rola; o relógio e o REC nunca saem da tela. Nas outras janelas, as colunas de sempre. */
+@Composable
+private fun RecPanes(booth: @Composable () -> Unit, saved: @Composable () -> Unit) {
+    val w = LocalStageWindow.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val two = StageLayout.adaptiveTwoPane(maxWidth.value, maxHeight.value, w.landscape, w.width == StageSizeClass.EXPANDED)
+        if (!RecBooth.cabinFixed(StageLayout.recordCompact(w), two, maxHeight.value)) AdaptivePaneLayout(left = { booth() }, right = { saved() })
+        else Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) { booth() }
+            val scroll = rememberScrollState()
+            Column(Modifier.weight(1f).fillMaxHeight().scrollHint(scroll).verticalScroll(scroll).padding(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) { saved() }
+        }
+    }
+}
+
+@Composable
+private fun rememberRecFormat(): RecFormatState {
+    val context = LocalContext.current
+    return remember { RecFormatState(context.applicationContext) }
+}
+
+/** Etiquetas dos takes; a do que acabou de ser gravado entra quando o arquivo aparece na lista. */
+@Composable
+private fun rememberTakes(recordings: List<File>): Map<String, String> {
+    val context = LocalContext.current
+    return remember(recordings) {
+        val saved = RecTakes.load(context)
+        RecTakes.settle(saved, recordings.map { it.name }).also { if (it != saved) RecTakes.save(context, it) }
+    }
 }
 
 private class RecListActions(
@@ -207,10 +249,11 @@ private fun RecDeleteDialog(file: File, s: RecListState, metas: List<RecordingMe
 
 /** Uma gravação: ▶ · nome · data/duração · MB · ⋮ numa linha; a ativa abre a barra de posição e o + Usar como VS. */
 @Composable
-private fun RecordingItem(file: File, metas: List<RecordingMetadata>, bandSongs: List<SetlistSong>, s: RecListState, act: RecListActions) {
+private fun RecordingItem(file: File, metas: List<RecordingMetadata>, bandSongs: List<SetlistSong>, s: RecListState, take: String?, act: RecListActions) {
     val meta = metas.firstOrNull { it.fileName == file.name }
     val title = RecNames.display(file.name, meta?.customTitle)
     val estimatedMs = remember(file.absolutePath, file.length()) { estimateWavDurationMs(file) }
+    val tag = take ?: remember(file.absolutePath, file.length()) { RecTakes.fromHeader(file) }
     val active = s.active == file.absolutePath
     val editing = s.draft.fileName == file.name
     Surface(shape = stageShape(12.dp), color = CardDark, border = BorderStroke(1.dp, if (active) AccentGreen.copy(alpha = 0.6f) else BorderSubtle),
@@ -218,7 +261,8 @@ private fun RecordingItem(file: File, metas: List<RecordingMetadata>, bandSongs:
         Column(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
             val songId = RecLinks.songIdOf(file.name, meta, bandSongs)
             val linked = bandSongs.firstOrNull { it.id == songId }
-            RecordingLine(file, title, RecBooth.details(title, file.name, estimatedMs, file.length()), s, estimatedMs) {
+            val details = RecBooth.withSong(RecBooth.details(title, file.name, estimatedMs, file.length(), tag), title, linked?.title ?: meta?.linkedSongTitle)
+            RecordingLine(file, title, details, s, estimatedMs) {
                 RecordingMenu(file, title, linked, act, onEdit = { s.draft.toggle(file, title, meta, songId, editing) }, onDelete = { s.pendingDelete = file })
             }
             if (editing) RecordingEditPanel(file, s.draft, bandSongs, act.onSave)
@@ -241,9 +285,9 @@ private fun RecordingLine(file: File, title: String, details: String, s: RecList
                 tint = if (on) AccentAmber else AccentGreen, modifier = Modifier.size(28.dp))
         }
         Column(Modifier.weight(1f).clickable { s.open(file) }.padding(horizontal = 4.dp, vertical = 4.dp)) {
-            Text(title, color = if (s.isOn(file)) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1,
+            Text(title, color = if (s.isOn(file)) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
-            Text(details, color = TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(details, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         menu()
     }

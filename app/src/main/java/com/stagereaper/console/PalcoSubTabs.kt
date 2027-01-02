@@ -55,8 +55,10 @@ internal object PalcoNav {
 /** Corpo rolável de uma sub-aba (Loops, Mapa, VS): só proteção — o conteúdo usa a largura inteira. */
 @Composable
 internal fun SubTabScroll(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 8.dp),
+        // v7.8c-ui: 16 dp embaixo para o último card nunca encostar no mini player
+        modifier.fillMaxSize().scrollHint(scroll).verticalScroll(scroll).padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content
     )
 }

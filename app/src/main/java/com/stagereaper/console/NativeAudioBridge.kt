@@ -546,7 +546,12 @@ object NativeAudioBridge {
         }
     }
 
+    /** Último volume do VS enviado ao motor (o medidor do Gravar usa). */
+    @Volatile var vsVolumeSent: Float = 1f
+        private set
+
     fun setVsVolume(volume: Float) {
+        vsVolumeSent = volume.coerceIn(0f, 1.5f)
         if (!isLoaded) return
         runCatching { nativeSetVsVolume(volume.coerceIn(0f, 1.5f)) }
     }

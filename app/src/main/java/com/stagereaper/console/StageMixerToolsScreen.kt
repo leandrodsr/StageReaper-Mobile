@@ -131,38 +131,12 @@ internal fun MixerTab(
                 onChangeMasterVolume, onChangeVsVolume, onChangeVsRouting, onChangeClickVolume, onChangeClickRouting))
         },
         right = {
-            ConsoleCard {
+            MixerCard {
                 // Etapa 5.2: abas segmentadas com indicador deslizante (sempre uma seção aberta).
                 var openInputSection by remember { mutableIntStateOf(0) }
                 val activeDynamicsCount = listOf(hpfEnabled, gateEnabled, compEnabled, limiterEnabled).count { it }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "ENTRADA (GRAVAÇÃO & AFINADOR)",
-                            color = AccentCyan,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
-                        )
-                        Text(
-                            text = "Preset: $activePreset",
-                            color = AccentGreen,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 11.sp
-                        )
-                    }
-                    BadgePill(
-                        text = String.format(Locale.US, "GR: %.1f dB", compGrDb),
-                        color = if (compGrDb < -0.5f) AccentAmber else TextSecondary
-                    )
-                }
-
-                MixerUndoBar(MixerSetters(onSelectPreset, onChangeInputGain, onChangeEq, onChangeDynamics))
-                Spacer(modifier = Modifier.height(10.dp))
+                MixerInputHead(activePreset, compGrDb, MixerSetters(onSelectPreset, onChangeInputGain, onChangeEq, onChangeDynamics))
 
                 MixerSegmentedTabs(
                     labels = listOf("Presets", "Ganho & EQ", "Dinâmica $activeDynamicsCount/4"),
@@ -171,7 +145,7 @@ internal fun MixerTab(
                     onSelect = { openInputSection = it }
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(MixerFit.GAP_DP.dp))
 
                 AnimatedContent(
                     targetState = openInputSection,
@@ -335,7 +309,7 @@ private fun MixerSegmentedTabs(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
+            .height(MixerFit.TABS_DP.dp)
             .clip(stageShape(10.dp))
             .background(CardElevated)
             .border(1.dp, BorderSubtle, stageShape(10.dp))
@@ -419,7 +393,7 @@ private fun MixerPresetTile(
         border = BorderStroke(1.dp, stroke),
         interactionSource = interaction,
         modifier = modifier
-            .height(48.dp)
+            .height(MixerFit.TILE_DP.dp)
             .pressScale(interaction, 0.95f)
     ) {
         Row(
@@ -619,7 +593,7 @@ private fun TunerGaugeCard(
                     .aspectRatio(TunerSpec.DIAL_LANDSCAPE_ASPECT)
             )
             Spacer(modifier = Modifier.height(TunerSpec.GAP_DP.dp))
-            TunerReadoutLine(readout, pitchHz, stateColor)
+            TunerReadoutLine(readout, pitchHz, stateColor, compact = true)
         } else {
             TunerGaugeDial(
                 cents = cents,
@@ -632,7 +606,7 @@ private fun TunerGaugeCard(
                     .aspectRatio(TunerSpec.DIAL_PORTRAIT_ASPECT)
             )
             Spacer(modifier = Modifier.height(2.dp))
-            TunerNoteReadout(readout, pitchHz, stateColor, lockGlow, stacked = false)
+            TunerReadoutLine(readout, pitchHz, stateColor, compact = false)
         }
         Spacer(modifier = Modifier.height(2.dp))
         TunerStatusSlot(cents, locked, lockGlow, inputEnabled, stateColor)
@@ -674,97 +648,22 @@ private fun TunerHeader(inputEnabled: Boolean, onEnableInput: () -> Unit) {
     }
 }
 
-/** V7.7.4 (deitado): nota | cents | Hz numa linha compacta. */
+/** Nota | cents | Hz centralizados numa linha, igual em pé e deitado (em pé só as letras são maiores). */
 @Composable
-private fun TunerReadoutLine(readout: PitchReadout?, pitchHz: Float, stateColor: Color) {
+private fun TunerReadoutLine(readout: PitchReadout?, pitchHz: Float, stateColor: Color, compact: Boolean) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(TunerSpec.READOUT_LANDSCAPE_DP.dp),
+        modifier = Modifier.fillMaxWidth().height((if (compact) TunerSpec.READOUT_LANDSCAPE_DP else TunerSpec.READOUT_PORTRAIT_DP).dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(readout?.let { "${it.noteName}${it.octave}" } ?: "--", color = stateColor, fontSize = 24.sp, lineHeight = 26.sp,
+        Text(readout?.let { "${it.noteName}${it.octave}" } ?: "--", color = stateColor, fontSize = if (compact) 24.sp else 34.sp, lineHeight = if (compact) 26.sp else 38.sp,
             fontWeight = FontWeight.ExtraBold, maxLines = 1)
         Text("|", color = BorderSubtle, fontSize = 16.sp)
-        Text(TunerSpec.centsText(readout?.cents), color = stateColor, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+        Text(TunerSpec.centsText(readout?.cents), color = stateColor, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace, maxLines = 1)
         Text("|", color = BorderSubtle, fontSize = 16.sp)
-        Text(TunerSpec.hzText(readout != null, pitchHz), color = TextSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+        Text(TunerSpec.hzText(readout != null, pitchHz), color = TextSecondary, fontSize = if (compact) 12.sp else 14.sp, fontFamily = FontFamily.Monospace,
             maxLines = 1)
-    }
-}
-
-/** Nota grande + oitava, com halo pulsante quando a afinação trava; ao lado, cents e Hz. */
-@Composable
-private fun TunerNoteReadout(
-    readout: PitchReadout?,
-    pitchHz: Float,
-    stateColor: Color,
-    lockGlow: Float,
-    stacked: Boolean
-) {
-    val cents = readout?.cents
-    val noteBlock: @Composable () -> Unit = {
-        Box(contentAlignment = Alignment.Center) {
-            if (lockGlow > 0.01f) {
-                TunerLockHalo(glow = lockGlow, pill = false, modifier = Modifier.matchParentSize())
-            }
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                modifier = Modifier.padding(horizontal = 14.dp)
-            ) {
-                Text(
-                    text = readout?.noteName ?: "--",
-                    color = stateColor,
-                    fontSize = 38.sp,
-                    lineHeight = 40.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
-                )
-                if (readout != null) {
-                    Text(
-                        text = "${readout.octave}",
-                        color = stateColor.copy(alpha = 0.8f),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(start = 2.dp, bottom = 6.dp)
-                    )
-                }
-            }
-        }
-    }
-    val numbersBlock: @Composable () -> Unit = {
-        Column(horizontalAlignment = if (stacked) Alignment.CenterHorizontally else Alignment.Start) {
-            Text(
-                text = TunerSpec.centsText(cents),
-                color = stateColor,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1
-            )
-            Text(
-                text = TunerSpec.hzText(readout != null, pitchHz),
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1
-            )
-        }
-    }
-    if (stacked) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            noteBlock()
-            numbersBlock()
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            noteBlock()
-            numbersBlock()
-        }
     }
 }
 
@@ -917,7 +816,7 @@ private fun TunerGaugeDial(
 
     Canvas(modifier = modifier) {
         val sidePad = 4.dp.toPx()
-        val pivotSpace = 14.dp.toPx()
+        val pivotSpace = TunerSpec.PIVOT_SPACE_DP.dp.toPx()
         val radius = minOf(size.width / 2f - sidePad, size.height - pivotSpace - sidePad)
         if (radius <= 0f) return@Canvas
         val cx = size.width / 2f
@@ -1005,12 +904,12 @@ private fun TunerGaugeDial(
         }
 
         // 4. Graduação: traço a cada 2 cents, médio a cada 5, maior a cada 10. V7.7.4b: os números vêm de
-        // TunerSpec.labelLayout — no compacto só -50/-25/0/+25/+50, com fonte e recuo radial pelo raio real (sem colisão)
+        // TunerSpec.labelLayout — no compacto só -50/-25/+25/+50, com fonte e recuo radial pelo raio real (sem colisão)
         val tickOuter = trackRadius - trackWidth / 2f - 3.dp.toPx()
         val labels = TunerSpec.labelLayout(radius / density, compact)
         labelPaint.textSize = labels.firstOrNull()?.fontDp?.dp?.toPx() ?: 11.sp.toPx()
         for (lb in labels) {
-            labelPaint.color = (if (lb.cents == 0) TunerEmerald else TextSecondary).toArgb()
+            labelPaint.color = TextSecondary.toArgb()
             drawContext.canvas.nativeCanvas.drawText(
                 lb.text, cx + lb.x.dp.toPx(), cy + (lb.y + lb.h * 0.35f).dp.toPx(), labelPaint
             )
@@ -1043,19 +942,17 @@ private fun TunerGaugeDial(
             )
         }
 
-        // 5. Indicadores ♭ / ♯ e legenda "cents" (V7.7.4b: só com folga limpa no raio real)
-        if (TunerSpec.showFlatSharp(radius / density, compact)) {
-        labelPaint.textSize = 18.sp.toPx()
+        // 5. Indicadores ♭ / ♯ sob a linha de base, fora do caminho do ponteiro. v7.8c-ui: a palavra CENTS saiu do meio do
+        // arco (o ponteiro passava por cima); ela já está no cabeçalho e na leitura
+        labelPaint.textSize = TunerSpec.ACCIDENTAL_DP.dp.toPx()
+        val accX = radius * TunerSpec.ACCIDENTAL_X
+        val accY = cy + TunerSpec.ACCIDENTAL_DROP_DP.dp.toPx()
         val flatLit = active && needleCents < -5f
         val sharpLit = active && needleCents > 5f
-        labelPaint.color = (if (flatLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("♭", cx - radius * 0.55f, cy - 8.dp.toPx(), labelPaint)
-        labelPaint.color = (if (sharpLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("♯", cx + radius * 0.55f, cy - 8.dp.toPx(), labelPaint)
-        labelPaint.textSize = 9.sp.toPx()
-        labelPaint.color = TextSecondary.copy(alpha = 0.7f).toArgb()
-        drawContext.canvas.nativeCanvas.drawText("CENTS", cx, cy - radius * 0.36f, labelPaint)
-        }
+        labelPaint.color = (if (flatLit) tunerTrailColor(needleCents) else TextPrimary).toArgb()
+        drawContext.canvas.nativeCanvas.drawText("♭", cx - accX, accY, labelPaint)
+        labelPaint.color = (if (sharpLit) tunerTrailColor(needleCents) else TextPrimary).toArgb()
+        drawContext.canvas.nativeCanvas.drawText("♯", cx + accX, accY, labelPaint)
 
         // 6. Ponteiro cônico com contrapeso curto e sombra
         val needleRad = Math.toRadians(tunerAngleDeg(needleCents).toDouble())
@@ -1161,14 +1058,15 @@ private fun TunerModeToggle(tunerMode: Int, wide: Boolean, onSelectMode: (Int) -
         )
         Row(modifier = Modifier.fillMaxSize()) {
             TunerSpec.MODES.indices.forEach { idx ->
-                TunerModeSegment(TunerSpec.modeLabel(idx, segmentWidth.value), tunerMode == idx, Modifier.weight(1f)) { onSelectMode(idx) }
+                TunerModeSegment(TunerSpec.modeLabel(idx, segmentWidth.value), TunerSpec.modeTight(segmentWidth.value), tunerMode == idx,
+                    Modifier.weight(1f)) { onSelectMode(idx) }
             }
         }
     }
 }
 
 @Composable
-private fun TunerModeSegment(label: String, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+private fun TunerModeSegment(label: String, tight: Boolean, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
     val textColor by animateColorAsState(
         targetValue = if (selected) Color.Black else TextPrimary,
         animationSpec = tween(200),
@@ -1182,8 +1080,9 @@ private fun TunerModeSegment(label: String, selected: Boolean, modifier: Modifie
             .clickable(interactionSource = interaction, indication = null) { if (!selected) onSelect() },
         contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = textColor, fontWeight = FontWeight.Bold, fontSize = TunerSpec.MODE_FONT_SP.sp, maxLines = 1,
-            softWrap = false, modifier = Modifier.padding(horizontal = TunerSpec.MODE_PAD_DP.dp))
+        Text(text = label, color = textColor, fontWeight = FontWeight.Bold, maxLines = 1,
+            fontSize = (if (tight) TunerSpec.MODE_TIGHT_FONT_SP else TunerSpec.MODE_FONT_SP).sp, softWrap = false,
+            modifier = Modifier.padding(horizontal = (if (tight) TunerSpec.MODE_TIGHT_PAD_DP else TunerSpec.MODE_PAD_DP).dp))
     }
 }
 

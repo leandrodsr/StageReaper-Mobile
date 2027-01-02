@@ -85,22 +85,35 @@ internal class HeaderIdentity(
 private val HeaderBg: Color get() = BgDark
 
 /**
- * V7.5 (prints do S25) — cabeçalho global em exatamente 2 linhas, igual em pé e deitado:
- *  1. banda (logo + nome) à esquerda · temperatura no centro · Perfil · Tela · Sair à direita;
+ * Cabeçalho global, o mesmo em todas as abas menos Vídeo e Estúdio. Em pé, 2 linhas (V7.5):
+ *  1. banda (logo + nome) à esquerda · temperatura · Perfil · Tela · Sair à direita;
  *  2. régua de áudio: IN (submenu) · medidor de entrada esticado + dB + CLIP · OUT curto (roteamento).
+ * Deitado (v7.8c-ui), as mesmas peças na mesma ordem numa linha só de 40 dp: banda · IN · medidor · OUT · °C · Perfil · Tela · Sair.
  * A paleta 🎨 saiu da linha: fica no menu do Perfil, junto de Perfil/Backup.
+ * No Gravar ([FocusTabs.GRAVAR]) o medidor da cabine já mostra a entrada: o topo não repete o medidor e, em pé, fica só a
+ * linha 1 (40 dp); ligar a entrada e a saída passam para o menu do avatar.
  */
 @Composable
 internal fun StageGlobalHeader(io: HeaderIo, id: HeaderIdentity) {
     PublishHardware(io.hw)
     SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
-    // os efeitos acima continuam rodando com o topo escondido (Gravar e Vídeo usam só a barra inferior)
+    // os efeitos acima continuam rodando com o topo escondido (Vídeo usa só a barra de abas)
     if (!shouldShowGlobalHeader(StageRegistry.focusTab.value)) return
     BoxWithConstraints(Modifier.fillMaxWidth().background(HeaderBg)) {
-        val wide = maxWidth >= 600.dp
+        val meter = HeaderMenus.showsMeter(StageRegistry.focusTab.value)
+        if (HeaderMenus.singleRow(maxWidth.value)) {
+            HeaderSingleRow(io, id, meter)
+            return@BoxWithConstraints
+        }
         val bandMax = maxWidth / 2 - 40.dp
+        if (!meter) {
+            Box(Modifier.fillMaxWidth().height(HeaderMenus.SINGLE_ROW_DP.dp).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                HeaderTopRow(io, id, bandMax, audioInMenu = true)
+            }
+            return@BoxWithConstraints
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            HeaderTopRow(io, id, wide, bandMax)
+            HeaderTopRow(io, id, bandMax)
             HeaderAudioRuler(io)
         }
     }
@@ -118,7 +131,7 @@ internal fun StageGlobalHeaderLandscape(io: HeaderIo, id: HeaderIdentity) = Stag
 internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
     PublishHardware(io.hw)
     SideEffect { StageRegistry.userKeepScreen = io.keepScreenOn }
-    // os efeitos acima continuam rodando com o topo escondido (Gravar e Vídeo usam só a barra inferior)
+    // os efeitos acima continuam rodando com o topo escondido (Vídeo usa só a barra de abas)
     if (!shouldShowGlobalHeader(StageRegistry.focusTab.value)) return
     Column(Modifier.fillMaxWidth().background(HeaderBg).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -132,18 +145,39 @@ internal fun StageGlobalHeaderPortrait(io: HeaderIo) {
 
 /** Linha 1: banda à esquerda, temperatura exatamente no centro, Perfil · Tela · Sair na direita. */
 @Composable
-private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, wide: Boolean, bandMax: Dp) {
+private fun HeaderTopRow(io: HeaderIo, id: HeaderIdentity, bandMax: Dp, audioInMenu: Boolean = false) {
     // °C dentro do grupo da direita, colado à esquerda do Perfil (acompanha o tamanho do nome)
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
         // a banda fica com o que sobrar à esquerda: o chip do Modo show não empurra Perfil · Tela · Sair para fora
         Box(Modifier.weight(1f)) { BandBlock(id, Modifier.widthIn(max = bandMax)) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            TempPill()
-            ProfileMenuChip(id, wide)
-            ShowModeChip()
-            ScreenToggleChip(io)
-            ExitChip(id.onExit)
-        }
+        HeaderActions(io, id, audioInMenu)
+    }
+}
+
+/** °C · Perfil · Tela · Sair: o mesmo grupo, na mesma ordem, em pé e deitado. */
+@Composable
+private fun HeaderActions(io: HeaderIo, id: HeaderIdentity, audioInMenu: Boolean = false) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        TempPill()
+        ProfileMenuChip(id, if (audioInMenu) io else null)
+        ShowModeChip()
+        ScreenToggleChip(io)
+        ExitChip(id.onExit)
+    }
+}
+
+/** Deitado: tudo em [HeaderMenus.SINGLE_ROW_DP]. Banda e medidor dividem a sobra, então o chip do Modo show não corta ninguém. */
+@Composable
+private fun HeaderSingleRow(io: HeaderIo, id: HeaderIdentity, meter: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().height(HeaderMenus.SINGLE_ROW_DP.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(Modifier.weight(1f)) { BandBlock(id, Modifier) }
+        InMenuChip(io)
+        if (meter) InputSignalPeakMeter(io.inputEnabled, io.inStream, Modifier.weight(1.2f), barHeight = 12.dp, compact = true)
+        OutChip(io)
+        HeaderActions(io, id)
     }
 }
 
@@ -174,24 +208,24 @@ private fun BadgeImage(image: ImageBitmap?, initials: String, color: Color, size
     }
 }
 
-/** Perfil: foto/iniciais (em pé) ou foto + nome curto (deitado). Toque abre o menu do usuário. */
+/** Perfil: foto/iniciais, igual em pé e deitado (o nome está no menu). Toque abre o menu do usuário; [audio] = entrada e saída nele. */
 @Composable
-private fun ProfileMenuChip(id: HeaderIdentity, wide: Boolean) {
+private fun ProfileMenuChip(id: HeaderIdentity, audio: HeaderIo?) {
     var open by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.clip(CircleShape).stagePress { open = !open }.padding(2.dp)
         ) {
             BadgeImage(id.avatar, StageRegistry.initials(id.profileName, "P"), AccentCyan, 30.dp, round = true)
-            if (wide) Text(StageRegistry.profileChip(id.profileName).substringAfter(StageRegistry.SEP), color = AccentCyan,
-                fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = HeaderMenus.PROFILE_NAME_MAX_DP.dp))
             Text("▾", color = TextSecondary, fontSize = 11.sp)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             ProfileMenu(id) { open = false }
+            if (audio != null) AudioMenu(audio, { open = false; sheet = true }) { open = false }
         }
+        if (sheet && audio != null) IoRoutingSheet(audio) { sheet = false }
     }
 }
 
@@ -202,6 +236,15 @@ private fun ProfileMenu(id: HeaderIdentity, onClose: () -> Unit) {
         MenuAction(HeaderMenus.PROFILE_BACKUP, AccentCyan) { onClose(); id.onOpenProfile() }
         MenuAction(ShowMode.menuLabel(ShowMode.on), AccentAmber) { onClose(); ShowMode.set(!ShowMode.on) }
         MenuAction(HeaderMenus.SKINS, AccentAmber) { onClose(); id.onOpenSkins() }
+    }
+}
+
+/** Entrada e saída dentro do menu do avatar (Gravar em pé, onde a régua de áudio não aparece). */
+@Composable
+private fun AudioMenu(io: HeaderIo, onOutput: () -> Unit, onClose: () -> Unit) {
+    MenuPanel("ÁUDIO", "Entrada: " + io.hw.inputLabel) {
+        MenuAction(HeaderMenus.inputAction(io.inputEnabled), if (io.inputEnabled) AccentRed else AccentGreen) { onClose(); io.onToggleInput() }
+        MenuAction("Saída e canais (OUT)", AccentCyan, onOutput)
     }
 }
 
@@ -245,8 +288,14 @@ internal object HeaderMenus {
     const val SKINS = "Paleta de cores / Skins 🎨"
     const val IN_MAX_DP = 104
     const val OUT_MAX_DP = 96
-    /** Nome do perfil deitado: corta com reticências sem espremer a banda nem o °C. */
-    const val PROFILE_NAME_MAX_DP = 110
+    /** Deitado (ou tela larga) o cabeçalho cabe numa linha desta altura. */
+    const val SINGLE_ROW_DP = StageLayout.HEADER_COMPACT_DP
+    const val SINGLE_ROW_MIN_WIDTH_DP = 560f
+    fun singleRow(widthDp: Float): Boolean = widthDp >= SINGLE_ROW_MIN_WIDTH_DP
+
+    /** No Gravar o medidor é o da cabine (um só na tela). */
+    fun showsMeter(tab: String?): Boolean = tab != FocusTabs.GRAVAR
+    fun inputAction(enabled: Boolean): String = if (enabled) "Desligar entrada" else "Ligar entrada"
 
     fun screenLabel(on: Boolean, auto: Boolean = false): String = when {
         on -> "Tela ON"
@@ -301,7 +350,7 @@ private fun InMenuChip(io: HeaderIo) {
             Modifier.widthIn(max = HeaderMenus.IN_MAX_DP.dp)) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             MenuPanel("ENTRADA", "Fonte: " + io.hw.inputLabel) {
-                MenuAction(if (io.inputEnabled) "Desligar entrada" else "Ligar entrada", if (io.inputEnabled) AccentRed else AccentGreen) {
+                MenuAction(HeaderMenus.inputAction(io.inputEnabled), if (io.inputEnabled) AccentRed else AccentGreen) {
                     open = false; io.onToggleInput()
                 }
                 MenuAction("Hardware e latência", AccentCyan) { open = false; io.onOpenHardware() }
@@ -367,15 +416,27 @@ private fun batteryTempC(context: Context): Double? {
     return if (t == Int.MIN_VALUE) null else t / 10.0
 }
 
-/** Cor da pílula: normal < 40 °C, atenção 40–44,9 °C, quente ≥ 45 °C (o governador do MuScriptor corta em 46 °C). */
-internal fun tempColorLevel(c: Double?): Int = when {
-    c == null || c < 40.0 -> 0
-    c < 45.0 -> 1
-    else -> 2
+/**
+ * v7.8c-ui — uma regra só para a cor da temperatura no app inteiro (cabeçalho, Vídeo, Estúdio, HUD): âmbar a partir de 40 °C e
+ * vermelho a partir de 43 °C, comparando o inteiro que está escrito na tela (39,6 aparece "40" e já é âmbar).
+ */
+internal object TempSpec {
+    const val WARM = 40
+    const val HOT = 43
+    fun shown(c: Double): Int = Math.round(c).toInt()
+    fun label(c: Double?): String = if (c == null) "--°C" else "${shown(c)}°C"
+    fun level(c: Double?): Int = when {
+        c == null || shown(c) < WARM -> 0
+        shown(c) < HOT -> 1
+        else -> 2
+    }
 }
 
+internal fun tempColorLevel(c: Double?): Int = TempSpec.level(c)
+
+/** [onlyWarm]: só aparece a partir de 40 °C (Estúdio, onde o foco é a partitura). */
 @Composable
-internal fun TempPill() {
+internal fun TempPill(onlyWarm: Boolean = false) {
     val context = LocalContext.current
     var temp by remember { mutableStateOf<Double?>(null) }
     var open by remember { mutableStateOf(false) }
@@ -385,13 +446,14 @@ internal fun TempPill() {
             delay(5000L)
         }
     }
+    if (onlyWarm && !open && tempColorLevel(temp) == 0) return
     val color = when (tempColorLevel(temp)) {
         2 -> AccentRed
         1 -> AccentAmber
         else -> TextSecondary
     }
     Box {
-        HeaderChip(temp?.let { String.format(Locale.US, "%.0f°C", it) } ?: "--°C", color, open, quiet = tempColorLevel(temp) == 0) { open = !open }
+        HeaderChip(TempSpec.label(temp), color, open, quiet = tempColorLevel(temp) == 0) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             TelemetryPanel()
         }
@@ -498,22 +560,22 @@ private fun IoSheetActions(io: HeaderIo, onDismiss: () -> Unit) {
     }
 }
 
-/** Abas com cabeçalho próprio (°C, VU com CLIP, IN): o topo global some e só fica a barra inferior. */
+/** Abas que mudam o topo: o Vídeo tem °C e VU próprios (o topo some); no Gravar ele fica numa linha só, sem medidor. */
 internal object FocusTabs {
-    const val GRAVAR = "gravar"
     const val VIDEO = "video"
+    const val GRAVAR = "gravar"
 }
 
-internal fun shouldShowGlobalHeader(tab: String?): Boolean = tab != FocusTabs.GRAVAR && tab != FocusTabs.VIDEO
-
-/** A aba [tabId] esconde o topo global enquanto está na tela (sem passar pelo StageReaperApp). */
 @Composable
-internal fun HideGlobalHeaderWhileShown(tabId: String) {
-    DisposableEffect(tabId) {
-        StageRegistry.focusTab.value = tabId
-        onDispose { if (StageRegistry.focusTab.value == tabId) StageRegistry.focusTab.value = null }
+internal fun FocusTabWhileShown(tab: String) {
+    DisposableEffect(tab) {
+        StageRegistry.focusTab.value = tab
+        // na troca de aba a nova pode entrar antes desta sair: só limpa o que é seu
+        onDispose { if (StageRegistry.focusTab.value == tab) StageRegistry.focusTab.value = null }
     }
 }
+
+internal fun shouldShowGlobalHeader(tab: String?): Boolean = tab != FocusTabs.VIDEO
 
 /**
  * Tela acesa enquanto [active] (Palco tocando, Vídeo aberto, Estúdio reproduzindo), mesmo com "Tela OFF". Ao sair,

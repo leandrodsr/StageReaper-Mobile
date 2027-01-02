@@ -1,16 +1,14 @@
 package com.stagereaper.console
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -22,35 +20,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -60,12 +48,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import java.util.Locale
 
 // ============================================================================
-// v7.8e: CABINE DA ABA GRAVAR — cabeçalho fino, visor, FONTES, REC e formato, nesta ordem e sem rolar
-// (deitado, FONTES e REC vêm antes do visor). As ações são os mesmos callbacks de antes.
+// v7.8c-ui: CABINE DA ABA GRAVAR — visor (estado, música, relógio, medidor e onda), FONTES, REC e formato, na mesma ordem em pé
+// e deitado. Vermelho é só gravando; ciano é VS e seleção; verde é Click. Deitado ela é fixa: nada rola ([RecBooth.cabinDp]).
 // ============================================================================
 
 /** O que entra no arquivo; [vsLoaded] = há áudio de palco carregado. */
@@ -81,7 +68,8 @@ internal fun RecordingBoothCard(
     recElapsedSec: Int,
     sources: RecSources,
     recStereo: Boolean,
-    activeSongTitle: String?,
+    stage: StageVsIdentity.Stage,
+    format: RecFormatState,
     onToggleIncludeInput: () -> Unit,
     onToggleIncludeVs: () -> Unit,
     onToggleIncludeClick: () -> Unit,
@@ -89,443 +77,219 @@ internal fun RecordingBoothCard(
     onToggleRecord: () -> Unit
 ) {
     val compact = StageLayout.recordCompact(LocalStageWindow.current)
-    val badge = "$inputLabel • ${if (recStereo) "ESTÉREO" else "MONO"}"
-    Surface(
-        shape = stageShape(14.dp), color = CardDark, modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(if (isRecording) 2.dp else 1.dp, if (isRecording) AccentRed else BorderSubtle)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(RecBooth.PAD_DP.dp), verticalArrangement = Arrangement.spacedBy(RecBooth.GAP_DP.dp)) {
-            RecHeaderLine(isRecording, recElapsedSec, activeSongTitle)
-            if (!compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
-            RecSourcesRow(sources, isRecording, onToggleIncludeInput, onToggleIncludeVs, onToggleIncludeClick)
-            RecTransportControl(isRecording = isRecording, onToggleRecord = onToggleRecord)
-            if (compact) StudioClockDisplay(recElapsedSec, isRecording, inputLevelDb, inputEnabled && isInStreamActive, badge)
-            RecordFormatBlock(isRecording, recStereo, onToggleStereo)
+    val live = inputEnabled && isInStreamActive
+    val src = RecMeterSpec.source(sources, live)
+    val meter = rememberRecMeter(src, live, inputLevelDb, stage.audioPath.takeIf { sources.vs })
+    val free = rememberFreeBytes(isRecording, recElapsedSec)
+    Surface(shape = stageShape(16.dp), color = RecPalette.card, modifier = Modifier.fillMaxWidth(), border = BorderStroke(1.dp, RecPalette.line)) {
+        Column(Modifier.fillMaxWidth().padding(RecBooth.padDp(compact).dp), verticalArrangement = Arrangement.spacedBy(RecBooth.gapDp(compact).dp)) {
+            val status = RecStatus(isRecording, RecBooth.shownSec(isRecording, recElapsedSec), free, stage.songTitle,
+                if (compact) RecBooth.sourceWarningShort(sources.input, sources.vs, sources.click, sources.vsLoaded) else null)
+            val hint = RecBooth.recHint(isRecording, sources.input, inputEnabled).ifEmpty { RecMeterSpec.title(src) }
+            RecVisor(status, meter, hint, RecMeterSpec.badge(src, sources, inputLabel, recStereo), compact)
+            val keys: @Composable () -> Unit = { RecSourcesRow(sources, isRecording, compact, onToggleIncludeInput, onToggleIncludeVs, onToggleIncludeClick) }
+            if (compact) Crossfade(format.open && format.mixed, label = "fontes_fx") { fx -> if (fx) RecFxRow(format, isRecording) else keys() }
+            else keys()
+            RecTransport(isRecording, compact, free, meter, onToggleRecord)
+            RecFormatRow(format, isRecording, recStereo, compact, onToggleStereo)
+            if (!compact) AnimatedVisibility(format.open && format.mixed, enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120))) { RecFxDrawer(format, isRecording) }
         }
     }
 }
 
-/** "● Pronto para gravar · 48,2 GB livres · YMCA"; gravando, o ponto fica vermelho e pisca. */
+/** O espaço muda devagar: relê ao começar/parar e a cada 15 s de gravação. */
 @Composable
-private fun RecHeaderLine(isRecording: Boolean, elapsedSec: Int, song: String?) {
+private fun rememberFreeBytes(isRecording: Boolean, elapsedSec: Int): Long {
     val context = LocalContext.current
-    // o espaço muda devagar: relê ao começar/parar e a cada 15 s de gravação
-    val free = remember(isRecording, elapsedSec / 15) { (context.getExternalFilesDir(null) ?: context.filesDir).usableSpace }
-    val low = RecBooth.lowSpace(free)
-    val dot = if (isRecording) AccentRed.copy(alpha = if (elapsedSec % 2 == 0) 1f else 0.45f) else if (low) AccentAmber else AccentGreen
-    Row(Modifier.fillMaxWidth().height(RecBooth.HEAD_DP.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
-        Spacer(Modifier.width(7.dp))
-        Text(RecBooth.header(isRecording, free, song), color = if (isRecording) AccentRed else if (low) AccentAmber else TextPrimary, fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
+    return remember(isRecording, elapsedSec / 15) { (context.getExternalFilesDir(null) ?: context.filesDir).usableSpace }
 }
 
+internal class RecStatus(val recording: Boolean, val sec: Int, val freeBytes: Long, val song: String?, val warning: String?)
+
+/** Visor embutido: estado e música, relógio grande, LEDs com pico retido e a onda recente. Altura fixa: nada se mexe. */
 @Composable
-private fun RecSourcesRow(s: RecSources, isRecording: Boolean, onInput: () -> Unit, onVs: () -> Unit, onClick: () -> Unit) {
-    val warning = RecBooth.sourceWarning(s.input, s.vs, s.click, s.vsLoaded)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("FONTES", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            ConsoleSwitchKey("Entrada", s.input, AccentCyan, !isRecording, onInput, Modifier.weight(1.25f))
-            ConsoleSwitchKey("VS", s.vs, if (s.vs && !s.vsLoaded) AccentAmber else AccentGreen, !isRecording, onVs, Modifier.weight(0.9f))
-            ConsoleSwitchKey("Click", s.click, AccentAmber, !isRecording, onClick, Modifier.weight(1f))
-        }
-        if (warning != null) Text("⚠ $warning", color = AccentAmber, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-        else if (s.vs) VsMismatchNotice()
+private fun RecVisor(st: RecStatus, meter: RecMeter, label: String, badge: String, compact: Boolean) {
+    val panel = Modifier.fillMaxWidth().height(RecBooth.visorDp(compact).dp).clip(stageShape(12.dp)).background(RecPalette.bg)
+        .padding(horizontal = 12.dp, vertical = RecBooth.visorPadDp(compact).dp)
+    val color by animateColorAsState(if (st.recording) RecPalette.REC else RecPalette.ICE, tween(300), label = "relogio_gravar")
+    val meters: @Composable () -> Unit = {
+        RecMeterLabels(label, meter)
+        LedVuBar(meter, if (compact) 8 else 10)
+        RecWaveStrip(meter, if (st.recording) RecPalette.REC else RecPalette.cyan, RecBooth.waveDp(compact))
+        RecScale(badge, compact)
     }
-}
-
-/** Visor digital (estilo 7 segmentos com "fantasma") + VU por LEDs com pico retido. */
-@Composable
-private fun StudioClockDisplay(
-    recElapsedSec: Int,
-    isRecording: Boolean,
-    inputLevelDb: Float,
-    signalLive: Boolean,
-    badgeText: String
-) {
-    val hours = recElapsedSec / 3600
-    val mins = (recElapsedSec % 3600) / 60
-    val secs = recElapsedSec % 60
-    val clock = String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
-    val clockColor by animateColorAsState(
-        targetValue = if (isRecording) AccentRed else AccentCyan,
-        animationSpec = tween(300),
-        label = "booth_clock_color"
-    )
-
-    val target = if (signalLive) ((inputLevelDb + 60f) / 60f).coerceIn(0f, 1f) else 0f
-    val level by animateFloatAsState(
-        targetValue = target,
-        animationSpec = tween(durationMillis = 70, easing = LinearEasing),
-        label = "booth_vu_level"
-    )
-    // Pico retido que desce devagar (como um VU de mesa)
-    var peak by remember { mutableFloatStateOf(0f) }
-    val latestTarget by rememberUpdatedState(target)
-    LaunchedEffect(Unit) {
-        while (true) {
-            peak = maxOf(latestTarget, peak - 0.012f).coerceIn(0f, 1f)
-            delay(40L)
+    Column(panel, verticalArrangement = Arrangement.SpaceBetween) {
+        RecStatusLines(st, compact)
+        if (compact) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RecClock(st.sec, color, RecBooth.clockSp(true))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) { meters() }
+        } else {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { RecClock(st.sec, color, RecBooth.clockSp(false)) }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { meters() }
         }
     }
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(stageShape(12.dp))
-            .background(Brush.verticalGradient(listOf(Color(0xFF05080A), Color(0xFF0A0F12))))
-            .border(1.dp, BorderSubtle, stageShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        StudioClockDigits(clock, clockColor)
-        Spacer(modifier = Modifier.height(3.dp))
-        StudioLevelLabels(signalLive, inputLevelDb)
-        Spacer(modifier = Modifier.height(4.dp))
-        LedVuBar(level = level, peak = if (signalLive) peak else 0f)
-        Spacer(modifier = Modifier.height(4.dp))
-        StudioScaleLabels(badgeText, isRecording)
+/** Em pé: estado e espaço numa linha, música inteira na outra. Deitado: "Pronto · música" (o espaço fica ao lado do REC). */
+@Composable
+private fun RecStatusLines(st: RecStatus, compact: Boolean) {
+    val low = RecBooth.lowSpace(st.freeBytes) || st.warning != null
+    val color = if (st.recording) RecPalette.REC else if (low) RecPalette.amber else RecPalette.ICE
+    val dot = if (st.recording) RecPalette.REC.copy(alpha = if (st.sec % 2 == 0) 1f else 0.45f) else if (low) RecPalette.amber else RecPalette.green
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+            Text(if (compact) st.warning ?: RecBooth.header(st.recording, null, st.song) else RecBooth.header(st.recording, st.freeBytes, null),
+                color = color, fontSize = 12.sp, lineHeight = RecBooth.HEAD_LINE_SP.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (!compact) Text(st.song?.trim()?.ifEmpty { null } ?: "Nenhuma música no Palco", color = TextSecondary, fontSize = 13.sp,
+            lineHeight = RecBooth.SONG_LINE_SP.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
+/** Dígitos de largura fixa com o "fantasma" do visor; sem brilho atrás. */
 @Composable
-private fun StudioLevelLabels(signalLive: Boolean, inputLevelDb: Float) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("NÍVEL DE ENTRADA", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        // sem sinal o rótulo some: o "IN: OFF" da tira de cima já diz isso
-        if (signalLive) Text(
-            text = String.format(Locale.US, "%.1f dB", inputLevelDb),
-            color = when {
-                inputLevelDb > -3f -> StageSkinState.palette.vuHigh
-                inputLevelDb > -12f -> StageSkinState.palette.vuMid
-                else -> StageSkinState.palette.vuLow
-            },
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun StudioScaleLabels(badgeText: String, isRecording: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text("-60", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-        Text(
-            text = badgeText,
-            color = if (isRecording) AccentRed else AccentGreen,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
-        )
-        Text("0 dB", color = TextSecondary.copy(alpha = 0.6f), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-    }
-}
-
-@Composable
-private fun StudioClockDigits(clock: String, clockColor: Color) {
+private fun RecClock(sec: Int, color: Color, sizeSp: Int) {
     Box(contentAlignment = Alignment.Center) {
-        Text(
-            text = "88:88:88",
-            color = clockColor.copy(alpha = 0.07f),
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 38.sp,
-            maxLines = 1
-        )
-        Text(
-            text = clock,
-            color = clockColor,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 38.sp,
-            maxLines = 1,
-            modifier = Modifier.drawBehind {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(clockColor.copy(alpha = 0.14f), Color.Transparent),
-                        center = center,
-                        radius = size.width * 0.6f
-                    )
-                )
-            }
-        )
+        for (ghost in listOf(true, false)) Text(if (ghost) "88:88:88" else String.format(Locale.US, "%02d:%02d:%02d", sec / 3600, sec % 3600 / 60, sec % 60),
+            color = if (ghost) color.copy(alpha = 0.06f) else color, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold,
+            fontSize = sizeSp.sp, lineHeight = RecBooth.clockLineSp(sizeSp).sp, maxLines = 1, softWrap = false)
     }
 }
 
-/** Régua de LEDs com brilho nos acesos (cores da skin) e marcador de pico. */
 @Composable
-private fun LedVuBar(level: Float, peak: Float) {
+private fun RecMeterLabels(label: String, meter: RecMeter) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        RecTiny(label, TextSecondary)
+        RecDbText(meter)
+    }
+}
+
+/** Único texto que muda com o som: recompõe sozinho. */
+@Composable
+private fun RecDbText(meter: RecMeter) {
+    val db = meter.db
+    RecTiny(RecMeterSpec.label(db), when {
+        db > -3f -> StageSkinState.palette.vuHigh
+        db > -12f -> StageSkinState.palette.vuMid
+        db > RecMeterSpec.FLOOR_DB -> StageSkinState.palette.vuLow
+        else -> TextSecondary
+    })
+}
+
+@Composable
+private fun RecScale(badge: String, compact: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (!compact) RecTiny("-60", TextSecondary)
+        RecTiny(badge, RecPalette.ICE)
+        if (!compact) RecTiny("0 dB", TextSecondary)
+    }
+}
+
+@Composable
+private fun RecTiny(text: String, color: Color) {
+    Text(text, color = color, fontSize = 10.sp, lineHeight = RecBooth.TINY_LINE_SP.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, style = TabularNums)
+}
+
+/** Régua de LEDs (cores da skin) e marcador de pico. */
+@Composable
+private fun LedVuBar(meter: RecMeter, heightDp: Int) {
     val palette = StageSkinState.palette
-    Canvas(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(12.dp)
-    ) {
+    Canvas(Modifier.fillMaxWidth().height(heightDp.dp)) {
         val segments = 32
         val gap = 2.dp.toPx()
         val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
-        val lit = (level * segments).toInt()
-        val peakIdx = (peak * segments).toInt().coerceIn(0, segments - 1)
+        val lit = (meter.level * segments).toInt()
+        val held = (meter.peak * segments).toInt().coerceIn(0, segments - 1)
         for (i in 0 until segments) {
-            val pos = (i + 1).toFloat() / segments
-            val base = when {
-                pos > 0.95f -> palette.vuHigh
-                pos > 0.80f -> palette.vuMid
-                else -> palette.vuLow
-            }
-            val x = i * (segW + gap)
-            val on = i < lit
-            if (on) {
-                drawRoundRect(
-                    color = base.copy(alpha = 0.28f),
-                    topLeft = Offset(x - 1.dp.toPx(), -2.dp.toPx()),
-                    size = Size(segW + 2.dp.toPx(), size.height + 4.dp.toPx()),
-                    cornerRadius = CornerRadius(2.dp.toPx())
-                )
-            }
-            drawRoundRect(
-                color = when {
-                    on -> base
-                    peak > 0.02f && i == peakIdx -> base.copy(alpha = 0.9f)
-                    else -> base.copy(alpha = 0.12f)
-                },
-                topLeft = Offset(x, 0f),
-                size = Size(segW, size.height),
-                cornerRadius = CornerRadius(1.5.dp.toPx())
-            )
+            val pos = (i + 1f) / segments
+            val base = if (pos > 0.95f) palette.vuHigh else if (pos > 0.80f) palette.vuMid else palette.vuLow
+            val a = if (i < lit) 1f else if (meter.peak > 0.02f && i == held) 0.9f else 0.14f
+            drawRoundRect(base.copy(alpha = a), Offset(i * (segW + gap), 0f), Size(segW, size.height), CornerRadius(1.5.dp.toPx()))
         }
+    }
+}
+
+/** O som dos últimos segundos correndo da direita para a esquerda; em silêncio é só uma linha. */
+@Composable
+private fun RecWaveStrip(meter: RecMeter, color: Color, heightDp: Int) {
+    Canvas(Modifier.fillMaxWidth().height(heightDp.dp)) {
+        meter.tick.intValue // desenha a cada passo do medidor
+        val n = meter.wave.size
+        val step = size.width / n
+        val w = (step * 0.6f).coerceAtLeast(1f)
+        for (i in 0 until n) {
+            val h = (meter.wave[i] * size.height).coerceAtLeast(1.dp.toPx())
+            drawRoundRect(color.copy(alpha = 0.30f + 0.60f * i / n), Offset(i * step, (size.height - h) / 2f), Size(w, h), CornerRadius(w / 2f))
+        }
+    }
+}
+
+@Composable
+private fun RecSourcesRow(s: RecSources, isRecording: Boolean, compact: Boolean, onInput: () -> Unit, onVs: () -> Unit, onClick: () -> Unit) {
+    val warning = if (compact) null else RecBooth.sourceWarning(s.input, s.vs, s.click, s.vsLoaded)
+    val h = RecBooth.sourcesDp(compact)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            RecTiny("FONTES", TextSecondary)
+            ConsoleSwitchKey("Entrada", s.input, RecPalette.ICE, !isRecording, onInput, Modifier.weight(1.3f), h)
+            ConsoleSwitchKey("VS", s.vs, if (s.vs && !s.vsLoaded) RecPalette.amber else RecPalette.cyan, !isRecording, onVs, Modifier.weight(0.85f), h)
+            ConsoleSwitchKey("Click", s.click, RecPalette.green, !isRecording, onClick, Modifier.weight(1f), h)
+        }
+        if (warning != null) Text("⚠ $warning", color = RecPalette.amber, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+        else if (s.vs && !compact) VsMismatchNotice()
     }
 }
 
 /** Chave de console: LED indicador + rótulo; cor, LED e "afundar" animados ao alternar. */
 @Composable
 internal fun ConsoleSwitchKey(
-    label: String,
-    active: Boolean,
-    ledColor: Color,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    label: String, active: Boolean, ledColor: Color, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, heightDp: Int = 44
 ) {
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
-    val ledAlpha by animateFloatAsState(
-        targetValue = if (active) 1f else 0f,
-        animationSpec = tween(220),
-        label = "key_led"
-    )
-    val stroke by animateColorAsState(
-        targetValue = if (active) ledColor else BorderSubtle,
-        animationSpec = tween(220),
-        label = "key_border"
-    )
-    val textColor by animateColorAsState(
-        targetValue = when {
-            !enabled && !active -> TextSecondary.copy(alpha = 0.5f)
-            active -> ledColor
-            else -> TextPrimary
-        },
-        animationSpec = tween(220),
-        label = "key_text"
-    )
-    val shape = stageShape(8.dp)
+    val led by animateFloatAsState(if (active) 1f else 0f, tween(220), label = "chave_led")
+    val textColor by animateColorAsState(if (active) ledColor else TextPrimary.copy(alpha = if (enabled) 1f else 0.45f), tween(220), label = "chave_texto")
+    val shape = stageShape(10.dp)
     Row(
-        modifier = modifier
-            .height(44.dp)
-            .pressScale(interaction, 0.95f)
-            .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = if (active) {
-                        listOf(ledColor.copy(alpha = 0.10f), ledColor.copy(alpha = 0.22f))
-                    } else {
-                        listOf(CardElevated, CardDark)
-                    }
-                )
-            )
-            .border(1.dp, stroke, shape)
+        modifier = modifier.height(heightDp.dp).pressScale(interaction, 0.95f).clip(shape)
+            .background(Brush.verticalGradient(listOf(ledColor.copy(alpha = 0.06f + 0.06f * led), ledColor.copy(alpha = 0.03f + 0.15f * led))))
+            .border(1.dp, if (active) ledColor.copy(alpha = 0.55f) else RecPalette.line, shape)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center
     ) {
-        Canvas(modifier = Modifier.size(10.dp)) {
+        Canvas(Modifier.size(9.dp)) {
             val r = size.minDimension / 2f
-            if (ledAlpha > 0.01f) {
-                drawCircle(ledColor.copy(alpha = 0.35f * ledAlpha), radius = r * 1.5f)
-            }
-            drawCircle(Color.Black.copy(alpha = 0.6f), radius = r)
-            drawCircle(ledColor.copy(alpha = 0.15f + 0.85f * ledAlpha), radius = r * 0.75f)
+            if (led > 0.01f) drawCircle(ledColor.copy(alpha = 0.35f * led), r * 1.5f)
+            drawCircle(ledColor.copy(alpha = 0.18f + 0.82f * led), r * 0.8f)
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = label,
-            color = textColor,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = textColor, fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, softWrap = false)
     }
 }
 
-/**
- * Transporte central: botão circular grande com física de clique (mola + háptico),
- * anel externo girando e pulsando enquanto grava e troca suave REC ↔ PARAR E SALVAR.
- */
+/** REC sempre no meio do card. Em pé o rótulo vai embaixo; deitado, à direita, com o espaço livre à esquerda. */
 @Composable
-private fun RecTransportControl(isRecording: Boolean, onToggleRecord: () -> Unit) {
-    val safeToggleRecord = rememberDebouncedAction(400L, onToggleRecord)
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val innerSize by animateDpAsState(
-        targetValue = if (isRecording) 22.dp else 38.dp,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
-        label = "rec_transport_inner"
-    )
-    val innerCorner by animateDpAsState(
-        targetValue = if (isRecording) 6.dp else 19.dp,
-        animationSpec = tween(240),
-        label = "rec_transport_corner"
-    )
-    val ring = rememberInfiniteTransition(label = "rec_transport_ring")
-    val spin by ring.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
-        label = "rec_transport_spin"
-    )
-    val breath by ring.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Restart),
-        label = "rec_transport_breath"
-    )
-    val ringColor by animateColorAsState(
-        targetValue = if (isRecording) AccentRed else AccentRed.copy(alpha = 0.55f),
-        animationSpec = tween(300),
-        label = "rec_transport_ring_color"
-    )
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(RecBooth.REC_DP.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val base = 32.dp.toPx()
-                if (isRecording) {
-                    drawCircle(
-                        color = AccentRed.copy(alpha = 0.5f * (1f - breath)),
-                        radius = base + breath * 5.dp.toPx(),
-                        style = Stroke(width = 3.dp.toPx())
-                    )
-                    rotate(degrees = spin) {
-                        for (k in 0 until 12) {
-                            drawArc(
-                                color = AccentRed.copy(alpha = if (k % 3 == 0) 1f else 0.45f),
-                                startAngle = k * 30f,
-                                sweepAngle = 16f,
-                                useCenter = false,
-                                topLeft = Offset(center.x - base, center.y - base),
-                                size = Size(base * 2f, base * 2f),
-                                style = Stroke(width = 3.dp.toPx())
-                            )
-                        }
-                    }
-                } else {
-                    drawCircle(color = ringColor, radius = base, style = Stroke(width = 2.dp.toPx()))
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .pressScale(interaction, 0.86f)
-                    .drawBehind {
-                        drawCircle(Color.Black.copy(alpha = 0.45f), radius = size.minDimension / 2f + 2.dp.toPx())
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF3A4249), Color(0xFF15191C))
-                        )
-                    )
-                    .border(2.dp, if (isRecording) AccentRed else Color(0xFF8C969E), CircleShape)
-                    .clickable(interactionSource = interaction, indication = null) {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        safeToggleRecord()
-                    }
-                    .padding(5.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(innerSize)
-                        .clip(RoundedCornerShape(innerCorner))
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(Color(0xFFFF7A66), AccentRed, Color(0xFF8A1A12))
-                            )
-                        )
-                )
-            }
-        }
-
-        Crossfade(
-            targetState = isRecording,
-            animationSpec = tween(260),
-            label = "rec_transport_label",
-            modifier = Modifier.weight(1f)
-        ) { recording ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (recording) "PARAR E SALVAR" else "GRAVAR (REC)",
-                    color = if (recording) AccentRed else TextPrimary,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
+private fun RecTransport(isRecording: Boolean, compact: Boolean, freeBytes: Long, meter: RecMeter, onToggleRecord: () -> Unit) {
+    val button: @Composable (Modifier) -> Unit = { m -> StageRecButton(isRecording, onToggleRecord, m, RecBooth.recSizeDp(compact)) { meter.level } }
+    if (compact) Box(Modifier.fillMaxWidth().height(RecBooth.recDp(true).dp)) {
+        Text(RecBooth.freeShort(freeBytes), color = if (RecBooth.lowSpace(freeBytes)) RecPalette.amber else TextSecondary, fontSize = 11.sp, lineHeight = 15.sp,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 4.dp))
+        button(Modifier.align(Alignment.Center))
+        RecLabel(isRecording, if (isRecording) "PARAR\nE SALVAR" else "GRAVAR", 14, TextAlign.End, Modifier.align(Alignment.CenterEnd).padding(end = 4.dp))
+    } else Column(Modifier.fillMaxWidth().height(RecBooth.recDp(false).dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        button(Modifier)
+        RecLabel(isRecording, if (isRecording) "PARAR E SALVAR" else "GRAVAR", 15, TextAlign.Center, Modifier)
     }
 }
 
-/** V7.5 — tira de 1 linha do Gravar (o topo global some nesta aba): IN, medidor com CLIP retido e °C. */
 @Composable
-internal fun GravarStatusStrip(inputLabel: String, inputEnabled: Boolean, isInStreamActive: Boolean) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(CardDark).padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(gravarInLabel(inputLabel, inputEnabled), color = if (inputEnabled) AccentCyan else AccentAmber, fontSize = 11.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
-        InputSignalPeakMeter(inputEnabled, isInStreamActive, Modifier.weight(1f), compact = true)
-        TempPill()
-    }
+private fun RecLabel(recording: Boolean, text: String, sizeSp: Int, align: TextAlign, modifier: Modifier) {
+    Text(text, color = if (recording) RecPalette.REC else RecPalette.ICE, fontWeight = FontWeight.ExtraBold, fontSize = sizeSp.sp,
+        lineHeight = RecBooth.LABEL_LINE_SP.sp, textAlign = align, modifier = modifier)
 }
-
-/** "IN: USB Momix" / "IN: OFF" (nunca gravar com a entrada desligada sem ver). */
-internal fun gravarInLabel(inputLabel: String, inputEnabled: Boolean): String =
-    if (!inputEnabled) "IN: OFF" else "IN: " + StageRegistry.shortName(inputLabel)

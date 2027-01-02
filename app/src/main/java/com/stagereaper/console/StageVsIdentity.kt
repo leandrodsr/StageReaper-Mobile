@@ -22,14 +22,14 @@ internal object StageVsIdentity {
     /** O VS carregado é avulso (não é o vinculado à música aberta); null = é o da música, ou não há VS. */
     var mismatch by mutableStateOf<String?>(null)
 
-    /** Música ativa e se há áudio de palco para ela (VS ou gravação vinculada): o que a aba Gravar mostra. */
-    data class Stage(val songTitle: String? = null, val audioLoaded: Boolean = false, val bandName: String? = null)
+    /** Música ativa e se há áudio de palco para ela (VS ou gravação vinculada): o que a aba Gravar mostra. [audioPath] = PCM do VS. */
+    data class Stage(val songTitle: String? = null, val audioLoaded: Boolean = false, val bandName: String? = null, val audioPath: String? = null)
 
     var stage by mutableStateOf(Stage())
 
     /** Mesma regra de `hasStageAudio` no app: a gravação vinculada só vale sem VS avulso e se o arquivo existe. */
     fun stageOf(song: SetlistSong?, loaded: VsTrackItem?, recordingNames: List<String>, bandName: String? = null): Stage =
-        Stage(song?.title, loaded != null || (song?.linkedRecordingFileName ?: "") in recordingNames, bandName)
+        Stage(song?.title, loaded != null || (song?.linkedRecordingFileName ?: "") in recordingNames, bandName, loaded?.filePath)
 
     /** Nome automático da gravação que começa agora. */
     fun recordingTitle(): String = RecNames.auto(stage.bandName, stage.songTitle, java.util.Calendar.getInstance())

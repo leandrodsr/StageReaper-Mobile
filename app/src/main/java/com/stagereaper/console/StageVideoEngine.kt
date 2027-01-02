@@ -118,8 +118,8 @@ object StageThermalMonitor {
             }
 
             val severity = when {
-                systemSevere || tempC >= 43.0f -> ThermalSeverity.CRITICAL
-                systemModerate || tempC >= 40.0f -> ThermalSeverity.WARM
+                systemSevere || TempSpec.level(tempC.toDouble()) == 2 -> ThermalSeverity.CRITICAL
+                systemModerate || TempSpec.level(tempC.toDouble()) == 1 -> ThermalSeverity.WARM
                 else -> ThermalSeverity.NORMAL
             }
 
@@ -577,7 +577,7 @@ class StageVideoController(private val context: Context) {
     /**
      * Foco e medição de luz pontual (Tap-to-Focus) blindado contra lentes sem motor AF.
      */
-    fun triggerTapToFocus(normX: Float, normY: Float, lockAfterFocus: Boolean = false): Boolean {
+    fun triggerTapToFocus(normX: Float, normY: Float, displayDegrees: Int, lockAfterFocus: Boolean = false): Boolean {
         val chars = cachedCharacteristics ?: return false
         val device = cameraDevice ?: return false
         val session = captureSession ?: return false
@@ -595,7 +595,7 @@ class StageVideoController(private val context: Context) {
         val sensorOrient = currentLens?.sensorOrientation ?: 90
         val isFront = currentLens?.isFront == true
 
-        val mapped = mapNormalizedToSensor(clampedX, clampedY, sensorOrient, isFront)
+        val mapped = StageCameraMath.tapToSensor(clampedX, clampedY, sensorOrient, displayDegrees, isFront)
         val halfBoxW = (sensorArray.width() * 0.08f).roundToInt().coerceAtLeast(40)
         val halfBoxH = (sensorArray.height() * 0.08f).roundToInt().coerceAtLeast(40)
         val centerX = (mapped.first * sensorArray.width()).roundToInt().coerceIn(halfBoxW, sensorArray.width() - halfBoxW)
@@ -631,21 +631,6 @@ class StageVideoController(private val context: Context) {
             }
         }
         return true
-    }
-
-    private fun mapNormalizedToSensor(
-        x: Float,
-        y: Float,
-        sensorOrientation: Int,
-        isFront: Boolean
-    ): Pair<Float, Float> {
-        val adjX = if (isFront) 1f - x else x
-        return when (sensorOrientation) {
-            90 -> Pair(y, 1f - adjX)
-            270 -> Pair(1f - y, adjX)
-            180 -> Pair(1f - adjX, 1f - y)
-            else -> Pair(adjX, y)
-        }
     }
 
     private fun createSession(recordSurface: Surface?) {
@@ -1014,7 +999,7 @@ class StageVideoController(private val context: Context) {
         try {
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             activeBaseFileName = buildSanitizedBaseName(config, stamp)
-            activeOrientationHint = computeOrientationHint(lens.sensorOrientation, displayRotationDegrees, lens.isFront)
+            activeOrientationHint = StageCameraMath.uprightDegrees(lens.sensorOrientation, displayRotationDegrees, lens.isFront)
             segmentEvery15MinEnabled = config.segmentEvery15Min
             segmentIndex.set(1)
             segmentRotateRequested.set(false)
@@ -1691,18 +1676,6 @@ class StageVideoController(private val context: Context) {
         cameraThread = null
         cameraHandler = null
         cameraExecutor = null
-    }
-
-    private fun computeOrientationHint(
-        sensorOrientation: Int,
-        displayRotationDegrees: Int,
-        isFront: Boolean
-    ): Int {
-        return if (isFront) {
-            (sensorOrientation + displayRotationDegrees) % 360
-        } else {
-            (sensorOrientation - displayRotationDegrees + 360) % 360
-        }
     }
 
     private fun computeTargetBitrate(width: Int, height: Int, fps: Int, isHevc: Boolean): Int {

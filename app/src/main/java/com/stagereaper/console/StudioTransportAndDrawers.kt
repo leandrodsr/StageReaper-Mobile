@@ -45,13 +45,13 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
         .background(CardDark)
         .verticalScroll(rememberScrollState())
         .padding(start = 10.dp, end = 10.dp, top = StudioHeaderSpec.SIDE_TOP_PAD_DP.dp, bottom = StudioHeaderSpec.SIDE_BOTTOM_PAD_DP.dp)
-    Row(Modifier.fillMaxSize()) {
-        // V7.7: o título vai para o topo da coluna da partitura; a coluna da direita começa direto na pílula
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            StudioTitleStripHost(m, env, score) { StudioSideReadTools(m, env, score) }
-            StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxWidth())
-        }
-        // v7.8e: ◫ esconde a coluna durante a leitura (editando ela sempre aparece)
+    // v7.8c-ui: a faixa do título cruza a tela inteira (título mais largo e ⋮ no canto superior direito); embaixo, a partitura e a coluna
+    Column(Modifier.fillMaxSize()) {
+      StudioTitleStripHost(m, env, score, Modifier.background(CardDark)) { StudioSideReadTools(m, env, score) }
+      Row(Modifier.weight(1f).fillMaxWidth()) {
+        // folga à direita: o último compasso visível não encosta na divisória da coluna
+        StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxHeight().padding(end = StudioHeaderSpec.SCORE_END_PAD_DP.dp))
+        // v7.8c-ui: o menu ⋮ esconde a coluna durante a leitura (editando ela sempre aparece)
         if (editing || !m.session.panelHidden) Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
             StudioJobBanner()
             StudioClipBarHost(m, env, score)
@@ -61,6 +61,7 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
                 StudioSideControls(m, env, vsPosSec, score, meta)
             }
         }
+      }
     }
 }
 

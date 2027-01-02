@@ -160,6 +160,7 @@ class StageV75Test {
         assertEquals(0, tempColorLevel(null))
         assertEquals(0, tempColorLevel(34.0))
         assertEquals(1, tempColorLevel(42.0))
+        assertEquals(2, tempColorLevel(43.0))   // v7.8c-ui: era 45
         assertEquals(2, tempColorLevel(46.0))
     }
 
@@ -682,11 +683,9 @@ class StageV75Test {
     @Test
     fun mapTempoShowsTheRingValueOnlyWhenItDiffers() {
         assertEquals("165", ringBpmText(165f))
-        assertEquals("anel e Mapa batem", "164.95 BPM", MeterStrip.tempoLine("164.95", 164.95f))
-        assertEquals("164.95 BPM (anel: 165)", MeterStrip.tempoLine("164.95", 165f))
-        assertEquals("170 BPM", MeterStrip.tempoLine("170", 170f))
-        assertEquals("98.5 BPM", MeterStrip.tempoLine("98.5", 98.5f))
-        assertEquals("170 BPM", MeterStrip.tempoLine("170", null))
+        // v7.8c-ui: saiu o "(anel: 170)"; o Mapa escreve o mesmo número do anel
+        for (b in listOf(169.995, 164.95, 170.0, 98.5)) assertEquals(ringBpmText(b.toFloat()) + " BPM", MeterStrip.tempoLine(b))
+        assertEquals("170 BPM", MeterStrip.tempoLine(169.995))
     }
 
     @Test
@@ -694,7 +693,6 @@ class StageV75Test {
         assertEquals("BIBLIOTECA DE VS (6)", vsLibraryTitle(false, 6))
         assertEquals("GRAVAÇÃO VINCULADA NO PALCO", vsLibraryTitle(true, 0))
         assertTrue(VS_LINK_HINT.startsWith("Vincular"))
-        assertTrue(HeaderMenus.PROFILE_NAME_MAX_DP in 80..140)
     }
 
     // ---------- Ajustes em sheet, biblioteca de VS e topo por aba ----------
@@ -722,12 +720,9 @@ class StageV75Test {
     }
 
     @Test
-    fun recordAndVideoTabsHideTheGlobalHeader() {
-        assertFalse(shouldShowGlobalHeader(FocusTabs.GRAVAR))
+    fun onlyTheVideoTabHidesTheGlobalHeader() {
         assertFalse(shouldShowGlobalHeader(FocusTabs.VIDEO))
         assertTrue(shouldShowGlobalHeader(null))
-        assertEquals("IN: OFF", gravarInLabel("Mic interno", false))
-        assertTrue(gravarInLabel("Samsung S25", true).startsWith("IN: "))
     }
 
     // ---------- Auditoria, Lote 1 ----------

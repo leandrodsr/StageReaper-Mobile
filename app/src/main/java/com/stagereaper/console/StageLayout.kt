@@ -19,7 +19,8 @@ object StageLayout {
     const val NAV_RAIL_DP = 84
     const val BOTTOM_BAR_DP = 80
     const val HEADER_DP = 112
-    const val HEADER_COMPACT_DP = 56
+    /** v7.8c-ui: cabeçalho deitado numa linha só. */
+    const val HEADER_COMPACT_DP = 40
     const val TWO_PANE_MIN_DP = 600
     const val MIN_SCORE_WIDTH_DP = 300
     const val MIN_SCORE_HEIGHT_DP = 200
@@ -43,14 +44,28 @@ object StageLayout {
     /** V7.5 (S25): folga extra abaixo da última aba (divisória com a barra inferior). */
     const val RAIL_BOTTOM_GAP_DP = 8
 
+    /** v7.8c-ui: altura da linha do rótulo; sem ela o Compose usa 24 sp e o topo do ícone saía cortado. */
+    const val RAIL_LINE = 1.25f
+
     /** V7.5 (S25): altura mínima de uma aba da barra lateral: ícone 18 + rótulo 11 sp × fonte do sistema + respiros. */
     fun railItemMinDp(fontScale: Float): Int =
         maxOf(RAIL_ITEM_MIN_DP, kotlin.math.ceil(18f + 4f + 11f * 1.3f * fontScale.coerceAtLeast(1f) + 8f).toInt())
 
+    /** v7.8c-ui: letra dos rótulos da barra lateral: a maior (até 11 sp) em que o nome mais longo cabe inteiro em [availableDp]. */
+    fun railLabelSp(availableDp: Float, longest: Int, fontScale: Float): Float =
+        (availableDp / (longest.coerceAtLeast(1) * 0.58f * fontScale.coerceAtLeast(0.5f))).coerceIn(7f, 11f)
+
     // ---------------- v7.8c: medidas do Vídeo (a tela usa estas mesmas constantes) ----------------
     const val VIDEO_RAIL_DP = 96
-    const val VIDEO_PANEL_MIN_DP = 220
-    const val VIDEO_PANEL_MAX_DP = 300
+    /** Deitado: faixa de cima (chips + VU) e pílula de zoom por cima da imagem. */
+    const val VIDEO_TOP_DP = 76
+    /** Em pé: faixa preta acima da imagem e deck do REC na base. */
+    const val VIDEO_STRIP_DP = 44
+    const val VIDEO_DECK_DP = 96
+    /** Deitado: a linha de texto do topo (embaixo dela vem a tira do VU). */
+    const val VIDEO_TOP_ROW_DP = 40
+    const val VIDEO_ZOOM_W_DP = 260
+    const val VIDEO_ZOOM_H_DP = 42
     /** Em pé: faixa de controles na base; os popovers só usam o que sobra acima dela. */
     const val VIDEO_BOTTOM_DP = 330
 
@@ -100,7 +115,7 @@ object StageLayout {
         return Studio(side, min(panel, maxPanel), min(edit, maxPanel), stackedPractice = side)
     }
 
-    /** Gravar: em altura compacta FONTES e REC vêm antes do visor. */
+    /** Gravar: em altura compacta o visor fica ao lado do relógio e o rótulo ao lado do REC (a ordem é a mesma). */
     fun recordCompact(w: StageWindow): Boolean = w.height == StageSizeClass.COMPACT
 
     /** Vídeo: prévia ao lado dos controles quando há largura (antes: só por estar deitado). */
@@ -144,10 +159,10 @@ object StageLayout {
     }
 
     /** Área útil abaixo do cabeçalho, fora da barra de abas e das margens do sistema. [focus] = Estúdio em modo foco. */
-    fun content(w: StageWindow, focus: Boolean = false): Rect {
+    fun content(w: StageWindow, focus: Boolean = false, oneRowHeader: Boolean = false): Rect {
         val header = when {
             focus -> FOCUS_BAR_DP
-            headerReserveCompact(w) -> HEADER_COMPACT_DP
+            oneRowHeader || headerReserveCompact(w) -> HEADER_COMPACT_DP
             else -> HEADER_DP
         }
         val top = (if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP) + header
@@ -163,15 +178,20 @@ object StageLayout {
         val pad = 12
         return when (screen) {
             "gravar" -> {
-                // v7.8e: tira 28 + cabeçalho fino, visor, FONTES e REC (deitado o visor fica por último)
+                // v7.8c-ui: a mesma ordem nos dois modos: visor, FONTES, REC e formato (em pé, mais a linha do FX)
+                val compact = recordCompact(w)
+                val c = content(w, oneRowHeader = true)
                 val colW = if (twoPane(w)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
-                val gap = RecBooth.GAP_DP
-                var y = c.y + pad + RecBooth.STRIP_DP + pad + RecBooth.PAD_DP + RecBooth.HEAD_DP + gap
+                val gap = RecBooth.gapDp(compact)
+                val fixed = RecBooth.cabinFixed(compact, twoPane(w), c.h.toFloat())
+                var y = c.y + (if (fixed) (c.h - RecBooth.cabinDp(true)) / 2 else pad) + RecBooth.padDp(compact)
                 val out = ArrayList<Slot>()
-                if (!recordCompact(w)) { out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.CLOCK_DP)); y += RecBooth.CLOCK_DP + gap }
-                out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.SOURCES_DP), RecBooth.SOURCES_DP); y += RecBooth.SOURCES_DP + gap
-                out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.REC_DP), StageUi.MAIN_ACTION_MIN_DP)
+                out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.visorDp(compact))); y += RecBooth.visorDp(compact) + gap
+                out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.sourcesDp(compact)), RecBooth.sourcesDp(compact)); y += RecBooth.sourcesDp(compact) + gap
+                out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.recDp(compact)), StageUi.MAIN_ACTION_MIN_DP); y += RecBooth.recDp(compact) + gap
+                out += Slot("formato", Rect(c.x + pad, y, colW, RecBooth.formatDp(compact))); y += RecBooth.formatDp(compact) + RecBooth.padDp(compact) + if (compact) 0 else gap + RecBooth.FX_DP
                 if (twoPane(w)) out += Slot("lista", Rect(c.x + 2 * pad + colW, c.y + pad, colW, 120))
+                else if (w.heightDp >= 760) out += Slot("lista", Rect(c.x + pad, y + pad, colW, RecBooth.LIST_PEEK_DP))
                 out
             }
             "estudio" -> {
@@ -209,7 +229,7 @@ object StageLayout {
             }
             "mixer_blocos" -> {
                 val colW = if (adaptive(w, c)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
-                listOf(Slot("blocos", Rect(c.x + pad, c.y, colW, FaderBlocks.firstScreenDp())))
+                listOf(Slot("blocos", Rect(c.x + pad, c.y, colW, FaderBlocks.firstScreenDp(adaptive(w, c)))))
             }
             "setlist" -> setlistSlots(w, c)
             "afinador" -> {
@@ -259,7 +279,7 @@ object StageLayout {
         return out
     }
 
-    /** Vídeo: a aba esconde o topo global; lado a lado = visor · trilho · painel, em pé = visor acima dos controles. */
+    /** Vídeo: a aba esconde o topo global; deitado = controles por cima da imagem inteira, em pé = visor acima dos controles. */
     fun videoArea(w: StageWindow): Rect {
         val c = content(w)
         val top = if (w.landscape) STATUS_DP else STATUS_DP + CUTOUT_DP
@@ -269,13 +289,41 @@ object StageLayout {
     private fun videoSlots(w: StageWindow): List<Slot> {
         val a = videoArea(w)
         if (!videoSideBySide(w)) return listOf(
-            Slot("visor", Rect(a.x, a.y, a.w, a.h - VIDEO_BOTTOM_DP)), Slot("controles", Rect(a.x, a.bottom - VIDEO_BOTTOM_DP, a.w, VIDEO_BOTTOM_DP))
+            Slot("faixa", Rect(a.x, a.y, a.w, VIDEO_STRIP_DP)),
+            Slot("visor", Rect(a.x, a.y + VIDEO_STRIP_DP, a.w, a.h - VIDEO_STRIP_DP - VIDEO_DECK_DP)),
+            Slot("deck", Rect(a.x, a.bottom - VIDEO_DECK_DP, a.w, VIDEO_DECK_DP), StageUi.MAIN_ACTION_MIN_DP)
         )
-        val panel = (a.w * 0.30f).toInt().coerceIn(VIDEO_PANEL_MIN_DP, VIDEO_PANEL_MAX_DP)
-        val view = a.w - VIDEO_RAIL_DP - panel
-        return listOf(Slot("visor", Rect(a.x, a.y, view, a.h)), Slot("trilho", Rect(a.x + view, a.y, VIDEO_RAIL_DP, a.h)),
-            Slot("painel", Rect(a.right - panel, a.y, panel, a.h)))
+        val im = videoImage(a.w.toFloat(), a.h.toFloat(), 16f / 9f)
+        val x = a.x + im.x.toInt()
+        val y = a.y + im.y.toInt()
+        return listOf(
+            Slot("visor", Rect(x, y, im.w.toInt(), im.h.toInt())),
+            Slot("topo", Rect(x, a.y, im.topW.toInt(), VIDEO_TOP_DP)),
+            Slot("zoom", Rect(x + ((im.w - VIDEO_ZOOM_W_DP) / 2).toInt(), y + im.h.toInt() - VIDEO_ZOOM_H_DP, VIDEO_ZOOM_W_DP, VIDEO_ZOOM_H_DP)),
+            Slot("trilho", Rect(a.right - VIDEO_RAIL_DP, a.y, VIDEO_RAIL_DP, a.h))
+        )
     }
+
+    /** Imagem do Vídeo deitado: canto, tamanho e largura da faixa de cima. */
+    class VideoImage(val x: Float, val y: Float, val w: Float, val h: Float, val topW: Float)
+
+    /**
+     * v7.8c-ui: o quadro inteiro, na proporção do arquivo, o maior que couber à esquerda da coluna do REC: nenhum botão dela
+     * fica sobre a imagem (no S25, 552 dp de largura em vez de 597).
+     */
+    fun videoImage(maxW: Float, maxH: Float, ratio: Float): VideoImage {
+        val r = if (ratio.isFinite() && ratio > 0.1f) ratio else 16f / 9f
+        val free = max(1f, maxW - VIDEO_RAIL_DP)
+        val w = min(free, maxH * r)
+        val h = w / r
+        return VideoImage((free - w) / 2f, (maxH - h) / 2f, w, h, w)
+    }
+
+    /** Texto do relógio do Vídeo: gravando, o tamanho estimado vai dentro da mesma pílula. */
+    fun videoClock(time: String, recording: Boolean, estMb: Int): String = if (recording && estMb > 0) "$time • ${VideoHudSpec.fileSize(estMb)}" else time
+
+    /** Fundo das pílulas do Vídeo: com menos que isso o texto some contra um céu ou parede ao sol. */
+    const val VIDEO_PILL_ALPHA = 0.74f
 
     /** Problemas de encaixe (vazio = ok): fora da área útil, sobreposição entre peças, alvo de toque pequeno. */
     fun problems(screen: String, w: StageWindow): List<String> {
@@ -283,6 +331,7 @@ object StageLayout {
             "dialogo" -> Rect(0, 0, w.widthDp, w.heightDp)
             "estudio" -> content(w, focus = true)
             "video" -> videoArea(w)
+            "gravar" -> content(w, oneRowHeader = true)
             else -> content(w)
         }
         val slots = essentials(screen, w)
@@ -294,7 +343,7 @@ object StageLayout {
         }
         // play/ações ficam DENTRO do seu painel no Estúdio (não contam como sobreposição com o painel)
         val independent = slots.filterNot { screen == "estudio" && it.id in setOf("play", "categorias") ||
-            screen == "dialogo" && it.id == "acao" }
+            screen == "dialogo" && it.id == "acao" || screen == "video" && w.landscape && it.id == "visor" }
         for (i in independent.indices) for (j in i + 1 until independent.size)
             if (independent[i].rect.overlaps(independent[j].rect)) out += "${independent[i].id} × ${independent[j].id}: sobrepostos"
         if (screen == "estudio") {

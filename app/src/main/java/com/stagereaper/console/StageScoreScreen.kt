@@ -111,7 +111,8 @@ private class TouchStampFrameLayout(context: Context) : FrameLayout(context) {
 
 // v7.4 (alphaTab 1.8): staveProfile ficou "deprecated" mas segue valendo no ScoreLayout — mesma tela aprovada da Aba 1
 @Suppress("DEPRECATION")
-private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode, scale: Double): Settings = Settings().apply {
+/** [barsPerRow] > 0 = Página deitada ([StudioPageFit]); 0 = o alphaTab decide. */
+private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode, scale: Double, barsPerRow: Int): Settings = Settings().apply {
     StudioAlphaTabCompat.ensure()
     core.engine = "skia"
     // O título/artista já estão no cabeçalho do Estúdio: o cabeçalho interno do alphaTab só roubava área da TAB
@@ -124,6 +125,11 @@ private fun buildAlphaTabSettings(landscape: Boolean, staveMode: StudioViewMode,
     // v7.3: deitado, a escala sai da altura livre do visor para partitura E TAB caberem inteiras (antes 0,95 fixo
     // cortava a TAB no rodapé do S25); em pé segue 0,9
     display.scale = scale
+    if (barsPerRow > 0) {
+        display.barsPerRow = barsPerRow.toDouble()
+        val p = StudioPageFit.PAD_DP
+        display.padding = alphaTab.collections.DoubleList(p, p, p, p)
+    }
     // v7.3: Partitura + TAB (padrão), só partitura ou só TAB
     display.staveProfile = when (staveMode) {
         StudioViewMode.SCORE -> StaveProfile.Score
@@ -271,6 +277,7 @@ internal fun AlphaTabScoreView(
     landscape: Boolean,
     staveMode: StudioViewMode,
     scale: Double,
+    barsPerRow: Int,
     vsDurSec: Float,
     isVsPlaying: Boolean,
     syncRevision: Int,
@@ -290,7 +297,7 @@ internal fun AlphaTabScoreView(
     rescue.onRendered = { rendered = true }
     Box(modifier) {
         key(remount) {
-            AlphaTabScoreViewBody(Modifier.fillMaxSize(), score, trackIndex, landscape, staveMode, scale, vsDurSec, isVsPlaying,
+            AlphaTabScoreViewBody(Modifier.fillMaxSize(), score, trackIndex, landscape, staveMode, scale, barsPerRow, vsDurSec, isVsPlaying,
                 syncRevision, playbackSpeed, visualOffsetMs, editing, onBeatTapped, rescue)
         }
         if (!rendered) ScoreLoadingHint(Modifier.align(Alignment.TopCenter))
@@ -359,6 +366,7 @@ private fun AlphaTabScoreViewBody(
     landscape: Boolean,
     staveMode: StudioViewMode,
     scale: Double,
+    barsPerRow: Int,
     vsDurSec: Float,
     isVsPlaying: Boolean,
     syncRevision: Int,
@@ -448,10 +456,10 @@ private fun AlphaTabScoreViewBody(
     ScoreBlankEffect(atView, guard, bgColor, rescue)
 
     // Orientação: só as configurações de layout mudam
-    LaunchedEffect(atView, landscape, staveMode, scale) {
+    LaunchedEffect(atView, landscape, staveMode, scale, barsPerRow) {
         val view = atView ?: return@LaunchedEffect
         guard.beforeReload(view)
-        runCatching { view.settings = buildAlphaTabSettings(landscape, staveMode, scale) }
+        runCatching { view.settings = buildAlphaTabSettings(landscape, staveMode, scale, barsPerRow) }
             .onFailure { guard.loadFailed(view, container ?: view) { readyGen++ } }
         guard.applyCursorPolicy(view)
     }

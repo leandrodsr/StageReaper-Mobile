@@ -149,7 +149,6 @@ internal fun CockpitPanel(compact: Boolean, modifier: Modifier = Modifier, conte
 @Composable
 internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, marks: List<SectionMark> = emptyList()) {
     val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
-    val bars = barProgress(grid, v.posSec)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(v.title ?: if (v.library.isEmpty()) "Nenhum VS importado" else "Escolha um VS em VS & Spotify",
@@ -161,7 +160,7 @@ internal fun CockpitProgress(v: PalcoVsUi, va: PalcoVsActions, m: MetronomeUi, m
             PalcoRestartButton(v, m, va, PalcoSpace.RESTART_COCKPIT_DP, Modifier.padding(start = 6.dp))
         }
         WaveformSeekBar(v, va, m, grid, Modifier.fillMaxWidth().height(WaveSeekSpec.COCKPIT_PORTRAIT_DP.dp))
-        ProgressTimes(v, StageSections.progressText(grid, marks, v.posSec.toDouble(), bars?.let { "c. ${it.first}/${it.second}" } ?: ""))
+        ProgressTimes(v, StageSections.progressText(grid, marks, v.posSec.toDouble(), ""))
     }
 }
 

@@ -1,11 +1,13 @@
 package com.stagereaper.console
 
+import androidx.compose.foundation.layout.height
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.produceState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
@@ -50,14 +52,14 @@ import java.util.Locale
 // =====================================================================================================================
 
 @Composable
-internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions, ringBpm: Float) {
+internal fun PalcoMapPane(v: PalcoVsUi, va: PalcoVsActions) {
     if (v.track == null) {
         PaneHint("O mapa (onda em 3 bandas, Cravar Tempo 1, Ajuste fino, Andamento Fixo × Mapa Variável) aparece com um VS da biblioteca.")
         return
     }
     StageVsMapPanel(
         review = v.review, vsPosSec = v.posSec, vsDurSec = v.durSec, onMapEdit = va.onMapEdit,
-        onSaveDownbeat = va.onSaveDownbeat, onResetToAuto = va.onResetToAuto, ringBpm = ringBpm
+        onSaveDownbeat = va.onSaveDownbeat, onResetToAuto = va.onResetToAuto
     )
 }
 
@@ -80,13 +82,16 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
         }
     }
     confirmSwap?.let { t -> VsSwapDialog(t.title, { confirmSwap = null }) { confirmSwap = null; va.onSelect(t); onOpenCockpit() } }
+    val list = rememberLazyListState()
     LazyColumn(
-        modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier.fillMaxSize().scrollHint(list, 14.dp), state = list,
+        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = VsPaneSpec.padDp(wide).dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(VsPaneSpec.gapDp(wide).dp)
     ) {
         item(key = "vs-header") {
-            MixerPanel {
-                VsPaneHeader(v, va)
+            // v7.8c-ui: o título não precisa de caixa própria (os 28 dp de margem dela valem meia música)
+            Column {
+                VsPaneHeader(v, va, wide)
                 if (sorted.isEmpty()) Text("Nenhum áudio importado ainda. Toque em + Importar.", color = TextSecondary, fontSize = 12.sp)
             }
         }
@@ -102,6 +107,18 @@ internal fun PalcoVsPane(v: PalcoVsUi, va: PalcoVsActions, s: PalcoSongUi, wide:
 internal fun vsOptionsLabel(routing: Int, rate: Float): String =
     "${routeShortLabel(routing)} • " + String.format(Locale.US, "%.2fx", rate).replace(".00x", ".0x")
 
+/** v7.8c-ui — medidas da sub-aba VS: deitado, 2 músicas inteiras entre o título e o mini player (testado na JVM). */
+internal object VsPaneSpec {
+    fun padDp(wide: Boolean): Int = if (wide) 4 else 8
+    fun gapDp(wide: Boolean): Int = if (wide) 5 else 8
+    fun headerDp(wide: Boolean): Int = if (wide) 34 else 40
+    fun cardPadDp(wide: Boolean): Int = if (wide) 3 else 8
+    /** Título 14 sp + 2 linhas de 10 sp, ou os botões de 44 dp: o maior. */
+    fun cardDp(wide: Boolean): Int = 2 * cardPadDp(wide) + 46
+
+    fun wholeCards(heightDp: Float): Int = ((heightDp - padDp(true) - headerDp(true)) / (gapDp(true) + cardDp(true))).toInt()
+}
+
 /** Título da biblioteca com a contagem sempre visível (em pé e deitado). */
 internal fun vsLibraryTitle(linkedRecording: Boolean, count: Int): String =
     if (linkedRecording) "GRAVAÇÃO VINCULADA NO PALCO" else "BIBLIOTECA DE VS ($count)"
@@ -110,14 +127,14 @@ internal const val VS_LINK_HINT = "Vincular: Setlist → Editar → Vincular VS"
 
 /** Uma linha: BIBLIOTECA DE VS (N) · ⓘ · + Importar (Saída VS e Velocidade agora ficam em Ajustes no Cockpit). */
 @Composable
-private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions) {
+private fun VsPaneHeader(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
     var help by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(vsLibraryTitle(v.track == null && v.hasAudio, v.library.size), color = AccentCyan, fontSize = 13.sp,
             fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
         if (v.library.isNotEmpty()) HelpDot(help) { help = !help }
         Spacer(Modifier.weight(1f))
-        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = 40.dp)
+        TactileButton("+ Importar", onClick = va.onImport, accent = AccentCyan, fontSize = 13, height = VsPaneSpec.headerDp(wide).dp)
     }
     if (help || v.library.isEmpty()) Text(VS_LINK_HINT, color = TextSecondary, fontSize = 11.sp)
 }
@@ -154,14 +171,18 @@ private fun VsLibraryRow(
 ) {
     Column(
         Modifier.fillMaxWidth().clip(stageShape(10.dp)).background(if (current) AccentGreen.copy(alpha = 0.14f) else BgDark)
-            .border(1.dp, if (current) AccentGreen else BorderSubtle, stageShape(10.dp)).padding(8.dp),
+            .border(1.dp, if (current) AccentGreen else BorderSubtle, stageShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = VsPaneSpec.cardPadDp(lines == 1).dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             VsTrackTitle(track, current, suggestion, lines, Modifier.weight(1f).clickable { onPick(track) })
-            VsRowActions(track, linkedSongs, onRenameToggle) { va.onDelete(track) }
+            VsEditButton(track, renaming, onRenameToggle)
         }
-        if (renaming) VsRenameRow(track) { name -> va.onRename(track.id, name); onRenamed() }
+        if (renaming) {
+            VsRenameRow(track) { name -> va.onRename(track.id, name); onRenamed() }
+            VsRemoveRow(track, linkedSongs) { va.onDelete(track); onRenamed() }
+        }
     }
 }
 
@@ -169,14 +190,14 @@ private fun VsLibraryRow(
 private fun VsTrackTitle(track: VsTrackItem, current: Boolean, suggestion: Int, lines: Int, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(track.title, color = if (current) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            Text(track.title, color = if (current) AccentGreen else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp,
                 maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             if (suggestion > 0) BadgePill(text = "Sugestão $suggestion%", color = AccentCyan)
         }
         Text("${StageStudioExtensions.formatDuration(track.durationSec)} • ${track.formatInfo}", color = TextSecondary, fontSize = 10.sp,
-            style = TabularNums)
+            lineHeight = 13.sp, maxLines = 1, style = TabularNums)
         val mapLine = rememberVsMapLine(track)
-        Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, style = TabularNums, maxLines = 1)
+        Text(mapLine, color = if (mapLine == VS_NO_MAP) TextSecondary else AccentCyan, fontSize = 10.sp, lineHeight = 13.sp, style = TabularNums, maxLines = 1)
     }
 }
 
@@ -191,21 +212,24 @@ private fun VsRenameRow(track: VsTrackItem, onSave: (String) -> Unit) {
     }
 }
 
-/**
- * V7.7.1 — lápis (editar: renomear a faixa) e lixeira (remover, SEMPRE com confirmação) à direita de cada VS, 44 dp de
- * alvo, ícones em #9BB0B8 (a lixeira em vermelho discreto). Antes era um ⋮ com os dois itens escondidos.
- */
+/** v7.8c-ui — só o lápis na linha: a lixeira ao lado do dedo, no palco, virou uma ação dentro da edição. */
 @Composable
-private fun VsRowActions(track: VsTrackItem, linkedSongs: List<String>, onRename: () -> Unit, onDelete: () -> Unit) {
+private fun VsEditButton(track: VsTrackItem, open: Boolean, onClick: () -> Unit) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape)
+        .background(if (open) AccentCyan.copy(alpha = 0.18f) else Color.Transparent).stagePress(onClick = onClick)) {
+        Icon(Icons.Outlined.Edit, contentDescription = if (open) "Fechar a edição de ${track.title}" else "Editar ${track.title}",
+            tint = if (open) AccentCyan else CockpitTone.Icon, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** Dentro da edição: remover da biblioteca, SEMPRE com confirmação (e recusado no Modo show). */
+@Composable
+private fun VsRemoveRow(track: VsTrackItem, linkedSongs: List<String>, onDelete: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    Row {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress(onClick = onRename)) {
-            Icon(Icons.Outlined.Edit, contentDescription = "Editar ${track.title}", tint = CockpitTone.Icon, modifier = Modifier.size(20.dp))
-        }
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp).clip(CircleShape).stagePress { confirm = true }) {
-            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remover ${track.title}", tint = VsLibraryActions.TRASH,
-                modifier = Modifier.size(20.dp))
-        }
+    Row(Modifier.fillMaxWidth().height(44.dp).clip(stageShape(10.dp)).stagePress { if (!ShowMode.blocks("excluir um VS")) confirm = true }
+        .padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = VsLibraryActions.TRASH, modifier = Modifier.size(18.dp))
+        Text(VsLibraryActions.REMOVE, color = VsLibraryActions.TRASH, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
     if (confirm) VsDeleteDialog(track.title, linkedSongs, { confirm = false }) { confirm = false; onDelete() }
 }
@@ -234,6 +258,7 @@ private fun VsSwapDialog(title: String, onDismiss: () -> Unit, onConfirm: () -> 
 
 /** V7.7.1: textos e regras da exclusão de VS (testados na JVM). */
 internal object VsLibraryActions {
+    const val REMOVE = "Remover da biblioteca"
     val TRASH = androidx.compose.ui.graphics.Color(0xFFE57373)
 
     /** Títulos das músicas do setlist ligadas (vínculo manual) a este VS. */

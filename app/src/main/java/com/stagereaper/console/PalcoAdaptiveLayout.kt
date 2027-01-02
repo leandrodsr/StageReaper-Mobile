@@ -73,12 +73,15 @@ internal object PalcoSpace {
     /** Card de transporte deitado: título+Ajustes, barra do VS, disparos, faders, espaços e margens (sem gaveta). */
     fun transportCardDp(): Float = HEADER_ROW_DP + WaveSeekSpec.COCKPIT_DP + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
 
+    /** Linha dos tempos sob a onda (16 dp) + a onda de 28 dp + os 2 espaços de 2 dp, mais folga. */
+    private const val PROGRESS_TEXT_DP = 46f
+
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
-            PORTRAIT_RING_MAX_DP + 46f + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+            PORTRAIT_RING_MAX_DP + PROGRESS_TEXT_DP + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
-    /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
+    /** Faders em cápsula: rótulo (linha de 14 sp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f
 
     /** Cards do Cockpit: margem vertical interna e espaço entre linhas (antes 10 e 6 dp). */
@@ -91,6 +94,18 @@ internal object PalcoSpace {
 
     /** Anel em pé: teto um pouco menor para os faders caberem sem rolar (V7.7.3: 190 — a linha do título ganhou o |◄). */
     const val PORTRAIT_RING_MAX_DP = 190f
+
+    /**
+     * v7.8c-ui: anel em pé pela altura que sobrou de verdade ([availableDp]). Um aviso no topo, fonte maior ou barra de
+     * navegação de 3 botões tirava essa altura dos faders, e as bolinhas saíam cortadas na barra inferior; agora quem cede é
+     * o anel, até [PORTRAIT_RING_MIN_DP] (os passos ±1 / ÷2 ×2 ao lado já ocupam quase isso).
+     */
+    const val PORTRAIT_RING_MIN_DP = 124f
+    /** Folga livre entre o card (com os faders inteiros) e a barra inferior. */
+    const val PORTRAIT_SLACK_DP = 12f
+    fun portraitRingDp(availableDp: Float, base: Float): Float =
+        minOf(base, availableDp - PORTRAIT_SLACK_DP - (portraitCockpitDp() - PORTRAIT_RING_MAX_DP) - (PORTRAIT_RING_MAX_DP - base))
+            .coerceAtLeast(PORTRAIT_RING_MIN_DP)
 
     /**
      * V7.7.3 — |◄ do Cockpit: círculo de 30 dp na linha do título (deitado cabe na linha de 32 dp; em pé a linha passa
@@ -177,9 +192,9 @@ private fun PalcoTabContent(
 @Composable
 private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifier: Modifier, onOpenCockpit: () -> Unit) {
     when (tab) {
-        PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, modifier)
+        PalcoSubTab.LYRICS -> PalcoLyricsPane(ui, act, wide, modifier)
         PalcoSubTab.LOOPS -> SubTabScroll(modifier) { PalcoLoopsPane(ui.v, act.va, wide) }
-        PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va, ui.m.bpm) }
+        PalcoSubTab.MAP -> SubTabScroll(modifier) { PalcoMapPane(ui.v, act.va) }
         PalcoSubTab.VS -> PalcoVsPane(ui.v, act.va, ui.s, wide, modifier, onOpenCockpit)
         PalcoSubTab.COCKPIT -> Unit
     }
@@ -196,10 +211,27 @@ private fun PaneFor(tab: PalcoSubTab, ui: PalcoUiState, act: PalcoActions, wide:
 @Composable
 private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, modifier: Modifier) {
     val marks = rememberSectionMarks(ui)
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)) {
+    BoxWithConstraints(modifier) {
+        val ring = PalcoSpace.portraitRingDp(maxHeight.value, StageSections.ringMaxDp(marks.size))
+        CockpitPortraitStack(ui, act, taps, compact, marks, ring)
+    }
+}
+
+@Composable
+private fun CockpitPortraitStack(
+    ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, marks: List<SectionMark>, ringDp: Float
+) {
+    // v7.8c-ui: cabendo o anel mínimo, a pilha tem a altura exata da tela e o anel fica com a sobra medida (não a estimada);
+    // só numa janela baixa demais ela volta a rolar
+    val fits = ringDp > PalcoSpace.PORTRAIT_RING_MIN_DP
+    val scroll = rememberScrollState()
+    Column((if (fits) Modifier.fillMaxSize() else Modifier.fillMaxSize().scrollHint(scroll).verticalScroll(scroll))
+        .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = PalcoSpace.PORTRAIT_SLACK_DP.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
             AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
-            RingAndSteps(ui, act, taps, compact, StageSections.ringMaxDp(marks.size))
+            BoxWithConstraints(if (fits) Modifier.weight(1f, fill = false) else Modifier) {
+                RingAndSteps(ui, act, taps, compact, if (fits) minOf(maxHeight.value, StageSections.ringMaxDp(marks.size)) else ringDp)
+            }
             CockpitProgress(ui.v, act.va, ui.m, marks)
             SectionPills(marks, ui.v.posSec, act.va.onSeek)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)
@@ -220,8 +252,8 @@ private fun CompactCard(modifier: Modifier, content: @Composable ColumnScope.() 
 }
 
 /**
- * Deitado: 2 cards lado a lado. Esquerdo (46%): anel com −1 / ÷2 e +1 / ×2. Direito (54%): título + c. X/Y + Ajustes ▾
- * numa linha, a barra do VS com os tempos nas pontas, os 3 disparos e os 2 faders — tudo visível sem rolar.
+ * Deitado: 2 cards lado a lado. Esquerdo (46%): anel com −1 / ÷2 e +1 / ×2. Direito (54%): título numa linha
+ * (o c. X/Y mora só no anel), a barra do VS com os tempos nas pontas, os 3 disparos e os 2 faders — tudo visível sem rolar.
  */
 @Composable
 private fun CockpitLandscape(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, modifier: Modifier) {
@@ -278,18 +310,14 @@ private fun TransportTrio(ui: PalcoUiState, act: PalcoActions, taps: TapHolder, 
     }
 }
 
-/** Deitado: título da música · c. X/Y · Ajustes ▾ numa linha só. */
+/** Deitado: título da música com a linha quase inteira (v7.8c-ui: o c. X/Y repetia o do anel) e o |◄. */
 @Composable
 private fun TransportHeader(ui: PalcoUiState, act: PalcoActions) {
     val v = ui.v
-    val grid = remember(v.review?.effective?.rawJson) { v.review?.effective?.rawJson?.let { BeatgridOps.grid(it) } }
-    val bars = barProgress(grid, v.posSec)
     Row(Modifier.fillMaxWidth().heightIn(min = PalcoSpace.HEADER_ROW_DP.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(v.title ?: "Nenhum VS — escolha em VS", color = if (v.hasAudio) TextPrimary else AccentAmber, fontSize = 13.sp,
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (bars != null) Text("c. ${bars.first}/${bars.second}", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, softWrap = false, style = TabularNums)
         // V7.7.3: |◄ cabe na linha de 32 dp do cabeçalho (o toque se estende ao alvo mínimo de 48 dp)
         PalcoRestartButton(v, ui.m, act.va, PalcoSpace.RESTART_COCKPIT_DP)
     }

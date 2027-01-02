@@ -132,8 +132,10 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
             StudioCifraView(m, env, vsPosSec, cifraLines, Modifier.weight(1f).fillMaxWidth())
         } else {
             // V7.7: respiro acima da partitura (a afinação "③ = F ⑥ = C" no topo não encosta na borda)
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp)) {
-                StudioAlphaTabHost(m, env, score, maxHeight.value.toInt())
+            // v7.8c-ui: deitado, o compasso 1 não encosta mais na barra de abas
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp,
+                start = StudioHeaderSpec.scoreStartPadDp(env.studioLayout.sidePanel).dp)) {
+                StudioAlphaTabHost(m, env, score, maxWidth.value.toInt(), maxHeight.value.toInt())
                 // coluna da direita recolhida: a barra de copiar/colar vem para cima da partitura
                 if (env.studioLayout.sidePanel && m.session.panelHidden && !m.editing) {
                     Box(Modifier.align(Alignment.BottomCenter)) { StudioClipBarHost(m, env, score) }
@@ -144,16 +146,19 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
 }
 
 @Composable
-private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score, heightDp: Int) {
+private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score, widthDp: Int, heightDp: Int) {
     val side = env.studioLayout.sidePanel
     val displayed = m.displayedTrack
     val percussion = StudioEditor.isPercussion(score, displayed)
     val stave = if (percussion) StudioViewMode.BOTH else m.staveMode
-    val horizontal = side || m.session.scoreContinuous
+    val horizontal = m.session.scoreStrip(side)
     // v7.8e: em pé, abrir gaveta ou a barra de copiar não muda a escala (senão a partitura redesenhava a cada toque)
     val tallest = remember(side) { intArrayOf(0) }
     if (heightDp > tallest[0] || side) tallest[0] = heightDp
-    val scale = StudioReading.scale(horizontal, tallest[0], if (side) 100 else m.session.scoreZoom)
+    val zoom = if (side) m.session.scoreZoomSide else m.session.scoreZoom
+    val beats = remember(score, displayed) { StudioPageFit.busyBeats(score, displayed) }
+    val page = if (side && !horizontal) StudioPageFit.of(widthDp, heightDp, percussion || stave != StudioViewMode.BOTH, beats, zoom) else null
+    val scale = page?.scale ?: StudioReading.scale(horizontal, tallest[0], zoom)
     val speed = m.effectiveRate.toDouble()
     AlphaTabScoreView(
         modifier = Modifier.fillMaxSize(),
@@ -162,6 +167,7 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
         landscape = horizontal,
         staveMode = stave,
         scale = scale,
+        barsPerRow = page?.barsPerRow ?: 0,
         vsDurSec = env.vsDurSec,
         isVsPlaying = env.isVsPlaying,
         syncRevision = m.syncRevision,
@@ -174,13 +180,14 @@ private fun StudioAlphaTabHost(m: StudioSongModel, env: StudioEnv, score: Score,
 
 /** V7.7: faixa do título (retrato e paisagem) — título completo + ⋮; "✓ Concluir" quando está editando. */
 @Composable
-internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score, trailing: @Composable () -> Unit = {}) {
+internal fun StudioTitleStripHost(m: StudioSongModel, env: StudioEnv, score: Score, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     StudioTitleStrip(
         title = StudioHeaderSpec.title(env.activeSong.title, env.activeSong.artist, score.artist),
         editing = m.editing,
         onDoneEditing = { m.toggleEditFromMenu() },
         onOpenMenu = { m.showMenu = true },
-        trailing = trailing
+        modifier = modifier,
+        trailing = { TempPill(onlyWarm = true); trailing() }
     )
 }
 

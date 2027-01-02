@@ -7,6 +7,8 @@ internal object StageTrackColors {
     val MASTER = Color(0xFFE6EEF2)
     val VS = Color(0xFF00E5FF)
     val CLICK = Color(0xFF1ED760)
+    /** Entrada (voz/instrumento): neutra, para o ciano ser sempre o VS e o verde sempre o Click. */
+    val INPUT = Color(0xFFE6EEF2)
 
     class SongColor(val id: String, val label: String, val color: Color)
 

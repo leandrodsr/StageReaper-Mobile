@@ -372,7 +372,7 @@ internal fun StudioChipFlow(content: @Composable () -> Unit) {
 
 /**
  * V7.7 — faixa fina do título no topo da partitura (retrato e paisagem): título completo (14 sp SemiBold, uma linha) e o
- * menu ⋮ fixo à direita; editando, o "✓ Concluir" fica nessa mesma faixa. Os controles (A/B + pílula) vão na linha de
+ * menu ⋮ fixo no canto direito da tela; editando, o "✓ Concluir" fica nessa mesma faixa. Os controles (A/B + pílula) vão na linha de
  * baixo (retrato) ou na coluna da direita (paisagem), sem disputar largura com o título.
  */
 @Composable
@@ -411,6 +411,8 @@ internal object StudioHeaderSpec {
     const val TITLE_STRIP_DP = 32
     /** Respiro acima da partitura (anotações "③ = F ⑥ = C" não encostam na borda). */
     const val SCORE_TOP_PAD_DP = 8
+    const val SCORE_END_PAD_DP = 10
+    fun scoreStartPadDp(side: Boolean): Int = if (side) 12 else 0
     /** Paisagem: espaço entre os blocos da coluna da direita e as margens de cima/baixo. */
     const val SIDE_GAP_DP = 4
     const val SIDE_TOP_PAD_DP = 4
