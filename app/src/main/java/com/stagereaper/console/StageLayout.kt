@@ -59,6 +59,11 @@ object StageLayout {
     const val VIDEO_RAIL_DP = 96
     /** Deitado: faixa de cima (chips + VU) e pílula de zoom por cima da imagem. */
     const val VIDEO_TOP_DP = 76
+    /** Em pé: faixa preta acima da imagem e deck do REC na base. */
+    const val VIDEO_STRIP_DP = 44
+    const val VIDEO_DECK_DP = 96
+    /** Deitado: a linha de texto do topo (embaixo dela vem a tira do VU). */
+    const val VIDEO_TOP_ROW_DP = 40
     const val VIDEO_ZOOM_W_DP = 260
     const val VIDEO_ZOOM_H_DP = 42
     /** Em pé: faixa de controles na base; os popovers só usam o que sobra acima dela. */
@@ -283,7 +288,9 @@ object StageLayout {
     private fun videoSlots(w: StageWindow): List<Slot> {
         val a = videoArea(w)
         if (!videoSideBySide(w)) return listOf(
-            Slot("visor", Rect(a.x, a.y, a.w, a.h - VIDEO_BOTTOM_DP)), Slot("controles", Rect(a.x, a.bottom - VIDEO_BOTTOM_DP, a.w, VIDEO_BOTTOM_DP))
+            Slot("faixa", Rect(a.x, a.y, a.w, VIDEO_STRIP_DP)),
+            Slot("visor", Rect(a.x, a.y + VIDEO_STRIP_DP, a.w, a.h - VIDEO_STRIP_DP - VIDEO_DECK_DP)),
+            Slot("deck", Rect(a.x, a.bottom - VIDEO_DECK_DP, a.w, VIDEO_DECK_DP), StageUi.MAIN_ACTION_MIN_DP)
         )
         val im = videoImage(a.w.toFloat(), a.h.toFloat(), 16f / 9f)
         val x = a.x + im.x.toInt()
@@ -312,7 +319,7 @@ object StageLayout {
     }
 
     /** Texto do relógio do Vídeo: gravando, o tamanho estimado vai dentro da mesma pílula. */
-    fun videoClock(time: String, recording: Boolean, estMb: Int): String = if (recording && estMb > 0) "$time • ~$estMb MB" else time
+    fun videoClock(time: String, recording: Boolean, estMb: Int): String = if (recording && estMb > 0) "$time • ${VideoHudSpec.fileSize(estMb)}" else time
 
     /** Fundo das pílulas do Vídeo: com menos que isso o texto some contra um céu ou parede ao sol. */
     const val VIDEO_PILL_ALPHA = 0.74f

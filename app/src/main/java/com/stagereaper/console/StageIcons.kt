@@ -143,6 +143,11 @@ internal val Icons.Filled.LibraryMusic by stageIcon(
         "c0 1.1 .9 2 2 2h14v-2L4 20L4 6z"
 )
 
+internal val Icons.Filled.HorizontalRule by stageIcon(
+    "Filled.HorizontalRule",
+    "M4 11h16v2H4z"
+)
+
 internal val Icons.Filled.LockOpen by stageIcon(
     "Filled.LockOpen",
     "M12 17c1.1 0 2 -.9 2 -2s-.9 -2 -2 -2s-2 .9 -2 2s.9 2 2 2zM18 8h-1L17 6c0 -2.76 -2.24 -5 -5 -5S7 3.24 7 6h1.9" +
