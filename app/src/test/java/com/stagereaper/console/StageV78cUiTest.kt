@@ -18,12 +18,12 @@ class StageV78cUiTest {
             val im = StageLayout.videoImage(w, h, r)
             assertEquals("$w×$h", r, im.w / im.h, 1e-3f)
             assertTrue(im.w <= w + 0.01f && im.h <= h + 0.01f)
-            assertTrue("maior possível", im.w >= w - 0.01f || im.h >= h - 0.01f)
-            assertTrue(im.x >= 0f && im.x + im.w <= w + 0.01f)
-            assertTrue("topo não passa por baixo da coluna do REC", im.x + im.topW <= w - StageLayout.VIDEO_RAIL_DP + 0.01f)
+            assertTrue("maior possível", im.w >= w - StageLayout.VIDEO_RAIL_DP - 0.01f || im.h >= h - 0.01f)
+            assertTrue("coluna do REC fora da imagem", im.x >= 0f && im.x + im.w <= w - StageLayout.VIDEO_RAIL_DP + 0.01f)
+            assertEquals(im.w, im.topW, 0f)
         }
-        // S25 deitado: antes o visor tinha ~332 dp (≈ 1:1); agora o quadro 16:9 inteiro
-        assertTrue(StageLayout.videoImage(648f, 336f, 16f / 9f).w > 590f)
+        // S25 deitado: o quadro 16:9 inteiro em 552 dp (antes do PR o visor tinha ~332 dp, ≈ 1:1)
+        assertEquals(552f, StageLayout.videoImage(648f, 336f, 16f / 9f).w, 0.01f)
         assertEquals(16f / 9f, StageLayout.videoImage(648f, 336f, Float.NaN).let { it.w / it.h }, 1e-3f)
     }
 
@@ -31,6 +31,20 @@ class StageV78cUiTest {
         for (w in listOf(side, StageWindow.of(915, 412), StageWindow.of(1280, 800)))
             assertEquals(emptyList<String>(), StageLayout.problems("video", w))
         assertEquals(listOf("visor", "topo", "zoom", "trilho"), StageLayout.essentials("video", side).map { it.id })
+    }
+
+    /** O texto branco das pílulas lê-se até sobre branco puro (contraste mínimo 4,5:1). */
+    @Test fun videoPillsAreReadableInTheSun() {
+        val back = 1f - StageLayout.VIDEO_PILL_ALPHA           // branco visto através da pílula preta
+        val lum = Math.pow((back + 0.055) / 1.055, 2.4)
+        assertTrue("${1.05 / (lum + 0.05)}", 1.05 / (lum + 0.05) >= 4.5)
+        assertTrue(StageLayout.VIDEO_PILL_ALPHA >= 0.70f)
+    }
+
+    @Test fun recordingSizeLivesInsideTheClock() {
+        assertEquals("00:02 • ~4 MB", StageLayout.videoClock("00:02", recording = true, estMb = 4))
+        assertEquals("00:00", StageLayout.videoClock("00:00", recording = true, estMb = 0))
+        assertEquals("00:02", StageLayout.videoClock("00:02", recording = false, estMb = 4))
     }
 
     @Test fun immersiveOnlySidewaysWithTheHudHidden() {

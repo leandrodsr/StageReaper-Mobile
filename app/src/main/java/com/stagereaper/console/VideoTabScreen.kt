@@ -160,8 +160,11 @@ import kotlinx.coroutines.launch
 
 private val VidBgDark = Color(0xFF0A0F14)
 private val VidCardDark = Color(0xE6111921)
-/** v7.8c-ui: pílulas translúcidas por cima da imagem, iguais em pé e deitado. */
-private val VidHudPill = Color.Black.copy(alpha = 0.45f)
+/** v7.8c-ui: pílulas escuras por cima da imagem, iguais em pé e deitado (a 45% sumiam ao sol). */
+private val VidHudPill = Color.Black.copy(alpha = StageLayout.VIDEO_PILL_ALPHA)
+/** Faixa escura atrás de todo o topo: cheia até quase o fim e só então some na imagem. */
+private val VidTopScrim = Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.66f), 0.82f to Color.Black.copy(alpha = 0.52f), 1f to Color.Transparent)
+private val VidGlass = Color(0xC70B1218)
 // Etapa 5: mesma identidade visual das abas Palco/Mixer/Setlist (paleta compartilhada).
 private val VidBorder: Color get() = BorderSubtle
 private val VidCyan: Color get() = AccentCyan
@@ -861,7 +864,7 @@ fun VideoTabScreen(
         // 5. HUD ESTILO CÂMERA NATIVA
         //    Em pé: topo em 1 linha + VU fino + gaveta compacta de Palco (popovers descem dali);
         //    base limpa em 2 linhas (zoom • Galeria/REC/Câmera).
-        //    Deitado: as mesmas peças por cima da imagem; Galeria/REC/Inverter flutuam à direita.
+        //    Deitado: as mesmas peças por cima da imagem; Galeria/REC/Inverter ficam à direita, fora dela.
         if (hudVisible) {
             val slots = VideoHudSlots(
                 format = videoFormatToggle, lock = lockScreenButton, hide = hideHudButton, tools = stageToolsDrawer, submenus = submenuPanels,
@@ -1175,7 +1178,7 @@ private fun VideoHideHudButton(st: VideoTabState) {
             imageVector = Icons.Default.VisibilityOff,
             contentDescription = "Limpar HUD",
             tint = VidTextPrimary,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(HUD_ICON_DP.dp)
         )
     }
 }
@@ -1247,28 +1250,29 @@ private fun VideoStageToolsDrawer(st: VideoTabState, videoController: StageVideo
                 )
             }
         }
-        if (st.isRecording) {
-            StageToolIconButton(
-                open = false,
-                badgeColor = null,
-                description = "Marcar Corte",
-                onClick = { videoController.addHighlightMarker(st.elapsedSec) }
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Flag,
-                    contentDescription = null,
-                    tint = VidCyan,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+        // sempre no lugar (apagado fora da gravação): assim nenhum botão anda quando o REC começa
+        StageToolIconButton(
+            open = false,
+            badgeColor = null,
+            description = "Marcar Corte",
+            enabled = st.isRecording,
+            onClick = { videoController.addHighlightMarker(st.elapsedSec) }
+        ) {
+            Icon(
+                imageVector = Icons.Default.Flag,
+                contentDescription = null,
+                tint = if (st.isRecording) VidCyan else VidTextSecondary.copy(alpha = 0.5f),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
 
+/** Cadeado aberto = a tela ainda responde ao toque; fechado ele só aparece na tela travada. */
 @Composable
 private fun VideoLockButton(st: VideoTabState) {
     HudIconPill(
-        active = st.isRecording,
+        active = false,
         activeColor = VidAmber,
         onClick = {
             if (st.isRecording) {
@@ -1280,10 +1284,10 @@ private fun VideoLockButton(st: VideoTabState) {
         }
     ) {
         Icon(
-            imageVector = Icons.Default.Lock,
+            imageVector = Icons.Default.LockOpen,
             contentDescription = "Travar Tela",
-            tint = if (st.isRecording) VidAmber else VidTextSecondary,
-            modifier = Modifier.size(14.dp)
+            tint = if (st.isRecording) VidTextPrimary else VidTextSecondary,
+            modifier = Modifier.size(HUD_ICON_DP.dp)
         )
     }
 }
@@ -1698,7 +1702,7 @@ private class VideoHudSlots(
 /** Leituras do visor já calculadas para o topo do HUD. */
 private class VideoVu(val norm: Float, val clipping: Boolean, val note: String?, val lowStorage: Boolean, val estMb: Int)
 
-/** Deitado: tudo translúcido por cima da imagem — topo em 1 linha + VU, popover à esquerda e coluna do REC à direita. */
+/** Deitado: topo em 1 linha + VU sobre a imagem (o relógio por último: ele cresce sem empurrar ninguém) e a coluna do REC fora dela. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry, tallyAlpha: Float, vu: VideoVu, slots: VideoHudSlots) {
@@ -1707,7 +1711,7 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             .align(Alignment.TopStart)
             .offset(x = geo.x)
             .width(geo.topWidth)
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)))
+            .background(VidTopScrim)
             .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -1717,19 +1721,17 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             slots.format()
+            ThermalPill(
+                reading = st.thermalReading,
+                pulseAlpha = tallyAlpha
+            )
+            slots.tools()
             TimerStatusPill(
                 isRecording = st.isRecording,
                 elapsedSec = st.elapsedSec,
                 autoStopMinutes = st.autoStopMinutes,
                 estMb = vu.estMb
             )
-            ThermalPill(
-                reading = st.thermalReading,
-                pulseAlpha = tallyAlpha
-            )
-            slots.lock()
-            slots.hide()
-            slots.tools()
         }
 
         ThinVuMeter(
@@ -1738,7 +1740,8 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             isClipping = vu.clipping,
             note = vu.note,
             noteIsWarning = vu.lowStorage,
-            noteMax = 300.dp
+            noteMax = 240.dp,
+            estMb = 0
         )
 
         StagePopoverHost(
@@ -1751,12 +1754,15 @@ private fun BoxScope.VideoHudSideBySide(st: VideoTabState, geo: PreviewGeometry,
             .align(Alignment.CenterEnd)
             .width(LANDSCAPE_RAIL_WIDTH)
             .fillMaxHeight()
-            .padding(vertical = 6.dp, horizontal = 2.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color.Black.copy(alpha = 0.45f)),
+            .padding(vertical = 6.dp, horizontal = 2.dp),
         verticalArrangement = Arrangement.SpaceEvenly,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // cadeado e olho moram na coluna: maiores e sempre no mesmo ponto
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            slots.lock()
+            slots.hide()
+        }
         slots.transport()
     }
 }
@@ -1769,11 +1775,7 @@ private fun BoxScope.VideoHudPortrait(st: VideoTabState, popoverMaxHeight: Dp, t
         modifier = Modifier
             .align(Alignment.TopCenter)
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
-                )
-            )
+            .background(VidTopScrim)
             .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -1807,18 +1809,13 @@ private fun BoxScope.VideoHudPortrait(st: VideoTabState, popoverMaxHeight: Dp, t
             isClipping = vu.clipping,
             note = vu.note,
             noteIsWarning = vu.lowStorage,
-            noteMax = 170.dp
+            noteMax = 130.dp,
+            // o relógio em pé não tem largura para ele: cadeado e olho sairiam da tela
+            estMb = if (st.isRecording) vu.estMb else 0
         )
 
-        // Gaveta compacta de Palco: 1 linha discreta de ícones de 34 dp; gravando, o tamanho estimado fica à direita
-        // (no relógio, ele empurrava o cadeado e o olho para fora quando o chip mostra também o codec)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            slots.tools()
-            Spacer(Modifier.weight(1f))
-            if (st.isRecording && vu.estMb > 0) {
-                Text("~${vu.estMb} MB", color = VidTextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-            }
-        }
+        // Gaveta compacta de Palco: 1 linha discreta de ícones de 34 dp
+        slots.tools()
 
         // Popovers descem daqui com altura limitada: nunca alcançam o zoom nem o REC
         StagePopoverHost(
@@ -1872,7 +1869,7 @@ private fun ThermalPill(
     if (!reading.isValid) return
     // a cor segue o número escrito; o estado térmico do sistema continua valendo para o aviso de calor
     val hot = TempSpec.level(reading.tempCelsius.toDouble()) == 2
-    val bgColor = if (hot) VidRed.copy(alpha = 0.25f + 0.55f * pulseAlpha) else VidHudPill
+    val bgColor = if (hot) VidRed.copy(alpha = 0.72f + 0.24f * pulseAlpha) else VidHudPill
     val borderColor = vidTempColor(reading, VidBorder)
     val textColor = if (hot) Color.White else vidTempColor(reading, VidTextPrimary)
 
@@ -1880,8 +1877,9 @@ private fun ThermalPill(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
+            .height(HUD_PILL_H_DP.dp)
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -1894,7 +1892,8 @@ private fun ThermalPill(
         Text(
             text = TempSpec.label(reading.tempCelsius.toDouble()),
             color = textColor,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
@@ -1912,19 +1911,18 @@ private fun TimerStatusPill(
 ) {
     val timeText = if (isRecording && autoStopMinutes > 0) {
         val rem = (autoStopMinutes * 60 - elapsedSec).coerceAtLeast(0)
-        "-${formatVideoTimer(rem)}"
-    } else if (isRecording && estMb > 0) {
-        "${formatVideoTimer(elapsedSec)} • ~${estMb}MB"
+        StageLayout.videoClock("-${formatVideoTimer(rem)}", true, estMb)
     } else {
-        formatVideoTimer(elapsedSec)
+        StageLayout.videoClock(formatVideoTimer(elapsedSec), isRecording, estMb)
     }
 
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isRecording) VidRed.copy(alpha = 0.88f) else VidHudPill)
+            .height(HUD_PILL_H_DP.dp)
+            .background(if (isRecording) VidRed else VidHudPill)
             .border(1.dp, if (isRecording) VidRed else VidBorder, RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -1938,7 +1936,8 @@ private fun TimerStatusPill(
             text = timeText,
             color = Color.White,
             fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             softWrap = false
@@ -2097,21 +2096,21 @@ private fun VideoAudioSubmenu(
             HudTextPill(
                 text = if (st.includeInput) "✓ Entrada" else "Entrada",
                 active = st.includeInput,
-                activeColor = VidGreen,
+                activeColor = StageTrackColors.INPUT,
                 enabled = !st.isRecording,
                 onClick = { st.toggleInput() }
             )
             HudTextPill(
                 text = if (st.includeVs) "✓ VS" else "VS",
                 active = st.includeVs,
-                activeColor = VidCyan,
+                activeColor = StageTrackColors.VS,
                 enabled = !st.isRecording,
                 onClick = { st.toggleVs() }
             )
             HudTextPill(
                 text = if (st.includeClick) "✓ Click" else "Click",
                 active = st.includeClick,
-                activeColor = VidAmber,
+                activeColor = StageTrackColors.CLICK,
                 enabled = !st.isRecording,
                 onClick = { st.toggleClick() }
             )
@@ -3350,7 +3349,8 @@ private fun computePreviewGeometry(maxW: Dp, maxH: Dp, sideBySide: Boolean, rati
     return PreviewGeometry(0.dp, 0.dp, viewportW, viewportH, contentW, contentH, viewportW, false)
 }
 
-/** Borda REC pulsando em vermelho, Cantos REC, e aviso âmbar de clip (parado não desenha nada). */
+/** Gravando: moldura vermelha fina e fixa (ou só os cantos); âmbar quando o som clipa. Parado não desenha nada. */
+@Suppress("UNUSED_PARAMETER") // tallyAlpha vem do VideoTabScreen (intocado); a moldura não pulsa mais
 @Composable
 private fun StudioTallyOverlay(
     isRecording: Boolean,
@@ -3363,10 +3363,10 @@ private fun StudioTallyOverlay(
     if (!recBorder && !recCorners && !isClipping) return
     Canvas(modifier = Modifier.fillMaxSize()) {
         if (recBorder || isClipping) {
-            val strokePx = 3.dp.toPx()
+            val strokePx = 2.dp.toPx()
             val half = strokePx / 2f
             drawRect(
-                color = if (isClipping) VidAmber.copy(alpha = 0.95f) else VidRed.copy(alpha = tallyAlpha),
+                color = if (isClipping) VidAmber else VidRed,
                 topLeft = Offset(half, half),
                 size = Size(size.width - strokePx, size.height - strokePx),
                 style = Stroke(width = strokePx)
@@ -3376,7 +3376,7 @@ private fun StudioTallyOverlay(
             val margin = 12.dp.toPx()
             val len = 22.dp.toPx()
             val stroke = 3.5.dp.toPx()
-            val cornerColor = VidRed.copy(alpha = tallyAlpha)
+            val cornerColor = VidRed
             val w = size.width
             val h = size.height
             fun corner(x: Float, y: Float, dx: Float, dy: Float) {
@@ -3391,7 +3391,7 @@ private fun StudioTallyOverlay(
     }
 }
 
-/** VU fino por LEDs (3 dp) para o topo do HUD — informa sem poluir a imagem. */
+/** VU por LEDs (6 dp) do topo do HUD, com fundo escuro próprio: lê-se também ao sol. [estMb] > 0 = tamanho da gravação no fim da linha. */
 @Composable
 private fun ThinVuMeter(
     vuNorm: Float,
@@ -3399,24 +3399,26 @@ private fun ThinVuMeter(
     isClipping: Boolean,
     note: String?,
     noteIsWarning: Boolean,
-    noteMax: Dp
+    noteMax: Dp,
+    estMb: Int
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(20.dp).clip(RoundedCornerShape(6.dp)).background(VidHudPill).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
             text = if (isClipping) "CLIP" else "VU",
             color = if (isClipping) VidRed else VidCyan,
-            fontSize = 9.sp,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
         Canvas(
             modifier = Modifier
                 .weight(1f)
-                .height(3.dp)
+                .height(6.dp)
         ) {
             val segments = 40
             val gap = 1.dp.toPx()
@@ -3430,32 +3432,36 @@ private fun ThinVuMeter(
                     else -> VidGreen
                 }
                 drawRect(
-                    color = if (i < lit) base else Color.White.copy(alpha = 0.14f),
+                    color = if (i < lit) base else Color.White.copy(alpha = 0.26f),
                     topLeft = Offset(i * (segW + gap), 0f),
                     size = Size(segW, size.height)
                 )
             }
         }
         Text(
-            text = if (liveInputDb <= -90f) "-∞" else "${liveInputDb.roundToInt()}dB",
-            color = if (isClipping) VidRed else VidTextSecondary,
-            fontSize = 9.sp,
+            text = if (liveInputDb <= -90f) "-∞" else "${liveInputDb.roundToInt()} dB",
+            color = if (isClipping) VidRed else VidTextPrimary,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
             fontFamily = FontFamily.Monospace,
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.width(32.dp)
+            modifier = Modifier.width(46.dp)
         )
         if (note != null) {
             Text(
                 text = note,
-                color = if (noteIsWarning) VidAmber else VidCyan.copy(alpha = 0.85f),
-                fontSize = 9.sp,
+                color = if (noteIsWarning) VidAmber else VidTextPrimary,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
                 fontWeight = if (noteIsWarning) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = noteMax)
             )
         }
+        if (estMb > 0) Text("~$estMb MB", color = Color.White, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
     }
 }
 
@@ -3528,7 +3534,7 @@ private fun GlassStripChip(
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
-        targetValue = if (solid) accent else Color(0x8C0B1218),
+        targetValue = if (solid) accent else VidGlass,
         animationSpec = tween(200),
         label = "glass_chip_fill"
     )
@@ -3595,7 +3601,8 @@ private fun SubmenuTogglePill(
             text = if (open) closeLabel else label,
             color = when {
                 open -> Color.Black
-                !enabled -> VidTextSecondary.copy(alpha = 0.5f)
+                // gravando o chip só informa (resolução, quadros e codec): travado, mas legível
+                !enabled -> VidTextPrimary.copy(alpha = 0.85f)
                 else -> VidTextPrimary
             },
             fontSize = 12.sp,
@@ -3623,7 +3630,7 @@ private fun StageToolIconButton(
     val haptics = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val fill by animateColorAsState(
-        targetValue = if (open) VidCyan.copy(alpha = 0.30f) else Color(0x8C0B1218),
+        targetValue = if (open) VidCyan.copy(alpha = 0.30f) else VidGlass,
         animationSpec = tween(180),
         label = "stage_tool_fill"
     )
@@ -3678,7 +3685,7 @@ private fun SyncDotsBadge(includeInput: Boolean, includeVs: Boolean, includeClic
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        listOf(includeInput to VidGreen, includeVs to VidCyan, includeClick to VidAmber).forEach { (on, color) ->
+        listOf(includeInput to StageTrackColors.INPUT, includeVs to StageTrackColors.VS, includeClick to StageTrackColors.CLICK).forEach { (on, color) ->
             Box(
                 modifier = Modifier
                     .size(6.dp)
@@ -3742,6 +3749,10 @@ private fun HudTextPill(
     }
 }
 
+/** Altura das pílulas do topo (a mesma do chip de formato) e ícone do cadeado e do olho. */
+private const val HUD_PILL_H_DP = 36
+private const val HUD_ICON_DP = 20
+
 @Composable
 private fun HudIconPill(
     active: Boolean,
@@ -3755,7 +3766,7 @@ private fun HudIconPill(
         border = BorderStroke(1.dp, if (active) activeColor else VidBorder),
         modifier = Modifier.clickable { onClick() }
     ) {
-        Box(modifier = Modifier.padding(6.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.size(width = 42.dp, height = HUD_PILL_H_DP.dp), contentAlignment = Alignment.Center) {
             content()
         }
     }

@@ -296,21 +296,26 @@ object StageLayout {
         )
     }
 
-    /** Imagem do Vídeo deitado: canto, tamanho e largura livre no topo (antes da coluna do REC). */
+    /** Imagem do Vídeo deitado: canto, tamanho e largura da faixa de cima. */
     class VideoImage(val x: Float, val y: Float, val w: Float, val h: Float, val topW: Float)
 
     /**
-     * v7.8c-ui: o quadro inteiro, na proporção do arquivo, o maior que couber. A sobra lateral vai primeiro para a direita,
-     * onde flutua a coluna do REC (assim ela cobre o mínimo da imagem); sobrando mais que isso, a imagem centraliza.
+     * v7.8c-ui: o quadro inteiro, na proporção do arquivo, o maior que couber à esquerda da coluna do REC: nenhum botão dela
+     * fica sobre a imagem (no S25, 552 dp de largura em vez de 597).
      */
     fun videoImage(maxW: Float, maxH: Float, ratio: Float): VideoImage {
         val r = if (ratio.isFinite() && ratio > 0.1f) ratio else 16f / 9f
-        val w = min(maxW, maxH * r)
+        val free = max(1f, maxW - VIDEO_RAIL_DP)
+        val w = min(free, maxH * r)
         val h = w / r
-        val spare = maxW - w
-        val x = min(spare / 2f, max(0f, spare - VIDEO_RAIL_DP))
-        return VideoImage(x, (maxH - h) / 2f, w, h, min(w, maxW - VIDEO_RAIL_DP - x))
+        return VideoImage((free - w) / 2f, (maxH - h) / 2f, w, h, w)
     }
+
+    /** Texto do relógio do Vídeo: gravando, o tamanho estimado vai dentro da mesma pílula. */
+    fun videoClock(time: String, recording: Boolean, estMb: Int): String = if (recording && estMb > 0) "$time • ~$estMb MB" else time
+
+    /** Fundo das pílulas do Vídeo: com menos que isso o texto some contra um céu ou parede ao sol. */
+    const val VIDEO_PILL_ALPHA = 0.74f
 
     /** Problemas de encaixe (vazio = ok): fora da área útil, sobreposição entre peças, alvo de toque pequeno. */
     fun problems(screen: String, w: StageWindow): List<String> {
