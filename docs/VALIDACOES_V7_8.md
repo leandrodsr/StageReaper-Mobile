@@ -541,3 +541,47 @@ Nenhum teto subiu e `dex_baseline.txt` não mudou. Run `53066167825`.
 
 ### Próximo portão permitido
 Teste do `v7.8c-ui` no S25 e aval do merge. Depois, os docs vivos (CLAUDE.md 2.2).
+
+## Bloco 12 — 02/01/2027: `v7.8c-ui`, 2ª rodada depois do teste no S25 (aguarda S25)
+
+O Leandro testou o APK `18372550147` no S25, mandou 34 prints e aprovou a auditoria inteira mais 4 ajustes. Onde este bloco difere do
+Bloco 11, vale este. Tudo aqui é 🧪: passou na JVM e no CI, e ninguém viu ainda no aparelho.
+
+### Acertos (🧪 Em PR, aguarda S25)
+| Área | O que mudou |
+|---|---|
+| Gravar | Em pé, cabeçalho de 1 linha (40 dp) sem medidor repetido, com Tela e Sair nele; entrada e saída de áudio no menu do avatar; mesma ordem nos dois modos: relógio e medidor, fontes, REC, formato; "Gravações salvas" visível em pé |
+| Vídeo | Deitado, imagem de 552 dp com a coluna do REC fora dela; relógio vermelho cheio e moldura fixa de 2 dp; "Marcar Corte" com lugar reservado; pílulas e topo com fundo escuro; MB na pílula do relógio (deitado) ou na linha do VU (em pé) |
+| VS | Lixeira só dentro do lápis, com confirmação, e bloqueada no Modo show; título da biblioteca sem cartão |
+| Setlist | Player do Spotify com largura mínima de 300 dp e letreiro parado; deitado com teclado, a busca fica inteira |
+| Loops, Mapa, Afinador, Estúdio | Pílulas no tamanho do texto; Mapa com o mesmo número do anel; "Cromático / Cordas" completo e `♭`/`♯` com contraste; respiro à esquerda da partitura deitada |
+| Cores | VS ciano, Click verde e entrada branca também em Gravar e Vídeo; temperatura âmbar a partir de 40 °C e vermelha a partir de 43 °C, pelo inteiro exibido, no app todo |
+
+### Erros
+- 🧪 **P0** corrigido (`6053643`): rolar o Mixer arrastava um bloco e mudava o volume (o Click foi de 50% a 95% sem querer). Agora o bloco só
+  arrasta depois de segurar 300 ms; o toque em −/+ continua imediato.
+- 🧪 Corrigido (`6053643`): tocar no fader do Palco com o volume acima de 100% derrubava o volume, e o percentual arredondava diferente do Mixer.
+- 🧪 Corrigido (`6053643`): textos cortados embaixo, "Mudo" em 2ª linha e anel do Cockpit cortado. Causa comum: `Text` sem `lineHeight` ocupa
+  24 sp, e a conta de encaixe usava o tamanho da fonte.
+
+### Pendentes reais
+- Novo teste no S25, em pé e deitado.
+- Player do Spotify: o conserto do letreiro só rodou numa página de imitação; a página real precisa ser vista no S25.
+- 🔧 Fader do Palco vai até 100% e o do Mixer até 130%: igualar fica para depois da V7.8.2.
+- ⏳ **Bloqueado:** reteste a frio de *A Vila* (Passo 7) e `LatencyTuner` (log bruto do `MetronomePerf`).
+- 🔧 Predictive back desligado até o Compose subir.
+
+### Dex-guard (registradores/instruções, CI)
+| Método | Antes, `16d78b9` | Agora, `a057f7b` | Teto de trabalho |
+|---|---|---|---|
+| `StudioTranscribeDialog$3$1` | 129/7948 | 129/7948 | 129/7948 |
+| `StageReaperApp` | 135/8117 | 135/8117 | 241/15173 |
+| `PalcoTab` | 146/2955 | 146/2955 | 157/3131 |
+| `VideoTabScreen` | 85/4214 | 85/4214 | 171/9713 |
+| `StudioTranscriber$run$2` | 73/11762 | 73/11762 | 73/11762 |
+| Dívida conhecida | 24 | 24 | 27 |
+
+Nenhum teto subiu e `dex_baseline.txt` não mudou. Run `53313704229`.
+
+### Próximo portão permitido
+Novo teste do `v7.8c-ui` no S25 e aval do merge. Depois, os docs vivos (CLAUDE.md 2.2).
