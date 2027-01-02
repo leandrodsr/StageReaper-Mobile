@@ -106,7 +106,7 @@ class StageV78eGravarTest {
     // ---------------- cabine ----------------
 
     @Test fun headerAndWarnings() {
-        assertEquals("Pronto para gravar · 48,2 GB livres · YMCA", RecBooth.header(false, 48_200_000_000L, "YMCA"))
+        assertEquals("Pronto · 48,2 GB livres · YMCA", RecBooth.header(false, 48_200_000_000L, "YMCA"))
         assertEquals("Gravando · 850 MB livres", RecBooth.header(true, 850_000_000L, " "))
         assertTrue(RecBooth.lowSpace(850_000_000L))
         assertNull(RecBooth.sourceWarning(input = true, vs = true, click = false, vsLoaded = true))
@@ -130,8 +130,9 @@ class StageV78eGravarTest {
 
     @Test fun listDetailsDoNotRepeatTheDate() {
         val mb = 36.5 * 1024 * 1024
-        assertEquals("03:21 · 36,5 MB", RecBooth.details("YMCA (29/12 11h30)", file, 201_000, mb.toLong()))
+        assertEquals("11:30 · 03:21 · 36,5 MB", RecBooth.details("YMCA (29/12 11h30)", file, 201_000, mb.toLong()))
         assertEquals("29/12/2026 · 11:30 · 03:21 · 36,5 MB", RecBooth.details("Take bom", file, 201_000, mb.toLong()))
+        assertEquals("11:30 · VS · ST · Mix · 03:21 · 36,5 MB", RecBooth.details("YMCA (29/12 11h30)", file, 201_000, mb.toLong(), "VS · ST · Mix"))
         assertEquals("--:-- · 36,5 MB", RecBooth.details("solta", "solta.wav", 0, mb.toLong()))
     }
 

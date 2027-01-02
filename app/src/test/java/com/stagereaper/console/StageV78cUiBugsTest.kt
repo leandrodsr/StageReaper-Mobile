@@ -100,8 +100,13 @@ class StageV78cUiBugsTest {
 
     /** Textos sem altura de linha ocupam 24 sp: era a causa de título, ícone e bolinha cortados. */
     @Test fun fixedHeightsFitTheRealLineHeights() {
-        assertTrue(RecBooth.HEAD_LINE_SP <= RecBooth.headDp(compact = true))
-        assertTrue(RecBooth.HEAD_LINE_SP + RecBooth.SONG_LINE_SP <= RecBooth.headDp(compact = false))
+        for (c in listOf(true, false)) {
+            val meters = if (c) 2 * RecBooth.TINY_LINE_SP + 8 + RecBooth.waveDp(true) + 3 * 2
+                else 2 * RecBooth.TINY_LINE_SP + 10 + RecBooth.waveDp(false) + 3 * 3
+            val clock = RecBooth.clockLineSp(RecBooth.clockSp(c))
+            val body = if (c) maxOf(meters, clock) else meters + clock + RecBooth.SONG_LINE_SP
+            assertTrue("$c: $body", 2 * RecBooth.visorPadDp(c) + RecBooth.HEAD_LINE_SP + body <= RecBooth.visorDp(c))
+        }
         for (sp in listOf(9f, 10f, 11f)) assertTrue(18f + sp * StageLayout.RAIL_LINE + 4f <= StageLayout.RAIL_ITEM_MIN_DP)
         for (wide in listOf(true, false)) assertTrue(MiniPlayerSpec.contentDp(wide) <= MiniPlayerSpec.heightDp(wide))
         assertTrue("halo inteiro na faixa de toque", MiniPlayerSpec.haloRadiusDp() * 2 <= MiniPlayerSpec.BAR_TOUCH_DP)

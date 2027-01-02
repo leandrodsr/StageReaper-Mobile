@@ -127,13 +127,8 @@ class StageV78cUiTest {
             assertEquals(listOf("visor", "fontes", "rec", "formato", "lista"), s.map { it.id })
             assertTrue(s.take(4).zipWithNext().all { (a, b) -> a.rect.bottom < b.rect.y })
         }
-        for (c in listOf(true, false)) {
-            assertTrue(RecBooth.recDp(c) >= RecBooth.ringDp(c))
-            val rows = 13 + 12 + 13
-            val digits = if (c) 0f else 38 * 1.15f
-            assertTrue("relógio e régua cabem no visor", digits + rows + 2 * 7 <= RecBooth.clockDp(c).toFloat())
-        }
-        assertTrue(RecBooth.LABEL_LINE_SP + RecBooth.HINT_LINE_SP + RecBooth.REC_DP <= RecBooth.recDp(compact = false))
+        for (c in listOf(true, false)) assertTrue(RecBooth.recDp(c) >= RecButtonSpec.outerDp(RecBooth.recSizeDp(c)))
+        assertTrue("deitado: 2 linhas ao lado do REC", 2 * RecBooth.LABEL_LINE_SP <= RecBooth.recDp(compact = true))
     }
 
     @Test fun recordTabShowsOneMeterAndOneHeaderRow() {

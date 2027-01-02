@@ -99,28 +99,32 @@ internal object RecLinks {
 
 /** v7.8e — textos e regras da cabine (aba Gravar). */
 internal object RecBooth {
-    /** Alturas usadas na tela e conferidas em [StageLayout.essentials]. */
-    private const val HEAD_DP = 20
-    private const val SONG_LINE_DP = 18
-    /** Altura de linha dos 2 textos: sem ela o Compose usa 24 sp, e as 2 linhas (48) cortavam nos 38 dp reservados. */
-    const val HEAD_LINE_SP = 16
+    /** Alturas usadas na tela e conferidas em [StageLayout.essentials]; com texto, a conta é pela altura de linha. */
+    const val HEAD_LINE_SP = 15
     const val SONG_LINE_SP = 17
-    const val SOURCES_DP = 44
-    /** Anel do REC; em pé o rótulo fica embaixo dele, deitado ao lado. */
-    const val REC_DP = 76
-    const val FORMAT_DP = 40
-    const val PAD_DP = 10
-    const val LABEL_LINE_SP = 20
-    const val HINT_LINE_SP = 15
-    /** "Gravações salvas" e o começo da 1ª gravação visíveis sem rolar, em pé. */
-    const val LIST_PEEK_DP = 72
+    const val TINY_LINE_SP = 13
+    const val LABEL_LINE_SP = 19
+    const val FX_DP = 32
+    /** "Gravações salvas" e a 1ª gravação inteira, em pé: respiro, título, respiro e a linha de 54 dp. */
+    const val LIST_PEEK_DP = 24 + 54
+    fun padDp(compact: Boolean): Int = if (compact) 8 else 10
     fun gapDp(compact: Boolean): Int = if (compact) 6 else 8
-    fun clockDp(compact: Boolean): Int = if (compact) 58 else 104
-    fun ringDp(compact: Boolean): Int = if (compact) 68 else REC_DP
-    fun recDp(compact: Boolean): Int = if (compact) ringDp(true) else REC_DP + LABEL_LINE_SP + HINT_LINE_SP
+    fun visorDp(compact: Boolean): Int = if (compact) 82 else 166
+    fun visorPadDp(compact: Boolean): Int = if (compact) 6 else 8
+    fun waveDp(compact: Boolean): Int = if (compact) 11 else 18
+    fun clockSp(compact: Boolean): Int = if (compact) 27 else 42
+    fun clockLineSp(sizeSp: Int): Int = (sizeSp * 1.12f).toInt()
+    fun sourcesDp(compact: Boolean): Int = if (compact) 40 else 44
+    fun recSizeDp(compact: Boolean): Float = if (compact) 64f else 84f
+    fun recDp(compact: Boolean): Int = RecButtonSpec.outerDp(recSizeDp(compact)).toInt() + if (compact) 0 else LABEL_LINE_SP
+    fun formatDp(compact: Boolean): Int = if (compact) 34 else 36
 
-    /** v7.8c-ui: em pé a música ganha a linha de baixo inteira; deitado falta altura e fica tudo numa linha. */
-    fun headDp(compact: Boolean): Int = if (compact) HEAD_DP else HEAD_DP + SONG_LINE_DP
+    /** Altura da cabine inteira, com o FX recolhido (deitado, aberto ela não cresce). */
+    fun cabinDp(compact: Boolean): Int = 2 * padDp(compact) + visorDp(compact) + sourcesDp(compact) + recDp(compact) + formatDp(compact) +
+        3 * gapDp(compact) + if (compact) 0 else FX_DP + gapDp(false)
+
+    /** Deitado, a cabine fica centrada na altura que sobra; sem caber inteira, volta a rolar. */
+    fun cabinFixed(compact: Boolean, twoPane: Boolean, heightDp: Float): Boolean = compact && twoPane && heightDp >= cabinDp(true) + 4
 
     /** Parado, o relógio mostra zero: o tempo da gravação anterior não é o da próxima. */
     fun shownSec(recording: Boolean, elapsedSec: Int): Int = if (recording) elapsedSec else 0
@@ -132,8 +136,12 @@ internal object RecBooth {
 
     fun lowSpace(bytes: Long): Boolean = bytes < 1_000_000_000L
 
-    fun header(recording: Boolean, freeBytes: Long, song: String?): String =
-        listOfNotNull(if (recording) "Gravando" else "Pronto para gravar", freeLabel(freeBytes), song?.trim()?.ifEmpty { null }).joinToString(" · ")
+    /** "64 GB" sem casas, em 2 linhas, ao lado do REC. */
+    fun freeShort(bytes: Long): String = if (bytes >= 10_000_000_000L) "${bytes / 1_000_000_000L} GB\nlivres" else freeLabel(bytes).replace(" livres", "\nlivres")
+
+    /** "Pronto · 48,2 GB livres" ou "Pronto · música": curto, para o nome da música não ser cortado. */
+    fun header(recording: Boolean, freeBytes: Long?, song: String?): String =
+        listOfNotNull(if (recording) "Gravando" else "Pronto", freeBytes?.let { freeLabel(it) }, song?.trim()?.ifEmpty { null }).joinToString(" · ")
 
     /** Aviso embaixo das fontes; null = nada a dizer. */
     fun sourceWarning(input: Boolean, vs: Boolean, click: Boolean, vsLoaded: Boolean): String? = when {
@@ -142,7 +150,19 @@ internal object RecBooth {
         else -> null
     }
 
-    /** Linha embaixo do rótulo do REC (o lugar dela é fixo: nada se mexe ao começar a gravar). */
+    /** O mesmo aviso em 1 linha, no lugar do estado, deitado (a cabine fixa não tem onde crescer). */
+    fun sourceWarningShort(input: Boolean, vs: Boolean, click: Boolean, vsLoaded: Boolean): String? = when {
+        sourceWarning(input, vs, click, vsLoaded) == null -> null
+        vs -> "VS ligado, mas sem VS carregado"
+        else -> "Ligue Entrada, VS ou Click"
+    }
+
+    fun percent(v: Float): String = String.format(Locale.US, "%.0f%%", v * 100)
+    fun fxLabel(mixed: Boolean, mix: Float, room: Float): String =
+        if (mixed) "FX: Rev ${percent(mix)} • Sala ${percent(room)}" else "FX só no Mixado"
+    fun sliderAt(x: Float, width: Float): Float = if (width <= 0f) 0f else ((x / width - 0.02f) / 0.96f).coerceIn(0f, 1f)
+
+    /** Ocupa o rótulo do medidor enquanto vale; vazio = mostra o nome do medidor. */
     fun recHint(recording: Boolean, sourceInput: Boolean, inputOn: Boolean): String =
         if (!recording && sourceInput && !inputOn) "O REC liga a entrada" else ""
 
@@ -156,10 +176,11 @@ internal object RecBooth {
         return if (name.isEmpty() || title.contains(name, ignoreCase = true)) details else "♫ $name · $details"
     }
 
-    /** "03:21 · 36,5 MB", com a data na frente quando o nome não a traz. */
-    fun details(title: String, fileName: String, durationMs: Int, bytes: Long): String {
-        val date = if (RecNames.hasDate(title)) null else RecNames.legacy(fileName.substringBeforeLast('.'))
+    /** "12:22 · VS · ST · 03:21 · 36,5 MB": hora (ou a data, se o nome não a traz), fontes do take, duração e tamanho. */
+    fun details(title: String, fileName: String, durationMs: Int, bytes: Long, take: String? = null): String {
+        val full = RecNames.legacy(fileName.substringBeforeLast('.'))
+        val at = if (RecNames.hasDate(title)) full?.split(" · ")?.getOrNull(1) else full
         val time = if (durationMs > 0) StageStudioExtensions.formatDurationMs(durationMs) else "--:--"
-        return listOfNotNull(date, time, String.format(Locale.forLanguageTag("pt-BR"), "%.1f MB", bytes / (1024.0 * 1024.0))).joinToString(" · ")
+        return listOfNotNull(at, take, time, String.format(Locale.forLanguageTag("pt-BR"), "%.1f MB", bytes / (1024.0 * 1024.0))).joinToString(" · ")
     }
 }

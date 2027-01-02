@@ -1,36 +1,50 @@
 package com.stagereaper.console
 
 import android.content.Context
+import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
-import java.util.Locale
 
 /**
  * v7.1 (Frente 3) — o que a interface USB grava: **Áudio Puro** (padrão, bypass total) ou **Áudio Mixado**
@@ -80,56 +94,119 @@ object StageRecPrefs {
     fun applyToEngine(context: Context) = applyToEngine(load(context))
 }
 
-/**
- * v7.8e — formato da gravação em 1 fileira: Estéreo | Mono e Áudio Puro | Áudio Mixado. Reverb e Sala só aparecem com o
- * Áudio Mixado ([RecBooth.showsReverb]); no Puro o bloco fica só com a fileira.
- */
-@Composable
-internal fun RecordFormatBlock(isRecording: Boolean, stereo: Boolean, onStereo: (Boolean) -> Unit) {
-    val context = LocalContext.current
-    val initial = remember { StageRecPrefs.load(context) }
-    var mode by remember { mutableIntStateOf(initial.mode) }
-    var mix by remember { mutableFloatStateOf(initial.reverbMix) }
-    var room by remember { mutableFloatStateOf(initial.roomSize) }
-    var help by remember { mutableStateOf(false) }
+/** Formato da gravação: modo, Reverb/Sala e a gaveta FX. Grava e aplica no motor ao mudar. */
+@Stable
+internal class RecFormatState(private val context: Context) {
+    private val initial = StageRecPrefs.load(context)
+    var mode by mutableIntStateOf(initial.mode)
+        private set
+    var mix by mutableFloatStateOf(initial.reverbMix)
+    var room by mutableFloatStateOf(initial.roomSize)
+    var open by mutableStateOf(false)
+    val mixed: Boolean get() = RecBooth.showsReverb(mode)
+
     fun commit() = StageRecPrefs.save(context, StageRecPrefs.Settings(mode, mix, room))
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StageSegmented(listOf("Estéreo", "Mono"), if (stereo) 0 else 1, { onStereo(it == 0) }, Modifier.weight(0.8f), height = 40.dp,
-                fontSize = 11, enabledAt = { !isRecording })
-            StageSegmented(listOf("Áudio Puro", "Áudio Mixado"), if (RecBooth.showsReverb(mode)) 1 else 0,
-                { mode = if (it == 1) StageRecPrefs.MODE_MIXED else StageRecPrefs.MODE_PURE; commit() }, Modifier.weight(1.2f),
-                accent = AccentAmber, height = 40.dp, fontSize = 11, enabledAt = { !isRecording })
-        }
-        if (RecBooth.showsReverb(mode)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RecReverbKnob("Reverb", mix, !isRecording, { mix = it }, Modifier.weight(1f)) { commit() }
-                MixedHelpButton { help = !help }
-            }
-            RecReverbKnob("Sala", room, !isRecording, { room = it }, Modifier.padding(end = MIXED_HELP_DP.dp)) { commit() }
-            if (help) Text(RecBooth.MIXED_HELP, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
-        }
+
+    fun select(next: Int) {
+        mode = next
+        commit()
     }
 }
 
-private const val MIXED_HELP_DP = 40
+/**
+ * v7.8c-ui — Estéreo | Mono e Puro | Mixado numa linha. Reverb e Sala ficam atrás do "FX": em pé numa linha embaixo, deitado no
+ * fim desta. No Puro o FX não age ([RecBooth.showsReverb]) e aparece apagado, no mesmo lugar.
+ */
+@Composable
+internal fun RecFormatRow(f: RecFormatState, isRecording: Boolean, stereo: Boolean, compact: Boolean, onStereo: (Boolean) -> Unit) {
+    val h = RecBooth.formatDp(compact).dp
+    Column(verticalArrangement = Arrangement.spacedBy(RecBooth.gapDp(compact).dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            StageSegmented(if (compact) listOf("ST", "MN") else listOf("Estéreo", "Mono"), if (stereo) 0 else 1, { onStereo(it == 0) },
+                Modifier.weight(if (compact) 0.8f else 1f), accent = RecPalette.cyan, height = h, fontSize = 11, enabledAt = { !isRecording })
+            StageSegmented(listOf("Puro", if (compact) "Mix" else "Mixado"), if (f.mixed) 1 else 0,
+                { f.select(if (it == 1) StageRecPrefs.MODE_MIXED else StageRecPrefs.MODE_PURE) }, Modifier.weight(1f),
+                accent = RecPalette.cyan, height = h, fontSize = 11, enabledAt = { !isRecording })
+            if (compact) RecFxChip(f, "FX", Modifier.width(64.dp).height(h))
+        }
+        if (!compact) RecFxChip(f, RecBooth.fxLabel(f.mixed, f.mix, f.room), Modifier.fillMaxWidth().height(RecBooth.FX_DP.dp))
+    }
+}
+
+/** "FX: Rev 15% • Sala 13% ▾": abre e fecha os dois controles. */
+@Composable
+private fun RecFxChip(f: RecFormatState, label: String, modifier: Modifier) {
+    val open = f.open && f.mixed
+    val turn by animateFloatAsState(if (open) 180f else 0f, tween(200), label = "fx_seta")
+    val color = if (!f.mixed) TextSecondary.copy(alpha = 0.55f) else if (open) RecPalette.cyan else RecPalette.ICE
+    Row(modifier.clip(stageShape(12.dp)).background(RecPalette.bg).stagePress(enabled = f.mixed) { f.open = !f.open }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        Text(label, color = color, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, style = TabularNums)
+        if (f.mixed) Text("▾", color = color, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.graphicsLayer { rotationZ = turn })
+    }
+}
+
+/** Em pé: os dois controles e a explicação, embaixo da linha do FX. */
+@Composable
+internal fun RecFxDrawer(f: RecFormatState, isRecording: Boolean) {
+    var help by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RecFxSliders(f, isRecording, Modifier.weight(1f))
+            MixedHelpButton { help = !help }
+        }
+        if (help) Text(RecBooth.MIXED_HELP, color = TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+    }
+}
+
+/** Deitado: ocupa o lugar da linha FONTES enquanto está aberta, e a cabine não cresce. */
+@Composable
+internal fun RecFxRow(f: RecFormatState, isRecording: Boolean) {
+    val context = LocalContext.current
+    Row(Modifier.fillMaxWidth().height(RecBooth.sourcesDp(true).dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        RecFxSliders(f, isRecording, Modifier.weight(1f))
+        MixedHelpButton { Toast.makeText(context, RecBooth.MIXED_HELP, Toast.LENGTH_LONG).show() }
+    }
+}
+
+@Composable
+private fun RecFxSliders(f: RecFormatState, isRecording: Boolean, modifier: Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        RecMiniSlider("Rev", "Reverb", f.mix, !isRecording, { f.mix = it }, { f.commit() }, Modifier.weight(1f))
+        RecMiniSlider("Sala", "Sala", f.room, !isRecording, { f.room = it }, { f.commit() }, Modifier.weight(1f))
+    }
+}
 
 @Composable
 private fun MixedHelpButton(onClick: () -> Unit) {
-    Box(Modifier.size(MIXED_HELP_DP.dp).clip(CircleShape).stagePress(onClick = onClick)
+    Box(Modifier.size(40.dp).clip(CircleShape).stagePress(onClick = onClick)
         .semantics { contentDescription = "O que entra no Áudio Mixado" }, contentAlignment = Alignment.Center) {
-        Text("ⓘ", color = TextSecondary, fontSize = 16.sp, lineHeight = 20.sp)
+        Text("ⓘ", color = RecPalette.ICE, fontSize = 16.sp, lineHeight = 20.sp)
     }
 }
 
+/** Controle fino: rótulo em cima, trilho embaixo; arrasta e aceita toque. Gravando ele trava, mas a cor continua a mesma. */
 @Composable
-private fun RecReverbKnob(label: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit, modifier: Modifier, onDone: () -> Unit) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text("$label ${String.format(Locale.US, "%.0f%%", value * 100)}", color = TextPrimary, fontSize = 12.sp, modifier = Modifier.width(96.dp))
-        Slider(value = value, onValueChange = onChange, onValueChangeFinished = onDone, enabled = enabled,
-            // gravando, o controle trava mas continua na cor do app (o cinza padrão do sistema destoava)
-            colors = SliderDefaults.colors(thumbColor = AccentAmber, activeTrackColor = AccentAmber, inactiveTrackColor = BorderSubtle,
-                disabledThumbColor = AccentAmber.copy(alpha = 0.55f), disabledActiveTrackColor = AccentAmber.copy(alpha = 0.45f),
-                disabledInactiveTrackColor = BorderSubtle), modifier = Modifier.weight(1f))
+private fun RecMiniSlider(label: String, name: String, value: Float, enabled: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, modifier: Modifier) {
+    val change by rememberUpdatedState(onChange)
+    val done by rememberUpdatedState(onDone)
+    val input = if (!enabled) Modifier else Modifier
+        .pointerInput(Unit) { detectTapGestures { change(RecBooth.sliderAt(it.x, size.width.toFloat())); done() } }
+        .pointerInput(Unit) { detectHorizontalDragGestures(onDragEnd = { done() }) { p, _ -> change(RecBooth.sliderAt(p.position.x, size.width.toFloat())) } }
+    Column(modifier.height(40.dp).then(input).semantics {
+        contentDescription = name
+        progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+        if (enabled) setProgress { change(it.coerceIn(0f, 1f)); done(); true }
+    }, verticalArrangement = Arrangement.Center) {
+        Text("$label ${RecBooth.percent(value)}", color = RecPalette.ICE, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false,
+            style = TabularNums)
+        Canvas(Modifier.fillMaxWidth().height(18.dp)) {
+            val r = 7.dp.toPx()
+            val x = r + (size.width - 2 * r) * value
+            val y = size.height / 2f
+            drawLine(RecPalette.line, Offset(r, y), Offset(size.width - r, y), 4.dp.toPx(), StrokeCap.Round)
+            drawLine(RecPalette.cyan, Offset(r, y), Offset(x, y), 4.dp.toPx(), StrokeCap.Round)
+            drawCircle(RecPalette.cyan, r, Offset(x, y))
+        }
     }
 }

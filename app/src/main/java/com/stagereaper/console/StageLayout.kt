@@ -178,17 +178,18 @@ object StageLayout {
         val pad = 12
         return when (screen) {
             "gravar" -> {
-                // v7.8c-ui: a mesma ordem nos dois modos: cabeçalho fino, relógio + medidor, FONTES, REC e formato
+                // v7.8c-ui: a mesma ordem nos dois modos: visor, FONTES, REC e formato (em pé, mais a linha do FX)
                 val compact = recordCompact(w)
                 val c = content(w, oneRowHeader = true)
                 val colW = if (twoPane(w)) (c.w - 3 * pad) / 2 else c.w - 2 * pad
                 val gap = RecBooth.gapDp(compact)
-                var y = c.y + pad + RecBooth.PAD_DP + RecBooth.headDp(compact) + gap
+                val fixed = RecBooth.cabinFixed(compact, twoPane(w), c.h.toFloat())
+                var y = c.y + (if (fixed) (c.h - RecBooth.cabinDp(true)) / 2 else pad) + RecBooth.padDp(compact)
                 val out = ArrayList<Slot>()
-                out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.clockDp(compact))); y += RecBooth.clockDp(compact) + gap
-                out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.SOURCES_DP), RecBooth.SOURCES_DP); y += RecBooth.SOURCES_DP + gap
+                out += Slot("visor", Rect(c.x + pad, y, colW, RecBooth.visorDp(compact))); y += RecBooth.visorDp(compact) + gap
+                out += Slot("fontes", Rect(c.x + pad, y, colW, RecBooth.sourcesDp(compact)), RecBooth.sourcesDp(compact)); y += RecBooth.sourcesDp(compact) + gap
                 out += Slot("rec", Rect(c.x + pad, y, colW, RecBooth.recDp(compact)), StageUi.MAIN_ACTION_MIN_DP); y += RecBooth.recDp(compact) + gap
-                out += Slot("formato", Rect(c.x + pad, y, colW, RecBooth.FORMAT_DP)); y += RecBooth.FORMAT_DP + RecBooth.PAD_DP
+                out += Slot("formato", Rect(c.x + pad, y, colW, RecBooth.formatDp(compact))); y += RecBooth.formatDp(compact) + RecBooth.padDp(compact) + if (compact) 0 else gap + RecBooth.FX_DP
                 if (twoPane(w)) out += Slot("lista", Rect(c.x + 2 * pad + colW, c.y + pad, colW, 120))
                 else if (w.heightDp >= 760) out += Slot("lista", Rect(c.x + pad, y + pad, colW, RecBooth.LIST_PEEK_DP))
                 out
