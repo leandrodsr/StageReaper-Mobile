@@ -307,12 +307,14 @@ object StudioPrefs {
             .putInt(KEY_VISUAL_OFFSET_MS, value.coerceIn(-VISUAL_OFFSET_LIMIT_MS, VISUAL_OFFSET_LIMIT_MS)).apply()
     }
 
-    /** v7.8e: em pé, partitura numa linha só que rola para o lado (padrão) ou em página. */
-    fun scoreContinuous(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("score_continuous", true)
+    /** Partitura em tira que rola para o lado (padrão em pé) ou em página (padrão deitado, [side]). */
+    fun scoreContinuous(context: Context, side: Boolean = false): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(stripKey(side), !side)
 
-    fun setScoreContinuous(context: Context, value: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("score_continuous", value).apply()
+    private fun stripKey(side: Boolean) = if (side) "score_continuous_side" else "score_continuous"
+
+    fun setScoreContinuous(context: Context, value: Boolean, side: Boolean = false) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(stripKey(side), value).apply()
     }
 
     fun synthVolume(context: Context): Float =

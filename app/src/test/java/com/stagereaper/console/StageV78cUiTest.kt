@@ -203,7 +203,7 @@ class StageV78cUiTest {
 
     @Test fun studioSideColumnFitsUnderTheFullWidthTitle() {
         assertTrue(StudioHeaderSpec.sidePanelDp() + StudioHeaderSpec.TITLE_STRIP_DP <= side.heightDp - StageLayout.STATUS_DP)
-        assertTrue(StudioReading.scrollHint(true).startsWith("Linha"))
+        assertTrue(StudioReading.scrollHint(true).startsWith("Tira"))
         assertTrue(StudioReading.scrollHint(false).startsWith("Página"))
     }
 }

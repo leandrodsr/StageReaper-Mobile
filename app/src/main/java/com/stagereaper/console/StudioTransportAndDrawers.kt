@@ -51,7 +51,7 @@ internal fun StudioSideLayout(m: StudioSongModel, env: StudioEnv, vsPosSec: Floa
       Row(Modifier.weight(1f).fillMaxWidth()) {
         // folga à direita: o último compasso visível não encosta na divisória da coluna
         StudioScoreArea(m, env, vsPosSec, score, Modifier.weight(1f).fillMaxHeight().padding(end = StudioHeaderSpec.SCORE_END_PAD_DP.dp))
-        // v7.8e: ◫ esconde a coluna durante a leitura (editando ela sempre aparece)
+        // v7.8c-ui: o menu ⋮ esconde a coluna durante a leitura (editando ela sempre aparece)
         if (editing || !m.session.panelHidden) Column(modifier = panelModifier, verticalArrangement = Arrangement.spacedBy(StudioHeaderSpec.SIDE_GAP_DP.dp)) {
             StudioJobBanner()
             StudioClipBarHost(m, env, score)

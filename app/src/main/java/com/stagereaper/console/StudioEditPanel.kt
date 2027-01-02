@@ -345,7 +345,9 @@ internal fun StudioActionsMenu(
     editing: Boolean = false,
     onEditScore: (() -> Unit)? = null,
     /** v7.8.5-1: volta à partitura que a IA entregou (null = sem transcrição guardada). */
-    onRestoreOriginal: (() -> Unit)? = null
+    onRestoreOriginal: (() -> Unit)? = null,
+    /** Deitado: recolhe a coluna da direita para ler (null = em pé, editando ou já recolhida). */
+    onHidePanel: (() -> Unit)? = null
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(color = CardDark, shape = stageShape(16.dp), border = BorderStroke(1.dp, BorderSubtle)) {
@@ -354,6 +356,7 @@ internal fun StudioActionsMenu(
                 StageRegistry.studioExpand?.let { expand ->
                     MenuItem("Barras completas (banda, IN/OUT, perfil)") { onDismiss(); expand() }
                 }
+                if (onHidePanel != null) MenuItem("Esconder os controles (ler em tela cheia)") { onDismiss(); onHidePanel() }
                 MenuItem("Importar arquivo (.gp, .mid, MusicXML, cifra)") { onDismiss(); onImport() }
                 MenuItem("Buscar na web (música + banda)") { onDismiss(); onWebSearch() }
                 MenuItem("Transcrever áudio (VS, stems ou IA offline)") { onDismiss(); onTranscribe() }

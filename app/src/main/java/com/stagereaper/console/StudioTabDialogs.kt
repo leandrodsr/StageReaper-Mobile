@@ -71,7 +71,8 @@ private fun StudioMenuHost(m: StudioSongModel, env: StudioEnv) {
         },
         editing = m.editing,
         onEditScore = onEditScore,
-        onRestoreOriginal = if (hasScore && canRestore) ({ if (!ShowMode.blocks("restaurar o original")) m.showRestoreConfirm = true }) else null
+        onRestoreOriginal = if (hasScore && canRestore) ({ if (!ShowMode.blocks("restaurar o original")) m.showRestoreConfirm = true }) else null,
+        onHidePanel = if (env.studioLayout.sidePanel && !m.editing && !m.session.panelHidden) ({ m.session.panelHidden = true }) else null
     )
 }
 

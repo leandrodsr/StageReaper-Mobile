@@ -58,7 +58,17 @@ internal class StudioSession(context: Context) {
     var scoreZoom by mutableIntStateOf(100)
     /** Deitado, à parte do zoom em pé: 100% = pauta e TAB inteiras na altura do visor. */
     var scoreZoomSide by mutableIntStateOf(100)
-    var scoreContinuous by mutableStateOf(StudioPrefs.scoreContinuous(context))
+    private var scoreContinuous by mutableStateOf(StudioPrefs.scoreContinuous(context))
+    /** Deitado o padrão é Página: 2 sistemas inteiros na altura da tela. */
+    private var scoreContinuousSide by mutableStateOf(StudioPrefs.scoreContinuous(context, side = true))
+
+    fun scoreStrip(side: Boolean): Boolean = if (side) scoreContinuousSide else scoreContinuous
+
+    fun setScoreStrip(context: Context, side: Boolean, value: Boolean) {
+        if (side) scoreContinuousSide = value else scoreContinuous = value
+        StudioPrefs.setScoreContinuous(context, value, side)
+    }
+
     var pendingExport by mutableStateOf<ByteArray?>(null)
     var stemsProgress by mutableFloatStateOf(0f)
     var stemsPhase by mutableStateOf("")
