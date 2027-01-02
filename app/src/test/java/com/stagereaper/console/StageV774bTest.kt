@@ -19,7 +19,6 @@ class StageV774bTest {
             assertTrue("$r dp: rótulo raspando nos traços", ls.all { TunerSpec.clearOfTicks(it, r, compact = true) })
             assertTrue("$r dp: acima da linha do pivô", ls.all { it.y + it.h / 2f < 0f })
             assertTrue(ls.all { it.fontDp in 8f..10f })
-            assertFalse("sem ♭/♯ no compacto", TunerSpec.showFlatSharp(r, compact = true))
         }
         // de pé: a cada 10 só sem colisão; se não couber, os 4 espaçados — nunca "-20100+1020"
         for (r in listOf(100f, 107f, 130f, 160f)) {
@@ -45,16 +44,18 @@ class StageV774bTest {
     @Test
     fun modeToggleLabelNeverTouchesThePillEdges() {
         assertEquals("Cromático / Cordas", TunerSpec.modeLabel(0, 200f))
-        // painel direito deitado: pílula ~ 270 dp → segmento ~ 135 dp
+        // painel direito deitado: pílula ~ 270 dp → segmento ~ 135 dp. v7.8c-ui: o nome inteiro cabe (11 sp, margem 4 dp)
+        fun width(l: String, seg: Float) = if (TunerSpec.modeTight(seg) && l == TunerSpec.MODES[0])
+            TunerSpec.labelWidthDp(l, TunerSpec.MODE_TIGHT_FONT_SP, TunerSpec.MODE_TIGHT_PAD_DP) else TunerSpec.labelWidthDp(l)
         val narrow = TunerSpec.modeLabel(0, 135f)
-        assertTrue(narrow, TunerSpec.labelWidthDp(narrow) <= 135f)
-        assertEquals("Crom./Cordas", narrow)
+        assertTrue(narrow, width(narrow, 135f) <= 135f)
+        assertEquals("Cromático / Cordas", narrow)
         assertEquals("Cordas", TunerSpec.modeLabel(0, 70f))
         assertEquals("Bateria (Hz)", TunerSpec.modeLabel(1, 135f))
         assertTrue("Bateria (Hz) também cabe", TunerSpec.labelWidthDp("Bateria (Hz)") <= 135f)
         for (w in listOf(70f, 110f, 135f, 160f, 220f)) {
             val l = TunerSpec.modeLabel(0, w)
-            assertTrue("$w: $l", TunerSpec.labelWidthDp(l) <= w || l == "Cordas")
+            assertTrue("$w: $l", width(l, w) <= w || l == "Cordas")
         }
     }
 }

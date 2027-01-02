@@ -63,13 +63,9 @@ internal object MeterStrip {
     }
 
     /**
-     * "164.95 BPM (anel: 165)": com o VS, o Click segue a grade do mapa (pulso exato); o anel só arredonda o número
-     * exibido. O complemento aparece apenas quando os dois textos diferem.
+     * O mesmo número do anel e da lista de VS (169,995 → "170 BPM"); as 3 casas do pulso ficam só em Ajustar grade.
      */
-    fun tempoLine(exact: String, ringBpm: Float?): String {
-        val ring = ringBpm?.let { ringBpmText(it) }
-        return if (ring == null || ring == exact) "$exact BPM" else "$exact BPM (anel: $ring)"
-    }
+    fun tempoLine(pulse: Double): String = formatBpmDisplay(pulse) + " BPM"
 }
 
 /** Balão fechado do Mapa (cantos de 20 dp, fundo fosco, sem contorno). */

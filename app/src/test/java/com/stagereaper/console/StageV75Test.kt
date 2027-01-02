@@ -683,11 +683,9 @@ class StageV75Test {
     @Test
     fun mapTempoShowsTheRingValueOnlyWhenItDiffers() {
         assertEquals("165", ringBpmText(165f))
-        assertEquals("anel e Mapa batem", "164.95 BPM", MeterStrip.tempoLine("164.95", 164.95f))
-        assertEquals("164.95 BPM (anel: 165)", MeterStrip.tempoLine("164.95", 165f))
-        assertEquals("170 BPM", MeterStrip.tempoLine("170", 170f))
-        assertEquals("98.5 BPM", MeterStrip.tempoLine("98.5", 98.5f))
-        assertEquals("170 BPM", MeterStrip.tempoLine("170", null))
+        // v7.8c-ui: saiu o "(anel: 170)"; o Mapa escreve o mesmo número do anel
+        for (b in listOf(169.995, 164.95, 170.0, 98.5)) assertEquals(ringBpmText(b.toFloat()) + " BPM", MeterStrip.tempoLine(b))
+        assertEquals("170 BPM", MeterStrip.tempoLine(169.995))
     }
 
     @Test

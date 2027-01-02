@@ -157,15 +157,45 @@ class StageV78cUiTest {
 
     @Test fun tunerKeepsTheFullModeNameSideways() {
         assertEquals("Cromático / Cordas", TunerSpec.modeLabel(0, 141f))
-        assertTrue(TunerSpec.modeTight(141f))
+        assertTrue(TunerSpec.modeTight(130f))
         assertFalse(TunerSpec.modeTight(200f))
-        assertEquals("Crom./Cordas", TunerSpec.modeLabel(0, 130f))
+        // S25 deitado, medido no print: ~130 dp por lado, e o texto em 12 sp tem 113 dp (0,523 em por letra)
+        assertEquals("Cromático / Cordas", TunerSpec.modeLabel(0, 130f))
+        assertTrue(TunerSpec.labelWidthDp(TunerSpec.MODES[0], 12, 0) >= 113f)
+        assertEquals("Crom./Cordas", TunerSpec.modeLabel(0, 115f))
         for (compact in listOf(true, false)) assertFalse(0 in TunerSpec.arcLabelCents(compact))
-        // ♭/♯ inteiros na cunha abaixo do ponteiro em ±50 (15° sobre a base)
-        val r = 107f - TunerSpec.TICK_INSET_DP
-        val wedge = Math.tan(Math.toRadians(15.0)) * 107f * TunerSpec.ACCIDENTAL_X
-        assertTrue(TunerSpec.ACCIDENTAL_BASE_DP + 0.7f * TunerSpec.ACCIDENTAL_DP <= wedge + 1.0)
-        assertTrue(107f * TunerSpec.ACCIDENTAL_X + TunerSpec.ACCIDENTAL_DP / 2f < r - 25f)
+        // ♭/♯ nos dois modos, inteiros entre a linha de base (2 dp) e o fim do desenho, longe do eixo (11 dp)
+        assertTrue(TunerSpec.ACCIDENTAL_DROP_DP - 0.75f * TunerSpec.ACCIDENTAL_DP >= 1f)
+        assertTrue(TunerSpec.ACCIDENTAL_DROP_DP <= TunerSpec.PIVOT_SPACE_DP)
+        for (r in listOf(78f, 107f, 122f)) assertTrue(r * TunerSpec.ACCIDENTAL_X - TunerSpec.ACCIDENTAL_DP / 2f > 11f)
+    }
+
+    // ---------------- Setlist ----------------
+
+    @Test fun setlistLandscapeShowsTheBandAndTheWholeSearch() {
+        assertEquals("THRILLER (40)", SetlistCompact.title("Thriller", 40, narrow = true))
+        assertEquals("SETLIST • THRILLER (40)", SetlistCompact.title("Thriller", 40))
+        assertTrue(SetlistCompact.searchOnly(landscape = true, searching = true, keyboardPx = 600))
+        assertFalse(SetlistCompact.searchOnly(landscape = false, searching = true, keyboardPx = 600))
+        assertFalse(SetlistCompact.searchOnly(landscape = true, searching = true, keyboardPx = 0))
+        // sem o título, o campo termina acima do teclado deitado do S25 (~200 dp)
+        val bottom = StageLayout.STATUS_DP + StageLayout.HEADER_COMPACT_DP + SetlistCompact.LIST_PAD_DP + SetlistCompact.SEARCH_DP
+        assertTrue("$bottom", bottom <= side.heightDp - 200)
+    }
+
+    /** Deitado o ▶ do player saía pela direita: a página encolhe por igual até caber. */
+    @Test fun spotifyPlayerFitsTheNarrowColumn() {
+        assertEquals(1f, SpotifyFit.scale(312f), 0f)
+        val w = 251f
+        assertTrue(w / SpotifyFit.scale(w) >= SpotifyFit.MIN_WIDTH_DP - 0.01f)
+        assertEquals(1f, SpotifyFit.scale(0f), 0f)
+        assertEquals("parênteses e chaves do script fecham", 0, SpotifyFit.STEADY_TITLE.count { it == '(' } - SpotifyFit.STEADY_TITLE.count { it == ')' })
+        assertEquals(0, SpotifyFit.STEADY_TITLE.count { it == '{' } - SpotifyFit.STEADY_TITLE.count { it == '}' })
+    }
+
+    @Test fun scoreStartsAwayFromTheRail() {
+        assertEquals(12, StudioHeaderSpec.scoreStartPadDp(side = true))
+        assertEquals(0, StudioHeaderSpec.scoreStartPadDp(side = false))
     }
 
     @Test fun studioSideColumnFitsUnderTheFullWidthTitle() {

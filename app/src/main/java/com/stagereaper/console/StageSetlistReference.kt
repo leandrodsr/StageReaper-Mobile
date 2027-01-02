@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -280,44 +281,88 @@ private fun ReferenceAction(text: String, color: Color, onClick: () -> Unit) {
             .stagePress(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp))
 }
 
+/** v7.8c-ui — encaixe do player embutido do Spotify (a página é do Spotify; aqui só a largura e o letreiro do título). */
+internal object SpotifyFit {
+    const val HEIGHT_DP = 80
+    /** Abaixo desta largura a página do Spotify corta o botão ▶ (print do S25 deitado, ~251 dp). */
+    const val MIN_WIDTH_DP = 300f
+    fun scale(widthDp: Float): Float = if (widthDp <= 0f) 1f else (widthDp / MIN_WIDTH_DP).coerceIn(0.5f, 1f)
+
+    /**
+     * O título comprido é um letreiro da própria página: parado no meio do caminho ele perdia a 1ª letra ("HRILLER SET BASE").
+     * Marca os letreiros (texto com esfumado ou classe "marquee") e desliga neles animação, deslocamento e esfumado, então o
+     * texto volta ao começo; se a página do Spotify mudar, nada quebra.
+     */
+    const val STEADY_TITLE = "(function(){try{" +
+        "var c=new CSSStyleSheet();c.replaceSync('[data-sr-steady],[data-sr-steady] *{animation:none!important;transform:none!important;" +
+        "translate:none!important;transition:none!important;-webkit-mask-image:none!important;mask-image:none!important}');" +
+        "document.adoptedStyleSheets=[].concat([].slice.call(document.adoptedStyleSheets||[]),c);" +
+        "var fix=function(){var all=document.querySelectorAll('a,span,div,h1,h2,p');for(var i=0;i<all.length;i++){var e=all[i];" +
+        "if(!e.textContent||e.querySelector('button,img,svg,input'))continue;var s=getComputedStyle(e);" +
+        "var m=s.maskImage||s.webkitMaskImage;if((m&&m!=='none')||/marquee/i.test(String(e.className))){" +
+        "e.setAttribute('data-sr-steady','');e.scrollLeft=0;}}};" +
+        "[0,300,1200,3000,6000].forEach(function(t){setTimeout(fix,t);});" +
+        "document.addEventListener('click',function(){setTimeout(fix,600);setTimeout(fix,2500);},true);" +
+        "}catch(x){}})();"
+
+    /** A página é montada em [MIN_WIDTH_DP] e encolhida por igual; escala da View nativa, que também corrige o ponto do toque. */
+    fun apply(web: WebView, widthDp: Float) {
+        val fit = scale(widthDp)
+        val d = web.resources.displayMetrics.density
+        web.layoutParams = FrameLayout.LayoutParams(Math.round(widthDp / fit * d), Math.round(HEIGHT_DP / fit * d))
+        web.pivotX = 0f
+        web.pivotY = 0f
+        web.scaleX = fit
+        web.scaleY = fit
+    }
+}
+
 /** Prévia embutida do Spotify (a mesma WebView que ficava no Palco > VS). */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun SpotifyEmbedPlayer(embedUrl: String) {
-    Box(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF121212))) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(SpotifyFit.HEIGHT_DP.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF121212))) {
+        val widthDp = maxWidth.value
         AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    contentDescription = "Player do Spotify"
-                    layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                    setBackgroundColor(android.graphics.Color.parseColor("#121212"))
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.loadWithOverviewMode = true
-                    settings.useWideViewPort = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    webViewClient = WebViewClient()
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onPermissionRequest(request: PermissionRequest?) {
-                            val ok = SetlistReference.allowedResources(request?.resources)
-                            if (ok.isEmpty()) request?.deny() else request?.grant(ok)
-                        }
-                    }
-                    tag = embedUrl
-                    loadUrl(embedUrl)
-                }
+            factory = { ctx -> FrameLayout(ctx).apply { addView(spotifyWebView(ctx, embedUrl)) } },
+            update = { frame ->
+                val web = frame.getChildAt(0) as WebView
+                SpotifyFit.apply(web, widthDp)
+                if (SetlistReference.needsReload(web.tag, embedUrl)) { web.tag = embedUrl; web.loadUrl(embedUrl) }
             },
-            update = { webView ->
-                if (SetlistReference.needsReload(webView.tag, embedUrl)) { webView.tag = embedUrl; webView.loadUrl(embedUrl) }
-            },
-            onRelease = { webView ->
+            onRelease = { frame ->
                 runCatching {
-                    webView.stopLoading()
-                    webView.loadUrl("about:blank")
-                    webView.destroy()
+                    val web = frame.getChildAt(0) as WebView
+                    web.stopLoading()
+                    web.loadUrl("about:blank")
+                    frame.removeAllViews()
+                    web.destroy()
                 }
             },
             modifier = Modifier.matchParentSize()
         )
     }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun spotifyWebView(ctx: Context, embedUrl: String): WebView = WebView(ctx).apply {
+    contentDescription = "Player do Spotify"
+    setBackgroundColor(android.graphics.Color.parseColor("#121212"))
+    settings.javaScriptEnabled = true
+    settings.domStorageEnabled = true
+    settings.loadWithOverviewMode = true
+    settings.useWideViewPort = true
+    settings.mediaPlaybackRequiresUserGesture = false
+    webViewClient = object : WebViewClient() {
+        override fun onPageFinished(view: WebView?, url: String?) {
+            view?.evaluateJavascript(SpotifyFit.STEADY_TITLE, null)
+        }
+    }
+    webChromeClient = object : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            val ok = SetlistReference.allowedResources(request?.resources)
+            if (ok.isEmpty()) request?.deny() else request?.grant(ok)
+        }
+    }
+    tag = embedUrl
+    loadUrl(embedUrl)
 }

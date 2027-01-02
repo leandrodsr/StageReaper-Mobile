@@ -49,7 +49,7 @@ internal object LoopsSpec {
 /**
  * Loops & Cues sem títulos: deitado em 2 fileiras (LOOP 1·2·4·8 comp. | A-B · A+..D+ · saltos ~ c.), em pé em 3. Cada
  * grupo tem fundo fosco suave da sua cor (âmbar loops, verde cues, ciano saltos), sem contornos; só os saltos rolam na
- * horizontal (músicas com 3+ seções).
+ * horizontal (músicas com 3+ seções). v7.8c-ui: cada grupo tem só a largura do que contém, sem barra vazia esticada.
  */
 @Composable
 internal fun PalcoLoopsPane(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
@@ -61,15 +61,15 @@ internal fun PalcoLoopsPane(v: PalcoVsUi, va: PalcoVsActions, wide: Boolean) {
             LoopGroup(AccentAmber, Modifier) { AbPill(v, va) }
             return@Column
         }
-        LoopGroup(AccentAmber, Modifier.fillMaxWidth()) { LoopPills(grid, v.posSec.toDouble()) }
+        LoopGroup(AccentAmber, Modifier) { LoopPills(grid, v.posSec.toDouble()) }
         if (wide) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoopGroup(AccentGreen, Modifier) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
                 LoopGroup(AccentCyan, Modifier.weight(1f, fill = false)) { JumpPills(grid, review.filePath, va) }
             }
         } else {
-            LoopGroup(AccentGreen, Modifier.fillMaxWidth(), scroll = true) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
-            LoopGroup(AccentCyan, Modifier.fillMaxWidth()) { JumpPills(grid, review.filePath, va) }
+            LoopGroup(AccentGreen, Modifier, scroll = true) { AbPill(v, va); CuePills(grid, review.filePath, v.posSec.toDouble()) }
+            LoopGroup(AccentCyan, Modifier) { JumpPills(grid, review.filePath, va) }
         }
     }
 }
@@ -97,11 +97,11 @@ private fun LoopPill(label: String, color: Color, on: Boolean, enabled: Boolean,
 }
 
 @Composable
-private fun RowScope.LoopPills(grid: BeatgridOps.Grid, pos: Double) {
+private fun LoopPills(grid: BeatgridOps.Grid, pos: Double) {
     val loopBars by StageLoopCues.loopBars
     Text("LOOP", color = AccentAmber, fontSize = 12.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(start = 8.dp, end = 2.dp))
     for (n in QuantLoop.SIZES) {
-        LoopPill("$n", AccentAmber, loopBars == n, true, Modifier.weight(1f)) { StageLoopCues.toggleLoop(grid, pos, n) }
+        LoopPill("$n", AccentAmber, loopBars == n, true) { StageLoopCues.toggleLoop(grid, pos, n) }
     }
     Text("comp.", color = AccentAmber, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
 }

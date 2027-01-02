@@ -132,7 +132,9 @@ internal fun StudioScoreArea(m: StudioSongModel, env: StudioEnv, vsPosSec: Float
             StudioCifraView(m, env, vsPosSec, cifraLines, Modifier.weight(1f).fillMaxWidth())
         } else {
             // V7.7: respiro acima da partitura (a afinação "③ = F ⑥ = C" no topo não encosta na borda)
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp)) {
+            // v7.8c-ui: deitado, o compasso 1 não encosta mais na barra de abas
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = StudioHeaderSpec.SCORE_TOP_PAD_DP.dp,
+                start = StudioHeaderSpec.scoreStartPadDp(env.studioLayout.sidePanel).dp)) {
                 StudioAlphaTabHost(m, env, score, maxHeight.value.toInt())
                 // coluna da direita recolhida: a barra de copiar/colar vem para cima da partitura
                 if (env.studioLayout.sidePanel && m.session.panelHidden && !m.editing) {

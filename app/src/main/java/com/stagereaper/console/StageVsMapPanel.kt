@@ -39,8 +39,7 @@ internal fun StageVsMapPanel(
     vsDurSec: Float,
     onMapEdit: (StageMapEdit) -> Unit,
     onSaveDownbeat: (Long) -> Unit,
-    onResetToAuto: () -> Unit,
-    ringBpm: Float? = null
+    onResetToAuto: () -> Unit
 ) {
     val busy by StageGridUnifier.busy
     val map = review?.effective
@@ -63,7 +62,7 @@ internal fun StageVsMapPanel(
         if (review == null || map == null) {
             Text("O VS e o Click já podem ser usados; a revisão aparece aqui quando a análise terminar.", color = TextSecondary, fontSize = 11.sp)
         } else if (!adjusting) {
-            MapCleanSummary(review, map, vsPosSec, vsDurSec, ringBpm, busy) { adjusting = true }
+            MapCleanSummary(review, map, vsPosSec, vsDurSec, busy) { adjusting = true }
             StageTempoResolve.notice.value?.let { MapNote(it, TextSecondary) }
         } else {
             // v7.6.1: ajuste fino pelo caminho do Tempo 1 (desliza a grade inteira, BPM mantido)
@@ -78,18 +77,16 @@ internal fun StageVsMapPanel(
 /** Tela principal limpa: "170 BPM • 4/4 • Sincronizado" e o botão Ajustar grade (alertas e candidatos recolhidos). */
 @Composable
 private fun MapCleanSummary(
-    review: BeatMapReviewUiState, map: BeatMapPayload, vsPosSec: Float, vsDurSec: Float, ringBpm: Float?, busy: Boolean,
+    review: BeatMapReviewUiState, map: BeatMapPayload, vsPosSec: Float, vsDurSec: Float, busy: Boolean,
     onAdjust: () -> Unit
 ) {
     val synced = review.isManualActive || (!review.lowConfidence && review.safetyWarning == null)
-    val steady = review.unified && map.lockMode == NativeAudioBridge.MAP_MODE_LOCKED_GRID
     // V7.5: balão fechado + faixa das fórmulas (4/4 → 12/8 c. 121–138 → 4/4) saindo das seções do mapa
     MapBalloon {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(String.format(Locale.US, "%s • %s • %s",
-                    MeterStrip.tempoLine(if (steady) String.format(Locale.US, "%.3f", StageMapEdits.pulseBpm(map))
-                    else StageMapEditText.trimBpm(StageMapEditText.roundBpm2(StageMapEdits.pulseBpm(map))), ringBpm),
+                    MeterStrip.tempoLine(StageMapEdits.pulseBpm(map)),
                     review.meterLabel, MapScan.statusWord(busy, review.isManualActive, synced)),
                     color = if (busy) TextSecondary else if (synced) AccentGreen else AccentAmber, fontWeight = FontWeight.Bold, fontSize = 14.sp, style = TabularNums)
                 Text("${formatSecWithMs(vsPosSec)} / ${formatSecWithMs(vsDurSec)} • Tempo 1 em ${formatSecWithMs(map.downbeatSec)}",

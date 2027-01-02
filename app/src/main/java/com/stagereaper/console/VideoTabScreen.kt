@@ -864,7 +864,7 @@ fun VideoTabScreen(
         // 5. HUD ESTILO CÂMERA NATIVA
         //    Em pé: topo em 1 linha + VU fino + gaveta compacta de Palco (popovers descem dali);
         //    base limpa em 2 linhas (zoom • Galeria/REC/Câmera).
-        //    Deitado: as mesmas peças por cima da imagem; Galeria/REC/Inverter ficam à direita, fora dela.
+        //    Deitado: as mesmas peças por cima da imagem; Galeria/REC/Inverter flutuam à direita.
         if (hudVisible) {
             val slots = VideoHudSlots(
                 format = videoFormatToggle, lock = lockScreenButton, hide = hideHudButton, tools = stageToolsDrawer, submenus = submenuPanels,

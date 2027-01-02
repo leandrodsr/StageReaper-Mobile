@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,14 +27,19 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,7 +60,11 @@ internal object SetlistCompact {
     const val GAP_DP = 8
     const val LIST_PAD_DP = 12
 
-    fun title(bandName: String, count: Int): String = "SETLIST • ${bandName.uppercase()} ($count)"
+    /** Na coluna estreita (deitado) "SETLIST •" sai: a aba já diz, e o nome da banda aparecia "THRI…". */
+    fun title(bandName: String, count: Int, narrow: Boolean = false): String = (if (narrow) "" else "SETLIST • ") + "${bandName.uppercase()} ($count)"
+
+    /** Deitado com o teclado aberto sobra menos de meia tela: fica só a busca (o título sai), e o campo aparece inteiro. */
+    fun searchOnly(landscape: Boolean, searching: Boolean, keyboardPx: Int): Boolean = landscape && searching && keyboardPx > 0
     fun searchHint(count: Int): String = "Buscar nas $count músicas..."
 
     /** Linha 2 do card: "Artista • 170 BPM" (vazio vira só o que existir). */
@@ -85,11 +96,13 @@ internal fun SetlistTopBlock(
     band: BandProfile, query: String, onQuery: (String) -> Unit, onSyncPlaylistNow: (String) -> Unit, onOpenOnlineSearch: () -> Unit,
     onNewSong: () -> Unit
 ) {
+    var searching by remember { mutableStateOf(false) }
+    val searchOnly = SetlistCompact.searchOnly(LocalStageWindow.current.landscape, searching, WindowInsets.ime.getBottom(LocalDensity.current))
     Column(verticalArrangement = Arrangement.spacedBy(SetlistCompact.GAP_DP.dp)) {
-        SetlistTitleRow(band, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
+        if (!searchOnly) SetlistTitleRow(band, onSyncPlaylistNow, onOpenOnlineSearch, onNewSong)
         VsMismatchNotice()
         SetlistUndoBar(band.id)
-        if (band.songs.isNotEmpty()) SetlistSearchField(band.songs.size, query, onQuery)
+        if (band.songs.isNotEmpty()) SetlistSearchField(band.songs.size, query, onQuery) { searching = it }
     }
 }
 
@@ -98,7 +111,7 @@ private fun SetlistTitleRow(band: BandProfile, onSync: (String) -> Unit, onOnlin
     Row(Modifier.fillMaxWidth().height(SetlistCompact.HEADER_DP.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(SetlistCompact.title(band.name, band.songs.size), color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            Text(SetlistCompact.title(band.name, band.songs.size, LocalStageWindow.current.landscape), color = AccentCyan, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                 lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SetlistTotalsLine(band)
         }
@@ -144,10 +157,10 @@ private fun SetlistPillAction(icon: ImageVector, text: String, tint: Color, onCl
 
 /** Busca de 42 dp (o OutlinedTextField do Material tem 56 dp de mínimo). */
 @Composable
-private fun SetlistSearchField(count: Int, query: String, onQuery: (String) -> Unit) {
+private fun SetlistSearchField(count: Int, query: String, onQuery: (String) -> Unit, onFocus: (Boolean) -> Unit) {
     val shape = RoundedCornerShape(10.dp)
     Row(
-        Modifier.fillMaxWidth().height(SetlistCompact.SEARCH_DP.dp).clip(shape).background(CockpitTone.Card)
+        Modifier.fillMaxWidth().height(SetlistCompact.SEARCH_DP.dp).onFocusChanged { onFocus(it.hasFocus) }.clip(shape).background(CockpitTone.Card)
             .border(1.dp, CockpitTone.Border, shape).padding(start = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -161,7 +174,7 @@ private fun SetlistSearchField(count: Int, query: String, onQuery: (String) -> U
 @Composable
 private fun SearchInput(count: Int, query: String, onQuery: (String) -> Unit, modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.CenterStart) {
-        if (query.isEmpty()) Text(SetlistCompact.searchHint(count), color = CockpitTone.Icon.copy(alpha = 0.75f), fontSize = 13.sp,
+        if (query.isEmpty()) Text(SetlistCompact.searchHint(count), color = CockpitTone.Icon.copy(alpha = 0.75f), fontSize = 13.sp, lineHeight = 17.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         BasicTextField(query, onQuery, singleLine = true, cursorBrush = SolidColor(AccentCyan),
             textStyle = TextStyle(color = CockpitTone.Text, fontSize = 13.sp), modifier = Modifier.fillMaxWidth()

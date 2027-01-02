@@ -143,7 +143,7 @@ internal fun MixerTab(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ENTRADA (GRAVAÇÃO & AFINADOR)",
+                            text = "ENTRADA",
                             color = AccentCyan,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
@@ -846,7 +846,7 @@ private fun TunerGaugeDial(
 
     Canvas(modifier = modifier) {
         val sidePad = 4.dp.toPx()
-        val pivotSpace = 14.dp.toPx()
+        val pivotSpace = TunerSpec.PIVOT_SPACE_DP.dp.toPx()
         val radius = minOf(size.width / 2f - sidePad, size.height - pivotSpace - sidePad)
         if (radius <= 0f) return@Canvas
         val cx = size.width / 2f
@@ -972,19 +972,17 @@ private fun TunerGaugeDial(
             )
         }
 
-        // 5. Indicadores ♭ / ♯ (só com folga limpa no raio real), na cunha que o ponteiro não varre. v7.8c-ui: a palavra
-        // CENTS saiu do meio do arco (o ponteiro passava por cima); ela já está no cabeçalho e na leitura
-        if (TunerSpec.showFlatSharp(radius / density, compact)) {
+        // 5. Indicadores ♭ / ♯ sob a linha de base, fora do caminho do ponteiro. v7.8c-ui: a palavra CENTS saiu do meio do
+        // arco (o ponteiro passava por cima); ela já está no cabeçalho e na leitura
         labelPaint.textSize = TunerSpec.ACCIDENTAL_DP.dp.toPx()
         val accX = radius * TunerSpec.ACCIDENTAL_X
-        val accY = cy - TunerSpec.ACCIDENTAL_BASE_DP.dp.toPx()
+        val accY = cy + TunerSpec.ACCIDENTAL_DROP_DP.dp.toPx()
         val flatLit = active && needleCents < -5f
         val sharpLit = active && needleCents > 5f
-        labelPaint.color = (if (flatLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
+        labelPaint.color = (if (flatLit) tunerTrailColor(needleCents) else TextPrimary).toArgb()
         drawContext.canvas.nativeCanvas.drawText("♭", cx - accX, accY, labelPaint)
-        labelPaint.color = (if (sharpLit) tunerTrailColor(needleCents) else TextSecondary.copy(alpha = 0.3f)).toArgb()
+        labelPaint.color = (if (sharpLit) tunerTrailColor(needleCents) else TextPrimary).toArgb()
         drawContext.canvas.nativeCanvas.drawText("♯", cx + accX, accY, labelPaint)
-        }
 
         // 6. Ponteiro cônico com contrapeso curto e sombra
         val needleRad = Math.toRadians(tunerAngleDeg(needleCents).toDouble())

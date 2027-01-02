@@ -412,6 +412,7 @@ internal object StudioHeaderSpec {
     /** Respiro acima da partitura (anotações "③ = F ⑥ = C" não encostam na borda). */
     const val SCORE_TOP_PAD_DP = 8
     const val SCORE_END_PAD_DP = 10
+    fun scoreStartPadDp(side: Boolean): Int = if (side) 12 else 0
     /** Paisagem: espaço entre os blocos da coluna da direita e as margens de cima/baixo. */
     const val SIDE_GAP_DP = 4
     const val SIDE_TOP_PAD_DP = 4
