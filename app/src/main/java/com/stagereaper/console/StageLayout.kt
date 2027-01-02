@@ -44,6 +44,9 @@ object StageLayout {
     /** V7.5 (S25): folga extra abaixo da última aba (divisória com a barra inferior). */
     const val RAIL_BOTTOM_GAP_DP = 8
 
+    /** v7.8c-ui: altura da linha do rótulo; sem ela o Compose usa 24 sp e o topo do ícone saía cortado. */
+    const val RAIL_LINE = 1.25f
+
     /** V7.5 (S25): altura mínima de uma aba da barra lateral: ícone 18 + rótulo 11 sp × fonte do sistema + respiros. */
     fun railItemMinDp(fontScale: Float): Int =
         maxOf(RAIL_ITEM_MIN_DP, kotlin.math.ceil(18f + 4f + 11f * 1.3f * fontScale.coerceAtLeast(1f) + 8f).toInt())

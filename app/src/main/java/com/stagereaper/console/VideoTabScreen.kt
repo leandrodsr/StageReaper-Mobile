@@ -1490,12 +1490,8 @@ private fun VideoDimmerOverlay(st: VideoTabState) {
                 if (st.thermalReading.isValid) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = String.format(Locale.US, "Aparelho: %.0f°C", st.thermalReading.tempCelsius),
-                        color = when (st.thermalReading.severity) {
-                            ThermalSeverity.CRITICAL -> VidRed
-                            ThermalSeverity.WARM -> VidAmber
-                            ThermalSeverity.NORMAL -> VidTextSecondary
-                        },
+                        text = "Aparelho: " + TempSpec.label(st.thermalReading.tempCelsius.toDouble()),
+                        color = vidTempColor(st.thermalReading, VidTextSecondary),
                         fontSize = 12.sp
                     )
                 }
@@ -1862,27 +1858,23 @@ private fun BoxScope.VideoHudPortrait(st: VideoTabState, popoverMaxHeight: Dp, t
     }
 }
 
+private fun vidTempColor(reading: DeviceThermalReading, normal: Color): Color = when (TempSpec.level(reading.tempCelsius.toDouble())) {
+    2 -> VidRed
+    1 -> VidAmber
+    else -> normal
+}
+
 @Composable
 private fun ThermalPill(
     reading: DeviceThermalReading,
     pulseAlpha: Float
 ) {
     if (!reading.isValid) return
-    val bgColor = when (reading.severity) {
-        ThermalSeverity.CRITICAL -> VidRed.copy(alpha = 0.25f + 0.55f * pulseAlpha)
-        ThermalSeverity.WARM -> VidAmber.copy(alpha = 0.22f)
-        ThermalSeverity.NORMAL -> VidHudPill
-    }
-    val borderColor = when (reading.severity) {
-        ThermalSeverity.CRITICAL -> VidRed
-        ThermalSeverity.WARM -> VidAmber
-        ThermalSeverity.NORMAL -> VidBorder
-    }
-    val textColor = when (reading.severity) {
-        ThermalSeverity.CRITICAL -> Color.White
-        ThermalSeverity.WARM -> VidAmber
-        ThermalSeverity.NORMAL -> VidTextSecondary
-    }
+    // a cor segue o número escrito; o estado térmico do sistema continua valendo para o aviso de calor
+    val hot = TempSpec.level(reading.tempCelsius.toDouble()) == 2
+    val bgColor = if (hot) VidRed.copy(alpha = 0.25f + 0.55f * pulseAlpha) else VidHudPill
+    val borderColor = vidTempColor(reading, VidBorder)
+    val textColor = if (hot) Color.White else vidTempColor(reading, VidTextPrimary)
 
     Row(
         modifier = Modifier
@@ -1900,7 +1892,7 @@ private fun ThermalPill(
             modifier = Modifier.size(12.dp)
         )
         Text(
-            text = String.format(Locale.US, "%.0f°C", reading.tempCelsius),
+            text = TempSpec.label(reading.tempCelsius.toDouble()),
             color = textColor,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,

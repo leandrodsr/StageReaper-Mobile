@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
@@ -807,60 +808,40 @@ internal fun BeatLedPad(beat: Int, active: Boolean, accented: Boolean, padSize: 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun RoutingSelectorRow(
-    label: String,
-    selectedMode: Int,
-    onSelectMode: (Int) -> Unit
-) {
-    val options = listOf(
-        NativeAudioBridge.ROUTE_L to "L",
-        NativeAudioBridge.ROUTE_R to "R",
-        NativeAudioBridge.ROUTE_LR to "L+R",
-        NativeAudioBridge.ROUTE_MUTE to "Mudo"
+/** Medidas da linha de canal (testadas na JVM): rótulo de largura fixa e 4 botões iguais, sempre numa linha só. */
+internal object RoutingRow {
+    const val LABEL_DP = 76
+    const val BUTTON_DP = 40
+    const val GAP_DP = 6
+    val OPTIONS = listOf(
+        NativeAudioBridge.ROUTE_L to "L", NativeAudioBridge.ROUTE_R to "R",
+        NativeAudioBridge.ROUTE_LR to "L+R", NativeAudioBridge.ROUTE_MUTE to "Mudo"
     )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(text = label, color = TextSecondary, fontSize = 12.sp, maxLines = 1)
-        // FlowRow: em telas/painéis estreitos os canais quebram de linha em vez de cortar na borda direita.
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            options.forEach { (mode, text) ->
-                val selected = selectedMode == mode
-                Surface(
-                    onClick = { onSelectMode(mode) },
-                    shape = stageShape(6.dp),
-                    color = when {
-                        selected && mode == NativeAudioBridge.ROUTE_MUTE -> AccentRed
-                        selected -> AccentCyan
-                        else -> CardElevated
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        when {
-                            selected && mode == NativeAudioBridge.ROUTE_MUTE -> AccentRed
-                            selected -> AccentCyan
-                            else -> BorderSubtle
-                        }
-                    )
-                ) {
-                    Text(
-                        text = text,
-                        color = if (selected) Color.Black else TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
+
+    /** Largura de cada botão num painel de [widthDp]. */
+    fun buttonWidthDp(widthDp: Float): Float = (widthDp - LABEL_DP - OPTIONS.size * GAP_DP) / OPTIONS.size
+}
+
+/** v7.8c-ui: "Canal VS" e "Canal Click" alinhados; antes a largura do rótulo empurrava só o "Mudo" do Click para a 2ª linha. */
+@Composable
+internal fun RoutingSelectorRow(label: String, selectedMode: Int, onSelectMode: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(RoutingRow.GAP_DP.dp)) {
+        Text(label, color = TextSecondary, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, softWrap = false,
+            modifier = Modifier.widthIn(min = RoutingRow.LABEL_DP.dp))
+        for ((mode, text) in RoutingRow.OPTIONS) RoutingButton(text, selectedMode == mode, mode == NativeAudioBridge.ROUTE_MUTE,
+            Modifier.weight(1f)) { onSelectMode(mode) }
+    }
+}
+
+@Composable
+private fun RoutingButton(text: String, on: Boolean, mute: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val accent = if (mute) AccentRed else AccentCyan
+    val shape = stageShape(8.dp)
+    Box(modifier.height(RoutingRow.BUTTON_DP.dp).clip(shape).background(if (on) accent else CardElevated)
+        .border(1.dp, if (on) accent else BorderSubtle, shape).stagePress(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, color = if (on) Color.Black else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 15.sp,
+            maxLines = 1, softWrap = false)
     }
 }
 

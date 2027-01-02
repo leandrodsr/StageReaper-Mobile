@@ -158,23 +158,28 @@ private fun activeLine(ui: PalcoUiState, lines: LyricLines): Int {
 
 @Composable
 private fun LyricsHeader(song: SetlistSong, title: String, auto: Boolean, wide: Boolean, onToggle: () -> Unit) {
+    val sections = remember(song.lyricsAndChords) { StageParsers.extractSections(song.lyricsAndChords).map { it.label } }
     // V7.5: o mesmo título do Cockpit e do Mini Player (VS vinculado; sem VS, o nome do Setlist)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1,
+        Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         // v7.8c-ui: deitado as seções sobem para esta linha; a altura que elas ocupavam vira mais versos na tela
-        if (wide) Box(Modifier.weight(1f)) { LyricSections(song) }
+        // (e só reservam lugar quando existem: sem seções o título usa a linha inteira)
+        if (LyricsHeaderSpec.sectionsInRow(wide, sections.size)) Box(Modifier.weight(1f)) { LyricSections(sections) }
         TactileButton(LyricsFollowPrefs.label(auto), onClick = onToggle, active = auto, accent = AccentCyan, fontSize = 12, height = if (wide) 34.dp else 40.dp)
     }
-    if (!wide) LyricSections(song)
+    if (!wide) LyricSections(sections)
+}
+
+internal object LyricsHeaderSpec {
+    fun sectionsInRow(wide: Boolean, count: Int): Boolean = wide && count > 0
 }
 
 @Composable
-private fun LyricSections(song: SetlistSong) {
-    val sections = remember(song.lyricsAndChords) { StageParsers.extractSections(song.lyricsAndChords) }
+private fun LyricSections(sections: List<String>) {
     if (sections.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        sections.forEach { sec -> BadgePill(text = sec.label, color = AccentCyan) }
+        sections.forEach { BadgePill(text = it, color = AccentCyan) }
     }
 }
 

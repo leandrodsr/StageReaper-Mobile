@@ -160,6 +160,7 @@ class StageV75Test {
         assertEquals(0, tempColorLevel(null))
         assertEquals(0, tempColorLevel(34.0))
         assertEquals(1, tempColorLevel(42.0))
+        assertEquals(2, tempColorLevel(43.0))   // v7.8c-ui: era 45
         assertEquals(2, tempColorLevel(46.0))
     }
 

@@ -85,9 +85,16 @@ internal object MiniPlayerSpec {
         if (!wide || durSec <= 0f) null
         else StageStudioExtensions.formatDuration(posSec) + " / " + StageStudioExtensions.formatDuration(durSec)
 
+    /** Altura real das linhas de texto: sem ela o título ocupava 24 sp e a bolinha da barra saía cortada embaixo. */
+    fun titleLineDp(wide: Boolean): Int = if (wide) 17 else 19
+    const val LABEL_LINE_DP = 16
+    private const val HALO = 1.2f
+    /** Halo da bolinha: nunca maior que a faixa de toque. */
+    fun haloRadiusDp(): Float = minOf(THUMB_DP / 2f * HALO, BAR_TOUCH_DP / 2f)
+
     /** Altura do conteúdo (texto + barra ou botões, o maior) + margens — cabe no balão. */
     fun contentDp(wide: Boolean): Int {
-        val text = (if (wide) 17 else 19) + 15 + 4 + BAR_TOUCH_DP
+        val text = titleLineDp(wide) + LABEL_LINE_DP + 2 + BAR_TOUCH_DP
         return maxOf(text, PLAY_DP) + 2 * PAD_V_DP
     }
 
@@ -127,7 +134,7 @@ private fun MiniText(ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifie
     val v = ui.v
     Column(modifier, verticalArrangement = Arrangement.Center) {
         Text(MiniPlayerSpec.title(v.title, ui.s.song?.title), color = CockpitTone.Text, fontSize = if (wide) 13.sp else 14.sp,
-            fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            lineHeight = MiniPlayerSpec.titleLineDp(wide).sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(miniLabel(ui), color = CockpitTone.Cyan, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = TabularNums, modifier = Modifier.weight(1f))
@@ -135,7 +142,7 @@ private fun MiniText(ui: PalcoUiState, act: PalcoActions, wide: Boolean, modifie
                 Text(it, color = CockpitTone.Icon, fontSize = 11.sp, maxLines = 1, softWrap = false, style = TabularNums)
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         MiniProgressBar(v, act.va, Modifier.fillMaxWidth().height(MiniPlayerSpec.BAR_TOUCH_DP.dp))
     }
 }
@@ -179,7 +186,7 @@ private fun MiniProgressBar(v: PalcoVsUi, va: PalcoVsActions, modifier: Modifier
                 Offset(0f, top), Size(x, h), r)
         }
         val tr = MiniPlayerSpec.THUMB_DP.dp.toPx() / 2f
-        drawCircle(CockpitTone.Cyan.copy(alpha = if (drag >= 0f) 0.35f else 0.18f), tr * 1.9f, Offset(x.coerceIn(tr, size.width - tr), cy))
+        drawCircle(CockpitTone.Cyan.copy(alpha = if (drag >= 0f) 0.5f else 0.3f), MiniPlayerSpec.haloRadiusDp().dp.toPx(), Offset(x.coerceIn(tr, size.width - tr), cy))
         drawCircle(CockpitTone.Cyan, tr, Offset(x.coerceIn(tr, size.width - tr), cy))
     }
 }

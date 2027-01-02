@@ -128,7 +128,7 @@ internal fun StageNavRail(selectedIndex: Int, labels: List<String>, onSelectTab:
                     verticalArrangement = Arrangement.Center
                 ) {
                     StageTabIcon(idx, tint, selected, Modifier.size(18.dp))
-                    Text(label, color = tint, fontSize = labelSp.sp, letterSpacing = (-0.1).sp, maxLines = 1, softWrap = false,
+                    Text(label, color = tint, fontSize = labelSp.sp, lineHeight = (labelSp * StageLayout.RAIL_LINE).sp, letterSpacing = (-0.1).sp, maxLines = 1, softWrap = false,
                         textAlign = TextAlign.Center, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
                 }
             }

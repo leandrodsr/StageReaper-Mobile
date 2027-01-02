@@ -73,12 +73,15 @@ internal object PalcoSpace {
     /** Card de transporte deitado: título+Ajustes, barra do VS, disparos, faders, espaços e margens (sem gaveta). */
     fun transportCardDp(): Float = HEADER_ROW_DP + WaveSeekSpec.COCKPIT_DP + TRIO_LANDSCAPE_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP
 
+    /** Linha dos tempos sob a onda (16 dp) + a onda de 28 dp + os 2 espaços de 2 dp, mais folga. */
+    private const val PROGRESS_TEXT_DP = 46f
+
     /** Cockpit em pé: anel (com a pílula Ajustes sobreposta no canto), VS, disparos, faders, espaços e margens. */
     fun portraitCockpitDp(): Float =
         HEADER_ROW_DP + HEADER_GAP_DP + CARD_GAP_DP +
-            PORTRAIT_RING_MAX_DP + 46f + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
+            PORTRAIT_RING_MAX_DP + PROGRESS_TEXT_DP + RESTART_COCKPIT_DP + (WaveSeekSpec.COCKPIT_PORTRAIT_DP - WaveSeekSpec.COCKPIT_DP) + TRIO_PORTRAIT_DP + FADERS_DP + 3 * CARD_GAP_DP + 2 * CARD_PAD_V_DP + 2 * 6f
 
-    /** Faders em cápsula: rótulo (14 dp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
+    /** Faders em cápsula: rótulo (linha de 14 sp) + área de toque de 44 dp com a bolinha de 22 dp inteira. */
     const val FADERS_DP = 58f
 
     /** Cards do Cockpit: margem vertical interna e espaço entre linhas (antes 10 e 6 dp). */
@@ -98,7 +101,7 @@ internal object PalcoSpace {
      * o anel, até [PORTRAIT_RING_MIN_DP] (os passos ±1 / ÷2 ×2 ao lado já ocupam quase isso).
      */
     const val PORTRAIT_RING_MIN_DP = 124f
-    /** Folga para arredondamentos e fonte do sistema: a bolinha do fader nunca para na borda. */
+    /** Folga livre entre o card (com os faders inteiros) e a barra inferior. */
     const val PORTRAIT_SLACK_DP = 12f
     fun portraitRingDp(availableDp: Float, base: Float): Float =
         minOf(base, availableDp - PORTRAIT_SLACK_DP - (portraitCockpitDp() - PORTRAIT_RING_MAX_DP) - (PORTRAIT_RING_MAX_DP - base))
@@ -218,11 +221,17 @@ private fun CockpitPortrait(ui: PalcoUiState, act: PalcoActions, taps: TapHolder
 private fun CockpitPortraitStack(
     ui: PalcoUiState, act: PalcoActions, taps: TapHolder, compact: Boolean, marks: List<SectionMark>, ringDp: Float
 ) {
+    // v7.8c-ui: cabendo o anel mínimo, a pilha tem a altura exata da tela e o anel fica com a sobra medida (não a estimada);
+    // só numa janela baixa demais ela volta a rolar
+    val fits = ringDp > PalcoSpace.PORTRAIT_RING_MIN_DP
     val scroll = rememberScrollState()
-    Column(Modifier.fillMaxSize().scrollHint(scroll).verticalScroll(scroll).padding(horizontal = 8.dp, vertical = 6.dp)) {
+    Column((if (fits) Modifier.fillMaxSize() else Modifier.fillMaxSize().scrollHint(scroll).verticalScroll(scroll))
+        .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = PalcoSpace.PORTRAIT_SLACK_DP.dp)) {
         CompactCard(Modifier.fillMaxWidth()) {
             AjustesButton(ui, act, Modifier.padding(bottom = PalcoSpace.HEADER_GAP_DP.dp))
-            RingAndSteps(ui, act, taps, compact, ringDp)
+            BoxWithConstraints(if (fits) Modifier.weight(1f, fill = false) else Modifier) {
+                RingAndSteps(ui, act, taps, compact, if (fits) minOf(maxHeight.value, StageSections.ringMaxDp(marks.size)) else ringDp)
+            }
             CockpitProgress(ui.v, act.va, ui.m, marks)
             SectionPills(marks, ui.v.posSec, act.va.onSeek)
             TransportTrio(ui, act, taps, PalcoSpace.TRIO_PORTRAIT_DP)

@@ -119,10 +119,10 @@ private fun RecHeaderLine(isRecording: Boolean, elapsedSec: Int, song: String?, 
             Box(Modifier.size(9.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(7.dp))
             Text(RecBooth.header(isRecording, free, if (compact) song else null), color = color, fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                lineHeight = RecBooth.HEAD_LINE_SP.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!compact) Text(song?.trim()?.ifEmpty { null } ?: "Nenhuma música no Palco", color = TextSecondary, fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
+            lineHeight = RecBooth.SONG_LINE_SP.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 16.dp))
     }
 }
 

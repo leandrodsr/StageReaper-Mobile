@@ -102,6 +102,9 @@ internal object RecBooth {
     /** Alturas usadas na tela e conferidas em [StageLayout.essentials]. */
     private const val HEAD_DP = 20
     private const val SONG_LINE_DP = 18
+    /** Altura de linha dos 2 textos: sem ela o Compose usa 24 sp, e as 2 linhas (48) cortavam nos 38 dp reservados. */
+    const val HEAD_LINE_SP = 16
+    const val SONG_LINE_SP = 17
     const val SOURCES_DP = 44
     const val REC_DP = 76
     const val CLOCK_DP = 100

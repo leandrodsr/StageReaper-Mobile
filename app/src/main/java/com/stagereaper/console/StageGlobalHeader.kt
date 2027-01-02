@@ -391,12 +391,23 @@ private fun batteryTempC(context: Context): Double? {
     return if (t == Int.MIN_VALUE) null else t / 10.0
 }
 
-/** Cor da pílula: normal < 40 °C, atenção 40–44,9 °C, quente ≥ 45 °C (o governador do MuScriptor corta em 46 °C). */
-internal fun tempColorLevel(c: Double?): Int = when {
-    c == null || c < 40.0 -> 0
-    c < 45.0 -> 1
-    else -> 2
+/**
+ * v7.8c-ui — uma regra só para a cor da temperatura no app inteiro (cabeçalho, Vídeo, Estúdio, HUD): âmbar a partir de 40 °C e
+ * vermelho a partir de 43 °C, comparando o inteiro que está escrito na tela (39,6 aparece "40" e já é âmbar).
+ */
+internal object TempSpec {
+    const val WARM = 40
+    const val HOT = 43
+    fun shown(c: Double): Int = Math.round(c).toInt()
+    fun label(c: Double?): String = if (c == null) "--°C" else "${shown(c)}°C"
+    fun level(c: Double?): Int = when {
+        c == null || shown(c) < WARM -> 0
+        shown(c) < HOT -> 1
+        else -> 2
+    }
 }
+
+internal fun tempColorLevel(c: Double?): Int = TempSpec.level(c)
 
 /** [onlyWarm]: só aparece a partir de 40 °C (Estúdio, onde o foco é a partitura). */
 @Composable
@@ -417,7 +428,7 @@ internal fun TempPill(onlyWarm: Boolean = false) {
         else -> TextSecondary
     }
     Box {
-        HeaderChip(temp?.let { String.format(Locale.US, "%.0f°C", it) } ?: "--°C", color, open, quiet = tempColorLevel(temp) == 0) { open = !open }
+        HeaderChip(TempSpec.label(temp), color, open, quiet = tempColorLevel(temp) == 0) { open = !open }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(CardDark)) {
             TelemetryPanel()
         }

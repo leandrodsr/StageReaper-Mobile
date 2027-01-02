@@ -268,7 +268,8 @@ private fun SongCardActions(
 @Composable
 private fun SongChip(text: String, spoken: String, color: Color, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
-    Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
-        modifier = Modifier.height(28.dp).clip(shape).background(color.copy(alpha = 0.14f)).border(1.dp, color.copy(alpha = 0.6f), shape)
-            .stagePress(onClick = onClick).semantics { contentDescription = spoken }.padding(horizontal = 8.dp, vertical = 6.dp))
+    Box(Modifier.height(28.dp).clip(shape).background(color.copy(alpha = 0.14f)).border(1.dp, color.copy(alpha = 0.6f), shape)
+        .stagePress(onClick = onClick).semantics { contentDescription = spoken }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = color, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+    }
 }

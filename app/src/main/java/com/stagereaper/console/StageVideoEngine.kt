@@ -118,8 +118,8 @@ object StageThermalMonitor {
             }
 
             val severity = when {
-                systemSevere || tempC >= 43.0f -> ThermalSeverity.CRITICAL
-                systemModerate || tempC >= 40.0f -> ThermalSeverity.WARM
+                systemSevere || TempSpec.level(tempC.toDouble()) == 2 -> ThermalSeverity.CRITICAL
+                systemModerate || TempSpec.level(tempC.toDouble()) == 1 -> ThermalSeverity.WARM
                 else -> ThermalSeverity.NORMAL
             }
 

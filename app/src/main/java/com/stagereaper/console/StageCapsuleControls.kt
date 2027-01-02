@@ -63,6 +63,19 @@ internal object CapsuleSpec {
         if (span <= 0f) return 0f
         return ((x - r) / span).coerceIn(0f, 1f)
     }
+
+    /**
+     * v7.8c-ui: o Mixer vai até 130% e este fader até 100%. Com o volume acima de 100% a bolinha fica no fim do trilho; um toque
+     * não muda nada (antes derrubava o volume na hora) e o arrasto parte de 100%: só baixa quando o dedo anda para a esquerda.
+     */
+    fun tapValue(current: Float, x: Float, width: Float, r: Float): Float = if (current > 1f) current else faderValue(x, width, r)
+
+    fun dragValue(start: Float, startX: Float, x: Float, width: Float, r: Float): Float {
+        if (start <= 1f) return faderValue(x, width, r)
+        val span = width - 2 * r
+        val moved = if (span > 0f) (x - startX) / span else 0f
+        return if (moved >= 0f) start else (1f + moved).coerceAtLeast(0f)
+    }
 }
 
 private val CapsuleShape = RoundedCornerShape(percent = 50)
@@ -118,8 +131,8 @@ private fun Modifier.drawProgress(progress: Float?): Modifier = if (progress == 
 internal fun CapsuleFader(label: String, value: Float, accent: Color, onChange: (Float) -> Unit, modifier: Modifier) {
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-            Text(label, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f), maxLines = 1)
-            Text("${(value * 100).toInt()}%", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, style = TabularNums)
+            Text(label, color = TextSecondary, fontSize = 11.sp, lineHeight = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+            Text(FaderBlocks.percent(value), color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, style = TabularNums)
         }
         FaderTrack(label, value, accent, onChange)
     }
@@ -128,24 +141,31 @@ internal fun CapsuleFader(label: String, value: Float, accent: Color, onChange: 
 @Composable
 private fun FaderTrack(label: String, value: Float, accent: Color, onChange: (Float) -> Unit) {
     val set by rememberUpdatedState(onChange)
+    val now by rememberUpdatedState(value)
     val track = CardElevated
     val knob = TextPrimary
     Canvas(
         Modifier.fillMaxWidth().height(CapsuleSpec.TOUCH_DP.dp)
             .semantics {
                 contentDescription = label
-                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(value.coerceIn(0f, 1f), 0f..1f)
                 setProgress { set(it.coerceIn(0f, 1f)); true }
             }
             .pointerInput(Unit) {
                 val r = CapsuleSpec.KNOB_DP.dp.toPx() / 2f
-                detectTapGestures { set(CapsuleSpec.faderValue(it.x, size.width.toFloat(), r)) }
+                detectTapGestures { set(CapsuleSpec.tapValue(now, it.x, size.width.toFloat(), r)) }
             }
             .pointerInput(Unit) {
                 val r = CapsuleSpec.KNOB_DP.dp.toPx() / 2f
-                detectHorizontalDragGestures(onDragStart = { set(CapsuleSpec.faderValue(it.x, size.width.toFloat(), r)) }) { ch, _ ->
+                var from = 0f
+                var fromX = 0f
+                detectHorizontalDragGestures(onDragStart = {
+                    from = now
+                    fromX = it.x
+                    set(CapsuleSpec.dragValue(from, fromX, it.x, size.width.toFloat(), r))
+                }) { ch, _ ->
                     ch.consume()
-                    set(CapsuleSpec.faderValue(ch.position.x, size.width.toFloat(), r))
+                    set(CapsuleSpec.dragValue(from, fromX, ch.position.x, size.width.toFloat(), r))
                 }
             }
     ) {
